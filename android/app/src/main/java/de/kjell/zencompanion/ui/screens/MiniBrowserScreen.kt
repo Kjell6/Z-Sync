@@ -836,7 +836,6 @@ fun MiniBrowserScreen(
                     onPullEnd = ::endPagePull,
                     onOpenOverview = ::openOverview,
                     onOpenDownloads = { downloadsVisible = true },
-                    onNewPage = ::openNewPage,
                     onLeave = ::leaveBrowser,
                 )
                 // On its way to its card the page already is the card: the site
@@ -1131,8 +1130,6 @@ private fun BrowserPageScreen(
     onOpenOverview: () -> Unit,
     /** The downloads sheet, shown over the browser, not over a page. */
     onOpenDownloads: () -> Unit,
-    /** A new page from the dock's plus. */
-    onNewPage: () -> Unit,
     /** The way out of the browser; with the spaces behind it the page closes instead. */
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1455,6 +1452,33 @@ private fun BrowserPageScreen(
         },
     )
 
+    // The dock's plus: the page slides off to the left and a blank one takes
+    // its place, the same as swiping the bar past the last page. An empty page
+    // needs no new one: its search opens instead.
+    val openNewPageFromBar: () -> Unit = {
+        if (effectiveUrl.isEmpty()) {
+            viewModel.beginAddressEdit()
+        } else {
+            viewModel.collapseMenu()
+            scope.launch {
+                Haptics.perform(context, Haptics.Kind.SELECTION)
+                // Only past the last page is the blank sheet what slides in;
+                // elsewhere the next page would show, so it just appears.
+                if (nextPage == null) {
+                    pageSwipe.animateTo(-(paneWidth + pageGapPx), PageSpring)
+                }
+                colorJumps = true
+                val arriving = pages.open(null).id
+                while (shownSession.id != arriving) withFrameNanos { }
+                withFrameNanos { }
+                pageSwipe.snapTo(0f)
+                withFrameNanos { }
+                withFrameNanos { }
+                colorJumps = false
+            }
+        }
+    }
+
     Surface(
         modifier = modifier
             .fillMaxSize()
@@ -1671,9 +1695,9 @@ private fun BrowserPageScreen(
                         signedIn = signedIn,
                         onClose = onLeave,
                         leavesToSpaces = LocalSpacesDrawer.current != null,
+                        onNewPage = openNewPageFromBar,
                         pageCount = pageCount,
                         onOpenPages = onOpenOverview,
-                        onNewPage = onNewPage,
                         canReturnToOpener = pages.canReturnToOpener(session.id),
                         onReturnToOpener = { pages.close(session.id) },
                         showsKeep = pages.keepsOnlyChosenPages(),

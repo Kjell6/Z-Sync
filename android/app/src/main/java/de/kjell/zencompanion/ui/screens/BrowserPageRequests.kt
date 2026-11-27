@@ -206,7 +206,16 @@ internal class BrowserPageRequests(
     fun onSaveResult(uri: Uri?) {
         val next = saveQueue.removeFirstOrNull() ?: return
         // A cancel saves nothing and says nothing more.
-        if (uri == null) BrowserDownloadCentre.remove(next.taskId)
+        if (uri == null) {
+            BrowserDownloadCentre.remove(next.taskId)
+        } else {
+            // The reader chose the document, so its access outlives this run:
+            // the download list opens the file again after a restart.
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            BrowserDownloadCentre.documentChosen(next.taskId, uri)
+        }
         finishSave(next, uri)
         launchNextSave()
     }
@@ -237,7 +246,7 @@ internal class BrowserPageRequests(
      */
     private fun askWhereToSave(download: BrowserDownload, done: (Uri?, Long) -> Unit) {
         val target = DownloadTarget(announcedDownloadName(download), downloadMimeType(download))
-        val taskId = BrowserDownloadCentre.startChoosing(target.fileName)
+        val taskId = BrowserDownloadCentre.startChoosing(target.fileName, download)
         saveQueue.addLast(PendingSave(target, taskId, download, this, done))
         if (saveQueue.size == 1) launchNextSave()
     }

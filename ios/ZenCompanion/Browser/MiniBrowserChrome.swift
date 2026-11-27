@@ -81,6 +81,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
     var onNewPage: () -> Void = {}
     /// Opens the browser's own history from the overview.
     var onOpenHistory: () -> Void = {}
+    /// Opens the list of downloads from the page menu.
+    var onOpenDownloads: () -> Void = {}
     var onCloseAll: () -> Void = {}
     /// The navigation bar. It stays in place while the menu grows above it.
     @ViewBuilder var navBar: () -> NavBar
@@ -520,9 +522,14 @@ struct MiniBrowserChrome<NavBar: View>: View {
             .padding(.horizontal, 14)
             .liftCard(scheme)
 
-            // Its own card: one destination, not a group.
-            siteSettingsRow
-                .liftCard(scheme)
+            // Site settings and downloads: one destination each, in one card,
+            // with the same divider the tools card uses between its rows.
+            VStack(spacing: 0) {
+                siteSettingsRow
+                rowDivider
+                downloadsRow
+            }
+            .liftCard(scheme)
 
             actionRow
 
@@ -917,6 +924,33 @@ struct MiniBrowserChrome<NavBar: View>: View {
             .fill(Color.primary.opacity(0.08))
             .frame(height: 0.5)
             .padding(.leading, 36)
+    }
+
+    /// The finished downloads, and the files still arriving. Leaving the menu
+    /// first keeps the sheet off a panel that is collapsing under it.
+    private var downloadsRow: some View {
+        Button {
+            withAnimation(motion) { model.collapseMenu() }
+            onOpenDownloads()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 24)
+                    .foregroundStyle(Color.primary)
+                Text("browser.downloads.title")
+                    .zenFont(16, weight: .medium, design: .rounded)
+                    .foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.primary.opacity(0.35))
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardPressStyle())
     }
 }
 

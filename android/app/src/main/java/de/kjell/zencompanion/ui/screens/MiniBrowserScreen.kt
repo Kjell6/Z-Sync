@@ -234,6 +234,8 @@ fun MiniBrowserScreen(
     /** The browser's own history is up. It belongs to the browser, not to a
      *  page: the overview opened from home has no page behind it. */
     var historyVisible by rememberSaveable { mutableStateOf(false) }
+    /** The downloads list, kept the same way as the history beside it. */
+    var downloadsVisible by rememberSaveable { mutableStateOf(false) }
     // Still set after the process died: the page to come back to is then the
     // last one in use, not the one this browser was first opened with.
     var launched by rememberSaveable { mutableStateOf(false) }
@@ -709,11 +711,8 @@ fun MiniBrowserScreen(
         }
     }
 
-    /**
-     * A page from the browser's history: the page on screen takes it, or a new
-     * one when the overview came up without a page.
-     */
-    fun openHistoryVisit(url: String) {
+    /** An address opened over the browser, from the history or the download list. */
+    fun openPageAddress(url: String) {
         // A page whose renderer died has no WebView to load into.
         val active = pages.active
         val view = active?.webView
@@ -829,6 +828,7 @@ fun MiniBrowserScreen(
                     onPullChange = ::updatePagePull,
                     onPullEnd = ::endPagePull,
                     onOpenOverview = ::openOverview,
+                    onOpenDownloads = { downloadsVisible = true },
                     onNewPage = ::openNewPage,
                     onLeave = ::leaveBrowser,
                 )
@@ -1027,9 +1027,19 @@ fun MiniBrowserScreen(
             zenArchive = zenArchive,
             onOpenUrl = { url ->
                 historyVisible = false
-                openHistoryVisit(url)
+                openPageAddress(url)
             },
             onClose = { historyVisible = false },
+        )
+    }
+
+    if (downloadsVisible) {
+        BrowserDownloadsScreen(
+            onOpenPage = { url ->
+                downloadsVisible = false
+                openPageAddress(url)
+            },
+            onClose = { downloadsVisible = false },
         )
     }
 }
@@ -1110,6 +1120,8 @@ private fun BrowserPageScreen(
     onPullChange: (Offset) -> Unit,
     onPullEnd: (PagePullEnd) -> Unit,
     onOpenOverview: () -> Unit,
+    /** The downloads sheet, shown over the browser, not over a page. */
+    onOpenDownloads: () -> Unit,
     /** A new page from the dock's plus. */
     onNewPage: () -> Unit,
     /** The way out of the browser; with the spaces behind it the page closes instead. */
@@ -1720,6 +1732,7 @@ private fun BrowserPageScreen(
                         onFind = { viewModel.openFind() },
                         onShare = { shareUrl(context, effectiveUrl, state.currentTitle) },
                         onOpenExternal = { openURLExternally(context, effectiveUrl) },
+                        onOpenDownloads = onOpenDownloads,
                         onPin = {
                             Haptics.perform(context, Haptics.Kind.CONFIRM)
                             viewModel.triggerPinBanner()
@@ -2338,7 +2351,7 @@ private fun downloadTitle(summary: DownloadSummary): String {
 }
 
 @Composable
-private fun downloadFailureText(reason: DownloadFailure?): String = when (reason) {
+internal fun downloadFailureText(reason: DownloadFailure?): String = when (reason) {
     DownloadFailure.NETWORK -> stringResource(R.string.browser_download_reason_network)
     DownloadFailure.STORAGE -> stringResource(R.string.browser_download_reason_storage)
     DownloadFailure.SAVE, null -> stringResource(R.string.browser_download_reason_save)

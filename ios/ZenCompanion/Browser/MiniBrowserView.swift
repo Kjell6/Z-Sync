@@ -82,6 +82,9 @@ struct MiniBrowserView: View {
     /// The browser's own history is up. It belongs to the browser, not to a
     /// page: the overview has no page behind it when it is opened from home.
     @State private var historyShown = false
+    /// The browser's downloads are up, in the same way the history is: they
+    /// belong to the browser, not to a page.
+    @State private var downloadsShown = false
     /// The browser's downloads: it belongs to the browser, not to a page, so
     /// the capsule shows on whichever page is in front.
     @State private var downloads = BrowserDownloads.shared
@@ -238,6 +241,7 @@ struct MiniBrowserView: View {
                 overviewShown: overviewControls,
                 onNewPage: openNewPage,
                 onOpenHistory: openHistory,
+                onOpenDownloads: openDownloads,
                 onCloseAll: { confirmCloseAll = true },
                 navBar: {
                     MiniBrowserTopBar(
@@ -449,6 +453,7 @@ struct MiniBrowserView: View {
                 onOpen: openVisit,
                 onOpenURL: openArchiveURL
             ))
+            .modifier(BrowserDownloadsPresenter(isPresented: $downloadsShown, onOpen: openDownloadPage))
             .confirmationDialog(
                 Text("kept.close_all_title"),
                 isPresented: $confirmCloseAll,
@@ -1112,6 +1117,26 @@ private extension MiniBrowserView {
         historyShown = true
     }
 
+    /// The browser's downloads, opened from the page menu.
+    private func openDownloads() {
+        downloadsShown = true
+    }
+
+    /// A page a download came from, picked from the downloads list. It lands
+    /// in the page on screen the way a visit from the history does, or in a new
+    /// page when the browser has none.
+    private func openDownloadPage(_ url: URL) {
+        let page: OpenPage
+        if let active = pages.active {
+            active.model.load(url: url)
+            page = active
+        } else {
+            page = pages.open(url: url)
+        }
+        guard showOverview else { return }
+        closeOverview(to: page)
+    }
+
     /// A page from the browser's history. It lands in the page on screen, the
     /// way a typed address would; with the overview opened from home there is
     /// no page yet, so a new one takes it.
@@ -1696,6 +1721,21 @@ private struct BrowserArchivePresenter: ViewModifier {
                 onOpenURL: { url, _ in onOpenURL(url) }
             )
             .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+/// The browser's downloads, over whatever is on screen. A modifier of its own,
+/// like the history's, so the browser's body stays one expression the type
+/// checker can still read.
+private struct BrowserDownloadsPresenter: ViewModifier {
+    @Binding var isPresented: Bool
+    var onOpen: (URL) -> Void
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented) {
+            BrowserDownloadsView(onOpen: onOpen)
+                .presentationDragIndicator(.visible)
         }
     }
 }

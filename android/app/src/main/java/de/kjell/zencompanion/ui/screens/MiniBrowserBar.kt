@@ -69,6 +69,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -318,6 +319,8 @@ internal fun MiniBrowserBar(
     onFind: () -> Unit,
     onShare: () -> Unit,
     onOpenExternal: () -> Unit,
+    /** The browser's downloads list. */
+    onOpenDownloads: () -> Unit,
     onPin: () -> Unit,
     /** What the card at the top of the menu says. */
     blockingCard: BlockingCard,
@@ -400,6 +403,7 @@ internal fun MiniBrowserBar(
                                     onFind = onFind,
                                     onShare = onShare,
                                     onOpenExternal = onOpenExternal,
+                                    onOpenDownloads = onOpenDownloads,
                                     onPin = onPin,
                                     blockingCard = blockingCard,
                                     onBlockingCard = onBlockingCard,
@@ -1437,6 +1441,7 @@ private fun ExpandedMenu(
     onFind: () -> Unit,
     onShare: () -> Unit,
     onOpenExternal: () -> Unit,
+    onOpenDownloads: () -> Unit,
     onPin: () -> Unit,
     blockingCard: BlockingCard,
     onBlockingCard: () -> Unit,
@@ -1572,14 +1577,32 @@ private fun ExpandedMenu(
 
         ZenMenuGroupGap()
 
-        // Its own group: one destination, not a pair of tools.
+        // Its own group: destinations rather than tools, so it stays apart.
         ZenMenuGroup(index = siteGroup, count = groupCount) {
             ZenMenuItem(
                 text = { Text(stringResource(R.string.browser_site_settings)) },
                 onClick = viewModel::openSiteSettings,
                 index = 0,
-                count = 1,
+                count = 2,
                 leadingIcon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+                trailingContent = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+            )
+            ZenMenuItem(
+                text = { Text(stringResource(R.string.downloads_title)) },
+                onClick = {
+                    // The sheet takes the screen: the menu goes first.
+                    viewModel.collapseMenu()
+                    onOpenDownloads()
+                },
+                index = 1,
+                count = 2,
+                leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
                 trailingContent = {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,

@@ -76,21 +76,34 @@ internal fun SpacesPager(
     // passes 2); feeding that back rewrites `selectedIndex`, which cancels the
     // in-flight scroll below and freezes the pager half-way between two
     // spaces.
-    //
-    // One haptic per settled change, whoever caused it: a swipe settles here,
-    // and so does a switcher tap (it sets the selection, the pager animates to
-    // it, and the animation settles). Scrolling never reaches this point, and
-    // the first emission is the page the pager opened on, so launch is silent.
     LaunchedEffect(pagerState) {
-        var isFirstSettle = true
         snapshotFlow { pagerState.settledPage }.collect { page ->
-            if (isFirstSettle) {
-                isFirstSettle = false
-            } else {
-                Haptics.perform(context, Haptics.Kind.SELECTION)
-            }
             if (shouldApplySettledPage(page, currentSelectedIndex, programmaticTarget)) {
                 currentOnSelect(page)
+            }
+        }
+    }
+    // The tick comes when the switch is decided, not when it lands. A drag
+    // flips `targetPage` the moment it crosses the page threshold; when only a
+    // flick decides (a short drag that still settles on the next page), it
+    // flips as the settle animation starts. Either way the finger has already
+    // decided, so the tick precedes the animation, like a real pager. One tick
+    // per scroll: the rest state resets the tick, so a multi-space jump or the
+    // intermediate pages of a far scroll cannot tick twice, and a swipe that
+    // never reaches another page never ticks at all. The first emission is the
+    // page the pager opened on, so launch stays silent.
+    LaunchedEffect(pagerState) {
+        var anchor = pagerState.settledPage
+        var ticked = false
+        snapshotFlow {
+            Triple(pagerState.settledPage, pagerState.targetPage, pagerState.isScrollInProgress)
+        }.collect { (settled, target, scrolling) ->
+            if (!scrolling) {
+                anchor = settled
+                ticked = false
+            } else if (!ticked && target != anchor) {
+                ticked = true
+                Haptics.perform(context, Haptics.Kind.SELECTION)
             }
         }
     }

@@ -541,7 +541,8 @@ private class DrawerPanTravel {
  * A swipe to the right on the spaces brings the browser back with the finger.
  * It starts only where the spaces pager cannot scroll right (its first space)
  * or where there is none (signed out, no spaces), so paging between spaces and
- * vertical scrolling stay untouched.
+ * vertical scrolling stay untouched. Once past the end, a release closes the
+ * drawer when it went far enough or flicked toward the browser.
  *
  * With a pager the drag arrives as the scroll the pager could not take; without
  * one it is read off the gesture itself.
@@ -557,8 +558,27 @@ private fun rememberDrawerClosePan(
     // Read when the drag arrives, not when this is built: the pager moves on.
     val canStartNow by rememberUpdatedState(canStart)
     val travel = remember { DrawerPanTravel() }
+    val density = LocalDensity.current
+    val overscrollClosePx = with(density) { DrawerMotion.OverscrollClose.toPx() }
 
-    val connection = remember(drawer) {
+    val connection = remember(drawer, overscrollClosePx) {
+        /** The finger lifted past the end: close if it went far or flicked. */
+        fun release(closingVelocityPx: Float) {
+            val overscroll = travel.px
+            travel.px = 0f
+            if (
+                DrawerMotion.closesFromOverscroll(
+                    overscrollPx = overscroll,
+                    closeDistancePx = overscrollClosePx,
+                    closingVelocityPx = closingVelocityPx,
+                    flickVelocityPx = drawer.flickVelocityPx,
+                )
+            ) {
+                drawer.close()
+            } else {
+                drawer.endTracking(-closingVelocityPx)
+            }
+        }
         object : NestedScrollConnection {
             /** A drag back to the left gives the drawer its travel back first. */
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -587,15 +607,13 @@ private fun rememberDrawerClosePan(
 
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (!drawer.isTracking) return Velocity.Zero
-                travel.px = 0f
-                drawer.endTracking(-available.x)
+                release(available.x)
                 return Velocity.Zero
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 if (!drawer.isTracking) return Velocity.Zero
-                travel.px = 0f
-                drawer.endTracking(-available.x)
+                release(available.x)
                 return Velocity.Zero
             }
         }

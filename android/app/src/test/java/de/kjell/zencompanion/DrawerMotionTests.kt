@@ -146,4 +146,45 @@ class DrawerMotionTests {
         assertEquals(0f, DrawerMotion.startVelocity(500f, 0f, towardOpen = true), 0f)
         assertEquals(0f, DrawerMotion.startVelocity(-500f, 0f, towardOpen = false), 0f)
     }
+
+    // MARK: - close edge zone
+
+    @Test
+    fun closeEdgeZoneIsThirtyDp() {
+        assertEquals(30f, DrawerMotion.CloseEdgeZone.value, eps)
+    }
+
+    @Test
+    fun dragsInTheStripOrTheEdgeZoneClose() {
+        // 150px strip of browser, 90px of spaces beside it (30dp at 3x).
+        assertTrue(DrawerMotion.startsCloseDrag(startXPx = 0f, stripPx = 150f, edgePx = 90f))
+        assertTrue(DrawerMotion.startsCloseDrag(startXPx = 150f, stripPx = 150f, edgePx = 90f))
+        assertTrue(DrawerMotion.startsCloseDrag(startXPx = 240f, stripPx = 150f, edgePx = 90f))
+        // One pixel further in is the pager's.
+        assertFalse(DrawerMotion.startsCloseDrag(startXPx = 241f, stripPx = 150f, edgePx = 90f))
+    }
+
+    // MARK: - overscroll past the last space
+
+    @Test
+    fun overscrollThresholdIsSixtyDp() {
+        assertEquals(60f, DrawerMotion.OverscrollClose.value, eps)
+    }
+
+    @Test
+    fun overscrollClosesOncePastTheDistance() {
+        // 180px is 60dp at 3x.
+        assertFalse(DrawerMotion.closesFromOverscroll(179f, 180f, closingVelocityPx = 0f, flickVelocityPx = 1200f))
+        assertTrue(DrawerMotion.closesFromOverscroll(180f, 180f, closingVelocityPx = 0f, flickVelocityPx = 1200f))
+        // Far past the end also closes.
+        assertTrue(DrawerMotion.closesFromOverscroll(400f, 180f, closingVelocityPx = 0f, flickVelocityPx = 1200f))
+    }
+
+    @Test
+    fun aFlickPastTheEndClosesEvenWhenShort() {
+        assertTrue(DrawerMotion.closesFromOverscroll(10f, 180f, closingVelocityPx = 1200f, flickVelocityPx = 1200f))
+        assertFalse(DrawerMotion.closesFromOverscroll(10f, 180f, closingVelocityPx = 1199f, flickVelocityPx = 1200f))
+        // A flick back toward the spaces never closes.
+        assertFalse(DrawerMotion.closesFromOverscroll(10f, 180f, closingVelocityPx = -2000f, flickVelocityPx = 1200f))
+    }
 }

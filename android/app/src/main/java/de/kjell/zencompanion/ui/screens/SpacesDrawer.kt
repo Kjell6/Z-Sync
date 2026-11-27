@@ -86,10 +86,40 @@ object DrawerMotion {
     const val CommitFraction = 0.35f
     /** How dark the card gets once open (Lens: about half as bright). */
     const val MaxDim = 0.47f
+    /**
+     * A drag starting this close to the drawer's inner edge (the edge next to
+     * the visible strip of browser) always closes it, never pages the spaces.
+     */
+    val CloseEdgeZone: Dp = 30.dp
+    /**
+     * Overscroll past the space nearest the browser strip that closes the
+     * drawer when the finger lifts, even without a flick.
+     */
+    val OverscrollClose: Dp = 60.dp
 
     /** How far the browser moves aside on a screen this wide. */
     fun travel(widthPx: Float, maxTravelPx: Float): Float =
         minOf(widthPx * WidthShare, maxTravelPx).coerceAtLeast(0f)
+
+    /**
+     * Whether a drag that starts [startXPx] from the screen's leading edge
+     * belongs to the close gesture rather than the pager: the strip of browser
+     * that stays, or the [edgePx] of spaces beside it.
+     */
+    fun startsCloseDrag(startXPx: Float, stripPx: Float, edgePx: Float): Boolean =
+        startXPx <= stripPx + edgePx
+
+    /**
+     * Whether a drag released past the last space closes the drawer: dragged
+     * [closeDistancePx] past the end, or flicked toward the browser.
+     * [closingVelocityPx] is positive toward closed.
+     */
+    fun closesFromOverscroll(
+        overscrollPx: Float,
+        closeDistancePx: Float,
+        closingVelocityPx: Float,
+        flickVelocityPx: Float,
+    ): Boolean = overscrollPx >= closeDistancePx || closingVelocityPx >= flickVelocityPx
 
     /** Where the drawer stands with the finger this far from where it rested. */
     fun progress(restingOpen: Boolean, translationPx: Float, travelPx: Float): Float {
@@ -290,40 +320,62 @@ fun Modifier.drawerCard(drawer: SpacesDrawerState, cornerRadius: Dp): Modifier =
 
 /**
  * Lies over the strip of browser card that stays while the spaces are open:
- * a tap or a drag to the right brings the browser back. Place it in the host
- * as a sibling above the card, not inside it: the card moves, this does not,
- * so the finger is read on the screen.
+ * a tap or a drag to the right brings the browser back. The drag also covers
+ * the first [edgeWidth] of the spaces beside the strip, so a drag starting
+ * there closes the drawer instead of paging — it never reaches the pager.
+ * Place it in the host as a sibling above the card, not inside it: the card
+ * moves, this does not, so the finger is read on the screen.
  */
 @Composable
-fun DrawerReturnStrip(drawer: SpacesDrawerState, stripWidth: Dp, modifier: Modifier = Modifier) {
+fun DrawerReturnStrip(
+    drawer: SpacesDrawerState,
+    stripWidth: Dp,
+    modifier: Modifier = Modifier,
+    /** How far past the strip a drag still belongs to the close gesture. */
+    edgeWidth: Dp = DrawerMotion.CloseEdgeZone,
+) {
     if (!drawer.isOpen) return
+    val density = LocalDensity.current
+    val stripPx = with(density) { stripWidth.toPx() }
+    val edgePx = with(density) { edgeWidth.toPx() }
     Box(
         modifier
             .fillMaxHeight()
-            .width(stripWidth)
-            .pointerInput(drawer) { detectTapGestures { drawer.close() } }
-            .pointerInput(drawer) {
+            .width(stripWidth + edgeWidth)
+            .pointerInput(drawer, stripPx, edgePx) {
                 val tracker = VelocityTracker()
                 var dragged = 0f
+                var closing = false
                 detectHorizontalDragGestures(
-                    onDragStart = {
+                    onDragStart = { start ->
+                        closing = DrawerMotion.startsCloseDrag(start.x, stripPx, edgePx)
                         tracker.resetTracking()
                         dragged = 0f
                     },
                     onDragEnd = { drawer.endTracking(-tracker.calculateVelocity().x) },
                     onDragCancel = { drawer.endTracking(0f) },
                 ) { change, amount ->
+                    if (!closing) return@detectHorizontalDragGestures
                     dragged += amount
                     tracker.addPosition(change.uptimeMillis, change.position)
                     drawer.track(-dragged.coerceAtLeast(0f))
                 }
-            }
-            .semantics {
-                contentDescription = "Back to browser"
-                role = Role.Button
-                onClick { drawer.close(); true }
             },
-    )
+    ) {
+        // Only the visible strip taps back; the edge of the spaces is drag-only,
+        // so a tap on a space there does not close the drawer.
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .width(stripWidth)
+                .pointerInput(drawer) { detectTapGestures { drawer.close() } }
+                .semantics {
+                    contentDescription = "Back to browser"
+                    role = Role.Button
+                    onClick { drawer.close(); true }
+                },
+        )
+    }
 }
 
 /**

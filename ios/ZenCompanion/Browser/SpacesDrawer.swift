@@ -24,6 +24,12 @@ enum DrawerMotion {
     static let flickVelocity: CGFloat = 400
     /// A slow release changes state once the drawer is this far along.
     static let commitFraction: CGFloat = 0.35
+    /// A horizontal drag that starts this close to the drawer's inner edge is
+    /// the drawer's close gesture, never the space pager's.
+    static let closeEdgeZone: CGFloat = 30
+    /// A drag that runs this far past the first space's end closes the drawer
+    /// when the finger lifts, even short of `commitFraction`.
+    static let overswipeDistance: CGFloat = 60
 
     /// How far the browser moves aside on a screen this wide.
     static func travel(forWidth width: CGFloat) -> CGFloat {
@@ -41,6 +47,24 @@ enum DrawerMotion {
     static func settlesOpen(restingOpen: Bool, progress: CGFloat, velocity: CGFloat) -> Bool {
         if abs(velocity) >= flickVelocity { return velocity > 0 }
         return restingOpen ? progress > 1 - commitFraction : progress > commitFraction
+    }
+
+    /// Whether a drag that starts at `x` is in the drawer's close edge zone:
+    /// the band just inside `innerEdge`, the edge next to the strip of
+    /// browser that stays visible. A zero `innerEdge` means no drawer to
+    /// close from.
+    static func startsInCloseEdgeZone(x: CGFloat, innerEdge: CGFloat) -> Bool {
+        guard innerEdge > 0 else { return false }
+        return x >= innerEdge && x <= innerEdge + closeEdgeZone
+    }
+
+    /// Whether letting go of a drag past the first space closes the drawer.
+    /// `overscroll` is how far the drag went past the pager's end toward
+    /// closing; `velocity` is positive toward open, as everywhere here. A
+    /// flick decides on its own, like everywhere else.
+    static func overswipeCloses(overscroll: CGFloat, velocity: CGFloat) -> Bool {
+        if abs(velocity) >= flickVelocity { return velocity < 0 }
+        return overscroll >= overswipeDistance
     }
 
     /// The finger's speed as the spring's starting speed, in travels per
@@ -144,10 +168,15 @@ final class SpacesDrawer {
     }
 
     /// The finger lets go with this speed (points per second, positive
-    /// toward open); the drawer goes on to rest open or closed.
-    func endTracking(velocity: CGFloat) {
+    /// toward open); the drawer goes on to rest open or closed. A drag that
+    /// ran `overscroll` points past the first space still closes the drawer,
+    /// short of the usual commit point.
+    func endTracking(velocity: CGFloat, overscroll: CGFloat = 0) {
         guard isTracking else { return }
-        let open = DrawerMotion.settlesOpen(restingOpen: isOpen, progress: progress, velocity: velocity)
+        var open = DrawerMotion.settlesOpen(restingOpen: isOpen, progress: progress, velocity: velocity)
+        if open, DrawerMotion.overswipeCloses(overscroll: overscroll, velocity: velocity) {
+            open = false
+        }
         settle(open: open, velocity: velocity)
     }
 
@@ -432,18 +461,18 @@ private struct DrawerClosePan: UIGestureRecognizerRepresentable {
     }
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
-        Coordinator(shouldBegin: { [drawer, canClose] in drawer.isOpen && canClose() })
+        Coordinator(drawer: drawer, canClose: { [drawer, canClose] in drawer.isOpen && canClose() })
     }
 
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        context.coordinator.shouldBegin = { [drawer, canClose] in drawer.isOpen && canClose() }
+        context.coordinator.canClose = { [drawer, canClose] in drawer.isOpen && canClose() }
     }
 
     func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
         let dx = max(0, pan.translation(in: pan.view).x)
         switch pan.state {
         case .began, .changed: drawer.track(-dx)
-        case .ended: drawer.endTracking(velocity: -pan.velocity(in: pan.view).x)
+        case .ended: drawer.endTracking(velocity: -pan.velocity(in: pan.view).x, overscroll: dx)
         case .cancelled, .failed: drawer.endTracking(velocity: 0)
         default: break
         }
@@ -451,18 +480,32 @@ private struct DrawerClosePan: UIGestureRecognizerRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var shouldBegin: @MainActor () -> Bool
+        let drawer: SpacesDrawer
+        var canClose: @MainActor () -> Bool
 
-        init(shouldBegin: @escaping @MainActor () -> Bool) {
-            self.shouldBegin = shouldBegin
+        init(drawer: SpacesDrawer, canClose: @escaping @MainActor () -> Bool) {
+            self.drawer = drawer
+            self.canClose = canClose
         }
 
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            guard let pan = gesture as? UIPanGestureRecognizer else { return false }
+            guard let pan = gesture as? UIPanGestureRecognizer, drawer.isOpen else { return false }
             let velocity = pan.velocity(in: pan.view)
-            // Clearly sideways and to the right; anything else stays the
-            // pager's or the list's.
-            return velocity.x > 0 && velocity.x > abs(velocity.y) * 1.2 && shouldBegin()
+            let translation = pan.translation(in: pan.view)
+            // Clearly horizontal; a vertical drag stays the list's.
+            guard abs(velocity.x) > abs(velocity.y) else { return false }
+            // The band along the drawer's inner edge is always the drawer's:
+            // wherever it starts, a horizontal drag there closes the drawer
+            // rather than paging the spaces.
+            if let view = pan.view {
+                let startX = pan.location(in: view).x - translation.x
+                let innerEdge = view.bounds.width - drawer.travel
+                if DrawerMotion.startsInCloseEdgeZone(x: startX, innerEdge: innerEdge) {
+                    return true
+                }
+            }
+            // Elsewhere it closes only over the first space, to the right.
+            return velocity.x > 0 && velocity.x > abs(velocity.y) * 1.2 && canClose()
         }
 
         /// Only sideways scroll views (the spaces pager) wait for this pan

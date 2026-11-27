@@ -18,13 +18,15 @@ final class BrowserModelTests: XCTestCase {
 
     private func makeModel(
         _ repository: FakeSpacesRepository,
-        preferences: FakePreferences = FakePreferences()
+        preferences: FakePreferences = FakePreferences(),
+        haptics: HapticsPlaying = AppServices.haptics
     ) -> BrowserModel {
         BrowserModel(
             account: account(),
             repository: repository,
             preferences: preferences,
-            favicons: FakeFaviconPrefetcher()
+            favicons: FakeFaviconPrefetcher(),
+            haptics: haptics
         )
     }
 
@@ -73,6 +75,60 @@ final class BrowserModelTests: XCTestCase {
     }
 
     // MARK: - Latch rules
+
+    func testASwipeTicksAsThePagerCommitsNotWhenItSettles() {
+        let haptics = SelectionSpy()
+        let model = makeModel(FakeSpacesRepository(), haptics: haptics)
+        model.snapshot = snapshot(["a", "b", "c"])
+
+        model.pagerSettledChanged(false)
+        model.selectedIndex = 1
+        model.selectedIndexChangedFromPager()
+
+        XCTAssertEqual(haptics.selectionChanges, 1, "the tick must land as the switch is decided")
+
+        model.pagerSettledChanged(true)
+        XCTAssertEqual(haptics.selectionChanges, 1, "the settle must not tick a second time")
+    }
+
+    func testASwipeThatSnapsBackStaysSilent() {
+        let haptics = SelectionSpy()
+        let model = makeModel(FakeSpacesRepository(), haptics: haptics)
+        model.snapshot = snapshot(["a", "b", "c"])
+
+        // Below the page threshold the pager never commits: the selection
+        // stays where it was and the release must not tick.
+        model.pagerSettledChanged(false)
+        model.pagerSettledChanged(true)
+
+        XCTAssertEqual(haptics.selectionChanges, 0)
+    }
+
+    func testACrossedSwipeThatComesBackTicksOnlyOnce() {
+        let haptics = SelectionSpy()
+        let model = makeModel(FakeSpacesRepository(), haptics: haptics)
+        model.snapshot = snapshot(["a", "b", "c"])
+
+        model.pagerSettledChanged(false)
+        model.selectedIndex = 1
+        model.selectedIndexChangedFromPager()
+        model.selectedIndex = 0
+        model.selectedIndexChangedFromPager()
+        model.pagerSettledChanged(true)
+
+        XCTAssertEqual(haptics.selectionChanges, 1)
+    }
+
+    func testASwitcherTapStillTicksAtOnce() {
+        let haptics = SelectionSpy()
+        let model = makeModel(FakeSpacesRepository(), haptics: haptics)
+        model.snapshot = snapshot(["a", "b", "c"])
+
+        model.selectedIndex = 2
+        model.selectedIndexChangedFromPager()
+
+        XCTAssertEqual(haptics.selectionChanges, 1)
+    }
 
     func testSelectionWhileSettledFollowsImmediately() {
         let model = makeModel(FakeSpacesRepository())
@@ -746,4 +802,12 @@ private final class FakeFaviconPrefetcher: FaviconPrefetching {
     func prefetch(from snapshot: ZenCompanion.ZenSnapshot) {
         prefetchedSnapshots.append(snapshot)
     }
+}
+
+private final class SelectionSpy: HapticsPlaying {
+    private(set) var selectionChanges = 0
+
+    func pinSucceeded() {}
+    func selectionChanged() { selectionChanges += 1 }
+    func mediumImpact() {}
 }

@@ -82,6 +82,28 @@ final class DrawerMotionTests: XCTestCase {
         XCTAssertFalse(DrawerMotion.settlesOpen(restingOpen: false, progress: 0.5, velocity: -400))
     }
 
+    // MARK: - Closing from the edge
+
+    func testTheCloseEdgeZoneHugsTheDrawerInnerEdge() {
+        let innerEdge: CGFloat = 300
+        XCTAssertTrue(DrawerMotion.startsInCloseEdgeZone(x: 300, innerEdge: innerEdge))
+        XCTAssertTrue(DrawerMotion.startsInCloseEdgeZone(x: 330, innerEdge: innerEdge))
+        XCTAssertFalse(DrawerMotion.startsInCloseEdgeZone(x: 299.9, innerEdge: innerEdge))
+        XCTAssertFalse(DrawerMotion.startsInCloseEdgeZone(x: 330.1, innerEdge: innerEdge))
+    }
+
+    func testThereIsNoCloseEdgeZoneWithoutADrawer() {
+        XCTAssertFalse(DrawerMotion.startsInCloseEdgeZone(x: 0, innerEdge: 0))
+    }
+
+    func testAnOverswipePastTheFirstSpaceClosesTheDrawer() {
+        XCTAssertFalse(DrawerMotion.overswipeCloses(overscroll: 59.9, velocity: 0))
+        XCTAssertTrue(DrawerMotion.overswipeCloses(overscroll: 60, velocity: 0))
+        // A fling toward closing closes at once; one back toward open keeps it.
+        XCTAssertTrue(DrawerMotion.overswipeCloses(overscroll: 0, velocity: -400))
+        XCTAssertFalse(DrawerMotion.overswipeCloses(overscroll: 80, velocity: 400))
+    }
+
     // MARK: - The spring
 
     func testTheFingerSpeedCarriesOverInTravels() {

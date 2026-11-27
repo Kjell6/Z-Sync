@@ -468,6 +468,53 @@ class AppViewModelTests {
     }
 
     @Test
+    fun relaunchRestoresTheLastSpaceFromTheCache() {
+        AccountStore.save(context, snapshot())
+        val browser = FakeBrowserRepository(snapshot = ZenSpaces.ZenSnapshot(threeSpaces()))
+        browser.lastSpace = "c"
+
+        // Constructing the view model is the relaunch: the cache and the
+        // persisted id are read before the drawer is ever drawn.
+        val vm = newViewModel(browser = browser)
+
+        assertEquals(2, vm.browser.value.selectedIndex)
+    }
+
+    @Test
+    fun relaunchWithAGoneLastSpaceShowsTheFirst() {
+        AccountStore.save(context, snapshot())
+        val browser = FakeBrowserRepository(snapshot = ZenSpaces.ZenSnapshot(threeSpaces()))
+        browser.lastSpace = "gone"
+
+        val vm = newViewModel(browser = browser)
+
+        assertEquals(0, vm.browser.value.selectedIndex)
+    }
+
+    @Test
+    fun refreshWithNoCacheYetRestoresTheLastSpace() = runTest(mainDispatcherRule.testDispatcher) {
+        val browser = FakeBrowserRepository(snapshot = ZenSpaces.ZenSnapshot(threeSpaces()))
+        browser.lastSpace = "b"
+        val vm = newViewModel(browser = browser)
+
+        vm.completeSignIn(snapshot())
+        advanceUntilIdle()
+
+        assertEquals(1, vm.browser.value.selectedIndex)
+    }
+
+    private fun threeSpaces() = listOf("a", "b", "c").map { id ->
+        ZenSpaces.ZenSpace(
+            id = id,
+            name = id.uppercase(),
+            icon = null,
+            containerGuid = null,
+            theme = null,
+            pinned = emptyList(),
+        )
+    }
+
+    @Test
     fun renameTabAppliesOptimisticallyAndForwardsRawLabel() = runTest(mainDispatcherRule.testDispatcher) {
         val browser = FakeBrowserRepository(snapshot = snapshotWithPinnedTab())
         val vm = newViewModel(browser = browser)

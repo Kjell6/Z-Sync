@@ -31,6 +31,9 @@ final class BrowserModel {
     /// The space the last tick was given for: a tap ticks at once, and the
     /// settle that follows it must not tick a second time.
     private var selectionTickedIndex: Int?
+    /// The space the pager had come to rest on. A release that puts it back
+    /// here is a swipe that snapped back, not a switch: it stays silent.
+    private var restedIndex = 0
 
     // Background, top bar and switcher colors follow displayedIndex: the first
     // page flip of a swipe is adopted immediately (so the melt starts
@@ -170,11 +173,14 @@ final class BrowserModel {
     private func restoreSelection(_ index: Int) {
         selectionTickArmed = false
         storedSelectedIndex = index
+        restedIndex = index
     }
 
     /// One light tick each time the reader lands on another space: at once for
-    /// a switcher tap, once for a swipe after the pager settles. Never during
-    /// the scroll itself and never for a restore.
+    /// a switcher tap, and for a swipe as soon as the pager commits to the new
+    /// page (as the drag passes the page or the finger lifts into it), not
+    /// when the glide comes to rest. Never for a snap-back, never for a
+    /// restore.
     private func tickSelectionIfOwed() {
         guard selectionTickArmed else { return }
         selectionTickArmed = false
@@ -195,6 +201,9 @@ final class BrowserModel {
         } else if !swipeLatched {
             swipeLatched = true
             displayedIndex = selectedIndex
+            // The pager has committed to this page, however long its glide
+            // takes: the tick belongs here, at the start of the switch.
+            tickSelectionIfOwed()
         }
         persistSelectedSpace()
     }
@@ -205,7 +214,12 @@ final class BrowserModel {
             // Gesture/glide ended: follow the final page exactly once.
             swipeLatched = false
             displayedIndex = selectedIndex
-            tickSelectionIfOwed()
+            // A release back on the space the gesture began on is a
+            // snap-back, not a switch: it must not tick.
+            if selectedIndex != restedIndex {
+                tickSelectionIfOwed()
+            }
+            restedIndex = selectedIndex
         } else {
             // New gesture segment (drag start, lift into glide): arm the latch
             // so the first flip of this segment comes through.

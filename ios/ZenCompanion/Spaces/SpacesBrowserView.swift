@@ -319,6 +319,12 @@ struct SpacesBrowserView: View {
                             .onChange(of: width) { _, _ in
                                 realignPager(pager)
                             }
+                            // Reopening the drawer puts the reader back on the
+                            // space they were last on, even if the pager was
+                            // left elsewhere while the browser covered it.
+                            .onChange(of: drawer.isOpen) { _, open in
+                                if open { realignPager(pager) }
+                            }
                             .onAppear {
                                 realignPager(pager)
                             }

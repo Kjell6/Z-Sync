@@ -220,6 +220,9 @@ private val BarHeight = 44.dp
 private val DockSide = 44.dp
 private val CloseWidth = 92.dp
 private val CloseHeight = 42.dp
+/** The overview's plus: the same 100×46 as iOS. */
+private val OverviewPlusWidth = 100.dp
+private val OverviewPlusHeight = 46.dp
 private val TileHeight = 60.dp
 private val RowGap = 8.dp
 
@@ -1204,8 +1207,10 @@ internal fun OverviewDock(
                 // The same label the custom action carries: a long press is
                 // invisible to TalkBack, so the action has to be listed.
                 onLongClickLabel = stringResource(R.string.kept_close_all_label),
-                width = CloseWidth,
-                height = CloseHeight,
+                // The overview's plus is a little wider than a page's: 100×46
+                // like iOS, so three even buttons sit centred.
+                width = OverviewPlusWidth,
+                height = OverviewPlusHeight,
                 onClick = onNewPage,
             )
             plusMenu()
@@ -1232,8 +1237,8 @@ internal fun OverviewDock(
         )
         Spacer(Modifier.weight(1f))
         if (leavesToSpaces) {
-            // The spaces lie behind the browser: three even buttons, the
-            // plus in the middle and as wide as it is over a page.
+            // The spaces lie behind the browser: only three buttons, the plus
+            // exactly centred between history and the laptop.
             plus()
             Spacer(Modifier.weight(1f))
             DockButton(
@@ -1253,9 +1258,9 @@ internal fun OverviewDock(
             )
             Spacer(Modifier.weight(1f))
             plus()
+            Spacer(Modifier.weight(1f))
+            LeaveBrowserButton(ink = zen.ink, onClick = onLeave)
         }
-        Spacer(Modifier.weight(1f))
-        LeaveBrowserButton(ink = zen.ink, onClick = onLeave)
     }
 }
 

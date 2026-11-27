@@ -46,7 +46,8 @@ struct PagePullEnd {
 /// Bottom browser chrome: two rows of floating Liquid Glass, bottom to top.
 ///
 ///   [pages] [+] [close]  the dock: the open pages, a new page, the way out
-///   [history] [+] [close]  the same dock over the overview, with the drawer
+///   [history] [+] [spaces]  the same dock over the overview: history, a new
+///                           page and the way to the spaces
 ///   [navigation bar]   the full-width address bar with the menu, handed in as `navBar`
 ///   [menu panel]       only while the page menu is open: it grows above the bar
 ///
@@ -169,8 +170,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     // dock reads the same in both, so nothing trades places.
                     middleControl
                     Spacer(minLength: 0)
-                    // Closes the mini-browser, under the right thumb.
-                    closeButton
+                    // The way out on a page; over the overview, the way to
+                    // the spaces behind the browser.
+                    trailingControl
                 }
                 // Pulls the outer buttons inwards. The navigation bar above
                 // keeps its full width.
@@ -343,6 +345,38 @@ struct MiniBrowserChrome<NavBar: View>: View {
         } else {
             closeButton
         }
+    }
+
+    /// The trailing control: the way out on a page, the way to the spaces
+    /// over the overview. One piece of glass, balanced with the leading one,
+    /// so the plus stays centred in the row.
+    @ViewBuilder
+    private var trailingControl: some View {
+        pageOrOverview {
+            closeButton
+        } overview: {
+            if spacesDrawer != nil {
+                spacesButton
+            } else {
+                closeButton
+            }
+        }
+    }
+
+    /// The way to the spaces from the overview.
+    private var spacesButton: some View {
+        Button {
+            spacesDrawer?.open()
+        } label: {
+            Image(systemName: "laptopcomputer")
+                .font(.system(size: glyphSize, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(width: controlSide, height: controlSide)
+                .contentShape(Capsule())
+                .floatingGlassCapsule()
+        }
+        .buttonStyle(GlassPressStyle())
+        .accessibilityLabel(Text("Show spaces"))
     }
 
     /// Closes the mini-browser. As big as the other side button.

@@ -59,6 +59,21 @@ enum class EssentialsColumns(val storageValue: String) {
 }
 
 /**
+ * When "Force dark mode" applies to a page in the mini browser: always (the
+ * default), or only while the device itself is in dark mode.
+ */
+enum class ForceDarkSchedule(val storageValue: String) {
+    ALWAYS("always"),
+    WHEN_DEVICE_DARK("device_dark"),
+    ;
+
+    companion object {
+        fun fromStorage(value: String?): ForceDarkSchedule =
+            entries.firstOrNull { it.storageValue == value } ?: ALWAYS
+    }
+}
+
+/**
  * Whether tapping a tab opens the URL in the system default browser
  * instead of the in-app mini-browser, plus the essentials grid columns and
  * the pinned/normal save kind.
@@ -71,6 +86,8 @@ object BrowserSettings {
     const val KEY_OPEN_INTO_SEARCH = "open_into_search"
     const val KEY_KEEP_ONLY_CHOSEN_PAGES = "keep_only_chosen_pages"
     const val KEY_KEPT_PAGE_LIFETIME = "kept_page_lifetime"
+    const val KEY_FORCE_DARK = "force_dark"
+    const val KEY_FORCE_DARK_SCHEDULE = "force_dark_schedule"
 
     fun get(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -146,6 +163,32 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_KEPT_PAGE_LIFETIME, lifetime.storageValue)
+            .apply()
+    }
+
+    /** Whether pages are darkened through Dark Reader; off when never chosen. */
+    fun getForceDark(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_FORCE_DARK, false)
+
+    fun setForceDark(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_FORCE_DARK, enabled)
+            .apply()
+    }
+
+    /** When the forcing applies; always when never chosen. */
+    fun getForceDarkSchedule(context: Context): ForceDarkSchedule =
+        ForceDarkSchedule.fromStorage(
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_FORCE_DARK_SCHEDULE, null),
+        )
+
+    fun setForceDarkSchedule(context: Context, schedule: ForceDarkSchedule) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_FORCE_DARK_SCHEDULE, schedule.storageValue)
             .apply()
     }
 }

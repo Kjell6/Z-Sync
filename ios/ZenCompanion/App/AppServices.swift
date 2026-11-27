@@ -19,6 +19,8 @@ enum PreferenceKeys {
     static let openIntoSearch = "open_into_search"
     static let keepOnlyChosenPages = "keep_only_chosen_pages"
     static let keptPageLifetime = "kept_page_lifetime"
+    static let forceDark = "force_dark"
+    static let forceDarkSchedule = "force_dark_schedule"
     static let essentialsColumns = "essentials_columns"
     /// Marketing version whose What's New sheet was already presented.
     static let whatsNewShownVersion = "whatsNewShownVersion"

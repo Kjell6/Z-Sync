@@ -158,6 +158,7 @@ import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.downloadSummary
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
@@ -218,6 +219,10 @@ fun MiniBrowserScreen(
     currentSpace: ZenSpaces.ZenSpace,
     allSpaces: List<ZenSpaces.ZenSpace>,
     browserRepository: BrowserRepository,
+    /** Darken every page through Dark Reader, when [forceDarkSchedule] says. */
+    forceDark: Boolean,
+    /** Always, or only while the device is dark. */
+    forceDarkSchedule: ForceDarkSchedule,
     /** The browser goes with nothing left on screen. */
     onDismiss: () -> Unit,
     /** The deck's Settings button; nil on screens without a settings sheet. */
@@ -821,6 +826,8 @@ fun MiniBrowserScreen(
                     currentSpace = currentSpace,
                     allSpaces = allSpaces,
                     browserRepository = browserRepository,
+                    forceDark = forceDark,
+                    forceDarkSchedule = forceDarkSchedule,
                     chromeAlpha = { chromeAlpha.value },
                     // A new page flies in on its own color, not on its way there.
                     colorArrives = excludedCardId != null,
@@ -1112,6 +1119,8 @@ private fun BrowserPageScreen(
     currentSpace: ZenSpaces.ZenSpace,
     allSpaces: List<ZenSpaces.ZenSpace>,
     browserRepository: BrowserRepository,
+    forceDark: Boolean,
+    forceDarkSchedule: ForceDarkSchedule,
     /** The bar's opacity: it goes as the page becomes a card. */
     chromeAlpha: () -> Float,
     /** The page's color is there at once, with no blend from the page before. */
@@ -1495,6 +1504,8 @@ private fun BrowserPageScreen(
                     offersNewPage = offersNewPage,
                     blockingSettings = blockingSettings,
                     consentBundle = consentBundle,
+                    forceDark = forceDark,
+                    forceDarkSchedule = forceDarkSchedule,
                     onActiveScroll = onPageScroll,
                     onActivePageStarted = {
                         barHidden = false
@@ -1906,6 +1917,8 @@ private fun PageStack(
     offersNewPage: Boolean,
     blockingSettings: ContentBlockingSettings,
     consentBundle: String?,
+    forceDark: Boolean,
+    forceDarkSchedule: ForceDarkSchedule,
     onActiveScroll: (scrollY: Int, userDriven: Boolean) -> Unit,
     onActivePageStarted: () -> Unit,
     onHitLongPress: (BrowserHitMenu) -> Unit,
@@ -2066,6 +2079,8 @@ private fun PageStack(
                         consentBundle = consentBundle,
                         blockingSettings = blockingSettings,
                         blockingReload = session.blockingReload,
+                        forceDark = forceDark,
+                        forceDarkSchedule = forceDarkSchedule,
                     )
                 }
             }

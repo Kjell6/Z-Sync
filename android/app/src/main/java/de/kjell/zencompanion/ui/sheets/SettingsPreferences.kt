@@ -18,6 +18,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridView
@@ -49,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.EssentialsColumns
+import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngines
@@ -203,6 +206,8 @@ internal fun SettingsPagesBody(
     onSetKeepOnlyChosenPages: (Boolean) -> Unit,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
     onSetAlwaysOpenExternally: (Boolean) -> Unit,
+    onSetForceDark: (Boolean) -> Unit,
+    onSetForceDarkSchedule: (ForceDarkSchedule) -> Unit,
 ) {
     val context = LocalContext.current
     // Asked in the role dialog or in the Settings app, so the rows update as
@@ -275,6 +280,52 @@ internal fun SettingsPagesBody(
             isDefault = isDefaultBrowser,
             onRequestDefault = { browserRoleLauncher.launch(DefaultBrowser.requestIntent(context)) },
         )
+    }
+
+    ZenListGroup {
+        ZenSwitchListItem(
+            headline = stringResource(R.string.settings_force_dark),
+            supportingText = stringResource(R.string.settings_force_dark_subtitle),
+            icon = Icons.Outlined.DarkMode,
+            checked = preferences.forceDark,
+            onCheckedChange = onSetForceDark,
+        )
+
+        // The schedule only means something while the forcing is on.
+        if (preferences.forceDark) {
+            var scheduleExpanded by remember { mutableStateOf(false) }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                SettingsMenuRow(
+                    title = stringResource(R.string.settings_force_dark_when),
+                    value = preferences.forceDarkSchedule.label(),
+                    icon = Icons.Outlined.Contrast,
+                    onClick = { scheduleExpanded = true },
+                )
+                Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+                    ZenMenu(
+                        expanded = scheduleExpanded,
+                        onDismissRequest = { scheduleExpanded = false },
+                    ) {
+                        val options = ForceDarkSchedule.entries
+                        ZenMenuGroup(index = 0, count = 1) {
+                            options.forEachIndexed { index, option ->
+                                ZenSelectableMenuItem(
+                                    selected = option == preferences.forceDarkSchedule,
+                                    onClick = {
+                                        onSetForceDarkSchedule(option)
+                                        scheduleExpanded = false
+                                    },
+                                    text = { Text(option.label()) },
+                                    index = index,
+                                    count = options.size,
+                                    selectedLeadingIcon = { ZenMenuCheck() },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -493,6 +544,14 @@ private fun KeptPageLifetime.label(): String = stringResource(
         KeptPageLifetime.DAY -> R.string.settings_kept_lifetime_day
         KeptPageLifetime.WEEK -> R.string.settings_kept_lifetime_week
         KeptPageLifetime.MONTH -> R.string.settings_kept_lifetime_month
+    },
+)
+
+@Composable
+private fun ForceDarkSchedule.label(): String = stringResource(
+    when (this) {
+        ForceDarkSchedule.ALWAYS -> R.string.settings_force_dark_always
+        ForceDarkSchedule.WHEN_DEVICE_DARK -> R.string.settings_force_dark_device_dark
     },
 )
 

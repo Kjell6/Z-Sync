@@ -8,6 +8,7 @@ import de.kjell.zencompanion.data.AppEvents
 import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.DemoCatalog
 import de.kjell.zencompanion.data.EssentialsColumns
+import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
@@ -1004,6 +1005,14 @@ private class FakePreferencesRepository : PreferencesRepository {
 
     override fun setKeptPageLifetime(lifetime: KeptPageLifetime) {
         state = state.copy(keptPageLifetime = lifetime)
+    }
+
+    override fun setForceDark(enabled: Boolean) {
+        state = state.copy(forceDark = enabled)
+    }
+
+    override fun setForceDarkSchedule(schedule: ForceDarkSchedule) {
+        state = state.copy(forceDarkSchedule = schedule)
     }
 
     override fun syncSetupHintDismissed(): Boolean = syncSetupDismissedFlag

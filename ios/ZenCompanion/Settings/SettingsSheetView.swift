@@ -529,8 +529,9 @@ private struct SearchSettingsPage: View {
     }
 }
 
-/// Pages & tabs: which pages survive, how long kept pages live, and whether
-/// tabs open in the default browser instead of the built-in one.
+/// Pages & tabs: which pages survive, how long kept pages live, whether they
+/// are darkened, and whether tabs open in the default browser instead of the
+/// built-in one.
 private struct PagesSettingsPage: View {
     @Bindable var model: SettingsModel
     let scheme: ColorScheme
@@ -563,6 +564,39 @@ private struct PagesSettingsPage: View {
                         }
                     } label: {
                         SettingsMenuValue(text: model.keptPageLifetime.title, scheme: scheme)
+                    }
+                }
+            }
+            .liftCard(scheme)
+
+            VStack(spacing: 0) {
+                SettingsToggleRow(
+                    title: "Force dark mode",
+                    systemImage: "moon.stars",
+                    scheme: scheme,
+                    subtitle: "Darkens websites that have no dark mode of their own",
+                    isOn: $model.forceDark
+                )
+
+                if model.forceDark {
+                    SettingsHairline(scheme: scheme)
+
+                    SettingsRow(title: "When", systemImage: "clock", scheme: scheme) {
+                        Menu {
+                            ForEach(ForceDarkSchedule.allCases) { schedule in
+                                Button {
+                                    model.forceDarkSchedule = schedule
+                                } label: {
+                                    if model.forceDarkSchedule == schedule {
+                                        Label(schedule.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(schedule.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            SettingsMenuValue(text: model.forceDarkSchedule.title, scheme: scheme)
+                        }
                     }
                 }
             }

@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.EssentialsColumns
+import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngineValidation
@@ -102,6 +103,8 @@ fun SettingsSheet(
     onSetOpenIntoSearch: (Boolean) -> Unit,
     onSetKeepOnlyChosenPages: (Boolean) -> Unit,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
+    onSetForceDark: (Boolean) -> Unit,
+    onSetForceDarkSchedule: (ForceDarkSchedule) -> Unit,
     onSignOut: () -> Unit,
     onOpenWhatsNew: () -> Unit,
     onDone: () -> Unit,
@@ -192,6 +195,8 @@ fun SettingsSheet(
                         onSetKeepOnlyChosenPages = onSetKeepOnlyChosenPages,
                         onSetKeptPageLifetime = onSetKeptPageLifetime,
                         onSetAlwaysOpenExternally = onSetAlwaysOpenExternally,
+                        onSetForceDark = onSetForceDark,
+                        onSetForceDarkSchedule = onSetForceDarkSchedule,
                     )
                 }
                 return@ZenSheet

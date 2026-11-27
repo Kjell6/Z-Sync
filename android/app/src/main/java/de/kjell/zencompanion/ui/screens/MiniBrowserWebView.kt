@@ -31,6 +31,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,9 +50,11 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.BrowserPrompt
+import de.kjell.zencompanion.ui.browser.ForceDarkScript
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.PageBlocker
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
@@ -139,6 +142,10 @@ internal fun MiniBrowserWebView(
      * new switches and script are in place, so it can't load with the old ones.
      */
     blockingReload: Int,
+    /** Dark Reader on every page, when [forceDarkSchedule] says. */
+    forceDark: Boolean,
+    /** Always, or only while the device itself is dark. */
+    forceDarkSchedule: ForceDarkSchedule,
 ) {
     // The factory runs once; read the live callbacks instead of the first values.
     val addressFocused by rememberUpdatedState(isAddressFocused)
@@ -155,6 +162,11 @@ internal fun MiniBrowserWebView(
     val consent = remember { ConsentScriptSlot(handledReload = blockingReload) }
     val pageZoomSlot = remember { PageZoomSlot() }
     val desktopViewport = remember { DesktopViewportSlot() }
+    val forceDarkSlot = remember { ForceDarkSlot() }
+    // The app's own night mode, never a private page's forced dark look.
+    val deviceIsDark = isSystemInDarkTheme()
+    val forceDarkActive = forceDark &&
+        (forceDarkSchedule == ForceDarkSchedule.ALWAYS || deviceIsDark || privateProfile != null)
     // The indicator sits on the page, so it takes the app's own ink and paper.
     val zen = LocalZenColors.current
 
@@ -165,12 +177,25 @@ internal fun MiniBrowserWebView(
             // its own address, and the WebView may still show the previous page.
             var mainFrameRequest: String? = null
             val page = BrowserPullRefresh(ctx)
-            // Sites with a dark look show it in private pages, like the chrome,
-            // whatever the system's mode: the WebView reads it from its theme.
-            // Only the site's own dark look, no forced darkening, as on iOS.
+            // The WebView answers `prefers-color-scheme` from its theme, so it
+            // gets one on purpose: the app's own theme is a dark platform theme
+            // in both modes and would make every site dark on a light phone.
+            // Dark for the system's dark mode and for private pages (like the
+            // chrome), and while force dark mode always applies, so a site
+            // with its own dark mode shows it on a light phone. Only the
+            // site's own dark look, no algorithmic darkening, as on iOS.
             val isPrivate = privateProfile != null
+            val wantsDarkTheme = deviceIsDark || isPrivate ||
+                (forceDark && forceDarkSchedule == ForceDarkSchedule.ALWAYS)
             val webView = WebView(
-                if (isPrivate) ContextThemeWrapper(ctx, android.R.style.Theme_DeviceDefault_NoActionBar) else ctx,
+                ContextThemeWrapper(
+                    ctx,
+                    if (wantsDarkTheme) {
+                        android.R.style.Theme_DeviceDefault_NoActionBar
+                    } else {
+                        android.R.style.Theme_DeviceDefault_Light_NoActionBar
+                    },
+                ),
             )
             // Before the WebView does anything: the profile cannot change later.
             // A private page without its profile loads nothing at all.
@@ -259,6 +284,7 @@ internal fun MiniBrowserWebView(
                         // Whatever the document-start script did, the finished
                         // document gets the zoom the reader picked.
                         view?.let(pageZoomSlot::applyNow)
+                        view?.let(forceDarkSlot::applyNow)
                         // The jar otherwise reaches disk on its own schedule, and
                         // a sign-in must outlast the app being killed right after.
                         jar.flush()
@@ -299,6 +325,7 @@ internal fun MiniBrowserWebView(
                         if (!consent.atDocumentStart) consent.current?.let { view?.evaluateJavascript(it, null) }
                         if (!pageZoomSlot.atDocumentStart) view?.let(pageZoomSlot::applyNow)
                         if (!desktopViewport.atDocumentStart) view?.let(desktopViewport::applyNow)
+                        view?.let(forceDarkSlot::applyNow)
                     }
 
                     override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -564,6 +591,7 @@ internal fun MiniBrowserWebView(
 
                 // Before the first load, which happens ahead of `update`.
                 consent.sync(this, blocker, consentBundle, runNow = false)
+                forceDarkSlot.sync(this, forceDark, forceDarkActive)
                 val loadTarget = formatBrowserInput(initialUrl ?: "")
                 val popup = takePopup()
                 val history = savedHistory()
@@ -598,6 +626,7 @@ internal fun MiniBrowserWebView(
             )
             pageZoomSlot.sync(view, pageZoom)
             consent.sync(view, blocker, consentBundle, runNow = false)
+            forceDarkSlot.sync(view, forceDark, forceDarkActive)
             if (blockingReload != consent.handledReload) {
                 consent.handledReload = blockingReload
                 view.reload()
@@ -1162,5 +1191,57 @@ private class PageZoomSlot {
     fun applyNow(view: WebView) {
         val zoom = applied ?: return
         view.evaluateJavascript(PageZoomScript.source(zoom), null)
+    }
+}
+
+/**
+ * The Dark Reader script on every document while force dark mode is on. A
+ * change to the mode, the schedule or the device's own mode reaches the page
+ * that is already up without a reload: the library switches in place.
+ */
+private class ForceDarkSlot {
+    private var handler: ScriptHandler? = null
+    private var applied: Pair<Boolean, Boolean>? = null
+
+    val atDocumentStart: Boolean = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+
+    /** Follows (force dark, active for this page). */
+    fun sync(view: WebView, forceDark: Boolean, active: Boolean) {
+        val wanted = forceDark to active
+        val previous = applied
+        if (previous == wanted) return
+        applied = wanted
+        if (atDocumentStart) {
+            handler?.remove()
+            handler = if (forceDark) {
+                WebViewCompat.addDocumentStartJavaScript(
+                    view,
+                    ForceDarkScript.source(view.context, active),
+                    setOf("*"),
+                )
+            } else {
+                null
+            }
+        }
+        // The first state only prepares the next document; after that the
+        // page on screen follows at once.
+        if (previous != null) toggleNow(view, active)
+    }
+
+    /** The page that is up: switch what it has, or install it now. */
+    private fun toggleNow(view: WebView, active: Boolean) {
+        view.evaluateJavascript(ForceDarkScript.toggle(active)) { result ->
+            // A page that loaded before the script was in place has no wrapper.
+            if (active && result?.trim('"') == "false") {
+                view.evaluateJavascript(ForceDarkScript.source(view.context, true), null)
+            }
+        }
+    }
+
+    /** For WebViews without document-start scripts: the page that is up. */
+    fun applyNow(view: WebView) {
+        if (atDocumentStart) return
+        val (forceDark, active) = applied ?: return
+        if (forceDark) view.evaluateJavascript(ForceDarkScript.source(view.context, active), null)
     }
 }

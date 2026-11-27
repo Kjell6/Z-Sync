@@ -400,6 +400,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 currentSpace = currentSpace,
                 allSpaces = spaces,
                 browserRepository = viewModel.browserRepository,
+                forceDark = preferences.forceDark,
+                forceDarkSchedule = preferences.forceDarkSchedule,
                 onDismiss = {},
                 onOpenSettings = { showSettings = true },
                 zenArchive = zenArchive,
@@ -460,6 +462,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onSetOpenIntoSearch = { viewModel.setOpenIntoSearch(it) },
             onSetKeepOnlyChosenPages = { viewModel.setKeepOnlyChosenPages(it) },
             onSetKeptPageLifetime = { viewModel.setKeptPageLifetime(it) },
+            onSetForceDark = { viewModel.setForceDark(it) },
+            onSetForceDarkSchedule = { viewModel.setForceDarkSchedule(it) },
             onClearWebsiteData = { de.kjell.zencompanion.ui.browser.clearBrowserWebsiteData(context) },
             onSignOut = {
                 showSettings = false

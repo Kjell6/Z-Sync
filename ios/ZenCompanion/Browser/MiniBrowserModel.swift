@@ -521,6 +521,9 @@ final class MiniBrowserModel {
     @ObservationIgnored private var appliedBlocking: BlockingConfiguration?
     /// Whether the scripts on the web view include the desktop viewport.
     @ObservationIgnored private var appliedDesktopViewport = false
+    /// The force-dark script on the web view, by whether it darkens; nil
+    /// while the setting is off.
+    @ObservationIgnored private var appliedForceDark: Bool?
     @ObservationIgnored let blocker: ContentBlocker
 
     /// Scroll offset captured when the reader asked for a reload.
@@ -658,6 +661,7 @@ final class MiniBrowserModel {
         self.webView = webView
         self.driver = driver
         applyWebpagePreferences()
+        applyForceDarkStyle()
         // A woken page brings its colour along: the new control starts on it.
         updateRefreshTint()
     }
@@ -694,6 +698,8 @@ final class MiniBrowserModel {
     /// its last address otherwise. Nothing happens to a page that is awake.
     func wake(history: Any? = nil) {
         guard webView == nil else { return }
+        // The appearance may have changed while the page slept.
+        deviceIsDark = Self.deviceAppearanceIsDark
         let view = MiniBrowserWebDriver.attach(to: self)
         // A restored page can start without asking the navigation delegate
         // first, so its lists and scripts go on before the state comes back.
@@ -719,6 +725,7 @@ final class MiniBrowserModel {
         driver = nil
         // The next web view starts without the lists and without the zoom.
         appliedBlocking = nil
+        appliedForceDark = nil
         zoomedWebView = nil
         appliedPageZoom = nil
         reloadScrollY = nil
@@ -1304,9 +1311,15 @@ final class MiniBrowserModel {
     private func applyBlocking(host: String?) {
         guard let controller = webView?.configuration.userContentController else { return }
         let configuration = blocker.configuration(host: host, original: originalPage != nil)
-        guard configuration != appliedBlocking || requestsDesktopSite != appliedDesktopViewport else { return }
+        // The force-dark script follows the setting, its schedule and the
+        // page's privacy, so a change of any of them re-applies every script.
+        let forceDarkState: Bool? = forceDark ? forceDarkActive : nil
+        guard configuration != appliedBlocking
+            || requestsDesktopSite != appliedDesktopViewport
+            || forceDarkState != appliedForceDark else { return }
         appliedBlocking = configuration
         appliedDesktopViewport = requestsDesktopSite
+        appliedForceDark = forceDarkState
         blocker.apply(configuration, to: controller)
         // `apply` clears every user script, this one included.
         BrowserGeolocation.addScript(to: controller)
@@ -1325,6 +1338,76 @@ final class MiniBrowserModel {
                 in: .page
             ))
         }
+        if let forceDarkState {
+            controller.addUserScript(WKUserScript(
+                source: ForceDarkScript.source(active: forceDarkState),
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true,
+                in: .page
+            ))
+        }
+    }
+
+    // MARK: - Force dark
+
+    /// "Force dark mode" is on. Pages are darkened by the bundled Dark Reader,
+    /// and a site that is dark by itself keeps its own look.
+    var forceDark: Bool { preferences.bool(PreferenceKeys.forceDark, scope: .standard) }
+
+    /// Always, or only while the device's own appearance is dark.
+    var forceDarkSchedule: ForceDarkSchedule { ForceDarkSchedule.stored(in: preferences) }
+
+    /// The app's own appearance, not a page's override. Read from the key
+    /// window as the page is made; the browser view keeps it current after.
+    @ObservationIgnored private var deviceIsDark = MiniBrowserModel.deviceAppearanceIsDark
+
+    /// Whether this page is darkened now. A private page is dark anyway, so
+    /// the schedule never leaves it light.
+    var forceDarkActive: Bool {
+        forceDark && (forceDarkSchedule == .always || deviceIsDark || isPrivate)
+    }
+
+    /// The `prefers-color-scheme` a page sees. A private page is dark whatever
+    /// the system says; so is a page darkened for good, so a site with a dark
+    /// mode of its own shows it.
+    var webInterfaceStyle: UIUserInterfaceStyle {
+        isPrivate || (forceDarkActive && forceDarkSchedule == .always) ? .dark : .unspecified
+    }
+
+    /// The system's own appearance, from the key window: what "When the device
+    /// is dark" follows before the browser view has seen it.
+    static var deviceAppearanceIsDark: Bool {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .traitCollection.userInterfaceStyle == .dark
+    }
+
+    /// The settings or the device's appearance changed: this page follows
+    /// without a reload. [isDark] is the app's appearance as the browser view
+    /// sees it.
+    func applyForceDark(deviceIsDark isDark: Bool) {
+        deviceIsDark = isDark
+        guard let webView else { return }
+        // Any defaults write lands here: only a real change reaches the page.
+        let state: Bool? = forceDark ? forceDarkActive : nil
+        guard state != appliedForceDark || webView.overrideUserInterfaceStyle != webInterfaceStyle else { return }
+        // The script for the next document goes on first. A page that was
+        // already open before the setting changed has no wrapper yet, so the
+        // whole source goes into this document once the toggle finds none.
+        applyBlocking(host: blockingHost)
+        applyForceDarkStyle()
+        let active = forceDarkActive
+        webView.evaluateJavaScript(ForceDarkScript.toggle(active: active)) { result, _ in
+            guard active, (result as? Bool) != true else { return }
+            webView.evaluateJavaScript(ForceDarkScript.source(active: true))
+        }
+    }
+
+    private func applyForceDarkStyle() {
+        guard let webView, webView.overrideUserInterfaceStyle != webInterfaceStyle else { return }
+        webView.overrideUserInterfaceStyle = webInterfaceStyle
     }
 
     /// Per document. A page reports at most 2,000 addresses; this also bounds

@@ -529,6 +529,12 @@ struct MiniBrowserView: View {
             .onChange(of: model.currentURL) { _, newURL in
                 model.currentURLDidChange(newURL, isAddressFocused: isAddressFocused)
             }
+            .onChange(of: scheme, initial: true) { _, appearance in
+                applyForceDark(deviceIsDark: appearance == .dark)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+                applyForceDark(deviceIsDark: scheme == .dark)
+            }
             .onChange(of: model.failedURL) { _, _ in
                 model.pageErrorDidChange(isAddressFocused: isAddressFocused)
             }
@@ -789,6 +795,14 @@ private extension MiniBrowserView {
         startsInSearch = true
         editingAddress = true
         DispatchQueue.main.async { isAddressFocused = true }
+    }
+
+    /// "Force dark mode", its schedule and the device's own appearance: every
+    /// open page hears it at once, without a reload.
+    private func applyForceDark(deviceIsDark: Bool) {
+        for page in pages.pages {
+            page.model.applyForceDark(deviceIsDark: deviceIsDark)
+        }
     }
 
     /// The chrome's springs belong to the user editing the address, not to a

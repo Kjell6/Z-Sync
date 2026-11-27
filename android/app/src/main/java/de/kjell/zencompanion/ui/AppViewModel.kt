@@ -13,6 +13,7 @@ import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.DemoCatalog
 import de.kjell.zencompanion.data.EssentialsColumns
+import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngines
@@ -179,6 +180,10 @@ data class PreferencesState(
     val keepOnlyChosenPages: Boolean = false,
     /** How long an open page stays once it was last used. */
     val keptPageLifetime: KeptPageLifetime = KeptPageLifetime.MONTH,
+    /** Darken pages through Dark Reader. */
+    val forceDark: Boolean = false,
+    /** When force dark applies: always, or only while the device is dark. */
+    val forceDarkSchedule: ForceDarkSchedule = ForceDarkSchedule.ALWAYS,
 )
 
 /**
@@ -195,6 +200,8 @@ interface PreferencesRepository {
     fun setOpenIntoSearch(enabled: Boolean)
     fun setKeepOnlyChosenPages(enabled: Boolean)
     fun setKeptPageLifetime(lifetime: KeptPageLifetime)
+    fun setForceDark(enabled: Boolean)
+    fun setForceDarkSchedule(schedule: ForceDarkSchedule)
     fun syncSetupHintDismissed(): Boolean
     fun setSyncSetupHintDismissed(dismissed: Boolean)
     fun didShowShareExtensionTip(): Boolean
@@ -218,6 +225,8 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         openIntoSearch = BrowserSettings.getOpenIntoSearch(context),
         keepOnlyChosenPages = BrowserSettings.getKeepOnlyChosenPages(context),
         keptPageLifetime = BrowserSettings.getKeptPageLifetime(context),
+        forceDark = BrowserSettings.getForceDark(context),
+        forceDarkSchedule = BrowserSettings.getForceDarkSchedule(context),
     )
 
     override fun setSearchEngine(engine: SearchEngine) = SearchEngines.set(context, engine)
@@ -240,6 +249,11 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
 
     override fun setKeptPageLifetime(lifetime: KeptPageLifetime) =
         BrowserSettings.setKeptPageLifetime(context, lifetime)
+
+    override fun setForceDark(enabled: Boolean) = BrowserSettings.setForceDark(context, enabled)
+
+    override fun setForceDarkSchedule(schedule: ForceDarkSchedule) =
+        BrowserSettings.setForceDarkSchedule(context, schedule)
 
     override fun syncSetupHintDismissed(): Boolean =
         onboardingPrefs().getBoolean(KEY_DISMISSED_SYNC_SETUP, false)
@@ -894,6 +908,16 @@ class AppViewModel(
     fun setKeptPageLifetime(lifetime: KeptPageLifetime) {
         preferencesRepository.setKeptPageLifetime(lifetime)
         _preferences.value = _preferences.value.copy(keptPageLifetime = lifetime)
+    }
+
+    fun setForceDark(enabled: Boolean) {
+        preferencesRepository.setForceDark(enabled)
+        _preferences.value = _preferences.value.copy(forceDark = enabled)
+    }
+
+    fun setForceDarkSchedule(schedule: ForceDarkSchedule) {
+        preferencesRepository.setForceDarkSchedule(schedule)
+        _preferences.value = _preferences.value.copy(forceDarkSchedule = schedule)
     }
 
     /**

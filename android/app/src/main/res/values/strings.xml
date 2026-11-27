@@ -138,6 +138,11 @@
     <string name="settings_open_into_search">Open into search</string>
     <string name="settings_keep_only_chosen">Keep only chosen pages</string>
     <string name="settings_keep_only_chosen_subtitle">Other pages close with the browser</string>
+    <string name="settings_force_dark">Force dark mode</string>
+    <string name="settings_force_dark_subtitle">Darkens websites that have no dark mode of their own</string>
+    <string name="settings_force_dark_when">When</string>
+    <string name="settings_force_dark_always">Always</string>
+    <string name="settings_force_dark_device_dark">When device is dark</string>
     <string name="settings_kept_lifetime">Auto-close</string>
     <string name="settings_kept_lifetime_never">Never</string>
     <string name="settings_kept_lifetime_day">After a day</string>

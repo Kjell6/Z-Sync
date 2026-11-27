@@ -84,6 +84,7 @@
 		45107A3D059F1D880E39EF05 /* PageTitleLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BEB87301128054ADE94C00A /* PageTitleLoader.swift */; };
 		458FA85A27D1F15C3B615824 /* BrowserNavigationPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 175FA2F641A8F734B4BB8FE5 /* BrowserNavigationPolicyTests.swift */; };
 		469263EEAD683C71DCCC2977 /* SpacesSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4EBDF9AB517249F1B92769 /* SpacesSyncService.swift */; };
+		4763AF60F83220A7FA0BDC41 /* Nebelwald.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4384AA84DE7FC1D9879E50B7 /* Nebelwald.swift */; };
 		480C98E882EFD244E7DF9B63 /* ForceDarkScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2AC0312CAFC56B7E8D88890 /* ForceDarkScript.swift */; };
 		48291D1E141CC8CD3377832B /* FxAWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B456C5790786AE51371D48 /* FxAWebView.swift */; };
 		49380E9F1194EA8C1D7682B7 /* SvgRasterizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AE3917F44AF18FA05EBC614 /* SvgRasterizer.swift */; };
@@ -338,6 +339,7 @@
 		3F1B8C87EF40425049FA7DEE /* force-dark.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "force-dark.js"; sourceTree = "<group>"; };
 		3F9A3C1458AA5DC415FFCCFE /* BrowserDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserDownloads.swift; sourceTree = "<group>"; };
 		4310985FA0C83F91F6709A3C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		4384AA84DE7FC1D9879E50B7 /* Nebelwald.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nebelwald.swift; sourceTree = "<group>"; };
 		4394F339B705E885D15E1167 /* BrowserHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserHistoryTests.swift; sourceTree = "<group>"; };
 		4457DD7508DE68B268E278B7 /* FaviconDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaviconDiscovery.swift; sourceTree = "<group>"; };
 		447B48CE102E2C66A3010EE3 /* ScrollCompat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollCompat.swift; sourceTree = "<group>"; };
@@ -470,6 +472,14 @@
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		1999EBFB3427B9E6B574225C /* Design */ = {
+			isa = PBXGroup;
+			children = (
+				4384AA84DE7FC1D9879E50B7 /* Nebelwald.swift */,
+			);
+			path = Design;
+			sourceTree = "<group>";
+		};
 		199D99F6FBA37040F14710F9 /* ForceDark */ = {
 			isa = PBXGroup;
 			children = (
@@ -868,6 +878,7 @@
 				FAAEC5C2C5289DE6C3EE770B /* Activity */,
 				2FAAA1364D10658C18149612 /* App */,
 				67AA674401C0AF619F150D6E /* Browser */,
+				1999EBFB3427B9E6B574225C /* Design */,
 				9A06AD246DCF63599BA1A929 /* Settings */,
 				4BC4BD7D097F71749534A4E2 /* SignIn */,
 				3C489B60DFA6A3E76F845226 /* Spaces */,
@@ -1122,6 +1133,7 @@
 				19458F6A34ACE7D4BA9E88EC /* Models.swift in Sources */,
 				89BB65552219A14A3B267BC8 /* MozillaSignInView.swift in Sources */,
 				A3BB121DE1657F23957AD71E /* NativeAddressField.swift in Sources */,
+				4763AF60F83220A7FA0BDC41 /* Nebelwald.swift in Sources */,
 				2AB4035609A3B6B2FCFFF44C /* Onboarding.swift in Sources */,
 				3F63F1DC8A257023ADEE0E42 /* OpenPages.swift in Sources */,
 				0C2D375F1229B9087E2E4598 /* OpenPagesOverview.swift in Sources */,

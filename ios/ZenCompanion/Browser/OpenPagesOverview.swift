@@ -575,13 +575,19 @@ struct OpenPagesOverview: View {
     /// status bar's strip, which is no part of a card, lets the page's own
     /// show through as the deck goes.
     private var backdrop: some View {
-        VStack(spacing: 0) {
-            Palette.background(scheme)
-                .frame(height: topInset)
-                .opacity(Double(reveal))
-            Palette.background(scheme)
-                .opacity(expandingCardID == nil ? Double(reveal) : 1)
-        }
+        // One fog, whole, behind both parts: the status bar's strip and the
+        // deck are windows onto it, so the artwork never squeezes into a
+        // strip and never restarts halfway down the screen.
+        NebelwaldBackground()
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                        .frame(height: topInset)
+                        .opacity(Double(reveal))
+                    Color.black
+                        .opacity(expandingCardID == nil ? Double(reveal) : 1)
+                }
+            }
         // Nothing reaches the browser underneath.
         .contentShape(Rectangle())
         .onTapGesture {}
@@ -599,7 +605,7 @@ struct OpenPagesOverview: View {
         Button(action: action) {
             Image(systemName: "gearshape")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Palette.ink(scheme))
+                .foregroundStyle(Nebelwald.accent)
                 .frame(
                     width: MiniBrowserChromeMetrics.overviewDockHeight,
                     height: MiniBrowserChromeMetrics.overviewDockHeight

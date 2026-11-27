@@ -166,6 +166,7 @@ import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.Nebelwald
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
@@ -916,7 +917,7 @@ fun MiniBrowserScreen(
                 DockButton(
                     icon = Icons.Outlined.Settings,
                     description = stringResource(R.string.settings_title),
-                    tint = LocalZenColors.current.ink,
+                    tint = Nebelwald.Accent,
                     onClick = onOpenSettings,
                     modifier = Modifier
                         .align(Alignment.TopEnd)

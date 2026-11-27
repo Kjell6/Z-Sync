@@ -91,6 +91,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
     @Environment(\.browserInk) private var inkOverride
     /// The app's ink, or the system's white on a private page.
     private var ink: Color { inkOverride ?? Palette.ink(scheme) }
+    /// The dock's tint over the overview: the Nebelwald redesign's accent.
+    /// A page's own controls keep `ink`, and a private page still forces white.
+    private var overviewInk: Color { inkOverride ?? Nebelwald.accent }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.spacesDrawer) private var spacesDrawer
     @State private var copied = false
@@ -283,7 +286,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
             Button(action: onOpenHistory) {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: glyphSize, weight: .semibold))
-                    .foregroundStyle(ink)
+                    .foregroundStyle(overviewInk)
                     .frame(width: controlSide, height: controlSide)
                     .contentShape(Capsule())
             }
@@ -308,7 +311,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 } label: {
                     Image(systemName: "sidebar.right")
                         .font(.system(size: glyphSize, weight: .semibold))
-                        .foregroundStyle(ink)
+                        .foregroundStyle(overviewInk)
                         .frame(width: controlSide, height: controlSide)
                         .contentShape(Capsule())
                 }
@@ -367,7 +370,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: glyphSize, weight: .semibold))
-                .foregroundStyle(ink)
+                .foregroundStyle(overviewInk)
                 .frame(width: controlSide, height: controlSide)
                 .contentShape(Capsule())
         } primaryAction: {

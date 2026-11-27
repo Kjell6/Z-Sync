@@ -174,6 +174,7 @@ import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sheets.icon
 import de.kjell.zencompanion.ui.sheets.title
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.Nebelwald
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
@@ -1070,7 +1071,7 @@ internal fun OverviewDock(
             DockButton(
                 icon = Icons.Outlined.Add,
                 description = stringResource(R.string.kept_new_page),
-                tint = zen.ink,
+                tint = Nebelwald.Accent,
                 onLongClick = onPlusLongPress,
                 // The same label the custom action carries: a long press is
                 // invisible to TalkBack, so the action has to be listed.
@@ -1096,7 +1097,7 @@ internal fun OverviewDock(
         DockButton(
             icon = Icons.Outlined.History,
             description = stringResource(R.string.history_title),
-            tint = zen.ink,
+            tint = Nebelwald.Accent,
             onClick = onOpenHistory,
         )
         Spacer(Modifier.weight(1f))
@@ -1108,14 +1109,14 @@ internal fun OverviewDock(
             DockButton(
                 icon = Icons.AutoMirrored.Outlined.ViewSidebar,
                 description = "Show spaces",
-                tint = zen.ink,
+                tint = Nebelwald.Accent,
                 onClick = onLeave,
             )
         } else {
             DockButton(
                 icon = Icons.Outlined.Close,
                 description = stringResource(R.string.browser_close),
-                tint = zen.ink,
+                tint = Nebelwald.Accent,
                 width = CloseWidth,
                 height = CloseHeight,
                 onClick = onLeave,

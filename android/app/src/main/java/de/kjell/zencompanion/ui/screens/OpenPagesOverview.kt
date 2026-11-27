@@ -62,6 +62,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -98,6 +99,7 @@ import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.components.PinDestination
 import de.kjell.zencompanion.ui.components.PinDestinationModel
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.NebelwaldBackground
 import de.kjell.zencompanion.ui.theme.PaperDark
 import de.kjell.zencompanion.ui.theme.PrivateInk
 import de.kjell.zencompanion.ui.theme.ZenMenu
@@ -342,35 +344,38 @@ internal fun OpenPagesOverview(
 
         val heldSpan = max(deck.screen.width * 0.5f, 1f)
 
+        // The deck's backdrop: the Nebelwald fog, which comes in with the deck.
         // While a card grows into its page the page stays hidden behind it:
         // only the strips above and below the page, which are no part of a
         // card, let the page's own show through as the deck goes.
-        val backdrop = zen.background
-        Box(
-            Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    val shown = reveal()
-                    val page = deck.pageFrame
-                    // Whole pixels: strips meeting on a fractional edge both
-                    // blend it, and what lies below shows through as a hairline.
-                    val top = kotlin.math.round(page.top)
-                    val bottom = kotlin.math.round(page.bottom)
-                    drawRect(backdrop, size = Size(size.width, top), alpha = shown)
-                    drawRect(
-                        backdrop,
-                        topLeft = Offset(0f, top),
-                        size = Size(size.width, bottom - top),
-                        alpha = if (expandingCardId != null) 1f else shown,
-                    )
-                    drawRect(
-                        backdrop,
-                        topLeft = Offset(0f, bottom),
-                        size = Size(size.width, size.height - bottom),
-                        alpha = shown,
-                    )
-                },
-        )
+        Box(Modifier.fillMaxSize()) {
+            NebelwaldBackground(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // Read in the draw phase: the deck's reveal never recomposes
+                    // the backdrop, it only repaints it.
+                    .graphicsLayer { alpha = reveal() },
+                dark = zen.isDark,
+            )
+            if (expandingCardId != null) {
+                // The growing card needs the page gone underneath it, so the
+                // strip it covers is the backdrop at full strength. Whole
+                // pixels: two layers meeting on a fractional edge both blend
+                // it, and the page below shows through as a hairline.
+                val top = kotlin.math.round(deck.pageFrame.top)
+                val bottom = kotlin.math.round(deck.pageFrame.bottom)
+                NebelwaldBackground(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            clipRect(top = top, bottom = bottom) {
+                                this@drawWithContent.drawContent()
+                            }
+                        },
+                    dark = zen.isDark,
+                )
+            }
+        }
 
         if (openPages.isEmpty()) {
             Column(

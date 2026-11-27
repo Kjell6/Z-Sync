@@ -60,7 +60,8 @@ enum Nebelwald {
         for index in 0..<(side * side) {
             // 64-bit LCG, the top bits kept: evenly spread and quiet to compute.
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            let grey = UInt8(truncatingIfNeeded: state >> 33)
+            // Near-white: the grain must read as sand, not as dirt.
+            let grey = UInt8(200 + (state >> 33) % 56)
             pixels[index] = inverted ? 255 - grey : grey
         }
         return context.makeImage()
@@ -75,6 +76,7 @@ enum Nebelwald {
 /// VoiceOver.
 struct NebelwaldBackground: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         GeometryReader { proxy in
@@ -103,9 +105,10 @@ struct NebelwaldBackground: View {
     @ViewBuilder
     private var grain: some View {
         if let tile = scheme == .dark ? Nebelwald.darkGrain : Nebelwald.lightGrain {
-            Image(decorative: tile, scale: 1)
+            // One noise pixel per device pixel: sharp and fine, never 3 × 3 blocks.
+            Image(decorative: tile, scale: displayScale)
                 .resizable(resizingMode: .tile)
-                .opacity(scheme == .dark ? 0.05 : 0.12)
+                .opacity(scheme == .dark ? 0.03 : 0.05)
                 .blendMode(scheme == .dark ? .screen : .multiply)
         }
     }

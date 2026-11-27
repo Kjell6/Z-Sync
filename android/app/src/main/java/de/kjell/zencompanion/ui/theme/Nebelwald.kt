@@ -46,8 +46,8 @@ private const val FogAlphaLight = 0.34f
 private const val FogAlphaDark = 0.08f
 
 /** The sand: a sharp tile, only a hint of it. Dark mode lifts the grain instead. */
-private const val GrainAlphaLight = 0.12f
-private const val GrainAlphaDark = 0.05f
+private const val GrainAlphaLight = 0.05f
+private const val GrainAlphaDark = 0.03f
 
 private const val GrainSide = 128
 private const val GrainSeed = 20_261_127L

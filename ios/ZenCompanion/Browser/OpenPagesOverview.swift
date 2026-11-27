@@ -605,7 +605,7 @@ struct OpenPagesOverview: View {
         Button(action: action) {
             Image(systemName: "gearshape")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Nebelwald.accent)
+                .foregroundStyle(Palette.ink(scheme))
                 .frame(
                     width: MiniBrowserChromeMetrics.overviewDockHeight,
                     height: MiniBrowserChromeMetrics.overviewDockHeight

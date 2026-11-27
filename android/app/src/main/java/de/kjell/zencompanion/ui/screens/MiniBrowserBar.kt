@@ -61,7 +61,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
+import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Check
@@ -1106,7 +1106,7 @@ internal fun OverviewDock(
             plus()
             Spacer(Modifier.weight(1f))
             DockButton(
-                icon = Icons.AutoMirrored.Outlined.ViewSidebar,
+                icon = Icons.Outlined.Laptop,
                 description = "Show spaces",
                 tint = zen.ink,
                 onClick = onLeave,

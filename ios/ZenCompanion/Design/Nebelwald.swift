@@ -21,15 +21,6 @@ enum Nebelwald {
         scheme == .dark ? baseDark : baseLight
     }
 
-    /// `fog` with 15% black mixed in: the corners' deepening, dark enough to
-    /// hold the eye at the edges without turning grey.
-    static let cornerFog = Color(
-        .sRGB,
-        red: 108 * 0.85 / 255,
-        green: 152 * 0.85 / 255,
-        blue: 123 * 0.85 / 255,
-        opacity: 1
-    )
 
     /// One 128 × 128 tile of grey pixel noise for the light background. Sharp,
     /// one pixel to the point, and built once for the whole app.
@@ -89,7 +80,7 @@ struct NebelwaldBackground: View {
                         // blurred on its own, and the base underneath stays
                         // crisp.
                         .blur(radius: Self.blurRadius)
-                        .opacity(scheme == .dark ? 0.08 : 0.34)
+                        .opacity(scheme == .dark ? 0.08 : 0.18)
                     grain
                 }
             }
@@ -115,7 +106,7 @@ struct NebelwaldBackground: View {
 }
 
 /// The fog alone, at the colour and shape the design fixes: green fill, a
-/// pale core a little above the middle, and four deepened corners.
+/// wide white core a little above the middle, and green only at the edges.
 ///
 /// It is drawn `bleed` points past the visible rect on every side so the blur
 /// has fog to sample instead of the base. The gradients themselves are
@@ -142,38 +133,33 @@ private struct NebelwaldFog: View {
                     RadialGradient(
                         stops: [
                             .init(color: .white, location: 0),
-                            .init(color: Nebelwald.light, location: 0.35),
+                            .init(color: .white, location: 0.5),
+                            .init(color: Color(red: 0xEE / 255, green: 0xF5 / 255, blue: 0xEF / 255), location: 0.75),
+                            .init(color: Nebelwald.light, location: 0.9),
                             .init(color: Nebelwald.fog, location: 1)
                         ],
-                        center: unit(x: visible.midX, y: visible.minY + visible.height * 0.45),
+                        center: unit(x: visible.midX, y: visible.minY + visible.height * 0.42),
                         startRadius: 0,
-                        endRadius: 0.75 * max(size.width, size.height)
+                        endRadius: 0.95 * max(size.width, size.height)
                     )
                 )
-            corner(x: visible.minX, y: visible.minY, opacity: 1)
-            corner(x: visible.maxX, y: visible.maxY, opacity: 1)
-            corner(x: visible.maxX, y: visible.minY, opacity: 0.6)
-            corner(x: visible.minX, y: visible.maxY, opacity: 0.6)
+            // "Hauch an den Rändern": white middle, green only as a frame,
+            // with a little more of it at the top. No corner deepening.
+            Rectangle()
+                .fill(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Nebelwald.light.opacity(0.35), location: 0),
+                            .init(color: Nebelwald.light.opacity(0), location: 1)
+                        ],
+                        startPoint: unit(x: visible.midX, y: visible.minY),
+                        endPoint: unit(x: visible.midX, y: visible.minY + visible.height * 0.22)
+                    )
+                )
         }
         .frame(width: canvas.width, height: canvas.height)
     }
 
-    /// One corner pulled back towards `cornerFog`, fading out at `0.55 × width`.
-    private func corner(x: CGFloat, y: CGFloat, opacity: Double) -> some View {
-        Rectangle()
-            .fill(
-                RadialGradient(
-                    stops: [
-                        .init(color: Nebelwald.cornerFog, location: 0),
-                        .init(color: Nebelwald.cornerFog.opacity(0), location: 1)
-                    ],
-                    center: unit(x: x, y: y),
-                    startRadius: 0,
-                    endRadius: 0.55 * size.width
-                )
-            )
-            .opacity(opacity)
-    }
 
     private func unit(x: CGFloat, y: CGFloat) -> UnitPoint {
         UnitPoint(x: x / canvas.width, y: y / canvas.height)

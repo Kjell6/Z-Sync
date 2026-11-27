@@ -306,7 +306,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 Button {
                     spacesDrawer?.open()
                 } label: {
-                    Image(systemName: "sidebar.right")
+                    Image(systemName: "laptopcomputer")
                         .font(.system(size: glyphSize, weight: .semibold))
                         .foregroundStyle(ink)
                         .frame(width: controlSide, height: controlSide)

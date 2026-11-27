@@ -17,7 +17,6 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.tooling.preview.Preview
 import kotlin.math.max
 import kotlin.random.Random
@@ -42,7 +41,7 @@ object Nebelwald {
 }
 
 /** How much of the fog shows over the base: a full haze in light, a glow in dark. */
-private const val FogAlphaLight = 0.34f
+private const val FogAlphaLight = 0.18f
 private const val FogAlphaDark = 0.08f
 
 /** The sand: a sharp tile, only a hint of it. Dark mode lifts the grain instead. */
@@ -54,14 +53,9 @@ private const val GrainSeed = 20_261_127L
 
 /** Where the light core sits and how far it reaches, as a share of the screen. */
 private const val LightCentreX = 0.5f
-private const val LightCentreY = 0.45f
-private const val LightRadius = 0.75f
+private const val LightCentreY = 0.42f
+private const val LightRadius = 0.95f
 
-/** The corners deepen over a share of the width; the rising pair less than the falling one. */
-private const val CornerRadius = 0.55f
-private const val CornerDepthFalling = 1f
-private const val CornerDepthRising = 0.6f
-private const val CornerBlack = 0.15f
 
 /**
  * The whole Nebelwald backdrop, edge to edge. It paints and touches nothing:
@@ -91,29 +85,24 @@ fun NebelwaldBackground(
         drawRect(
             Brush.radialGradient(
                 0f to Color.White,
-                0.35f to Nebelwald.Light,
+                0.5f to Color.White,
+                0.75f to Color(0xFFEEF5EF),
+                0.9f to Nebelwald.Light,
                 1f to Nebelwald.Fog,
                 center = Offset(width * LightCentreX, height * LightCentreY),
                 radius = max(width, height) * LightRadius,
             ),
         )
-        // The corners pull the fog darker: top left and bottom right most.
-        val deep = lerp(Nebelwald.Fog, Color.Black, CornerBlack)
-        val cornerRadius = width * CornerRadius
-        fun corner(center: Offset, depth: Float) {
-            drawRect(
-                brush = Brush.radialGradient(
-                    listOf(deep, Color.Transparent),
-                    center = center,
-                    radius = cornerRadius,
-                ),
-                alpha = depth,
-            )
-        }
-        corner(Offset(0f, 0f), CornerDepthFalling)
-        corner(Offset(width, height), CornerDepthFalling)
-        corner(Offset(width, 0f), CornerDepthRising)
-        corner(Offset(0f, height), CornerDepthRising)
+        // "Hauch an den Rändern": white middle, green only as a frame, with a
+        // little more of it at the top. No corner deepening.
+        drawRect(
+            Brush.verticalGradient(
+                0f to Nebelwald.Light.copy(alpha = 0.35f),
+                1f to Nebelwald.Light.copy(alpha = 0f),
+                startY = 0f,
+                endY = height * 0.22f,
+            ),
+        )
         drawContext.canvas.restore()
 
         drawRect(

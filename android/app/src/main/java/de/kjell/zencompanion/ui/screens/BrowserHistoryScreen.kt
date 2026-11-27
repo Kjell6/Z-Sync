@@ -47,7 +47,7 @@ import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.liftBorder
-import de.kjell.zencompanion.ui.theme.liftRim
+import de.kjell.zencompanion.ui.theme.separatorRim
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -88,7 +88,7 @@ internal fun BrowserHistoryContent(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(zen.background),
+            .background(zen.grouped),
     ) {
         // Filled field, app-toned instead of Material outline.
         TextField(
@@ -212,8 +212,8 @@ private fun DayRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(zen.lift)
-            .liftRim(shape),
+            .background(zen.cell)
+            .separatorRim(shape),
     ) {
         VisitRow(
             visit = visit,
@@ -268,10 +268,9 @@ private fun VisitRow(visit: BrowserVisit, time: String, onOpen: () -> Unit, onDe
             singleLine = true,
             onClick = onOpen,
             modifier = Modifier
-                // The card's own fill, opaque: `lift` alone is translucent, so
-                // the swipe background would show through the row at rest.
-                .background(zen.background)
-                .background(zen.lift)
+                // The card's own fill, opaque, so the swipe background never
+                // shows through the row at rest.
+                .background(zen.cell)
                 // A swipe alone would leave screen readers no way to delete.
                 .semantics {
                     customActions = listOf(

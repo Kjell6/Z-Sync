@@ -165,6 +165,8 @@ fun SettingsSheet(
     ZenSheet(
         onDismiss = onDone,
         skipPartiallyExpanded = true,
+        // The settings pages sit on the grouped fill; their cards are cells.
+        containerColor = LocalZenColors.current.grouped,
     ) {
         when (page) {
             SettingsPage.MAIN -> Unit

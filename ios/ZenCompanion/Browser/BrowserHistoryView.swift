@@ -32,7 +32,7 @@ struct BrowserHistoryView: View {
 
     private var pane: some View {
         content
-            .background(Palette.background(scheme).ignoresSafeArea())
+            .background(Palette.groupedBackground(scheme).ignoresSafeArea())
             .navigationTitle(embedded ? Text(verbatim: "") : Text("history.title"))
             .navigationBarTitleDisplayMode(.inline)
             .searchable(
@@ -107,8 +107,8 @@ struct BrowserHistoryView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressedButtonStyle())
-        .listRowBackground(Palette.lift(scheme))
-        .listRowSeparatorTint(Palette.ink(scheme).opacity(0.12))
+        .listRowBackground(Palette.cell(scheme))
+        .listRowSeparatorTint(Palette.separator(scheme))
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
                 store.remove(visit)

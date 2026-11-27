@@ -65,7 +65,7 @@ internal fun BrowserArchiveSheet(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(zen.background),
+                .background(zen.grouped),
         ) {
             Row(
                 modifier = Modifier

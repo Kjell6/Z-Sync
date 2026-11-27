@@ -104,11 +104,11 @@ fun OnboardingScreen(onFinish: () -> Unit) {
         scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
     }
 
-    val wash = zen.coral.copy(alpha = if (zen.isDark) 0.16f else 0.09f).compositeOver(zen.paper)
+    val wash = zen.coral.copy(alpha = if (zen.isDark) 0.16f else 0.09f).compositeOver(zen.background)
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(0f to wash, 0.5f to zen.paper))
+            .background(Brush.verticalGradient(0f to wash, 0.5f to zen.background))
             // Nothing below takes a touch while the onboarding is up.
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
     ) {

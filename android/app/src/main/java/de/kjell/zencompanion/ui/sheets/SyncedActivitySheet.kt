@@ -69,7 +69,7 @@ internal fun SyncedActivityContent(
     Column(
         modifier
             .fillMaxSize()
-            .background(colors.background),
+            .background(colors.grouped),
     ) {
         // Search field (filled, app-toned instead of Material outline)
         TextField(

@@ -31,7 +31,7 @@ struct ZeroSpacesHelp: View {
                         .zenFont(16, weight: .semibold, design: .rounded)
                         .padding(.horizontal, 20)
                         .padding(.vertical, 12)
-                        .foregroundStyle(Palette.paper(scheme))
+                        .foregroundStyle(Palette.onInk(scheme))
                         .modifier(DomedFill(shape: Capsule(), scheme: scheme, fill: Palette.ink(scheme)))
                 }
                 .buttonStyle(LiquidPressButtonStyle())
@@ -172,14 +172,14 @@ struct SyncSetupSheet: View {
                             .zenFont(16, weight: .semibold, design: .rounded)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
-                            .foregroundStyle(Palette.paper(scheme))
+                            .foregroundStyle(Palette.onInk(scheme))
                             .modifier(DomedFill(shape: RoundedRectangle(cornerRadius: 16, style: .continuous), scheme: scheme, fill: Palette.ink(scheme)))
                     }
                     .buttonStyle(LiquidPressButtonStyle())
                 }
                 .padding(20)
             }
-            .background(Palette.background(scheme).ignoresSafeArea())
+            .background(Palette.sheet(scheme).ignoresSafeArea())
             .navigationTitle(Text("sync.setup.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -196,7 +196,7 @@ struct SyncSetupSheet: View {
         HStack(alignment: .top, spacing: 12) {
             Text(verbatim: "\(number)")
                 .zenFont(14, weight: .semibold, design: .rounded)
-                .foregroundStyle(Palette.paper(scheme))
+                .foregroundStyle(Palette.onCoral(scheme))
                 .frame(width: 26, height: 26)
                 .background(Palette.coral(scheme), in: Circle())
 

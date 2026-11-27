@@ -27,11 +27,21 @@ import androidx.compose.ui.unit.dp
 
 val Coral = Color(0xFF264540)
 val CoralDark = Color(0xFFA3CCC6)
+/** The cream: text and glyphs on coral, and the dark-mode ink. Never a surface. */
 val PaperLight = Color(0xFFF3ECE6)
 val PaperDark = Color(0xFF1F1F1F)
-/** The normal surface for chrome, sheets and pages; the warmer paper stays
- *  the base of a space without its own colour. */
-val BackgroundLight = Color(0xFFFAF7F1)
+/** The normal surface for chrome and pages: clean white with a faint green tint. */
+val BackgroundLight = Color(0xFFF8FAF9)
+val BackgroundDark = Color(0xFF1A1D1B)
+/** A grouped page — settings, history, downloads — behind its cards. */
+val GroupedLight = Color(0xFFF3F5F4)
+val GroupedDark = Color(0xFF111412)
+/** An opaque plain sheet, with no cards of its own. */
+val SheetLight = Color(0xFFFFFFFF)
+val SheetDark = Color(0xFF1A1D1B)
+/** One card or cell on a grouped page. */
+val CellLight = Color(0xFFFFFFFF)
+val CellDark = Color(0xFF1E2220)
 val InkLight = Color(0xFF2E2E2E)
 val InkDark = Color(0xFFF3ECE6)
 /** Quiet text on a private page's dark surface: the system's white, not the warm ink. */
@@ -50,6 +60,14 @@ class ZenColors(
     val lift: Color,
     val coral: Color,
     val isDark: Boolean,
+    /** Opaque fill of a plain sheet (What's New, sign-in help, sync setup). */
+    val sheet: Color,
+    /** The page behind the cards of a grouped page: settings, history, downloads. */
+    val grouped: Color,
+    /** One card or cell on a grouped page. */
+    val cell: Color,
+    /** The hairline around a card and between cells; never a button's rim. */
+    val separator: Color,
 ) {
     /** iOS `.opacity()` variants used across the app. */
     val ink60: Color get() = ink.copy(alpha = 0.6f)
@@ -70,11 +88,15 @@ class ZenColors(
 fun zenColors(isDark: Boolean): ZenColors = if (isDark) {
     ZenColors(
         paper = PaperDark,
-        background = PaperDark,
+        background = BackgroundDark,
         ink = InkDark,
         lift = Color.White.copy(alpha = 0.07f),
         coral = CoralDark,
         isDark = true,
+        sheet = SheetDark,
+        grouped = GroupedDark,
+        cell = CellDark,
+        separator = Color.White.copy(alpha = 0.08f),
     )
 } else {
     ZenColors(
@@ -84,6 +106,10 @@ fun zenColors(isDark: Boolean): ZenColors = if (isDark) {
         lift = Color.Black.copy(alpha = 0.06f),
         coral = Coral,
         isDark = false,
+        sheet = SheetLight,
+        grouped = GroupedLight,
+        cell = CellLight,
+        separator = Color.Black.copy(alpha = 0.07f),
     )
 }
 
@@ -113,7 +139,18 @@ fun ZenTheme(
     val darkInk = if (systemInk) Color.White else InkDark
     val targetZen = zenColors(darkTheme).let { colors ->
         if (darkTheme && systemInk) {
-            ZenColors(colors.paper, colors.background, darkInk, colors.lift, colors.coral, isDark = true)
+            ZenColors(
+                paper = colors.paper,
+                background = colors.background,
+                ink = darkInk,
+                lift = colors.lift,
+                coral = colors.coral,
+                isDark = true,
+                sheet = colors.sheet,
+                grouped = colors.grouped,
+                cell = colors.cell,
+                separator = colors.separator,
+            )
         } else {
             colors
         }
@@ -129,6 +166,10 @@ fun ZenTheme(
     val animatedInk by animateColorAsState(targetZen.ink, animSpec, label = "inkColor")
     val animatedLift by animateColorAsState(targetZen.lift, animSpec, label = "liftColor")
     val animatedCoral by animateColorAsState(targetZen.coral, animSpec, label = "coralColor")
+    val animatedSheet by animateColorAsState(targetZen.sheet, animSpec, label = "sheetColor")
+    val animatedGrouped by animateColorAsState(targetZen.grouped, animSpec, label = "groupedColor")
+    val animatedCell by animateColorAsState(targetZen.cell, animSpec, label = "cellColor")
+    val animatedSeparator by animateColorAsState(targetZen.separator, animSpec, label = "separatorColor")
 
     val zen = if (jumps) {
         targetZen
@@ -140,6 +181,10 @@ fun ZenTheme(
             lift = animatedLift,
             coral = animatedCoral,
             isDark = darkTheme,
+            sheet = animatedSheet,
+            grouped = animatedGrouped,
+            cell = animatedCell,
+            separator = animatedSeparator,
         )
     }
 
@@ -147,9 +192,9 @@ fun ZenTheme(
         darkColorScheme(
             primary = CoralDark,
             onPrimary = PaperDark,
-            background = PaperDark,
+            background = BackgroundDark,
             onBackground = darkInk,
-            surface = PaperDark,
+            surface = BackgroundDark,
             onSurface = darkInk,
             surfaceVariant = Color(0xFF2A2A2A),
             onSurfaceVariant = darkInk.copy(alpha = 0.7f),

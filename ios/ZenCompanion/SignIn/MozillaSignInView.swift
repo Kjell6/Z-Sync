@@ -22,7 +22,7 @@ struct MozillaSignInView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(red: 251/255, green: 251/255, blue: 252/255).ignoresSafeArea()
+                Palette.sheet(scheme).ignoresSafeArea()
                 FxAWebView(
                     onLogin: { result in
                         handoff = LoginHandoff(login: result)

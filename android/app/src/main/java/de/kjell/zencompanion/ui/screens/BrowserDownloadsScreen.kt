@@ -72,7 +72,7 @@ import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenType
-import de.kjell.zencompanion.ui.theme.liftRim
+import de.kjell.zencompanion.ui.theme.separatorRim
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -111,7 +111,7 @@ internal fun BrowserDownloadsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(zen.background),
+                .background(zen.grouped),
         ) {
             Row(
                 modifier = Modifier
@@ -286,8 +286,8 @@ private fun RecordRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(zen.lift)
-            .liftRim(shape),
+            .background(zen.cell)
+            .separatorRim(shape),
     ) {
         DownloadRow(record = record, openable = openable, onOpen = onOpen, onDelete = onDelete)
     }
@@ -352,10 +352,9 @@ private fun DownloadRow(
             singleLine = true,
             onClick = onOpen,
             modifier = Modifier
-                // The card's own fill, opaque: `lift` alone is translucent, so
-                // the swipe background would show through the row at rest.
-                .background(zen.background)
-                .background(zen.lift)
+                // The card's own fill, opaque, so the swipe background never
+                // shows through the row at rest.
+                .background(zen.cell)
                 // A swipe alone would leave screen readers no way to delete.
                 .semantics {
                     customActions = listOf(

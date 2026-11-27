@@ -60,7 +60,7 @@ struct SettingsSheet: View {
                 .padding(.top, 16)
                 .padding(.bottom, 28)
             }
-            .background(Palette.background(scheme).ignoresSafeArea())
+            .background(Palette.groupedBackground(scheme).ignoresSafeArea())
             .navigationTitle(Text("Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -115,7 +115,7 @@ struct SettingsSheet: View {
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 54)
-        .liftCard(scheme)
+        .liftCard(scheme, fill: Palette.cell(scheme))
     }
 
     /// Signed out the account card is one row that starts the existing Mozilla
@@ -149,7 +149,7 @@ struct SettingsSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressedButtonStyle())
-        .liftCard(scheme)
+        .liftCard(scheme, fill: Palette.cell(scheme))
     }
 
     /// The destructive action, square on its own card.
@@ -242,7 +242,7 @@ struct SettingsSheet: View {
                         }
                     }
                 }
-                .liftCard(scheme)
+                .liftCard(scheme, fill: Palette.cell(scheme))
 
                 if normalTabsCapability == .disabled {
                     Text("settings.save_kind.normal_disabled_caption")
@@ -304,7 +304,7 @@ struct SettingsSheet: View {
                 }
                 .buttonStyle(PressedButtonStyle())
             }
-            .liftCard(scheme)
+            .liftCard(scheme, fill: Palette.cell(scheme))
         }
     }
 
@@ -334,7 +334,7 @@ struct SettingsSheet: View {
                     }
                 }
             }
-            .liftCard(scheme)
+            .liftCard(scheme, fill: Palette.cell(scheme))
         }
     }
 
@@ -358,7 +358,7 @@ struct SettingsSheet: View {
                 }
                 .buttonStyle(PressedButtonStyle())
             }
-            .liftCard(scheme)
+            .liftCard(scheme, fill: Palette.cell(scheme))
         }
     }
 
@@ -392,7 +392,7 @@ struct SettingsSheet: View {
                         .foregroundStyle(Palette.ink(scheme).opacity(0.4))
                 }
             }
-            .liftCard(scheme)
+            .liftCard(scheme, fill: Palette.cell(scheme))
         }
     }
 
@@ -419,7 +419,7 @@ struct SettingsSheet: View {
 // MARK: - Browser subpages
 
 /// The shared frame of a Browser subpage: a scrolling column of cards on the
-/// sheet background, titled in the navigation bar.
+/// grouped background, titled in the navigation bar.
 private struct SettingsSubpage<Content: View>: View {
     let title: LocalizedStringKey
     let scheme: ColorScheme
@@ -434,7 +434,7 @@ private struct SettingsSubpage<Content: View>: View {
             .padding(.top, 16)
             .padding(.bottom, 32)
         }
-        .background(Palette.background(scheme).ignoresSafeArea())
+        .background(Palette.groupedBackground(scheme).ignoresSafeArea())
         .navigationTitle(Text(title))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -469,7 +469,7 @@ private struct SearchSettingsPage: View {
                     }
                     .buttonStyle(PressedButtonStyle())
                 }
-                .liftCard(scheme)
+                .liftCard(scheme, fill: Palette.cell(scheme))
             }
 
             VStack(spacing: 0) {
@@ -481,7 +481,7 @@ private struct SearchSettingsPage: View {
                     isOn: $model.openIntoSearch
                 )
             }
-            .liftCard(scheme)
+            .liftCard(scheme, fill: Palette.cell(scheme))
         }
     }
 
@@ -567,7 +567,7 @@ private struct PagesSettingsPage: View {
                     }
                 }
             }
-            .liftCard(scheme)
+            .liftCard(scheme, fill: Palette.cell(scheme))
 
             VStack(spacing: 0) {
                 SettingsToggleRow(
@@ -600,7 +600,7 @@ private struct PagesSettingsPage: View {
                     }
                 }
             }
-            .liftCard(scheme)
+            .liftCard(scheme, fill: Palette.cell(scheme))
 
             VStack(spacing: 0) {
                 SettingsToggleRow(
@@ -610,7 +610,7 @@ private struct PagesSettingsPage: View {
                     isOn: $model.alwaysOpenExternally
                 )
             }
-            .liftCard(scheme)
+            .liftCard(scheme, fill: Palette.cell(scheme))
         }
     }
 }
@@ -642,7 +642,7 @@ private struct PrivacySettingsPage: View {
                     }
                     .buttonStyle(PressedButtonStyle())
                 }
-                .liftCard(scheme)
+                .liftCard(scheme, fill: Palette.cell(scheme))
             }
         }
         .confirmationDialog(
@@ -686,7 +686,7 @@ private struct SettingsHairline: View {
 
     var body: some View {
         Rectangle()
-            .fill(Palette.ink(scheme).opacity(0.15))
+            .fill(Palette.separator(scheme))
             .frame(height: 0.5)
             .padding(.leading, 44)
     }
@@ -855,7 +855,7 @@ private struct AddSearchEngineView: View {
             .padding(.top, 16)
             .padding(.bottom, 32)
         }
-        .background(Palette.background(scheme).ignoresSafeArea())
+        .background(Palette.groupedBackground(scheme).ignoresSafeArea())
         .navigationTitle(Text("Add Search Engine"))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -870,7 +870,7 @@ private struct AddSearchEngineView: View {
                 isURL: true
             )
         }
-        .liftCard(scheme)
+        .liftCard(scheme, fill: Palette.cell(scheme))
         .onChange(of: pastedURL) { _, newValue in
             guard let derived = SearchEngineTemplate.derive(fromPastedURL: newValue) else { return }
             draftTemplate = derived
@@ -894,7 +894,7 @@ private struct AddSearchEngineView: View {
                 isURL: true
             )
         }
-        .liftCard(scheme)
+        .liftCard(scheme, fill: Palette.cell(scheme))
     }
 
     private var addButton: some View {
@@ -918,7 +918,7 @@ private struct AddSearchEngineView: View {
 
     private var fieldDivider: some View {
         Rectangle()
-            .fill(Palette.ink(scheme).opacity(0.15))
+            .fill(Palette.separator(scheme))
             .frame(height: 0.5)
             .padding(.horizontal, 16)
     }
@@ -939,7 +939,7 @@ private struct AddSearchEngineView: View {
 
     private var dividerLine: some View {
         Rectangle()
-            .fill(Palette.ink(scheme).opacity(0.15))
+            .fill(Palette.separator(scheme))
             .frame(maxWidth: .infinity)
             .frame(height: 0.5)
     }

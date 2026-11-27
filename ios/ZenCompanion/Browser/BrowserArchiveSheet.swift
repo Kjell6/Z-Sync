@@ -35,7 +35,7 @@ struct BrowserArchiveSheet: View {
     var body: some View {
         NavigationStack {
             sourceContent
-                .background(Palette.background(scheme).ignoresSafeArea())
+                .background(Palette.groupedBackground(scheme).ignoresSafeArea())
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     // With both histories the switch takes the title's place;

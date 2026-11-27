@@ -29,22 +29,31 @@ private struct BlockingSwitches: View {
     /// follow the menu's own `Color.primary`; every other surface uses the
     /// app's cream ink.
     var ink: Color? = nil
+    /// A grouped list passes `Palette.cell`; the menu leaves it nil and keeps
+    /// the glass lift.
+    var fill: Color? = nil
 
     private var rowInk: Color { ink ?? Palette.ink(scheme) }
+
+    /// The hairline between rows: the menu's own ink on its glass, the app's
+    /// separator colour on a cell.
+    private var rowHairline: Color {
+        ink == nil ? Palette.separator(scheme) : rowInk.opacity(0.15)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(BlockCategory.allCases.enumerated()), id: \.element) { index, category in
                 if index > 0 {
                     Rectangle()
-                        .fill(rowInk.opacity(0.15))
+                        .fill(rowHairline)
                         .frame(height: 0.5)
                         .padding(.leading, 44)
                 }
                 row(category)
             }
         }
-        .liftCard(scheme)
+        .liftCard(scheme, fill: fill)
     }
 
     private func row(_ category: BlockCategory) -> some View {
@@ -89,7 +98,8 @@ struct ContentBlockingSettingsView: View {
             BlockingSwitches(
                 scheme: scheme,
                 isOn: { blocker.settings.isOn($0) },
-                onChange: { category, on in blocker.update(blocker.settings.with(category, on: on)) }
+                onChange: { category, on in blocker.update(blocker.settings.with(category, on: on)) },
+                fill: Palette.cell(scheme)
             )
 
             caption
@@ -227,7 +237,8 @@ struct ContentBlockingSetupView: View {
                     BlockingSwitches(
                         scheme: scheme,
                         isOn: { choice.isOn($0) },
-                        onChange: { category, on in choice = choice.with(category, on: on) }
+                        onChange: { category, on in choice = choice.with(category, on: on) },
+                        fill: Palette.cell(scheme)
                     )
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -259,7 +270,7 @@ struct ContentBlockingSetupView: View {
         // The same centred column as the spaces screen on a wide display.
         .frame(maxWidth: SpacesLayout.maxWidth)
         .frame(maxWidth: .infinity)
-        .background(Palette.background(scheme).ignoresSafeArea())
+        .background(Palette.groupedBackground(scheme).ignoresSafeArea())
         .interactiveDismissDisabled()
     }
 }

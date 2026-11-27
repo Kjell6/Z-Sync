@@ -31,9 +31,9 @@ import androidx.compose.ui.unit.dp
 
 /**
  * The app's grouped list: one rounded card per section holding native
- * Material 3 list items. The card keeps the app's lift fill and hairline rim;
- * the items are transparent, so the native press morph and ripple read on top
- * of that fill.
+ * Material 3 list items. The card is the opaque cell fill with the separator
+ * hairline; the items are transparent, so the native press morph and ripple
+ * read on top of that fill.
  */
 @Composable
 internal fun ZenListGroup(
@@ -45,8 +45,8 @@ internal fun ZenListGroup(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
-        color = zen.lift,
-        border = liftBorder(),
+        color = zen.cell,
+        border = separatorBorder(),
     ) {
         Column(content = content)
     }

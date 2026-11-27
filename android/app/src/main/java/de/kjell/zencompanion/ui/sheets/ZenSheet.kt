@@ -2,7 +2,6 @@ package de.kjell.zencompanion.ui.sheets
 
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
@@ -14,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import de.kjell.zencompanion.ui.theme.LocalZenColors
 
 /**
  * Gap between a sheet's drag handle and its first line of content. The handle
@@ -46,6 +46,9 @@ internal fun Modifier.settingsSheetPage(): Modifier = fillMaxWidth().fillMaxHeig
  * Native Material 3 modal sheet wrapper. Every sheet gets the standard
  * Material drag handle and the standard sheet top corners, so all of them
  * look and drag the same; callers can still override either.
+ *
+ * The sheet itself is opaque, never glass: the plain sheet fill unless the
+ * caller asks for the grouped page the settings sheet sits on.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,7 +57,7 @@ fun ZenSheet(
     skipPartiallyExpanded: Boolean = false,
     dragHandle: @Composable (() -> Unit)? = { BottomSheetDefaults.DragHandle() },
     shape: Shape = BottomSheetDefaults.ExpandedShape,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
+    containerColor: Color = LocalZenColors.current.sheet,
     content: @Composable () -> Unit,
 ) {
     // Sheets open to the expanded anchor and are shown by ModalBottomSheet;

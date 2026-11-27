@@ -682,7 +682,7 @@ struct SpacesBrowserView: View {
                     .lineLimit(1)
                     .padding(.horizontal, 22)
                     .padding(.vertical, 11)
-                    .foregroundStyle(Palette.paper(scheme))
+                    .foregroundStyle(Palette.onInk(scheme))
                     .modifier(DomedFill(shape: Capsule(), scheme: scheme, fill: Palette.ink(scheme)))
                     .contentShape(Capsule())
             }

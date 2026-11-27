@@ -10,20 +10,51 @@ enum Palette {
             : Color(red: 38 / 255, green: 69 / 255, blue: 64 / 255)
     }
 
-    /// The normal surface for chrome, sheets and pages: a very light cool
-    /// white. The warmer `paper` below stays the base of an empty space.
+    /// The normal surface for chrome and pages: a very light cool white with
+    /// the faintest green in it. Sheets use `sheet` below, grouped lists
+    /// `groupedBackground`.
     static func background(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 31 / 255, green: 31 / 255, blue: 31 / 255)
-            : Color(red: 250 / 255, green: 247 / 255, blue: 241 / 255)
+            ? Color(red: 26 / 255, green: 29 / 255, blue: 27 / 255)
+            : Color(red: 248 / 255, green: 250 / 255, blue: 249 / 255)
     }
 
-    /// The paper base under a space. A space without its own colour shows
-    /// this warm tone; everything else uses `background` above.
+    /// The paper base under a space, and the ground of a grouped list. A
+    /// space without its own colour shows this near-white tone.
     static func paper(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 31 / 255, green: 31 / 255, blue: 31 / 255)
-            : Color(red: 243 / 255, green: 236 / 255, blue: 230 / 255)
+            ? Color(red: 17 / 255, green: 20 / 255, blue: 18 / 255)
+            : Color(red: 243 / 255, green: 245 / 255, blue: 244 / 255)
+    }
+
+    /// A sheet that fills the screen: opaque white in Light, the app's
+    /// near-black in Dark. Nothing behind a sheet shows through it.
+    static func sheet(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 26 / 255, green: 29 / 255, blue: 27 / 255)
+            : .white
+    }
+
+    /// The grouped ground behind settings, history and download cards. A step
+    /// below `sheet`, so the white `cell` cards read as cards on it.
+    static func groupedBackground(_ scheme: ColorScheme) -> Color {
+        paper(scheme)
+    }
+
+    /// One card or row cell on a grouped list. Opaque, so the grouped tint
+    /// stays behind it instead of working through it.
+    static func cell(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 30 / 255, green: 34 / 255, blue: 32 / 255)
+            : .white
+    }
+
+    /// A separator the app draws itself on a grouped surface. System
+    /// separators keep their own colour.
+    static func separator(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.08)
+            : Color.black.opacity(0.07)
     }
 
     static func ink(_ scheme: ColorScheme) -> Color {
@@ -36,6 +67,15 @@ enum Palette {
     /// paper on the dark light-mode brand, near-black on the light dark-mode
     /// brand. Both hold AA contrast regardless of what shows through the glass.
     static func onCoral(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 31 / 255, green: 31 / 255, blue: 31 / 255)
+            : Color(red: 243 / 255, green: 236 / 255, blue: 230 / 255)
+    }
+
+    /// Labels on a filled `ink` pill. A token of its own, not `paper`: the
+    /// paper surface is cooler now, while a label keeps the warm near-white it
+    /// has always had. Its values match `onCoral` — both sit on a filled pill.
+    static func onInk(_ scheme: ColorScheme) -> Color {
         scheme == .dark
             ? Color(red: 31 / 255, green: 31 / 255, blue: 31 / 255)
             : Color(red: 243 / 255, green: 236 / 255, blue: 230 / 255)
@@ -84,14 +124,16 @@ extension View {
 
     /// The one card look: lift fill plus the hairline rim, on the shared
     /// continuous corner. Every tappable card uses this so the chrome reads
-    /// the same on every screen.
+    /// the same on every screen. A grouped list passes `Palette.cell` as the
+    /// fill; everything floating over content keeps the default lift.
     func liftCard(
         _ scheme: ColorScheme,
-        cornerRadius: CGFloat = Palette.liftCornerRadius
+        cornerRadius: CGFloat = Palette.liftCornerRadius,
+        fill: Color? = nil
     ) -> some View {
         self
             .background(
-                Palette.lift(scheme),
+                fill ?? Palette.lift(scheme),
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
             .glassRim(cornerRadius: cornerRadius)

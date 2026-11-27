@@ -41,7 +41,7 @@ struct SyncedActivitySheet: View {
                 errorArea(loadError)
             }
         }
-        .background(Palette.background(scheme).ignoresSafeArea())
+        .background(Palette.groupedBackground(scheme).ignoresSafeArea())
         .navigationTitle(embedded ? Text(verbatim: "") : Text("activity.title"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -84,7 +84,7 @@ struct SyncedActivitySheet: View {
                                     }
                                     if entry.id != model.filteredHistory.last?.id {
                                         Divider()
-                                            .foregroundStyle(Palette.ink(scheme).opacity(0.15))
+                                            .foregroundStyle(Palette.separator(scheme))
                                             .padding(.leading, 56)
                                     }
                                 }
@@ -132,7 +132,7 @@ struct SyncedActivitySheet: View {
             VStack(alignment: .leading, spacing: 0) {
                 content()
             }
-            .liftCard(scheme)
+            .liftCard(scheme, fill: Palette.cell(scheme))
         }
     }
 

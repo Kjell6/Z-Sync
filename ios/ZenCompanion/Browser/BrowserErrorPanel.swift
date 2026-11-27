@@ -120,11 +120,11 @@ struct BrowserErrorPanel: View {
                     .opacity(isLoading ? 0 : 1)
                 if isLoading {
                     ProgressView()
-                        .tint(Palette.paper(scheme))
+                        .tint(Palette.onInk(scheme))
                 }
             }
             .zenFont(16, weight: .semibold, design: .rounded)
-            .foregroundStyle(Palette.paper(scheme))
+            .foregroundStyle(Palette.onInk(scheme))
             .padding(.horizontal, 24)
             .frame(minHeight: 48)
             .background(Palette.ink(scheme), in: Capsule())

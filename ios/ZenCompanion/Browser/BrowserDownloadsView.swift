@@ -33,7 +33,7 @@ struct BrowserDownloadsView: View {
     var body: some View {
         NavigationStack {
             content
-                .background(Palette.background(scheme).ignoresSafeArea())
+                .background(Palette.groupedBackground(scheme).ignoresSafeArea())
                 .navigationTitle(Text("browser.downloads.title"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -134,8 +134,8 @@ struct BrowserDownloadsView: View {
             .accessibilityLabel(Text("browser.download.cancel"))
         }
         .padding(.vertical, 3)
-        .listRowBackground(Palette.lift(scheme))
-        .listRowSeparatorTint(Palette.ink(scheme).opacity(0.12))
+        .listRowBackground(Palette.cell(scheme))
+        .listRowSeparatorTint(Palette.separator(scheme))
     }
 
     private func activeDetail(_ task: BrowserDownloadTask) -> String {
@@ -178,8 +178,8 @@ struct BrowserDownloadsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressedButtonStyle())
-        .listRowBackground(Palette.lift(scheme))
-        .listRowSeparatorTint(Palette.ink(scheme).opacity(0.12))
+        .listRowBackground(Palette.cell(scheme))
+        .listRowSeparatorTint(Palette.separator(scheme))
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
                 store.remove(id: record.id)

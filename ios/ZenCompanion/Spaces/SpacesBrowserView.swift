@@ -1,20 +1,12 @@
 import StoreKit
 import SwiftUI
 
-/// The browser being open. The pages themselves live in `OpenPagesStore`; this
-/// is the space a pin falls back to.
-struct BrowserTabSession: Identifiable {
-    let id = UUID()
-    var space: ZenSpace
-    /// Opened from the count on home: the overview first, no page yet.
-    var startsInOverview = false
-}
-
-/// The whole app: swipe between spaces (pinned tabs + folders per space),
-/// space switcher at the bottom and the action bar (activity, search,
-/// settings) above the essentials grid or below the switcher, per the
-/// user's `ToolbarPlacement`. Signed out the same screen stands: the account's
-/// content is a placeholder skeleton and a card offers sign-in.
+/// The whole app: the browser is the screen, and the spaces lie behind it on
+/// the right as a back drawer (see `SpacesDrawer`). The spaces screen swipes
+/// between spaces (pinned tabs + folders per space) with the space switcher at
+/// the bottom; Settings and the activity live in the browser's overview now,
+/// so the spaces carry no action bar. Signed out the same screen stands: the
+/// account's content is a placeholder skeleton and a card offers sign-in.
 struct SpacesBrowserView: View {
     /// The signed-in account, nil while the reader uses the app without one.
     let account: AccountSnapshot?
@@ -39,14 +31,12 @@ struct SpacesBrowserView: View {
 
     private enum ActiveSheet: Identifiable, Equatable {
         case account
-        case activity
         case syncSetup
         case whatsNew
 
         var id: String {
             switch self {
             case .account: return "account"
-            case .activity: return "activity"
             case .syncSetup: return "syncSetup"
             case .whatsNew: return "whatsNew"
             }
@@ -58,9 +48,6 @@ struct SpacesBrowserView: View {
     }
 
     @State private var activeSheet: ActiveSheet?
-    /// The mini-browser is a page, not a sheet: it fills the screen on every
-    /// size class, and its own close control is the only way out.
-    @State private var browserSession: BrowserTabSession?
     /// Once-per-app-version release notes. Marked as presented as soon as the
     /// sheet opens, so a relaunch does not show it again.
     @State private var whatsNew: WhatsNewStore
@@ -70,9 +57,20 @@ struct SpacesBrowserView: View {
     /// The content-blocking question is up. It is asked the first time the
     /// browser opens, however it opens, not at the first launch.
     @State private var isAskingBlocker = false
-    /// The browser that waits for the content-blocking answer, so its first
-    /// page already loads with the reader's choice.
-    @State private var browserWaitingForBlocker: BrowserTabSession?
+    /// The page that waits for the content-blocking answer, so it already
+    /// loads with the reader's choice.
+    @State private var pageWaitingForBlocker: PendingPage?
+    /// The spaces behind the browser. With no page open the app starts on
+    /// them; otherwise on the open pages' overview.
+    @State private var drawer = SpacesDrawer(isOpen: OpenPagesStore.shared.pages.isEmpty)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// A page to open once the content-blocking question is answered.
+    private struct PendingPage {
+        let url: URL?
+        let title: String?
+        let openedFromSpace: Bool
+    }
 
     init(
         account: AccountSnapshot?,
@@ -117,9 +115,63 @@ struct SpacesBrowserView: View {
     }
 
     var body: some View {
+        // The width comes from the layout, so the drawer fits any window
+        // (iPad split view, Slide Over). `travel` is read by gestures only,
+        // never by a body, so keeping it current updates nothing.
+        GeometryReader { proxy in
+            let travel = DrawerMotion.travel(forWidth: proxy.size.width)
+            stage(travel: travel, width: proxy.size.width)
+                .onChange(of: travel, initial: true) { _, travel in drawer.travel = travel }
+        }
+        .onChange(of: reduceMotion, initial: true) { _, reduce in drawer.reduceMotion = reduce }
+        .onAppear {
+            // Not in `init`: writing the shared store while the view is
+            // being built feeds back into the same update.
+            prepareOpenPages()
+        }
+        .onChange(of: drawer.isOpen) { _, open in
+            guard open else { return }
+            // Showing the spaces leaves the browser, as going home did: the
+            // pages that stay are saved and put to sleep, the others go.
+            if openPages.activeID != nil { openPages.endBrowserSession() }
+            if pendingStaleReload {
+                pendingStaleReload = false
+                Task { await model.reload() }
+            }
+        }
+    }
+
+    /// The spaces full screen behind, the browser over them as a card. The
+    /// drawer's progress is read only inside the layer modifiers, so a swipe
+    /// rebuilds neither the browser nor the spaces.
+    private func stage(travel: CGFloat, width: CGFloat) -> some View {
+        ZStack {
+            // One background over the whole screen; the content keeps to the
+            // part the browser card uncovers.
+            spacesScreen(inset: max(0, width - travel))
+                // Before the first space (or anywhere without a pager) a swipe
+                // to the right brings the browser back with the finger.
+                .drawerClosePan(drawer) { [model, isSignedIn] in
+                    !isSignedIn || model.snapshot.spaces.isEmpty || model.selectedIndex == 0
+                }
+                .modifier(DrawerBackLayer(drawer: drawer))
+
+            DrawerCardShadow(drawer: drawer, travel: travel)
+
+            // In the tree from the first frame and never removed: every page
+            // opens in this one browser.
+            miniBrowser
+                .environment(\.spacesDrawer, drawer)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .modifier(DrawerCardLayer(drawer: drawer, travel: travel))
+        }
+        .frame(width: width)
+    }
+
+    private func spacesScreen(inset: CGFloat) -> some View {
         @Bindable var model = model
 
-        NavigationStack {
+        return NavigationStack {
             ZStack {
                 ZenSpaceGradientBackground(
                     theme: model.currentTheme,
@@ -145,16 +197,12 @@ struct SpacesBrowserView: View {
                             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     }
 
-                    let placement = model.toolbarPlacement
-
+                    // The browser is the search and Settings has moved up to
+                    // its overview, so the spaces open straight into content.
                     if !isSignedIn {
-                        signedOutHome(scheme: effectiveScheme, placement: placement)
+                        signedOutHome(scheme: effectiveScheme)
                             .frame(maxWidth: SpacesLayout.maxWidth)
                     } else if model.snapshot.spaces.isEmpty {
-                        if placement == .top {
-                            actionBar(scheme: effectiveScheme, placement: placement)
-                                .frame(maxWidth: SpacesLayout.maxWidth)
-                        }
                         Spacer(minLength: 0)
                         if model.zeroSpaces {
                             ZeroSpacesHelp(reloading: model.reloading, scheme: effectiveScheme, onSetup: {
@@ -168,16 +216,7 @@ struct SpacesBrowserView: View {
                                 .frame(maxWidth: SpacesLayout.maxWidth)
                         }
                         Spacer(minLength: 0)
-                        if placement == .bottom {
-                            actionBar(scheme: effectiveScheme, placement: placement)
-                                .frame(maxWidth: SpacesLayout.maxWidth)
-                        }
                     } else {
-                        if placement == .top {
-                            actionBar(scheme: effectiveScheme, placement: placement)
-                                .frame(maxWidth: SpacesLayout.maxWidth)
-                        }
-
                         if model.showSyncSetupHint {
                             SyncSetupHint(scheme: effectiveScheme) {
                                 activeSheet = .syncSetup
@@ -251,6 +290,7 @@ struct SpacesBrowserView: View {
                                 .scrollTargetLayout()
                             }
                             .scrollTargetBehavior(.paging)
+                            .coordinateSpace(name: SpacesPagerSpace.name)
                             // A scroll view draws on into the safe area beside
                             // it. iPhone Duo keeps its status bar and camera in
                             // a strip at the side, where the next space would
@@ -284,10 +324,10 @@ struct SpacesBrowserView: View {
                             }
                             }
                         }
-                        // With the action bar at the bottom, the essentials grid
-                        // is the topmost row and would sit under the iPadOS 26
-                        // window controls; reserve that band. No-op when the
-                        // action bar already owns the top edge.
+                        // The essentials grid is the topmost row and would sit
+                        // under the iPadOS 26 window controls; reserve that
+                        // band. No-op when the insets are zero (full screen,
+                        // iPhone, iOS < 26).
                         .containerCornerOffsetCompat(.top)
 
                         // Sits between the content and the switcher: the dock
@@ -301,16 +341,10 @@ struct SpacesBrowserView: View {
                             selectedIndex: $model.selectedIndex,
                             scheme: effectiveScheme
                         )
-                        // Bottom placement stacks the action bar under the
-                        // switcher, so the switcher only needs air when it is
-                        // the last row (top placement).
-                        .padding(.bottom, placement == .top ? 4 : 0)
+                        // The switcher is the last row, so it takes the air
+                        // above the screen's bottom edge.
+                        .padding(.bottom, 4)
                         .frame(maxWidth: SpacesLayout.maxWidth)
-
-                        if placement == .bottom {
-                            actionBar(scheme: effectiveScheme, placement: placement)
-                                .frame(maxWidth: SpacesLayout.maxWidth)
-                        }
                     }
                 }
                 // 30pt on a phone with a home indicator: the inset minus a
@@ -318,7 +352,10 @@ struct SpacesBrowserView: View {
                 // into the indicator or the display corners.
                 .padding(.bottom, BottomDock.padding)
                 .ignoresSafeArea(.container, edges: .bottom)
+                // The browser card covers the leading strip.
+                .padding(.leading, inset)
             }
+            .modifier(DrawerAccessibility(drawer: drawer, shownWhenOpen: true))
         }
         // Keyboard from the mini-browser sheet must not lift the space switcher.
         .ignoresSafeArea(.keyboard)
@@ -339,7 +376,6 @@ struct SpacesBrowserView: View {
                     loadError: model.loadError,
                     scheme: scheme,
                     normalTabsCapability: model.snapshot.normalTabsCapability,
-                    onToolbarPlacementChange: { model.setToolbarPlacement($0) },
                     onEssentialsColumnsChange: { model.setEssentialsColumns($0) },
                     onSignIn: { onPresentSignIn() }
                 )
@@ -348,23 +384,6 @@ struct SpacesBrowserView: View {
                 // little content (Advanced, Search engine) was pushed, so that
                 // screen no longer filled the height. `.large` keeps every
                 // page full height, like the app's other sheets.
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-            case .activity:
-                SyncedActivitySheet(
-                    allSpaces: model.snapshot.spaces,
-                    scheme: scheme,
-                    onOpenURL: { url, space in
-                        if model.alwaysOpenExternally {
-                            ExternalBrowser.open(url)
-                        } else {
-                            // Compact: replace this sheet's content, so the
-                            // spaces list does not flash through. Regular: the
-                            // browser is a cover, so this sheet dismisses.
-                            presentBrowser(url: url, title: nil, space: space)
-                        }
-                    }
-                )
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             case .syncSetup:
@@ -381,25 +400,23 @@ struct SpacesBrowserView: View {
         }
         // Asked once, in front of the first browser the reader opens.
         .fullScreenCover(isPresented: $isAskingBlocker, onDismiss: {
-            // The cover is fully gone: the browser can take the screen now.
-            guard let session = browserWaitingForBlocker else { return }
-            browserWaitingForBlocker = nil
-            if ContentBlocker.shared.asked { browserSession = session }
+            // The cover is gone: the page that waited for the answer opens.
+            guard let page = pageWaitingForBlocker else { return }
+            pageWaitingForBlocker = nil
+            if ContentBlocker.shared.asked {
+                openPage(url: page.url, title: page.title, openedFromSpace: page.openedFromSpace)
+            }
         }) {
             ContentBlockingSetupView(scheme: effectiveScheme)
         }
         .onChange(of: ContentBlocker.shared.asked) { _, asked in
             if asked { isAskingBlocker = false }
         }
-        .fullScreenCover(item: $browserSession) { session in
-            miniBrowser(session, spaces: model.snapshot.spaces)
-                .onDisappear {
-                    // A pin inside the mini-browser fired while it was up.
-                    if pendingStaleReload {
-                        pendingStaleReload = false
-                        Task { await model.reload() }
-                    }
-                }
+        .onChange(of: openPages.pages.count) { old, count in
+            // A page opened inside the browser (its "+") is asked about too,
+            // before anything is typed into it.
+            guard count > old, !ContentBlocker.shared.asked, !isAskingBlocker else { return }
+            isAskingBlocker = true
         }
         .task(id: model.isSignedIn) { await model.initialLoad() }
         .onChange(of: account?.uid) { _, _ in
@@ -420,15 +437,15 @@ struct SpacesBrowserView: View {
             // reaches this task: the Share Extension has its own view
             // controller, so sharing a link never triggers the sheet.
             try? await Task.sleep(for: .milliseconds(450))
-            guard !isDemo, activeSheet == nil, browserSession == nil, !isAskingBlocker,
+            guard !isDemo, activeSheet == nil, !isAskingBlocker,
                   whatsNew.shouldPresent else { return }
             whatsNew.markPresented()
             activeSheet = .whatsNew
         }
         .onReceive(NotificationCenter.default.publisher(for: .zenCompanionSnapshotStale)) { _ in
-            // A pin inside the browser happens while the browser is up, so the
-            // browser has to count as "open" too or the reload runs underneath it.
-            guard activeSheet == nil, browserSession == nil else {
+            // A pin inside the browser happens while the browser is up; the
+            // spaces reload once they are shown, not underneath it.
+            guard activeSheet == nil, drawer.isOpen else {
                 pendingStaleReload = true
                 return
             }
@@ -443,7 +460,11 @@ struct SpacesBrowserView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { model.sceneEnteredBackground() }
+            if phase == .background {
+                model.sceneEnteredBackground()
+                // The app may be ended in the background, with the browser up.
+                openPages.saveStayingPages()
+            }
             // Returning to the foreground (e.g. after sharing via the share
             // extension) refreshes what's on screen against the server.
             guard phase == .active else { return }
@@ -454,8 +475,8 @@ struct SpacesBrowserView: View {
             guard pending else { return }
             // Leave an open browser or settings sheet where the user left it.
             // A link from another app is the page this launch is for.
-            if activeSheet == nil, browserSession == nil, incomingLink == nil {
-                openNewTab(in: model.activeSpace)
+            if activeSheet == nil, incomingLink == nil {
+                openNewTab()
             }
             model.consumeSearchOnOpen()
         }
@@ -466,118 +487,7 @@ struct SpacesBrowserView: View {
         }
     }
 
-    // MARK: - Action bar: Activity (left) + Search (center) + Settings (right)
-    // Side cards share the essentials/search tile look and align their outer
-    // edges with the 20pt content padding used across the screen. Rendered
-    // above the essentials grid or below the space switcher, per
-    // `model.toolbarPlacement`.
-
-    private func actionBar(scheme: ColorScheme, placement: ToolbarPlacement) -> some View {
-        HStack(spacing: 12) {
-            // The activity is the account's synced history. Signed out the
-            // button keeps its place, dimmed, so the row does not change shape
-            // with the sign-in.
-            actionCard(systemName: "archivebox", accessibilityKey: "activity.title", scheme: scheme) {
-                activeSheet = .activity
-            }
-            .disabled(!isSignedIn)
-            .opacity(isSignedIn ? 1 : 0.4)
-
-            searchPill(scheme: scheme)
-
-            actionCard(systemName: "gearshape", accessibilityKey: "Settings", scheme: scheme) {
-                activeSheet = .account
-            }
-        }
-        .padding(.horizontal, 20)
-        // Breathing room so the bar and the tile group beside it don't read as
-        // one block: below the bar at the top placement (toward the essentials
-        // grid). At the bottom placement the safe-area inset is the only gap
-        // between the bar and the screen edge, so the dock stays as short as
-        // possible.
-        .padding(.bottom, placement == .bottom ? 0 : 6)
-        // Chrome band: the bar's buttons have a fixed height, so type stops at the
-        // first accessibility size. Content below scales fully.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        // iPadOS 26 windowed mode puts the system window controls on the
-        // window's top-leading corner; the bar makes room on the leading edge
-        // so the Activity button stays reachable. No-op when the insets are
-        // zero (full screen, iPhone, iOS < 26).
-        .containerCornerOffsetCompat(.horizontal)
-    }
-
-    /// A touch rounder than the 16pt lift corner, so the bar sits closer to the
-    /// system's softer squircles.
-    private static let actionBarRadius: CGFloat = 18
-
-    private var actionBarShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Self.actionBarRadius, style: .continuous)
-    }
-
-    private func actionCard(
-        systemName: String,
-        accessibilityKey: String,
-        scheme: ColorScheme,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(Palette.ink(scheme).opacity(0.75))
-                .frame(width: 44, height: 44)
-                .modifier(DomedFill(shape: actionBarShape, scheme: scheme))
-                .glassRim(cornerRadius: Self.actionBarRadius)
-                .contentShape(actionBarShape)
-        }
-        .buttonStyle(LiquidPressButtonStyle())
-        .accessibilityLabel(Text(LocalizedStringKey(accessibilityKey)))
-    }
-
-    // MARK: - Search pill: quick lookup entry, styled after the essentials tiles
-
-    private func searchPill(scheme: ColorScheme) -> some View {
-        Button {
-            openNewTab(in: model.activeSpace)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.55))
-                Text("browser.web_placeholder")
-                    .zenFont(16, weight: .medium, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.55))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 18)
-            .padding(.trailing, pageCount > 0 ? 56 : 16)
-            .frame(height: 46)
-            .modifier(DomedFill(shape: actionBarShape, scheme: scheme))
-            .glassRim(cornerRadius: Self.actionBarRadius)
-            .contentShape(actionBarShape)
-        }
-        .buttonStyle(LiquidPressButtonStyle())
-        .accessibilityLabel(Text("browser.web_placeholder"))
-        .overlay(alignment: .trailing) {
-            if pageCount > 0 {
-                // Its own target: the rest of the field still starts a search.
-                Button {
-                    prepareOpenPages()
-                    show(BrowserTabSession(space: model.activeSpace, startsInOverview: true))
-                } label: {
-                    PageCountBadge(count: pageCount, side: 26)
-                        .foregroundStyle(Palette.ink(scheme).opacity(0.8))
-                        .frame(width: 52, height: 46)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(LiquidPressButtonStyle())
-                .accessibilityLabel(Text("browser.page_count \(pageCount)"))
-            }
-        }
-    }
-
     private var openPages: OpenPagesStore { .shared }
-    private var pageCount: Int { openPages.pages.count }
 
     /// Brings the shared page store in line with this session before it opens
     /// a browser: normal saves follow the synced capability, and saving at all
@@ -593,68 +503,61 @@ struct SpacesBrowserView: View {
             ExternalBrowser.open(url)
             return
         }
-        presentBrowser(url: url, title: tab.displayTitle, space: space, openedFromSpace: true)
+        presentBrowser(url: url, title: tab.displayTitle, openedFromSpace: true)
     }
 
-    private func openNewTab(in space: ZenSpace) {
-        presentBrowser(url: nil, title: nil, space: space)
+    private func openNewTab() {
+        presentBrowser(url: nil, title: nil)
     }
 
-    /// Opens the link another app handed over, exactly once. On the very
-    /// first browser it waits behind the content-blocking question in
-    /// `show()`, like every other way into the browser.
+    /// Opens the link another app handed over, exactly once. The very first
+    /// page waits behind the content-blocking question, like every other.
     private func takeIncomingLink() {
         guard let url = incomingLink else { return }
         onConsumeIncomingLink()
-        presentBrowser(url: url, title: nil, space: model.activeSpace)
+        presentBrowser(url: url, title: nil)
     }
 
-    /// Opens the browser as a page. A sheet that is already up has to go
-    /// first: SwiftUI will not present a full-screen cover over one.
-    private func presentBrowser(url: URL?, title: String?, space: ZenSpace, openedFromSpace: Bool = false) {
-        prepareOpenPages()
-        openPages.open(url: url, title: title, openedFromSpace: openedFromSpace)
-        show(BrowserTabSession(space: space))
-    }
-
-    /// The first browser waits for the content-blocking question; every
-    /// later one opens at once.
-    private func show(_ session: BrowserTabSession) {
-        if ContentBlocker.shared.asked {
-            presentCover { browserSession = session }
-        } else {
-            browserWaitingForBlocker = session
-            presentCover { isAskingBlocker = true }
-        }
-    }
-
-    private func presentCover(_ present: @escaping () -> Void) {
-        guard activeSheet != nil else {
-            present()
+    /// Opens a page in the browser and brings the browser back over the
+    /// spaces. A sheet that is up goes first. The very first page waits for
+    /// the content-blocking question, so it loads with the reader's answer.
+    private func presentBrowser(url: URL?, title: String?, openedFromSpace: Bool = false) {
+        let sheetWasUp = activeSheet != nil
+        if sheetWasUp { activeSheet = nil }
+        guard ContentBlocker.shared.asked else {
+            pageWaitingForBlocker = PendingPage(url: url, title: title, openedFromSpace: openedFromSpace)
+            guard sheetWasUp else {
+                isAskingBlocker = true
+                return
+            }
+            Task { @MainActor in
+                // SwiftUI presents the cover only once the sheet has begun to go.
+                try? await Task.sleep(for: .milliseconds(250))
+                isAskingBlocker = true
+            }
             return
         }
-        activeSheet = nil
-        Task { @MainActor in
-            // Sheet dismissal has to start before the cover can take over.
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            present()
-        }
+        openPage(url: url, title: title, openedFromSpace: openedFromSpace)
     }
 
-    private func miniBrowser(_ session: BrowserTabSession, spaces: [ZenSpace]) -> some View {
+    private func openPage(url: URL?, title: String?, openedFromSpace: Bool) {
+        prepareOpenPages()
+        openPages.open(url: url, title: title, openedFromSpace: openedFromSpace)
+        drawer.showRequestedPage()
+    }
+
+    private var miniBrowser: some View {
         MiniBrowserView(
             pages: openPages,
-            space: session.space,
-            allSpaces: spaces,
+            space: model.activeSpace,
+            allSpaces: model.snapshot.spaces,
             allowsNormalTabs: model.snapshot.normalTabsCapability.allowsNormalTabs,
             canSave: isSignedIn,
-            startsInOverview: session.startsInOverview,
-            onDismiss: { browserSession = nil }
+            onOpenSettings: { activeSheet = .account },
+            startsInOverview: true,
+            // On the drawer the browser never closes; it has nowhere to go.
+            onDismiss: {}
         )
-        // Keyed by the launch: a link that arrives while the browser is up
-        // starts its own browser, not the last one with its overview or
-        // history still over the new page.
-        .id(session.id)
     }
 
     // MARK: States (shown until the first successful sync)
@@ -726,15 +629,10 @@ struct SpacesBrowserView: View {
 
     /// The signed-in layout with the account's content as a skeleton: six
     /// essentials and four tab rows, then the sign-in prompt where the rest
-    /// of the space would be. The action bar keeps its shape; the activity
-    /// (synced history) is dimmed and the space switcher is left out, since
-    /// neither works without an account.
+    /// of the space would be. The space switcher is left out, since it does
+    /// not work without an account.
     @ViewBuilder
-    private func signedOutHome(scheme: ColorScheme, placement: ToolbarPlacement) -> some View {
-        if placement == .top {
-            actionBar(scheme: scheme, placement: placement)
-        }
-
+    private func signedOutHome(scheme: ColorScheme) -> some View {
         SignedOutEssentialsSkeleton(
             columns: model.essentialsColumns.columnCount(forItemCount: SignedOutEssentialsSkeleton.tileCount),
             scheme: scheme
@@ -752,10 +650,6 @@ struct SpacesBrowserView: View {
                     .padding(.bottom, 18)
             }
             .frame(maxWidth: .infinity)
-        }
-
-        if placement == .bottom {
-            actionBar(scheme: scheme, placement: placement)
         }
     }
 
@@ -935,7 +829,10 @@ struct FolderBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                AppServices.haptics.selectionChanged()
+                // Critically damped: an underdamped spring carried the rows
+                // past their place and back, and the header seemed to shake.
+                withAnimation(.spring(response: 0.35, dampingFraction: 1)) {
                     isExpanded.toggle()
                 }
             } label: {
@@ -976,7 +873,7 @@ struct FolderBlock: View {
                         onMove: { folderId in await onMoveTab(tab.id, folderId) }
                     )
                     .padding(.leading, 20)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.opacity)
                 }
                 ForEach(folder.subfolders ?? []) { subfolder in
                     FolderBlock(
@@ -990,7 +887,7 @@ struct FolderBlock: View {
                         isNested: true
                     )
                     .padding(.leading, 20)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.opacity)
                 }
             }
         }

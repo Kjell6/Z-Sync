@@ -24,7 +24,10 @@ struct SpacePageContainer: View {
 
     var body: some View {
         GeometryReader { pageGeo in
-            let minX = pageGeo.frame(in: .global).minX
+            // Measured against the pager, not the screen: the pager need not
+            // start at the screen's left edge (it is inset beside the browser
+            // card in the browser-first prototype).
+            let minX = pageGeo.frame(in: .named(SpacesPagerSpace.name)).minX
 
             // Page is only active on-screen when within (-containerWidth, containerWidth)
             let isVisible: Bool = (minX > -containerWidth + 0.5 && minX < containerWidth - 0.5)
@@ -296,4 +299,10 @@ private struct SpacePageView: View {
         .accessibilityElement(children: .combine)
     }
 
+}
+
+/// The spaces pager's coordinate space, so a page knows where it stands
+/// within the pager wherever the pager sits on screen.
+enum SpacesPagerSpace {
+    static let name = "SpacesPager"
 }

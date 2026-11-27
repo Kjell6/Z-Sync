@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -53,7 +52,6 @@ import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngines
-import de.kjell.zencompanion.data.ToolbarPlacement
 import de.kjell.zencompanion.ui.PreferencesState
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
@@ -354,81 +352,45 @@ private fun SettingsNavRow(
     )
 }
 
-/** "Layout": how the essentials grid and the action bar look. */
+/** "Layout": how the essentials grid looks. */
 @Composable
 internal fun SettingsLayoutSection(
     signedIn: Boolean,
     preferences: PreferencesState,
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
-    onSetToolbarPlacement: (ToolbarPlacement) -> Unit,
 ) {
+    // The grid only exists with an account; signed out the section would be empty.
+    if (!AccountOnlySettings.showsEssentialsColumns(signedIn)) return
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsSectionLabel(stringResource(R.string.settings_layout_section))
 
         ZenListGroup {
             var columnsExpanded by remember { mutableStateOf(false) }
-            var toolbarExpanded by remember { mutableStateOf(false) }
             val columns = preferences.essentialsColumns
-            val toolbar = preferences.toolbarPlacement
-
-            // The grid only exists with an account; the toolbar placement
-            // shapes the signed-out home too, so that row always stays.
-            if (AccountOnlySettings.showsEssentialsColumns(signedIn)) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    SettingsMenuRow(
-                        title = stringResource(R.string.settings_essentials_columns),
-                        value = columns.label(),
-                        icon = Icons.Outlined.GridView,
-                        onClick = { columnsExpanded = true },
-                    )
-                    Box(modifier = Modifier.align(Alignment.BottomEnd)) {
-                        ZenMenu(
-                            expanded = columnsExpanded,
-                            onDismissRequest = { columnsExpanded = false },
-                        ) {
-                            val options = EssentialsColumns.entries
-                            ZenMenuGroup(index = 0, count = 1) {
-                                options.forEachIndexed { index, option ->
-                                    ZenSelectableMenuItem(
-                                        selected = option == columns,
-                                        onClick = {
-                                            onSetEssentialsColumns(option)
-                                            columnsExpanded = false
-                                        },
-                                        text = { Text(option.label()) },
-                                        index = index,
-                                        count = options.size,
-                                        selectedLeadingIcon = { ZenMenuCheck() },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
             Box(modifier = Modifier.fillMaxWidth()) {
                 SettingsMenuRow(
-                    title = stringResource(R.string.settings_toolbar),
-                    value = stringResource(toolbar.labelRes()),
-                    icon = Icons.Outlined.SwapVert,
-                    onClick = { toolbarExpanded = true },
+                    title = stringResource(R.string.settings_essentials_columns),
+                    value = columns.label(),
+                    icon = Icons.Outlined.GridView,
+                    onClick = { columnsExpanded = true },
                 )
                 Box(modifier = Modifier.align(Alignment.BottomEnd)) {
                     ZenMenu(
-                        expanded = toolbarExpanded,
-                        onDismissRequest = { toolbarExpanded = false },
+                        expanded = columnsExpanded,
+                        onDismissRequest = { columnsExpanded = false },
                     ) {
-                        val options = ToolbarPlacement.entries
+                        val options = EssentialsColumns.entries
                         ZenMenuGroup(index = 0, count = 1) {
                             options.forEachIndexed { index, option ->
                                 ZenSelectableMenuItem(
-                                    selected = option == toolbar,
+                                    selected = option == columns,
                                     onClick = {
-                                        onSetToolbarPlacement(option)
-                                        toolbarExpanded = false
+                                        onSetEssentialsColumns(option)
+                                        columnsExpanded = false
                                     },
-                                    text = { Text(stringResource(option.labelRes())) },
+                                    text = { Text(option.label()) },
                                     index = index,
                                     count = options.size,
                                     selectedLeadingIcon = { ZenMenuCheck() },
@@ -540,7 +502,3 @@ private fun EssentialsColumns.label(): String = when (this) {
     else -> storageValue
 }
 
-private fun ToolbarPlacement.labelRes(): Int = when (this) {
-    ToolbarPlacement.TOP -> R.string.settings_toolbar_top
-    ToolbarPlacement.BOTTOM -> R.string.settings_toolbar_bottom
-}

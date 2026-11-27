@@ -432,6 +432,19 @@ class BrowserPages(
         keptShotsToDisk()
     }
 
+    /**
+     * The app is going to the background and may not come back, but no page
+     * leaves the screen: a pin still waiting to save goes through, every page's
+     * history is written, and the pages that stay are saved as they are.
+     */
+    fun saveStayingPages() {
+        sessions.values.forEach {
+            it.viewModel.commitPendingPinSave()
+            saveHistory(it)
+        }
+        store.promote(keepEveryPage(), ::exit)
+    }
+
     /** A page that stays is saved now: the app can end without saying so. */
     fun pageLoaded(session: PageSession) {
         store.promote(session.id, keepEveryPage(), ::exit)

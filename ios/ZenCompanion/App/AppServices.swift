@@ -14,6 +14,7 @@ enum PreferenceKeys {
     static let selectedSearchEngine = "selected_search_engine"
     static let alwaysOpenExternally = "always_open_links_externally"
     static let saveKind = "save_kind"
+    /// No longer a setting; kept so `WhatsNew` still recognises an older store.
     static let toolbarPlacement = "toolbar_placement"
     static let openIntoSearch = "open_into_search"
     static let keepOnlyChosenPages = "keep_only_chosen_pages"

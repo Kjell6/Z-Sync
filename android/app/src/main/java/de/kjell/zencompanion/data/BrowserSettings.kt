@@ -18,21 +18,6 @@ enum class SaveKind(val storageValue: String) {
 }
 
 /**
- * Where the spaces screen's action bar (history, search, settings) sits:
- * above the essentials grid or below the space switcher (default).
- */
-enum class ToolbarPlacement(val storageValue: String) {
-    TOP("top"),
-    BOTTOM("bottom"),
-    ;
-
-    companion object {
-        fun fromStorage(value: String?): ToolbarPlacement =
-            entries.firstOrNull { it.storageValue == value } ?: BOTTOM
-    }
-}
-
-/**
  * How many essentials sit on one row of the start-page grid.
  *
  * A local layout preference stored under [BrowserSettings.KEY_ESSENTIALS_COLUMNS]
@@ -83,7 +68,6 @@ object BrowserSettings {
     const val KEY_ALWAYS_OPEN_EXTERNALLY = "always_open_links_externally"
     const val KEY_ESSENTIALS_COLUMNS = "essentials_columns"
     const val KEY_SAVE_KIND = "save_tab_kind"
-    const val KEY_TOOLBAR_PLACEMENT = "toolbar_placement"
     const val KEY_OPEN_INTO_SEARCH = "open_into_search"
     const val KEY_KEEP_ONLY_CHOSEN_PAGES = "keep_only_chosen_pages"
     const val KEY_KEPT_PAGE_LIFETIME = "kept_page_lifetime"
@@ -124,20 +108,6 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SAVE_KIND, kind.storageValue)
-            .apply()
-    }
-
-    /** Where the action bar sits; bottom when the user never chose. */
-    fun getToolbarPlacement(context: Context): ToolbarPlacement =
-        ToolbarPlacement.fromStorage(
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_TOOLBAR_PLACEMENT, null),
-        )
-
-    fun setToolbarPlacement(context: Context, placement: ToolbarPlacement) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_TOOLBAR_PLACEMENT, placement.storageValue)
             .apply()
     }
 

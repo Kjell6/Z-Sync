@@ -49,7 +49,6 @@ import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngineValidation
-import de.kjell.zencompanion.data.ToolbarPlacement
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.PreferencesState
 import de.kjell.zencompanion.ui.theme.LocalZenColors
@@ -100,7 +99,6 @@ fun SettingsSheet(
     onClearWebsiteData: () -> Unit,
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
-    onSetToolbarPlacement: (ToolbarPlacement) -> Unit,
     onSetOpenIntoSearch: (Boolean) -> Unit,
     onSetKeepOnlyChosenPages: (Boolean) -> Unit,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
@@ -260,7 +258,6 @@ fun SettingsSheet(
                 signedIn = signedIn,
                 preferences = preferences,
                 onSetEssentialsColumns = onSetEssentialsColumns,
-                onSetToolbarPlacement = onSetToolbarPlacement,
             )
 
             SettingsFeedbackSection()

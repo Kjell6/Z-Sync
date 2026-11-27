@@ -46,6 +46,8 @@ struct PagePullEnd {
 /// Bottom browser chrome: two rows of floating Liquid Glass, bottom to top.
 ///
 ///   [pages] [close] [⋯]  the dock: the open pages, the way out, the menu
+///   [pages] [+] [⋯]      with the spaces drawer: a new page in the middle
+///   [history] [+] [spaces]  the same dock over the overview, with the drawer
 ///   [navigation bar]   the full-width address bar, handed in as `navBar`
 ///   [menu panel]       only while the page menu is open: it grows above the bar
 ///
@@ -88,7 +90,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// The app's ink, or the system's white on a private page.
     private var ink: Color { inkOverride ?? Palette.ink(scheme) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.spacesDrawer) private var spacesDrawer
     @State private var copied = false
+    /// The spaces are open over the browser. An explicit `accessibilityHidden`
+    /// overrides one from further out, so each one here folds this in.
+    private var coveredByDrawer: Bool { spacesDrawer?.isOpen == true }
     @State private var copyGeneration = 0
 
     private var controlSide: CGFloat {
@@ -153,14 +159,15 @@ struct MiniBrowserChrome<NavBar: View>: View {
             navBar()
                 .opacity(overviewShown ? 0 : 1)
                 .allowsHitTesting(!overviewShown)
-                .accessibilityHidden(overviewShown)
+                .accessibilityHidden(overviewShown || coveredByDrawer)
 
             if !addressEditing {
                 HStack(spacing: 10) {
                     leadingControl
                     Spacer(minLength: 0)
-                    // Closes the mini-browser.
-                    closeButton
+                    // Closes the mini-browser, or opens a new page once the
+                    // spaces lie behind the browser.
+                    middleControl
                     Spacer(minLength: 0)
                     trailingControl
                 }
@@ -261,7 +268,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// glass: only what is printed on it changes.
     private var leadingControl: some View {
         let count = pages.pages.count
-        return ZStack {
+        return pageOrOverview {
             Button(action: onOpenPages) {
                 PageCountBadge(count: count)
                     .foregroundStyle(ink)
@@ -269,11 +276,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(GlassPressStyle())
-            .opacity(overviewShown ? 0 : 1)
-            .allowsHitTesting(!overviewShown)
-            .accessibilityHidden(overviewShown)
             .accessibilityLabel(Text("browser.page_count \(count)"))
-
+        } overview: {
             Button(action: onOpenHistory) {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: glyphSize, weight: .semibold))
@@ -282,60 +286,127 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(GlassPressStyle())
-            .opacity(overviewShown ? 1 : 0)
-            .allowsHitTesting(overviewShown)
-            .accessibilityHidden(!overviewShown)
             .accessibilityLabel(Text("history.title"))
         }
         .floatingGlassCapsule()
     }
 
-    /// The page menu, or a new page once the overview is up. A long press on
-    /// the plus closes everything.
+    /// The page menu on a page; the way to the spaces over the overview. Without
+    /// the drawer the old row stays: the menu on a page, a new page over the
+    /// overview. A long press on the plus closes everything.
     private var trailingControl: some View {
-        ZStack {
-            Button {
-                withAnimation(motion) { onToggleMenu() }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: glyphSize, weight: .semibold))
-                    .foregroundStyle(ink)
-                    .frame(width: controlSide, height: controlSide)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(GlassPressStyle())
-            .opacity(overviewShown ? 0 : 1)
-            .allowsHitTesting(!overviewShown)
-            .accessibilityHidden(overviewShown)
-            .accessibilityLabel(Text(menuOpen ? "browser.close_menu" : "browser.more"))
-
-            Menu {
-                Button(role: .destructive, action: onCloseAll) {
-                    Label {
-                        Text("kept.close_all")
-                    } icon: {
-                        Image(systemName: "xmark")
-                    }
+        pageOrOverview {
+            pageMenuButton
+        } overview: {
+            if spacesDrawer != nil {
+                // The spaces lie behind the browser: the overview's right edge
+                // goes to them.
+                Button {
+                    spacesDrawer?.open()
+                } label: {
+                    Image(systemName: "sidebar.right")
+                        .font(.system(size: glyphSize, weight: .semibold))
+                        .foregroundStyle(ink)
+                        .frame(width: controlSide, height: controlSide)
+                        .contentShape(Capsule())
                 }
-                .disabled(pages.pages.isEmpty)
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: glyphSize, weight: .semibold))
-                    .foregroundStyle(ink)
-                    .frame(width: controlSide, height: controlSide)
-                    .contentShape(Capsule())
-            } primaryAction: {
-                onNewPage()
+                .buttonStyle(GlassPressStyle())
+                .accessibilityLabel(Text("Show spaces"))
+            } else {
+                newPageMenu
             }
-            .opacity(overviewShown ? 1 : 0)
-            .allowsHitTesting(overviewShown)
-            .accessibilityHidden(!overviewShown)
-            .accessibilityLabel(Text("kept.new_page"))
         }
         .floatingGlassCapsule()
     }
 
-    /// Smaller than the side buttons, as the middle control of the row.
+    /// One piece of glass that prints the page's control or the overview's.
+    /// Only the one in use exists: VoiceOver does not honour
+    /// `accessibilityHidden` on controls inside glass, so a faded-out twin
+    /// would still be read out.
+    private func pageOrOverview<Page: View, Overview: View>(
+        @ViewBuilder page: () -> Page,
+        @ViewBuilder overview: () -> Overview
+    ) -> some View {
+        ZStack {
+            if overviewShown {
+                overview().transition(.opacity)
+            } else {
+                page().transition(.opacity)
+            }
+        }
+    }
+
+    /// The page's own menu, the ellipsis.
+    private var pageMenuButton: some View {
+        Button {
+            withAnimation(motion) { onToggleMenu() }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: glyphSize, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(width: controlSide, height: controlSide)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(GlassPressStyle())
+        .accessibilityLabel(Text(menuOpen ? "browser.close_menu" : "browser.more"))
+    }
+
+    /// The overview's "+": a tap opens a new page, a long press closes all.
+    private var newPageMenu: some View {
+        Menu {
+            Button(role: .destructive, action: onCloseAll) {
+                Label {
+                    Text("kept.close_all")
+                } icon: {
+                    Image(systemName: "xmark")
+                }
+            }
+            .disabled(pages.pages.isEmpty)
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: glyphSize, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(width: controlSide, height: controlSide)
+                .contentShape(Capsule())
+        } primaryAction: {
+            onNewPage()
+        }
+        .accessibilityLabel(Text("kept.new_page"))
+    }
+
+    /// The middle of the dock. Without a drawer it is the way out. With the
+    /// spaces behind the browser there is nothing to close: on a page the
+    /// middle opens a new one, over the overview the same "+" the browser had.
+    @ViewBuilder
+    private var middleControl: some View {
+        if spacesDrawer != nil {
+            pageOrOverview {
+                newPageButton
+            } overview: {
+                newPageMenu
+            }
+            .floatingGlassCapsule()
+        } else {
+            closeButton
+        }
+    }
+
+    /// A new page from a page: the overview's "+" without its long press menu;
+    /// the page menu beside it already holds that.
+    private var newPageButton: some View {
+        Button(action: onNewPage) {
+            Image(systemName: "plus")
+                .font(.system(size: glyphSize, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(width: controlSide, height: controlSide)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(GlassPressStyle())
+        .accessibilityLabel(Text("kept.new_page"))
+    }
+
+    /// Smaller than the side buttons, as the middle control of the row. Without
+    /// the spaces behind the browser, it is the way out of it.
     private var closeButton: some View {
         Button(action: onClose) {
             Image(systemName: "xmark")

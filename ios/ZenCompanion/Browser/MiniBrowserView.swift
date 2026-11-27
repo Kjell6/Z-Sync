@@ -20,10 +20,14 @@ struct MiniBrowserView: View {
     /// Whether saving into a space is offered at all. Signed out the pin
     /// control is hidden and no save can be started.
     var canSave = true
+    /// Opens Settings from the overview's top corner. Nil keeps the button
+    /// out; the spaces drawer hands it in.
+    var onOpenSettings: (() -> Void)?
     var onDismiss: () -> Void
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.spacesDrawer) private var spacesDrawer
     /// Stands in for the frame between the last page going and the cover closing.
     @State private var placeholder = MiniBrowserModel(initialURL: nil)
     /// The native address field owns the real first responder; this mirrors it
@@ -103,6 +107,7 @@ struct MiniBrowserView: View {
         allSpaces: [ZenSpace],
         allowsNormalTabs: Bool = false,
         canSave: Bool = true,
+        onOpenSettings: (() -> Void)? = nil,
         startsInOverview: Bool = false,
         onDismiss: @escaping () -> Void
     ) {
@@ -111,6 +116,7 @@ struct MiniBrowserView: View {
         self.allSpaces = allSpaces
         self.allowsNormalTabs = allowsNormalTabs
         self.canSave = canSave
+        self.onOpenSettings = onOpenSettings
         self.onDismiss = onDismiss
         _startsInSearch = State(initialValue: pages.active?.model.opensWithSearch ?? false)
         _showOverview = State(initialValue: startsInOverview)
@@ -268,7 +274,9 @@ struct MiniBrowserView: View {
             // With nothing left to show, the cover is on its way out.
             .opacity(chromeHidden || (pages.active == nil && !showOverview) ? 0 : Double(chromeFade))
             .allowsHitTesting(!committingPull && !chromeHidden)
-            .accessibilityHidden(chromeHidden)
+            // An explicit value here overrides one from further out, so the
+            // drawer's covering is folded in.
+            .accessibilityHidden(chromeHidden || spacesDrawer?.isOpen == true)
         }
     }
 
@@ -430,9 +438,17 @@ struct MiniBrowserView: View {
             }
             .ignoresSafeArea(edges: .bottom)
             .ignoresSafeArea(.keyboard)
+            .modifier(DrawerAccessibility(drawer: spacesDrawer, shownWhenOpen: false))
             .presentationBackground(pages.active == nil ? Palette.background(scheme) : barBackground)
             .modifier(BrowserDialogPresenter(model: model))
-            .modifier(BrowserHistoryPresenter(isPresented: $historyShown, onOpen: openVisit))
+            .modifier(BrowserArchivePresenter(
+                isPresented: $historyShown,
+                allSpaces: allSpaces,
+                scheme: scheme,
+                canSave: canSave,
+                onOpen: openVisit,
+                onOpenURL: openArchiveURL
+            ))
             .confirmationDialog(
                 Text("kept.close_all_title"),
                 isPresented: $confirmCloseAll,
@@ -452,10 +468,17 @@ struct MiniBrowserView: View {
             .onChange(of: pages.activeID) { _, id in
                 guard id != nil else {
                     // The overview stays up empty, like Safari's; its Done goes.
-                    if !showOverview { onDismiss() }
+                    // On the spaces drawer the browser never goes: it shows
+                    // the overview instead.
+                    if !showOverview {
+                        if spacesDrawer != nil { fadeOverviewIn() } else { onDismiss() }
+                    }
                     return
                 }
                 activePageChanged()
+            }
+            .onChange(of: spacesDrawer?.pageRequests) { _, _ in
+                cutToActivePage()
             }
             .onDisappear {
                 // The cover can go without the close button, for one with the
@@ -547,6 +570,7 @@ struct MiniBrowserView: View {
             topInset: pageFrame.minY,
             bottomClearance: MiniBrowserChromeMetrics.overviewDockHeight + MiniBrowserChromeMetrics.overviewDockLift
                 + chromeBottomPadding + 10,
+            onOpenSettings: onOpenSettings,
             onOpen: closeOverview(to:)
         )
     }
@@ -722,6 +746,14 @@ private extension MiniBrowserView {
     /// picture for the list is taken before the page goes away.
     private func leaveBrowser() {
         guard !leaving else { return }
+        if spacesDrawer != nil {
+            // On the spaces drawer the browser stays: the page goes, and the
+            // open pages' overview takes its place.
+            guard let page = pages.active else { return }
+            fadeOverviewIn()
+            pages.close(page.id)
+            return
+        }
         leaving = true
         Task { @MainActor in
             if let page = pages.active { await pages.capture(page) }
@@ -948,6 +980,28 @@ private extension MiniBrowserView {
         }
     }
 
+    /// A page opened from the spaces. The drawer covers the browser while it
+    /// closes, so the overview goes in a cut, without its way out.
+    private func cutToActivePage() {
+        guard showOverview else { return }
+        transitionEpoch += 1
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            showOverview = false
+            overviewControls = false
+            overviewReveal = 0
+            overviewHoldsCards = false
+            expandingCardID = nil
+            cardExpansion = 0
+            pageFloats = false
+            pagePose = .identity
+            hiddenCardID = nil
+            aheadReveal = 1
+        }
+        activePageChanged()
+    }
+
     private func fadeOverviewIn() {
         // A fade-out still running must not hide the deck coming back.
         transitionEpoch += 1
@@ -1072,6 +1126,22 @@ private extension MiniBrowserView {
         }
         guard showOverview else { return }
         // The sheet has already closed; the deck goes with it.
+        closeOverview(to: page)
+    }
+
+    /// A page from the Zen archive. The sheet goes and the page lands in the
+    /// one on screen, as a visit from this phone's history would; with the
+    /// overview opened from home there is no page yet, so a new one takes it.
+    private func openArchiveURL(_ url: URL) {
+        historyShown = false
+        let page: OpenPage
+        if let active = pages.active {
+            active.model.load(url: url)
+            page = active
+        } else {
+            page = pages.open(url: url)
+        }
+        guard showOverview else { return }
         closeOverview(to: page)
     }
 
@@ -1605,16 +1675,27 @@ private struct ReaderView: View {
 }
 
 /// The browser's own history, over whatever is on screen: a page or the
-/// overview. A modifier of its own so the browser's body stays one expression
+/// overview. One sheet with both histories: this phone's pages and the Zen
+/// archive. A modifier of its own so the browser's body stays one expression
 /// the type checker can still read.
-private struct BrowserHistoryPresenter: ViewModifier {
+private struct BrowserArchivePresenter: ViewModifier {
     @Binding var isPresented: Bool
+    var allSpaces: [ZenSpace]
+    var scheme: ColorScheme
+    var canSave: Bool
     var onOpen: (BrowserVisit) -> Void
+    var onOpenURL: (URL) -> Void
 
     func body(content: Content) -> some View {
         content.sheet(isPresented: $isPresented) {
-            BrowserHistoryView(onOpen: onOpen)
-                .presentationDragIndicator(.visible)
+            BrowserArchiveSheet(
+                allSpaces: allSpaces,
+                scheme: scheme,
+                canSave: canSave,
+                onOpen: onOpen,
+                onOpenURL: { url, _ in onOpenURL(url) }
+            )
+            .presentationDragIndicator(.visible)
         }
     }
 }

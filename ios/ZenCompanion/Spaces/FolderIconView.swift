@@ -71,7 +71,11 @@ struct ZenFolderSidebarIcon: View {
         }
         .scaleEffect(1.28)
         .frame(width: 28, height: 28)
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isExpanded)
+        // Critically damped on purpose: a bouncy spring drove `progress` past
+        // 1 and back, so the flap visibly shook before it settled. The fold
+        // still reads as one motion, it just stops on the open shape instead
+        // of swinging around it.
+        .animation(.spring(response: 0.3, dampingFraction: 1), value: isExpanded)
     }
 }
 
@@ -94,6 +98,10 @@ private struct FolderTransformModifier: GeometryEffect {
     }
 
     func effectValue(size: CGSize) -> ProjectionTransform {
+        // The fold is a fixed shape at rest: keep the animated progress inside
+        // its two ends, so an enclosing spring cannot overshoot the open flap
+        // past its final skew and read as a wobble.
+        let progress = min(1, max(0, self.progress))
         let scale = 1.0 - 0.15 * progress
         let skewAngle = (isFront ? -16.0 : 16.0) * progress * .pi / 180.0
         let tx = (isFront ? 8.0 : -5.2) * progress

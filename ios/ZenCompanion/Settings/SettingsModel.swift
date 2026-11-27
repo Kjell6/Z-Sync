@@ -49,15 +49,6 @@ final class SettingsModel {
         }
     }
 
-    /// Where the spaces screen's action bar sits: bottom (default) or top.
-    var toolbarPlacement: ToolbarPlacement {
-        didSet {
-            guard toolbarPlacement != oldValue else { return }
-            preferences.setString(toolbarPlacement.rawValue, PreferenceKeys.toolbarPlacement, scope: .appGroup)
-            preferences.setString(toolbarPlacement.rawValue, PreferenceKeys.toolbarPlacement, scope: .standard)
-        }
-    }
-
     /// Open the mini-browser with the search field focused whenever the app
     /// comes to the foreground. Off by default; read by `BrowserModel`.
     var openIntoSearch: Bool {
@@ -105,7 +96,6 @@ final class SettingsModel {
             ? preferences.bool(key, scope: .appGroup)
             : preferences.bool(key, scope: .standard)
         self.saveKind = Self.loadSaveKind(preferences)
-        self.toolbarPlacement = Self.loadToolbarPlacement(preferences)
         self.openIntoSearch = preferences.bool(PreferenceKeys.openIntoSearch, scope: .standard)
         self.keepOnlyChosenPages = preferences.bool(PreferenceKeys.keepOnlyChosenPages, scope: .standard)
         self.keptPageLifetime = KeptPageLifetime.stored(in: preferences)
@@ -134,18 +124,6 @@ final class SettingsModel {
             return value
         }
         return .pinned
-    }
-
-    /// AppGroup first, standard defaults fallback, `.bottom` default.
-    private static func loadToolbarPlacement(_ preferences: PreferencesStoring) -> ToolbarPlacement {
-        let key = PreferenceKeys.toolbarPlacement
-        if let raw = preferences.string(key, scope: .appGroup), let value = ToolbarPlacement(rawValue: raw) {
-            return value
-        }
-        if let raw = preferences.string(key, scope: .standard), let value = ToolbarPlacement(rawValue: raw) {
-            return value
-        }
-        return .bottom
     }
 
     /// Validates and appends a custom engine, selecting it on success.

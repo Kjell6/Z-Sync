@@ -20,7 +20,6 @@ import de.kjell.zencompanion.data.SearchEngineTemplate
 import de.kjell.zencompanion.data.SearchEngineValidation
 import de.kjell.zencompanion.data.SnapshotCache
 import de.kjell.zencompanion.data.SpacesSyncCacheOps
-import de.kjell.zencompanion.data.ToolbarPlacement
 import de.kjell.zencompanion.data.WhatsNewController
 import de.kjell.zencompanion.data.WhatsNewRepository
 import de.kjell.zencompanion.favicon.FaviconLoader
@@ -174,8 +173,6 @@ data class PreferencesState(
     val essentialsColumns: EssentialsColumns = EssentialsColumns.AUTOMATIC,
     /** Pinned (default) or normal tab for tabs saved from share/mini browser. */
     val saveKind: SaveKind = SaveKind.PINNED,
-    /** Where the action bar sits: below the switcher (default) or above the essentials grid. */
-    val toolbarPlacement: ToolbarPlacement = ToolbarPlacement.BOTTOM,
     /** Open a new search tab whenever the app comes to the foreground. */
     val openIntoSearch: Boolean = false,
     /** Only the pages the user keeps stay open. */
@@ -195,7 +192,6 @@ interface PreferencesRepository {
     fun setAlwaysOpenExternally(enabled: Boolean)
     fun setEssentialsColumns(columns: EssentialsColumns)
     fun setSaveKind(kind: SaveKind)
-    fun setToolbarPlacement(placement: ToolbarPlacement)
     fun setOpenIntoSearch(enabled: Boolean)
     fun setKeepOnlyChosenPages(enabled: Boolean)
     fun setKeptPageLifetime(lifetime: KeptPageLifetime)
@@ -219,7 +215,6 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         alwaysOpenExternally = BrowserSettings.get(context),
         essentialsColumns = BrowserSettings.getEssentialsColumns(context),
         saveKind = BrowserSettings.getSaveKind(context),
-        toolbarPlacement = BrowserSettings.getToolbarPlacement(context),
         openIntoSearch = BrowserSettings.getOpenIntoSearch(context),
         keepOnlyChosenPages = BrowserSettings.getKeepOnlyChosenPages(context),
         keptPageLifetime = BrowserSettings.getKeptPageLifetime(context),
@@ -236,9 +231,6 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         BrowserSettings.setEssentialsColumns(context, columns)
 
     override fun setSaveKind(kind: SaveKind) = BrowserSettings.setSaveKind(context, kind)
-
-    override fun setToolbarPlacement(placement: ToolbarPlacement) =
-        BrowserSettings.setToolbarPlacement(context, placement)
 
     override fun setOpenIntoSearch(enabled: Boolean) =
         BrowserSettings.setOpenIntoSearch(context, enabled)
@@ -887,11 +879,6 @@ class AppViewModel(
     fun setSaveKind(kind: SaveKind) {
         preferencesRepository.setSaveKind(kind)
         _preferences.value = _preferences.value.copy(saveKind = kind)
-    }
-
-    fun setToolbarPlacement(placement: ToolbarPlacement) {
-        preferencesRepository.setToolbarPlacement(placement)
-        _preferences.value = _preferences.value.copy(toolbarPlacement = placement)
     }
 
     fun setOpenIntoSearch(enabled: Boolean) {

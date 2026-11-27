@@ -25,49 +25,6 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertTrue(makeModel(prefs).openIntoSearch)
     }
 
-    // MARK: - Toolbar placement
-
-    func testToolbarPlacementDefaultsToBottom() {
-        XCTAssertEqual(makeModel(FakePreferences()).toolbarPlacement, .bottom)
-    }
-
-    func testToolbarPlacementPrefersAppGroupThenStandard() {
-        let appGroupWins = FakePreferences()
-        appGroupWins.setString(ToolbarPlacement.bottom.rawValue, PreferenceKeys.toolbarPlacement, scope: .standard)
-        appGroupWins.setString(ToolbarPlacement.top.rawValue, PreferenceKeys.toolbarPlacement, scope: .appGroup)
-        XCTAssertEqual(makeModel(appGroupWins).toolbarPlacement, .top)
-
-        let standardOnly = FakePreferences()
-        standardOnly.setString(ToolbarPlacement.bottom.rawValue, PreferenceKeys.toolbarPlacement, scope: .standard)
-        XCTAssertEqual(makeModel(standardOnly).toolbarPlacement, .bottom)
-    }
-
-    func testToolbarPlacementIgnoresUnknownStoredValue() {
-        let prefs = FakePreferences()
-        prefs.setString("sideways", PreferenceKeys.toolbarPlacement, scope: .appGroup)
-        XCTAssertEqual(makeModel(prefs).toolbarPlacement, .bottom)
-    }
-
-    func testSettingToolbarPlacementPersistsToBothStores() {
-        let prefs = FakePreferences()
-        let model = makeModel(prefs)
-
-        model.toolbarPlacement = .top
-
-        XCTAssertEqual(prefs.string(PreferenceKeys.toolbarPlacement, scope: .appGroup), "top")
-        XCTAssertEqual(prefs.string(PreferenceKeys.toolbarPlacement, scope: .standard), "top")
-    }
-
-    func testSettingToolbarPlacementToSameValueDoesNotWrite() {
-        let prefs = FakePreferences()
-        let model = makeModel(prefs)
-
-        model.toolbarPlacement = .bottom
-
-        XCTAssertFalse(prefs.hasObject(PreferenceKeys.toolbarPlacement, scope: .appGroup))
-        XCTAssertFalse(prefs.hasObject(PreferenceKeys.toolbarPlacement, scope: .standard))
-    }
-
     // MARK: - Signed-out access
 
     func testSignedOutHidesTheRowsThatNeedAnAccount() {

@@ -443,6 +443,14 @@ final class OpenPagesStore: MiniBrowserPageHost {
         persist()
     }
 
+    /// Saves what would stay if the browser closed now, without taking any
+    /// page off screen: the app may be ended in the background while the
+    /// browser is up.
+    func saveStayingPages() {
+        for page in pages { saveIfItStays(page) }
+        persist()
+    }
+
     /// Pages past the chosen lifetime close by themselves. The page on
     /// screen is in use, so it is never one of them.
     func closeExpired() {

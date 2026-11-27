@@ -69,6 +69,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -88,6 +89,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -154,7 +156,6 @@ import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.downloadPercent
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.downloadSummary
-import de.kjell.zencompanion.data.BrowserVisit
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.OpenPage
@@ -219,15 +220,16 @@ fun MiniBrowserScreen(
     browserRepository: BrowserRepository,
     /** The browser goes with nothing left on screen. */
     onDismiss: () -> Unit,
-    /**
-     * The reader leaves the browser with its pages: the caller takes the
-     * screen away first and lets the pages go ([BrowserPages.leaveBrowser])
-     * once it is out of sight, so the page leaves with its chrome.
-     */
-    onLeave: () -> Unit,
+    /** The deck's Settings button; nil on screens without a settings sheet. */
+    onOpenSettings: (() -> Unit)? = null,
+    /** The Zen archive, its content handed to the history sheet; nil signed out. */
+    zenArchive: (@Composable (onOpenUrl: (String) -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    // The spaces behind the browser, when this screen is the app's screen:
+    // then the browser never leaves, it only gets out of the spaces' way.
+    val drawer = LocalSpacesDrawer.current
     var showOverview by rememberSaveable { mutableStateOf(startsInOverview) }
     /** The browser's own history is up. It belongs to the browser, not to a
      *  page: the overview opened from home has no page behind it. */
@@ -495,6 +497,72 @@ fun MiniBrowserScreen(
     }
 
     /**
+     * The browser stays on the spaces: with no page under the overview, the
+     * overview fades in instead of the browser going.
+     */
+    fun fadeOverviewIn() {
+        if (showOverview) return
+        hiddenCardId = null
+        expandingCardId = null
+        excludedCardId = null
+        pageFloats = false
+        committingPull = false
+        overviewControls = true
+        showOverview = true
+        transition {
+            cardExpansion.snapTo(0f)
+            poseX.snapTo(0f)
+            poseY.snapTo(0f)
+            poseScale.snapTo(1f)
+            poseBandCut.snapTo(0f)
+            aheadReveal.snapTo(1f)
+            overviewReveal.snapTo(0f)
+            chromeAlpha.snapTo(0f)
+            overviewReveal.animateTo(1f, tween(220))
+        }
+    }
+
+    /**
+     * A page was chosen in the spaces: it is already the active one, so the
+     * overview goes at once, without a move of its own, and the page shows
+     * under the drawer as it closes.
+     */
+    fun leaveOverviewAtOnce() {
+        if (!showOverview) return
+        hiddenCardId = null
+        expandingCardId = null
+        excludedCardId = null
+        pageFloats = false
+        committingPull = false
+        overviewControls = false
+        transition {
+            overviewReveal.snapTo(0f)
+            aheadReveal.snapTo(1f)
+            cardExpansion.snapTo(0f)
+            poseX.snapTo(0f)
+            poseY.snapTo(0f)
+            poseScale.snapTo(1f)
+            poseBandCut.snapTo(0f)
+            chromeAlpha.snapTo(1f)
+        }
+        showOverview = false
+    }
+
+    /**
+     * The way out of the browser. With the spaces behind it the browser never
+     * goes: the page closes and its overview comes in.
+     */
+    fun leaveBrowser() {
+        if (drawer == null) {
+            pages.leaveBrowser()
+            onDismiss()
+            return
+        }
+        pages.active?.let { pages.close(it.id) }
+        if (!showOverview) fadeOverviewIn()
+    }
+
+    /**
      * A page that was asleep has an empty WebView at first, and taking the card
      * away would flash it. The card stays until the page has loaded, briefly.
      */
@@ -622,24 +690,38 @@ fun MiniBrowserScreen(
         }
     }
 
-    // The overview stays up empty, like Safari's; its Done goes.
-    LaunchedEffect(session == null, showOverview) {
-        if (session == null && !showOverview) onDismiss()
+    // The overview stays up empty, like Safari's; its Done goes. With the
+    // spaces behind it the browser stays, so the overview comes in instead.
+    LaunchedEffect(session == null, showOverview, drawer) {
+        if (session != null || showOverview) return@LaunchedEffect
+        if (drawer == null) onDismiss() else fadeOverviewIn()
+    }
+
+    // A page chosen in the spaces: the drawer closes over it, so the overview
+    // goes at once. The first value is the one it already had.
+    LaunchedEffect(drawer) {
+        val spaces = drawer ?: return@LaunchedEffect
+        var seen = spaces.pageRequests
+        snapshotFlow { spaces.pageRequests }.collect { requests ->
+            if (requests == seen) return@collect
+            seen = requests
+            leaveOverviewAtOnce()
+        }
     }
 
     /**
      * A page from the browser's history: the page on screen takes it, or a new
      * one when the overview came up without a page.
      */
-    fun openHistoryVisit(visit: BrowserVisit) {
+    fun openHistoryVisit(url: String) {
         // A page whose renderer died has no WebView to load into.
         val active = pages.active
         val view = active?.webView
         val page = if (active != null && view != null) {
-            view.loadUrl(visit.url)
+            view.loadUrl(url)
             pages.store.page(active.id)
         } else {
-            pages.store.page(pages.open(visit.url).id)
+            pages.store.page(pages.open(url).id)
         }
         if (showOverview && page != null) closeOverview(page)
     }
@@ -747,7 +829,8 @@ fun MiniBrowserScreen(
                     onPullChange = ::updatePagePull,
                     onPullEnd = ::endPagePull,
                     onOpenOverview = ::openOverview,
-                    onDismiss = onLeave,
+                    onNewPage = ::openNewPage,
+                    onLeave = ::leaveBrowser,
                 )
                 // On its way to its card the page already is the card: the site
                 // never shows in the move.
@@ -765,8 +848,11 @@ fun MiniBrowserScreen(
         }
 
         if (showOverview) {
-            // Back leaves the overview, not the page underneath.
-            BackHandler {
+            // Back leaves the overview, not the page underneath. The spaces
+            // close first, and with nothing behind the overview the system
+            // back may take the app off the screen.
+            val backLeavesOverview = drawer == null || (session != null && !drawer.isOpen)
+            BackHandler(enabled = backLeavesOverview) {
                 pages.active?.let { active ->
                     pages.store.page(active.id)?.let(::closeOverview)
                 } ?: fadeOverviewOut()
@@ -815,6 +901,23 @@ fun MiniBrowserScreen(
                     )
                 }
             }
+
+            // Settings waits in the deck's top corner, once the deck has
+            // landed: over cards still flying in it would sit on nothing.
+            val deckSettled by remember { derivedStateOf { overviewReveal.value >= 0.99f } }
+            if (onOpenSettings != null && deckSettled) {
+                DockButton(
+                    icon = Icons.Outlined.Settings,
+                    description = stringResource(R.string.settings_title),
+                    tint = LocalZenColors.current.ink,
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 8.dp, end = 16.dp)
+                        .zIndex(4f),
+                )
+            }
         }
 
         // A tap on the page while it lands takes it back.
@@ -844,13 +947,18 @@ fun MiniBrowserScreen(
                 onNewPage = ::openNewPage,
                 onPlusLongPress = { if (openPages.isNotEmpty()) plusMenuOpen = true },
                 onLeave = {
-                    if (pages.active != null) {
-                        onLeave()
-                    } else {
+                    when {
+                        // The spaces lie behind the browser: the way out goes to them.
+                        drawer != null -> drawer.open()
+                        pages.active != null -> {
+                            pages.leaveBrowser()
+                            onDismiss()
+                        }
                         // Over home nothing is open behind it, only the overview goes.
-                        fadeOverviewOut()
+                        else -> fadeOverviewOut()
                     }
                 },
+                leavesToSpaces = drawer != null,
                 plusMenu = {
                     ZenMenu(expanded = plusMenuOpen, onDismissRequest = { plusMenuOpen = false }) {
                         ZenMenuGroup(index = 0, count = 1) {
@@ -914,10 +1022,12 @@ fun MiniBrowserScreen(
     }
 
     if (historyVisible) {
-        BrowserHistoryScreen(
-            onOpen = { visit ->
+        BrowserArchiveSheet(
+            signedIn = signedIn,
+            zenArchive = zenArchive,
+            onOpenUrl = { url ->
                 historyVisible = false
-                openHistoryVisit(visit)
+                openHistoryVisit(url)
             },
             onClose = { historyVisible = false },
         )
@@ -1000,12 +1110,17 @@ private fun BrowserPageScreen(
     onPullChange: (Offset) -> Unit,
     onPullEnd: (PagePullEnd) -> Unit,
     onOpenOverview: () -> Unit,
-    onDismiss: () -> Unit,
+    /** A new page from the dock's plus. */
+    onNewPage: () -> Unit,
+    /** The way out of the browser; with the spaces behind it the page closes instead. */
+    onLeave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    // The spaces own Back while they are open: they close first.
+    val drawerOpen = LocalSpacesDrawer.current?.isOpen == true
 
     val viewModel = session.viewModel
     val webView = session.webView
@@ -1111,12 +1226,13 @@ private fun BrowserPageScreen(
                 colorJumps = false
             }
             pageCount > 1 -> pages.close(session.id)
-            else -> onDismiss()
+            else -> onLeave()
         }
     }
 
-    // Back handling
-    BackHandler {
+    // Back handling. The spaces close first; while they are open the system
+    // back belongs to them, not to the page.
+    BackHandler(enabled = !drawerOpen) {
         when {
             state.findVisible -> viewModel.closeFind()
             state.readerArticle != null -> viewModel.closeReader()
@@ -1133,7 +1249,7 @@ private fun BrowserPageScreen(
                 MiniBrowserViewModel.BackAction.GoBack -> webView?.goBack()
                 MiniBrowserViewModel.BackAction.Dismiss ->
                     // A page a link opened ends, and its opener comes back.
-                    if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onDismiss()
+                    if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onLeave()
             }
         }
     }
@@ -1410,7 +1526,7 @@ private fun BrowserPageScreen(
                                 BrowserErrorExit.GO_BACK -> web?.goBack()
                                 BrowserErrorExit.DISMISS -> {
                                     viewModel.commitPendingPinSave()
-                                    if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onDismiss()
+                                    if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onLeave()
                                 }
                             }
                         },
@@ -1530,9 +1646,11 @@ private fun BrowserPageScreen(
                         state = state,
                         viewModel = viewModel,
                         signedIn = signedIn,
-                        onClose = onDismiss,
+                        onClose = onLeave,
+                        leavesToSpaces = LocalSpacesDrawer.current != null,
                         pageCount = pageCount,
                         onOpenPages = onOpenOverview,
+                        onNewPage = onNewPage,
                         canReturnToOpener = pages.canReturnToOpener(session.id),
                         onReturnToOpener = { pages.close(session.id) },
                         showsKeep = pages.keepsOnlyChosenPages(),
@@ -1789,7 +1907,10 @@ private fun PageStack(
     BrowserPromptDialogs(active, requests)
     // A video on the whole display takes Back first. Composed here, inside the
     // screen's later part, so it outranks the browser's own back handling.
-    BackHandler(enabled = requests.isFullscreen) { requests.exitFullscreen() }
+    // While the spaces are open, Back is theirs.
+    BackHandler(enabled = requests.isFullscreen && LocalSpacesDrawer.current?.isOpen != true) {
+        requests.exitFullscreen()
+    }
     // A blank page is the bare plate, in the app's paper: the same background
     // the Settings sheet uses, not a darker version of it.
     val surface = MaterialTheme.colorScheme.surface

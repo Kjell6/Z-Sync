@@ -13,7 +13,25 @@ final class BrowserModel {
     private static let log = Logger(subsystem: "de.kjell.zencompanion", category: "browser")
 
     var snapshot = ZenSnapshot.empty
-    var selectedIndex = 0
+
+    /// The space the pager is on. Writing it is the reader's move — a switcher
+    /// tap or a swipe across a page — and arms one selection tick. Launches,
+    /// reloads and sign-out go through `restoreSelection`, which never ticks.
+    var selectedIndex: Int {
+        get { storedSelectedIndex }
+        set {
+            guard newValue != storedSelectedIndex else { return }
+            storedSelectedIndex = newValue
+            selectionTickArmed = true
+        }
+    }
+    private var storedSelectedIndex = 0
+    /// A tick is owed the next time the pager comes to rest.
+    private var selectionTickArmed = false
+    /// The space the last tick was given for: a tap ticks at once, and the
+    /// settle that follows it must not tick a second time.
+    private var selectionTickedIndex: Int?
+
     // Background, top bar and switcher colors follow displayedIndex: the first
     // page flip of a swipe is adopted immediately (so the melt starts
     // mid-swipe as before), further flips within the same gesture are ignored
@@ -48,6 +66,7 @@ final class BrowserModel {
     private let repository: SpacesRepository
     private let preferences: PreferencesStoring
     private let favicons: FaviconPrefetching
+    private let haptics: HapticsPlaying
     private var reviewPromptTask: Task<Void, Never>?
     /// True once this process has started (or resumed) the review wait, so
     /// later reloads do not restart it.
@@ -63,18 +82,19 @@ final class BrowserModel {
         account: AccountSnapshot?,
         repository: SpacesRepository = AppServices.spaces,
         preferences: PreferencesStoring = AppServices.preferences,
-        favicons: FaviconPrefetching = AppServices.favicons
+        favicons: FaviconPrefetching = AppServices.favicons,
+        haptics: HapticsPlaying = AppServices.haptics
     ) {
         self.isDemo = account?.isDemo ?? false
         self.isSignedIn = account != nil
         self.repository = repository
         self.preferences = preferences
         self.favicons = favicons
+        self.haptics = haptics
         self.syncSetupHintDismissed = preferences.bool(
             PreferenceKeys.didDismissSyncSetupHint,
             scope: .standard
         )
-        self.toolbarPlacement = Self.loadToolbarPlacement(preferences)
         self.essentialsColumns = Self.loadEssentialsColumns(preferences)
     }
 
@@ -91,21 +111,6 @@ final class BrowserModel {
             return value
         }
         return .automatic
-    }
-
-    /// AppGroup first, standard defaults fallback, `.bottom` default.
-    private static func loadToolbarPlacement(_ preferences: PreferencesStoring) -> ToolbarPlacement {
-        let key = PreferenceKeys.toolbarPlacement
-        if preferences.hasObject(key, scope: .appGroup),
-           let raw = preferences.string(key, scope: .appGroup),
-           let value = ToolbarPlacement(rawValue: raw) {
-            return value
-        }
-        if let raw = preferences.string(key, scope: .standard),
-           let value = ToolbarPlacement(rawValue: raw) {
-            return value
-        }
-        return .bottom
     }
 
     // MARK: - Derived state
@@ -137,23 +142,9 @@ final class BrowserModel {
         return preferences.bool(key, scope: .standard)
     }
 
-    /// Where the action bar renders: the user's choice, else `.bottom`.
-    ///
-    /// Stored rather than re-read from `preferences` on every access so the
-    /// spaces screen re-renders the moment the settings sheet changes it,
-    /// while the sheet is still open. `SettingsModel` owns persistence;
-    /// `setToolbarPlacement` mirrors the choice into observable state.
-    var toolbarPlacement: ToolbarPlacement
-
-    /// Mirrors a placement chosen in the settings sheet. Persisting stays with
-    /// `SettingsModel`, which already writes the same key to both stores.
-    func setToolbarPlacement(_ placement: ToolbarPlacement) {
-        guard placement != toolbarPlacement else { return }
-        toolbarPlacement = placement
-    }
-
-    /// How many essentials sit on one grid row. Stored for the same reason as
-    /// `toolbarPlacement`: the grid re-renders live while the sheet is open.
+    /// How many essentials sit on one grid row. Stored rather than re-read
+    /// from `preferences` so the grid re-renders live while the settings
+    /// sheet is still open.
     var essentialsColumns: EssentialsColumns
 
     /// Mirrors a column choice made in the settings sheet. Persisting stays
@@ -174,12 +165,33 @@ final class BrowserModel {
         selectedIndex = index
     }
 
+    /// Moves to a space without treating it as the reader's choice: the launch
+    /// restore, a reload that keeps the same space, sign-out. Nothing ticks.
+    private func restoreSelection(_ index: Int) {
+        selectionTickArmed = false
+        storedSelectedIndex = index
+    }
+
+    /// One light tick each time the reader lands on another space: at once for
+    /// a switcher tap, once for a swipe after the pager settles. Never during
+    /// the scroll itself and never for a restore.
+    private func tickSelectionIfOwed() {
+        guard selectionTickArmed else { return }
+        selectionTickArmed = false
+        guard selectedIndex != selectionTickedIndex else { return }
+        selectionTickedIndex = selectedIndex
+        haptics.selectionChanged()
+    }
+
     /// Tap/programmatic jumps happen while idle: follow immediately. During a
     /// gesture only the first flip of the segment is adopted; further flips
     /// are ignored until settle (see `displayedIndex` comment).
     func selectedIndexChangedFromPager() {
         if pagerSettled {
             displayedIndex = selectedIndex
+            // A switcher tap is already at rest: tick now, so the tick lands
+            // with the tap instead of after the pager's glide.
+            tickSelectionIfOwed()
         } else if !swipeLatched {
             swipeLatched = true
             displayedIndex = selectedIndex
@@ -193,6 +205,7 @@ final class BrowserModel {
             // Gesture/glide ended: follow the final page exactly once.
             swipeLatched = false
             displayedIndex = selectedIndex
+            tickSelectionIfOwed()
         } else {
             // New gesture segment (drag start, lift into glide): arm the latch
             // so the first flip of this segment comes through.
@@ -237,7 +250,7 @@ final class BrowserModel {
     /// brought; the reader's open pages and history are not the account's.
     private func resetForSignedOut() {
         snapshot = .empty
-        selectedIndex = 0
+        restoreSelection(0)
         displayedIndex = 0
         loading = false
         reloading = false
@@ -265,10 +278,10 @@ final class BrowserModel {
         if let cached = repository.cachedSnapshot(), !cached.spaces.isEmpty {
             snapshot = cached
             if let restored = Self.restoredIndex(in: cached, preferences: preferences) {
-                selectedIndex = restored
+                restoreSelection(restored)
                 Self.log.info("restored last space: \(cached.spaces[restored].id, privacy: .public)")
             } else {
-                selectedIndex = min(selectedIndex, max(cached.spaces.count - 1, 0))
+                restoreSelection(min(selectedIndex, max(cached.spaces.count - 1, 0)))
             }
             favicons.prefetch(from: cached)
             considerReviewPrompt()
@@ -350,9 +363,9 @@ final class BrowserModel {
             favicons.prefetch(from: fresh)
             if let currentId,
                let index = fresh.spaces.firstIndex(where: { $0.id == currentId }) {
-                selectedIndex = index
+                restoreSelection(index)
             } else {
-                selectedIndex = min(selectedIndex, fresh.spaces.count - 1)
+                restoreSelection(min(selectedIndex, fresh.spaces.count - 1))
             }
             persistSelectedSpace()
             maybeShowShareTip()
@@ -398,9 +411,9 @@ final class BrowserModel {
             favicons.prefetch(from: fresh)
             if let currentId,
                let index = fresh.spaces.firstIndex(where: { $0.id == currentId }) {
-                selectedIndex = index
+                restoreSelection(index)
             } else {
-                selectedIndex = min(selectedIndex, fresh.spaces.count - 1)
+                restoreSelection(min(selectedIndex, fresh.spaces.count - 1))
             }
             persistSelectedSpace()
             considerReviewPrompt()

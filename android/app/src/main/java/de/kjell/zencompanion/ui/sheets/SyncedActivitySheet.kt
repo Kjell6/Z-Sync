@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,15 +13,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -36,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
@@ -53,17 +48,17 @@ import java.net.URL
 import java.util.Date
 
 /**
- * Port of `SyncedActivitySheet` (iOS): read-only view over the synced
- * browsing history. Nothing here writes to sync. Card design mirrors the
- * Settings sheet: grouped Material 3 lists with rounded corners on the paper
- * background, app colors only.
+ * The Zen archive's content: the synced browsing history as a page of the
+ * history sheet, with no sheet or title row of its own. Nothing here writes to
+ * sync. Card design mirrors the Settings sheet: grouped lists with rounded
+ * corners on the paper background, app colors only.
  */
 @Composable
-fun SyncedActivitySheet(
+internal fun SyncedActivityContent(
     state: ActivityState,
     onLoad: () -> Unit,
-    onDismiss: () -> Unit,
     onOpenUrl: (url: String, title: String?) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = LocalZenColors.current
 
@@ -71,112 +66,86 @@ fun SyncedActivitySheet(
 
     LaunchedEffect(Unit) { onLoad() }
 
-    ZenSheet(onDismiss = onDismiss, skipPartiallyExpanded = true) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(colors.background),
-        ) {
-            // Title bar. The sheet's own drag handle and status-bar inset sit
-            // above this, so only a normal row inset is needed here.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, top = SheetContentTopSpacing, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(colors.background),
+    ) {
+        // Search field (filled, app-toned instead of Material outline)
+        TextField(
+            value = query,
+            onValueChange = { query = it },
+            singleLine = true,
+            leadingIcon = {
+                Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.ink.copy(alpha = 0.5f))
+            },
+            placeholder = {
                 Text(
-                    text = stringResource(R.string.activity_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.ink,
-                    modifier = Modifier.weight(1f),
+                    stringResource(R.string.activity_search_prompt),
+                    color = colors.ink.copy(alpha = 0.4f),
                 )
-                IconButton(onClick = onDismiss, shapes = IconButtonDefaults.shapes()) {
-                    Icon(
-                        Icons.Outlined.Close,
-                        contentDescription = stringResource(R.string.common_done),
-                        tint = colors.ink,
-                    )
-                }
-            }
+            },
+            shape = RoundedCornerShape(16.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = colors.lift,
+                unfocusedContainerColor = colors.lift,
+                focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                cursorColor = colors.coral,
+                focusedTextColor = colors.ink,
+                unfocusedTextColor = colors.ink,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp)
+                .border(liftBorder(), RoundedCornerShape(16.dp)),
+        )
 
-            // Search field (filled, app-toned instead of Material outline)
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                leadingIcon = {
-                    Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.ink.copy(alpha = 0.5f))
-                },
-                placeholder = {
-                    Text(
-                        stringResource(R.string.activity_search_prompt),
-                        color = colors.ink.copy(alpha = 0.4f),
-                    )
-                },
-                shape = RoundedCornerShape(16.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = colors.lift,
-                    unfocusedContainerColor = colors.lift,
-                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    cursorColor = colors.coral,
-                    focusedTextColor = colors.ink,
-                    unfocusedTextColor = colors.ink,
-                ),
+        when {
+            state.loading -> Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp)
-                    .border(liftBorder(), RoundedCornerShape(16.dp)),
-            )
-
-            when {
-                state.loading -> Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 48.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    ZenLoadingIndicator(color = colors.coral)
-                    Text(
-                        stringResource(R.string.activity_connecting),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.ink.copy(alpha = 0.6f),
-                    )
-                }
-
-                state.errorRes != null -> Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 32.dp, vertical = 48.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Icon(
-                        Icons.Outlined.Warning,
-                        contentDescription = null,
-                        tint = colors.ink.copy(alpha = 0.35f),
-                        modifier = Modifier.size(36.dp),
-                    )
-                    Text(
-                        stringResource(state.errorRes),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.ink.copy(alpha = 0.7f),
-                        textAlign = TextAlign.Center,
-                    )
-                    Button(onClick = onLoad, shapes = ButtonDefaults.shapes()) {
-                        Text(stringResource(R.string.spaces_retry))
-                    }
-                }
-
-                else -> ActivityList(
-                    activity = state.activity,
-                    query = query.trim(),
-                    onOpenUrl = onOpenUrl,
+                    .fillMaxSize()
+                    .padding(top = 48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                ZenLoadingIndicator(color = colors.coral)
+                Text(
+                    stringResource(R.string.activity_connecting),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.ink.copy(alpha = 0.6f),
                 )
             }
+
+            state.errorRes != null -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 32.dp, vertical = 48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.Warning,
+                    contentDescription = null,
+                    tint = colors.ink.copy(alpha = 0.35f),
+                    modifier = Modifier.size(36.dp),
+                )
+                Text(
+                    stringResource(state.errorRes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.ink.copy(alpha = 0.7f),
+                    textAlign = TextAlign.Center,
+                )
+                Button(onClick = onLoad, shapes = ButtonDefaults.shapes()) {
+                    Text(stringResource(R.string.spaces_retry))
+                }
+            }
+
+            else -> ActivityList(
+                activity = state.activity,
+                query = query.trim(),
+                onOpenUrl = onOpenUrl,
+            )
         }
     }
 }

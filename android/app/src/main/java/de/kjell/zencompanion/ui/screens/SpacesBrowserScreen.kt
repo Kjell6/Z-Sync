@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,25 +36,38 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.EssentialsColumns
-import de.kjell.zencompanion.data.ToolbarPlacement
 import de.kjell.zencompanion.ui.BrowserState
 import de.kjell.zencompanion.ui.components.ZenSpaceGradientBackground
 import de.kjell.zencompanion.ui.sheets.SyncSetupSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenTheme
 
+/** Least air between the home screen's last row and the screen edge. */
+private val HomeMinBottomGap = 16.dp
+
+/**
+ * Navigation-bar padding with a floor: when the gesture bar is hidden the
+ * inset is 0 and the last row would sit flush on the screen edge (#111).
+ */
+@Composable
+internal fun Modifier.homeBottomBarPadding(): Modifier =
+    windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets(bottom = HomeMinBottomGap)))
+
 /**
  * Native Material 3 Spaces Browser Screen.
- * Action bar: History card | Search card | Settings card (essentials look),
- * rendered above the essentials grid or below the space switcher, per
- * [toolbarPlacement]. Bottom: space switcher + disclaimer. Refresh via
+ * The essentials grid and the space switcher, without a top action bar: the
+ * browser's own chrome carries History and Settings now. Refresh via
  * pull-to-refresh.
  *
  * Signed out it keeps the same layout: the account's content is a skeleton in
  * its real shape and [SignedOutHome]'s card starts the sign-in flow.
+ *
+ * The browser is the app's screen now and lies over this one as a card, so the
+ * content starts after the strip the card covers.
  */
 @Composable
 fun SpacesBrowserScreen(
@@ -59,7 +76,6 @@ fun SpacesBrowserScreen(
     isDemo: Boolean,
     state: BrowserState,
     essentialsColumns: EssentialsColumns,
-    toolbarPlacement: ToolbarPlacement,
     @StringRes sessionNotice: Int? = null,
     onSignIn: () -> Unit = {},
     onOpenSignInHelp: () -> Unit = {},
@@ -70,13 +86,12 @@ fun SpacesBrowserScreen(
     onRenameTab: (String, String) -> Unit,
     onMoveTab: (String, String, String?) -> Unit,
     onPinTab: (String, String) -> Unit,
-    onOpenAccount: () -> Unit,
     onOpenBrowser: (url: String?, title: String?) -> Unit = { _, _ -> },
-    onOpenActivity: () -> Unit = {},
-    pageCount: Int = 0,
-    onOpenPages: () -> Unit = {},
     onDismissShareTip: () -> Unit = {},
     onDismissSyncSetupHint: () -> Unit = {},
+    /** Width of the browser card that covers the spaces while it is open. */
+    contentStartInset: Dp = 0.dp,
+    modifier: Modifier = Modifier,
 ) {
     val spaces = state.snapshot.spaces
     val currentTheme = spaces.getOrNull(state.selectedIndex)?.theme
@@ -89,25 +104,8 @@ fun SpacesBrowserScreen(
             space.id to state.snapshot.essentialsFor(space)
         }
     }
-    // Single definition of the bar; the placement decides which edge renders it.
-    val actionBar: @Composable () -> Unit = {
-        Box(Modifier.widthIn(max = ZenLayout.MaxContentWidth)) {
-        ActionBar(
-            onOpenBrowser = onOpenBrowser,
-            onOpenActivity = onOpenActivity,
-            onOpenAccount = onOpenAccount,
-            pageCount = pageCount,
-            onOpenPages = onOpenPages,
-            // The synced history needs an account: no card signed out.
-            activityEnabled = signedIn,
-            // Toward the screen edge when the bar is the last row: the
-            // navigation-bar inset is the only gap, so no extra padding.
-            bottomPadding = if (toolbarPlacement == ToolbarPlacement.BOTTOM) 0.dp else 6.dp,
-        )
-        }
-    }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize()) {
         // Gradient background follows the selected space and stays stable across theme toggles
         ZenSpaceGradientBackground(theme = currentTheme, darkenDots = isDark)
 
@@ -115,6 +113,9 @@ fun SpacesBrowserScreen(
             Column(
                 Modifier
                     .fillMaxSize()
+                    // The browser card covers the leading strip: the content
+                    // starts after it, the background keeps the full screen.
+                    .padding(start = contentStartInset)
                     .statusBarsPadding(),
                 verticalArrangement = Arrangement.SpaceBetween,
                 // On a tablet or an unfolded foldable the content keeps to a
@@ -137,8 +138,6 @@ fun SpacesBrowserScreen(
                 if (!signedIn) {
                     SignedOutHome(
                         essentialsColumns = essentialsColumns,
-                        toolbarPlacement = toolbarPlacement,
-                        actionBar = actionBar,
                         sessionNotice = sessionNotice,
                         onSignIn = onSignIn,
                         onOpenHelp = onOpenSignInHelp,
@@ -148,9 +147,6 @@ fun SpacesBrowserScreen(
                             .widthIn(max = ZenLayout.MaxContentWidth),
                     )
                 } else if (spaces.isEmpty()) {
-                    if (toolbarPlacement == ToolbarPlacement.TOP) {
-                        actionBar()
-                    }
                     Spacer(Modifier.weight(1f))
                     if (state.zeroSpaces) {
                         ZeroSpacesHelp(
@@ -167,10 +163,6 @@ fun SpacesBrowserScreen(
                     }
                     Spacer(Modifier.weight(1f))
                 } else {
-                    if (toolbarPlacement == ToolbarPlacement.TOP) {
-                        actionBar()
-                    }
-
                     androidx.compose.animation.AnimatedVisibility(
                         visible = state.showSyncSetupHint,
                         enter = fadeIn(),
@@ -210,11 +202,10 @@ fun SpacesBrowserScreen(
                     }
                 }
 
-                // Bottom: Space Switcher (+ action bar when placed low). The
-                // disclaimer that used to sit here lives in Settings (About);
-                // repeating it on the home screen only cost a row of height.
-                // Signed out the switcher is part of the skeleton, so nothing
-                // goes below the content.
+                // Bottom: the space switcher. The disclaimer that used to sit
+                // here lives in Settings (About); repeating it on the home
+                // screen only cost a row of height. Signed out the switcher is
+                // part of the skeleton, so nothing goes below the content.
                 if (signedIn) {
                     if (spaces.isNotEmpty()) {
                         Column(
@@ -233,14 +224,8 @@ fun SpacesBrowserScreen(
                                 selectedIndex = state.selectedIndex,
                                 onSelect = onSelectSpace,
                             )
-                            if (toolbarPlacement == ToolbarPlacement.BOTTOM) {
-                                actionBar()
-                            }
                         }
                     } else {
-                        if (toolbarPlacement == ToolbarPlacement.BOTTOM) {
-                            actionBar()
-                        }
                         Spacer(Modifier.homeBottomBarPadding())
                     }
                 }

@@ -7,52 +7,63 @@ struct SyncedActivitySheet: View {
     let allSpaces: [ZenSpace]
     let scheme: ColorScheme
     var onOpenURL: (URL, ZenSpace) -> Void
+    /// Shown inside the archive sheet's own navigation stack: no stack of its
+    /// own, no title and no Done, which the sheet keeps.
+    var embedded = false
 
     @State private var model = ActivityModel()
 
     var body: some View {
+        if embedded {
+            pane
+        } else {
+            NavigationStack { pane }
+        }
+    }
+
+    private var pane: some View {
         @Bindable var model = model
 
-        NavigationStack {
-            Group {
-                if let activity = model.activity {
-                    content(activity)
-                } else if model.loading {
-                    VStack(spacing: 14) {
-                        ProgressView()
-                            .controlSize(.large)
-                            .tint(Palette.coral(scheme))
-                        Text("activity.connecting")
-                            .zenFont(15, weight: .medium, design: .rounded)
-                            .foregroundStyle(Palette.ink(scheme).opacity(0.6))
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let loadError = model.loadError {
-                    errorArea(loadError)
+        return Group {
+            if let activity = model.activity {
+                content(activity)
+            } else if model.loading {
+                VStack(spacing: 14) {
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(Palette.coral(scheme))
+                    Text("activity.connecting")
+                        .zenFont(15, weight: .medium, design: .rounded)
+                        .foregroundStyle(Palette.ink(scheme).opacity(0.6))
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let loadError = model.loadError {
+                errorArea(loadError)
             }
-            .background(Palette.background(scheme).ignoresSafeArea())
-            .navigationTitle(Text("activity.title"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+        }
+        .background(Palette.background(scheme).ignoresSafeArea())
+        .navigationTitle(embedded ? Text(verbatim: "") : Text("activity.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !embedded {
                 ToolbarItem(placement: .confirmationAction) {
                     ToolbarIconButton(systemName: "xmark", accessibilityKey: "common.done") {
                         dismiss()
                     }
                 }
             }
-            .searchable(
-                text: $model.searchText,
-                placement: .navigationBarDrawer(displayMode: .automatic),
-                prompt: Text("activity.search_prompt")
-            )
-            .onChange(of: model.searchText) { _, _ in model.updateFiltered() }
-            .task {
-                guard model.activity == nil else { return }
-                await model.load()
-            }
-            .refreshable { await model.load() }
         }
+        .searchable(
+            text: $model.searchText,
+            placement: .navigationBarDrawer(displayMode: .automatic),
+            prompt: Text("activity.search_prompt")
+        )
+        .onChange(of: model.searchText) { _, _ in model.updateFiltered() }
+        .task {
+            guard model.activity == nil else { return }
+            await model.load()
+        }
+        .refreshable { await model.load() }
     }
 
     @Environment(\.dismiss) private var dismiss

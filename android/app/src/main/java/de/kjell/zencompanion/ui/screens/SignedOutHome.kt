@@ -45,7 +45,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.EssentialsColumns
-import de.kjell.zencompanion.data.ToolbarPlacement
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.util.Haptics
 
@@ -60,15 +59,14 @@ private const val DemoTaps = 5
 private const val DemoTapWindowMs = 2_000L
 
 /**
- * The home screen without an account: the same layout and toolbar placement as
- * the spaces screen, six essentials and four tab rows as a wireframe, and the
- * sign-in prompt below them. No space switcher: it needs an account.
+ * The home screen without an account: the same layout as the spaces screen,
+ * six essentials and four tab rows as a wireframe, and the sign-in prompt below
+ * them. The browser's own chrome carries History and Settings, so no action
+ * bar sits on top. No space switcher: it needs an account.
  */
 @Composable
 internal fun SignedOutHome(
     essentialsColumns: EssentialsColumns,
-    toolbarPlacement: ToolbarPlacement,
-    actionBar: @Composable () -> Unit,
     @StringRes sessionNotice: Int?,
     onSignIn: () -> Unit,
     onOpenHelp: () -> Unit,
@@ -76,10 +74,6 @@ internal fun SignedOutHome(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxSize()) {
-        if (toolbarPlacement == ToolbarPlacement.TOP) {
-            actionBar()
-        }
-
         // Scrolls like the real content, so the largest font scale still
         // reaches the prompt.
         Column(
@@ -100,12 +94,6 @@ internal fun SignedOutHome(
                 onEnterDemo = onEnterDemo,
             )
             Spacer(Modifier.height(18.dp))
-        }
-
-        if (toolbarPlacement == ToolbarPlacement.BOTTOM) {
-            Box(Modifier.fillMaxWidth().homeBottomBarPadding()) {
-                actionBar()
-            }
         }
     }
 }

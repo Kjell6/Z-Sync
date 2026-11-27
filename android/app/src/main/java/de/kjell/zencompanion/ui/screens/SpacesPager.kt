@@ -26,6 +26,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.data.EssentialsColumns
@@ -33,6 +34,7 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.components.EssentialsGrid
 import de.kjell.zencompanion.ui.motion.DampingSwitchSelect
 import de.kjell.zencompanion.ui.motion.StiffnessSwitchSelect
+import de.kjell.zencompanion.util.Haptics
 import kotlin.math.abs
 
 /** Horizontal paging of `SpacePageContainer` — one page is full width. */
@@ -55,6 +57,7 @@ internal fun SpacesPager(
         initialPageOffsetFraction = 0f,
         pageCount = { spaces.size },
     )
+    val context = LocalContext.current
 
     // Keep the index and callback fresh inside the long-lived effect below:
     // it never restarts, so plain captures would read the FIRST composition's
@@ -73,8 +76,19 @@ internal fun SpacesPager(
     // passes 2); feeding that back rewrites `selectedIndex`, which cancels the
     // in-flight scroll below and freezes the pager half-way between two
     // spaces.
+    //
+    // One haptic per settled change, whoever caused it: a swipe settles here,
+    // and so does a switcher tap (it sets the selection, the pager animates to
+    // it, and the animation settles). Scrolling never reaches this point, and
+    // the first emission is the page the pager opened on, so launch is silent.
     LaunchedEffect(pagerState) {
+        var isFirstSettle = true
         snapshotFlow { pagerState.settledPage }.collect { page ->
+            if (isFirstSettle) {
+                isFirstSettle = false
+            } else {
+                Haptics.perform(context, Haptics.Kind.SELECTION)
+            }
             if (shouldApplySettledPage(page, currentSelectedIndex, programmaticTarget)) {
                 currentOnSelect(page)
             }

@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,12 +11,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -47,10 +43,7 @@ import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.BrowserVisit
 import de.kjell.zencompanion.data.searchVisits
 import de.kjell.zencompanion.ui.components.Favicon
-import de.kjell.zencompanion.ui.sheets.SheetContentTopSpacing
-import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
-import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.liftBorder
@@ -70,14 +63,15 @@ internal fun dayOf(time: Long, calendar: Calendar = Calendar.getInstance()): Lon
 }
 
 /**
- * The pages opened in this browser, newest first and grouped by day. The same
- * card look as the Settings and Activity sheets: a quiet day label over one
- * lift card, favicons, app colours only.
+ * The pages opened in this browser, newest first and grouped by day: the
+ * "This phone" page of the history sheet. The same card look as the Settings
+ * and Activity sheets: a quiet day label over one lift card, favicons, app
+ * colours only.
  */
 @Composable
-internal fun BrowserHistoryScreen(
-    onOpen: (BrowserVisit) -> Unit,
-    onClose: () -> Unit,
+internal fun BrowserHistoryContent(
+    onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
     val visits by BrowserHistory.visits.collectAsState()
@@ -91,109 +85,81 @@ internal fun BrowserHistoryScreen(
     val dayFormat = remember { DateFormat.getDateInstance(DateFormat.FULL) }
     val timeFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
 
-    ZenSheet(onDismiss = onClose, skipPartiallyExpanded = true) {
-        Column(
-            // The sheet already applies the status-bar inset and draws the
-            // drag handle above this row, so no extra inset belongs here.
-            modifier = Modifier
-                .fillMaxSize()
-                .background(zen.background),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 8.dp, top = SheetContentTopSpacing, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(zen.background),
+    ) {
+        // Filled field, app-toned instead of Material outline.
+        TextField(
+            value = query,
+            onValueChange = { query = it },
+            singleLine = true,
+            leadingIcon = {
+                Icon(Icons.Outlined.Search, contentDescription = null, tint = zen.ink.copy(alpha = 0.5f))
+            },
+            placeholder = {
                 Text(
-                    text = stringResource(R.string.history_title),
-                    style = ZenType.rounded(20, FontWeight.SemiBold),
-                    color = zen.ink,
-                    modifier = Modifier.weight(1f),
+                    text = stringResource(R.string.history_search),
+                    style = ZenType.rounded(15, FontWeight.Normal),
+                    color = zen.ink.copy(alpha = 0.4f),
                 )
-                IconButton(
-                    onClick = onClose,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = stringResource(R.string.common_done),
-                        tint = zen.ink,
-                    )
-                }
-            }
+            },
+            textStyle = ZenType.rounded(15, FontWeight.Normal),
+            shape = RoundedCornerShape(16.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = zen.lift,
+                unfocusedContainerColor = zen.lift,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                cursorColor = zen.coral,
+                focusedTextColor = zen.ink,
+                unfocusedTextColor = zen.ink,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .border(liftBorder(), RoundedCornerShape(16.dp)),
+        )
 
-            // Filled field, app-toned instead of Material outline.
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                leadingIcon = {
-                    Icon(Icons.Outlined.Search, contentDescription = null, tint = zen.ink.copy(alpha = 0.5f))
-                },
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.history_search),
-                        style = ZenType.rounded(15, FontWeight.Normal),
-                        color = zen.ink.copy(alpha = 0.4f),
-                    )
-                },
-                textStyle = ZenType.rounded(15, FontWeight.Normal),
-                shape = RoundedCornerShape(16.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = zen.lift,
-                    unfocusedContainerColor = zen.lift,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    cursorColor = zen.coral,
-                    focusedTextColor = zen.ink,
-                    unfocusedTextColor = zen.ink,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .border(liftBorder(), RoundedCornerShape(16.dp)),
-            )
-
-            if (found.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = stringResource(
-                            if (query.isBlank()) R.string.history_empty else R.string.history_no_results,
-                        ),
-                        style = ZenType.rounded(15, FontWeight.Medium),
-                        color = zen.ink.copy(alpha = 0.55f),
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        start = 20.dp,
-                        end = 20.dp,
-                        top = 6.dp,
-                        bottom = 32.dp,
+        if (found.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = stringResource(
+                        if (query.isBlank()) R.string.history_empty else R.string.history_no_results,
                     ),
-                ) {
-                    days.forEachIndexed { dayIndex, (day, group) ->
-                        // One item per label and one per row: a day of history
-                        // only composes as far as it is scrolled to.
-                        item(key = DAY_KEY + day) {
-                            DayLabel(
-                                label = dayFormat.format(Date(day)),
-                                spaced = dayIndex > 0,
-                            )
-                        }
-                        itemsIndexed(group, key = { _, visit -> visit.url }) { index, visit ->
-                            DayRow(
-                                visit = visit,
-                                time = timeFormat.format(Date(visit.lastVisited)),
-                                first = index == 0,
-                                last = index == group.lastIndex,
-                                onOpen = { onOpen(visit) },
-                                onDelete = { BrowserHistory.remove(visit) },
-                            )
-                        }
+                    style = ZenType.rounded(15, FontWeight.Medium),
+                    color = zen.ink.copy(alpha = 0.55f),
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 6.dp,
+                    bottom = 32.dp,
+                ),
+            ) {
+                days.forEachIndexed { dayIndex, (day, group) ->
+                    // One item per label and one per row: a day of history
+                    // only composes as far as it is scrolled to.
+                    item(key = DAY_KEY + day) {
+                        DayLabel(
+                            label = dayFormat.format(Date(day)),
+                            spaced = dayIndex > 0,
+                        )
+                    }
+                    itemsIndexed(group, key = { _, visit -> visit.url }) { index, visit ->
+                        DayRow(
+                            visit = visit,
+                            time = timeFormat.format(Date(visit.lastVisited)),
+                            first = index == 0,
+                            last = index == group.lastIndex,
+                            onOpen = { onOpen(visit.url) },
+                            onDelete = { BrowserHistory.remove(visit) },
+                        )
                     }
                 }
             }

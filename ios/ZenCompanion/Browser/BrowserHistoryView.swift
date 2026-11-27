@@ -6,6 +6,9 @@ struct BrowserHistoryView: View {
     /// Opens the picked page: in the page behind the sheet, or in a new one
     /// when the overview came up without a page.
     var onOpen: (BrowserVisit) -> Void
+    /// Shown inside the archive sheet's own navigation stack: no stack of its
+    /// own, no title and no Done, which the sheet keeps.
+    var embedded = false
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -20,24 +23,32 @@ struct BrowserHistoryView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            content
-                .background(Palette.background(scheme).ignoresSafeArea())
-                .navigationTitle(Text("history.title"))
-                .navigationBarTitleDisplayMode(.inline)
-                .searchable(
-                    text: $query,
-                    placement: .navigationBarDrawer(displayMode: .automatic),
-                    prompt: Text("history.search")
-                )
-                .toolbar {
+        if embedded {
+            pane
+        } else {
+            NavigationStack { pane }
+        }
+    }
+
+    private var pane: some View {
+        content
+            .background(Palette.background(scheme).ignoresSafeArea())
+            .navigationTitle(embedded ? Text(verbatim: "") : Text("history.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(
+                text: $query,
+                placement: .navigationBarDrawer(displayMode: .automatic),
+                prompt: Text("history.search")
+            )
+            .toolbar {
+                if !embedded {
                     ToolbarItem(placement: .confirmationAction) {
                         ToolbarIconButton(systemName: "xmark", accessibilityKey: "common.done") {
                             dismiss()
                         }
                     }
                 }
-        }
+            }
     }
 
     @ViewBuilder

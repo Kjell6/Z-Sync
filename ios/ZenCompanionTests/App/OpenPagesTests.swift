@@ -443,4 +443,31 @@ final class OpenPagesTests: XCTestCase {
         PrivateBrowsing.discard(id)
         try await Task.sleep(for: .milliseconds(500))
     }
+
+    // MARK: - Saving while the browser stays up
+
+    func testSavingStayingPagesKeepsThePageOnScreenAndSavesIt() {
+        let directory = tempDirectory()
+        let pages = store(directory: directory)
+        let page = pages.open(url: a, title: "A")
+
+        pages.saveStayingPages()
+
+        XCTAssertEqual(pages.activeID, page.id, "The page on screen stays the current one")
+        XCTAssertNotNil(page.model.webView, "It is not put to sleep like a closing browser would")
+        XCTAssertTrue(page.isKept, "With every page kept, a web page would stay")
+        XCTAssertEqual(store(directory: directory).pages.map(\.url), [a], "And it is saved as such")
+    }
+
+    func testSavingStayingPagesKeepsNothingWhenOnlyChosenPagesStay() {
+        let directory = tempDirectory()
+        let pages = store(directory: directory, preferences: choosing())
+        let page = pages.open(url: a, title: "A")
+
+        pages.saveStayingPages()
+
+        XCTAssertEqual(pages.activeID, page.id)
+        XCTAssertFalse(page.isKept)
+        XCTAssertTrue(store(directory: directory).pages.isEmpty)
+    }
 }

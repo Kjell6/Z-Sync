@@ -154,9 +154,6 @@
     <string name="settings_save_kind_pinned">Pinned tab</string>
     <string name="settings_save_kind_normal">Normal tab</string>
     <string name="settings_save_kind_normal_hint">Turn on “Include unpinned tabs” in Zen’s Settings → Sync to pin as normal tabs.</string>
-    <string name="settings_toolbar">Toolbar position</string>
-    <string name="settings_toolbar_top">Top</string>
-    <string name="settings_toolbar_bottom">Bottom</string>
     <string name="settings_about_section">About</string>
     <string name="settings_browser_section">Browser</string>
     <string name="settings_search">Search</string>
@@ -337,6 +334,8 @@
     <!-- Browsing history -->
     <string name="history_title">Browsing History</string>
     <string name="history_search">Search history</string>
+    <string name="history_this_phone">This phone</string>
+    <string name="history_zen">Zen</string>
     <string name="history_empty">Pages you open will show up here</string>
     <string name="history_no_results">No pages found</string>
     <string name="history_delete">Delete</string>

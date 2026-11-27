@@ -61,6 +61,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Check
@@ -250,6 +251,8 @@ private val DockInset = 7.dp
  * Bottom browser chrome (port of iOS `MiniBrowserChrome`), bottom to top:
  *
  *   [pages] [x] [⋯]   the open pages, the way out, the menu
+ *   [pages] [+] [⋯]   with the spaces behind the browser: a new page
+ *   [history] [+] [spaces]  the same row over the overview, with them
  *   [navigation bar]  back, forward, favicon, title, reload
  *   [menu panel]      only while the menu is open: it grows above the bar
  *
@@ -266,9 +269,13 @@ internal fun MiniBrowserBar(
     /** Signed out there is no pin control and no save confirmation. */
     signedIn: Boolean,
     onClose: () -> Unit,
+    /** The spaces lie behind the browser: the middle of the dock opens a new page. */
+    leavesToSpaces: Boolean = false,
     /** Open pages on this phone; the dock's button shows the count. */
     pageCount: Int,
     onOpenPages: () -> Unit,
+    /** A new page from the dock; with the spaces behind the browser only. */
+    onNewPage: () -> Unit = {},
     /** The page has no history left, but a link opened it: Back returns there. */
     canReturnToOpener: Boolean,
     onReturnToOpener: () -> Unit,
@@ -509,7 +516,9 @@ internal fun MiniBrowserBar(
                         ink = zen.ink,
                         pageCount = pageCount,
                         onOpenPages = onOpenPages,
+                        onNewPage = onNewPage,
                         onClose = onClose,
+                        leavesToSpaces = leavesToSpaces,
                         onToggleMenu = {
                             if (state.menuExpanded) viewModel.collapseMenu() else viewModel.toggleMenu()
                         },
@@ -965,6 +974,9 @@ private fun Dock(
     ink: Color,
     pageCount: Int,
     onOpenPages: () -> Unit,
+    /** The spaces lie behind the browser: the middle opens a new page. */
+    leavesToSpaces: Boolean = false,
+    onNewPage: () -> Unit = {},
     onClose: () -> Unit,
     onToggleMenu: () -> Unit,
 ) {
@@ -992,7 +1004,18 @@ private fun Dock(
 
         Spacer(Modifier.weight(1f))
 
-        LeaveBrowserButton(ink = ink, onClick = onClose)
+        // With the spaces behind the browser there is nothing to close: the
+        // middle opens a new page, as the overview's plus does.
+        if (leavesToSpaces) {
+            DockButton(
+                icon = Icons.Outlined.Add,
+                description = stringResource(R.string.kept_new_page),
+                tint = ink,
+                onClick = onNewPage,
+            )
+        } else {
+            LeaveBrowserButton(ink = ink, onClick = onClose)
+        }
 
         Spacer(Modifier.weight(1f))
 
@@ -1020,7 +1043,8 @@ private fun LeaveBrowserButton(ink: Color, onClick: () -> Unit) {
 
 /**
  * The overview's controls, drawn exactly where the browser's dock has its own.
- * A long press on the plus closes everything.
+ * A long press on the plus closes everything. With the spaces behind the
+ * browser the row ends on them, where a browser without one ends on its close.
  */
 @Composable
 internal fun OverviewDock(
@@ -1028,11 +1052,31 @@ internal fun OverviewDock(
     onOpenHistory: () -> Unit,
     onPlusLongPress: () -> Unit,
     onLeave: () -> Unit,
+    /** The spaces lie behind the browser: the way out goes to them. */
+    leavesToSpaces: Boolean = false,
     plusMenu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
     val navigationInset = dockNavigationInset()
+
+    /** A tap opens a new page, a long press closes everything. */
+    val plus: @Composable () -> Unit = {
+        Box {
+            DockButton(
+                icon = Icons.Outlined.Add,
+                description = stringResource(R.string.kept_new_page),
+                tint = zen.ink,
+                onLongClick = onPlusLongPress,
+                // The same label the custom action carries: a long press is
+                // invisible to TalkBack, so the action has to be listed.
+                onLongClickLabel = stringResource(R.string.kept_close_all_label),
+                onClick = onNewPage,
+            )
+            plusMenu()
+        }
+    }
+
     Row(
         modifier = modifier
             // The same column as the browser bar on a wide screen.
@@ -1052,34 +1096,35 @@ internal fun OverviewDock(
             onClick = onOpenHistory,
         )
         Spacer(Modifier.weight(1f))
-        DockButton(
-            icon = Icons.Outlined.Close,
-            description = stringResource(R.string.browser_close),
-            tint = zen.ink,
-            width = CloseWidth,
-            height = CloseHeight,
-            onClick = onLeave,
-        )
-        Spacer(Modifier.weight(1f))
-        Box {
+        if (leavesToSpaces) {
+            // The spaces lie behind the browser: three even buttons, the
+            // plus in the middle as it is over a page.
+            plus()
+            Spacer(Modifier.weight(1f))
             DockButton(
-                icon = Icons.Outlined.Add,
-                description = stringResource(R.string.kept_new_page),
+                icon = Icons.AutoMirrored.Outlined.ViewSidebar,
+                description = "Show spaces",
                 tint = zen.ink,
-                onLongClick = onPlusLongPress,
-                // The same label the custom action carries: a long press is
-                // invisible to TalkBack, so the action has to be listed.
-                onLongClickLabel = stringResource(R.string.kept_close_all_label),
-                onClick = onNewPage,
+                onClick = onLeave,
             )
-            plusMenu()
+        } else {
+            DockButton(
+                icon = Icons.Outlined.Close,
+                description = stringResource(R.string.browser_close),
+                tint = zen.ink,
+                width = CloseWidth,
+                height = CloseHeight,
+                onClick = onLeave,
+            )
+            Spacer(Modifier.weight(1f))
+            plus()
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DockButton(
+internal fun DockButton(
     icon: ImageVector,
     description: String,
     tint: Color,
@@ -1088,6 +1133,7 @@ private fun DockButton(
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
     val content: @Composable () -> Unit = {
@@ -1104,7 +1150,7 @@ private fun DockButton(
         // A native Material surface: the theme's ripple and press motion.
         Surface(
             onClick = onClick,
-            modifier = Modifier.size(width, height),
+            modifier = modifier.size(width, height),
             shape = DockShape,
             color = zen.lift,
             border = liftBorder(),
@@ -1115,7 +1161,7 @@ private fun DockButton(
         // does not expose: the same look with the theme's press and ripple.
         val source = remember { MutableInteractionSource() }
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .size(width, height)
                 .rowPressFeedback(source)
                 .clip(DockShape)

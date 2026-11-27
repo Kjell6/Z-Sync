@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +42,7 @@ import de.kjell.zencompanion.ui.motion.DampingFolderBody
 import de.kjell.zencompanion.ui.motion.StiffnessFolderBody
 import de.kjell.zencompanion.ui.theme.rowPressFeedback
 import de.kjell.zencompanion.ui.theme.rowTitleMaxLines
+import de.kjell.zencompanion.util.Haptics
 
 /**
  * Native Material 3 Folder Block.
@@ -62,22 +64,31 @@ fun FolderBlock(
     val fallbackName = stringResource(R.string.tabs_folder)
     var isExpanded by remember { mutableStateOf(false) }
     val source = remember { MutableInteractionSource() }
+    val context = LocalContext.current
 
     // Horizontal padding comes from the CALLER (top-level = 20.dp, matching
     // the tab rows). Nested FolderBlocks receive no extra padding, so tabs
     // and sub-folders on the same nesting level share the same indent —
     // each nesting level adds exactly `expandedIndent` for both.
     Column(modifier) {
-        Box(Modifier.fillMaxWidth()) {
+        // The press transform lives on this Box, not on the clickable Surface,
+        // so the folder silhouette and the title share ONE transform. Applied
+        // to the Surface alone it scaled only the text: the icon is drawn as a
+        // sibling above it, so at the tap that toggles the folder the title
+        // sprang to 0.95 and back (Material's spatial spring overshoots) while
+        // the icon stood still — the pair visibly wobbled. Tab rows never show
+        // this because their favicon sits inside the same Surface.
+        Box(Modifier.fillMaxWidth().rowPressFeedback(source)) {
             Surface(
-                onClick = { isExpanded = !isExpanded },
+                onClick = {
+                    Haptics.perform(context, Haptics.Kind.SELECTION)
+                    isExpanded = !isExpanded
+                },
                 color = Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 shape = RoundedCornerShape(12.dp),
                 interactionSource = source,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .rowPressFeedback(source),
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -119,10 +130,19 @@ fun FolderBlock(
 
         AnimatedVisibility(
             visible = isExpanded,
+            // The body grows DOWN from the header's bottom edge and shrinks
+            // back up into it (`Alignment.Top`), so the header row above never
+            // moves or resizes: only the content below the header expands.
             enter = fadeIn(spring(dampingRatio = DampingFolderBody, stiffness = StiffnessFolderBody)) +
-                expandVertically(spring(dampingRatio = DampingFolderBody, stiffness = StiffnessFolderBody)),
+                expandVertically(
+                    animationSpec = spring(dampingRatio = DampingFolderBody, stiffness = StiffnessFolderBody),
+                    expandFrom = Alignment.Top,
+                ),
             exit = fadeOut(spring(dampingRatio = DampingFolderBody, stiffness = StiffnessFolderBody)) +
-                shrinkVertically(spring(dampingRatio = DampingFolderBody, stiffness = StiffnessFolderBody)),
+                shrinkVertically(
+                    animationSpec = spring(dampingRatio = DampingFolderBody, stiffness = StiffnessFolderBody),
+                    shrinkTowards = Alignment.Top,
+                ),
         ) {
             // iOS parity (SpacesBrowserView.FolderBlock): tabs and sub-folders
             // get the SAME leading indent. Recursion provides the depth; no

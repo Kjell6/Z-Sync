@@ -414,44 +414,6 @@ final class BrowserModelTests: XCTestCase {
     }
     // MARK: - Toolbar placement
 
-    func testToolbarPlacementDefaultsToBottomAndPrefersAppGroup() {
-        XCTAssertEqual(makeModel(FakeSpacesRepository()).toolbarPlacement, .bottom)
-
-        let appGroupWins = FakePreferences()
-        appGroupWins.setString(ToolbarPlacement.bottom.rawValue, PreferenceKeys.toolbarPlacement, scope: .standard)
-        appGroupWins.setString(ToolbarPlacement.top.rawValue, PreferenceKeys.toolbarPlacement, scope: .appGroup)
-        XCTAssertEqual(
-            makeModel(FakeSpacesRepository(), preferences: appGroupWins).toolbarPlacement,
-            .top
-        )
-
-        let standardOnly = FakePreferences()
-        standardOnly.setString(ToolbarPlacement.bottom.rawValue, PreferenceKeys.toolbarPlacement, scope: .standard)
-        XCTAssertEqual(
-            makeModel(FakeSpacesRepository(), preferences: standardOnly).toolbarPlacement,
-            .bottom
-        )
-    }
-
-    func testToolbarPlacementIgnoresUnknownStoredValue() {
-        let prefs = FakePreferences()
-        prefs.setString("sideways", PreferenceKeys.toolbarPlacement, scope: .appGroup)
-
-        XCTAssertEqual(makeModel(FakeSpacesRepository(), preferences: prefs).toolbarPlacement, .bottom)
-    }
-
-    func testSetToolbarPlacementMirrorsChoiceWithoutPersisting() {
-        let prefs = FakePreferences()
-        let model = makeModel(FakeSpacesRepository(), preferences: prefs)
-
-        model.setToolbarPlacement(.top)
-
-        XCTAssertEqual(model.toolbarPlacement, .top)
-        // Persistence is SettingsModel's job; the browser model only mirrors.
-        XCTAssertFalse(prefs.hasObject(PreferenceKeys.toolbarPlacement, scope: .appGroup))
-        XCTAssertFalse(prefs.hasObject(PreferenceKeys.toolbarPlacement, scope: .standard))
-    }
-
     // MARK: - Open into search
 
     private func searchPreferences(enabled: Bool = true) -> FakePreferences {

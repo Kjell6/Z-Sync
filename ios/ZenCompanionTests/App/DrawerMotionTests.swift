@@ -1,0 +1,143 @@
+import XCTest
+
+@testable import ZenCompanion
+
+/// The drawer's motion as numbers, without a view: how far it travels, where
+/// the finger puts it, where it comes to rest, and how fast the spring starts.
+final class DrawerMotionTests: XCTestCase {
+    // MARK: - Travel
+
+    func testTravelIsAshareOfTheWidth() {
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 402), 402 * 0.88, accuracy: 0.001)
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 390), 343.2, accuracy: 0.001)
+    }
+
+    func testTravelStopsOnAWideScreen() {
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 1024), 560)
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 640), 560)
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 636), 559.68, accuracy: 0.001)
+    }
+
+    func testNoTravelOnAZeroWidth() {
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 0), 0)
+    }
+
+    // MARK: - Progress
+
+    func testProgressFromClosedFollowsTheFinger() {
+        let travel: CGFloat = 400
+        XCTAssertEqual(DrawerMotion.progress(restingOpen: false, translation: 0, travel: travel), 0)
+        XCTAssertEqual(DrawerMotion.progress(restingOpen: false, translation: 200, travel: travel), 0.5)
+        XCTAssertEqual(
+            DrawerMotion.progress(restingOpen: false, translation: 40, travel: travel), 0.1, accuracy: 0.001
+        )
+    }
+
+    func testProgressFromClosedStaysWithinTheWay() {
+        let travel: CGFloat = 400
+        XCTAssertEqual(DrawerMotion.progress(restingOpen: false, translation: -100, travel: travel), 0)
+        XCTAssertEqual(DrawerMotion.progress(restingOpen: false, translation: 600, travel: travel), 1)
+    }
+
+    func testProgressFromOpenFollowsTheFingerBack() {
+        let travel: CGFloat = 400
+        XCTAssertEqual(DrawerMotion.progress(restingOpen: true, translation: 0, travel: travel), 1)
+        XCTAssertEqual(DrawerMotion.progress(restingOpen: true, translation: -200, travel: travel), 0.5)
+    }
+
+    func testProgressFromOpenStaysWithinTheWay() {
+        let travel: CGFloat = 400
+        XCTAssertEqual(DrawerMotion.progress(restingOpen: true, translation: 100, travel: travel), 1)
+        XCTAssertEqual(DrawerMotion.progress(restingOpen: true, translation: -600, travel: travel), 0)
+    }
+
+    func testProgressWithoutTravelStaysWhereItRested() {
+        XCTAssertEqual(DrawerMotion.progress(restingOpen: false, translation: 200, travel: 0), 0)
+        XCTAssertEqual(DrawerMotion.progress(restingOpen: true, translation: -200, travel: 0), 1)
+    }
+
+    // MARK: - Coming to rest
+
+    func testASlowReleaseFromClosedCommitsPastTheFraction() {
+        XCTAssertFalse(DrawerMotion.settlesOpen(restingOpen: false, progress: 0.349, velocity: 0))
+        XCTAssertTrue(DrawerMotion.settlesOpen(restingOpen: false, progress: 0.351, velocity: 0))
+        XCTAssertFalse(DrawerMotion.settlesOpen(restingOpen: false, progress: 0, velocity: 0))
+        XCTAssertTrue(DrawerMotion.settlesOpen(restingOpen: false, progress: 1, velocity: 0))
+    }
+
+    func testASlowReleaseFromOpenComesBackPastTheFraction() {
+        XCTAssertFalse(DrawerMotion.settlesOpen(restingOpen: true, progress: 0.649, velocity: 0))
+        XCTAssertTrue(DrawerMotion.settlesOpen(restingOpen: true, progress: 0.651, velocity: 0))
+        XCTAssertFalse(DrawerMotion.settlesOpen(restingOpen: true, progress: 0, velocity: 0))
+        XCTAssertTrue(DrawerMotion.settlesOpen(restingOpen: true, progress: 1, velocity: 0))
+    }
+
+    func testAFlickDecidesAgainstThePosition() {
+        // A flick toward open opens even from the start of the way.
+        XCTAssertTrue(DrawerMotion.settlesOpen(restingOpen: false, progress: 0.01, velocity: 400))
+        // A flick toward closed closes even from the open position.
+        XCTAssertFalse(DrawerMotion.settlesOpen(restingOpen: true, progress: 0.99, velocity: -400))
+        // The flick overrides the resting state too.
+        XCTAssertTrue(DrawerMotion.settlesOpen(restingOpen: true, progress: 0.5, velocity: 400))
+        XCTAssertFalse(DrawerMotion.settlesOpen(restingOpen: false, progress: 0.5, velocity: -400))
+    }
+
+    // MARK: - The spring
+
+    func testTheFingerSpeedCarriesOverInTravels() {
+        XCTAssertEqual(DrawerMotion.startVelocity(velocity: 400, travel: 400, towardOpen: true), 1)
+        XCTAssertEqual(DrawerMotion.startVelocity(velocity: -800, travel: 400, towardOpen: false), -2)
+    }
+
+    func testSpeedAwayFromTheTargetIsNotCarriedOver() {
+        XCTAssertEqual(DrawerMotion.startVelocity(velocity: -400, travel: 400, towardOpen: true), 0)
+        XCTAssertEqual(DrawerMotion.startVelocity(velocity: 400, travel: 400, towardOpen: false), 0)
+    }
+
+    func testTheStartSpeedIsCapped() {
+        XCTAssertEqual(DrawerMotion.startVelocity(velocity: 4000, travel: 400, towardOpen: true), 8)
+        XCTAssertEqual(DrawerMotion.startVelocity(velocity: -4000, travel: 400, towardOpen: false), -8)
+        XCTAssertEqual(DrawerMotion.startVelocity(velocity: 400, travel: 0, towardOpen: true), 0)
+    }
+
+    func testTheSpringStartsWhereTheFingerLeftIt() {
+        let step = DrawerMotion.spring(start: 0.3, velocity: 2, target: 1, time: 0)
+        XCTAssertEqual(step.position, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(step.velocity, 2, accuracy: 0.0001)
+    }
+
+    func testTheGlideNeverPassesTheTarget() {
+        // A fast flick close to the target would swing the spring past it;
+        // the glide stops on the target instead. Both directions.
+        for (start, target, sign) in [(CGFloat(0), CGFloat(1), CGFloat(1)), (1, 0, -1)] {
+            for offset: CGFloat in [0, 0.4, 0.9] {
+                for speed: CGFloat in [0, 2, 8] {
+                    let from = start + offset * (target - start)
+                    var time = 0.0
+                    var arrived = false
+                    while time < 2, !arrived {
+                        let step = DrawerMotion.glide(start: from, velocity: sign * speed, target: target, time: time)
+                        XCTAssertGreaterThanOrEqual(step.position, 0)
+                        XCTAssertLessThanOrEqual(step.position, 1)
+                        arrived = step.arrived
+                        time += 1.0 / 120
+                    }
+                    XCTAssertTrue(arrived, "from \(from) at \(speed) never arrived")
+                    let last = DrawerMotion.glide(start: from, velocity: sign * speed, target: target, time: time)
+                    XCTAssertEqual(last.position, target)
+                }
+            }
+        }
+    }
+
+    func testTheSpringComesToRestInAboutHalfASecondToASecond() {
+        var time = 0.0
+        while time < 3 {
+            let step = DrawerMotion.spring(start: 1, velocity: 0, target: 0, time: time)
+            if DrawerMotion.isAtRest(position: step.position, velocity: step.velocity, target: 0) { break }
+            time += 1.0 / 120
+        }
+        XCTAssertGreaterThan(time, 0.5)
+        XCTAssertLessThan(time, 1.2)
+    }
+}

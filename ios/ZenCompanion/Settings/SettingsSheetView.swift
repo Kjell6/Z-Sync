@@ -12,10 +12,8 @@ struct SettingsSheet: View {
     let loadError: String?
     let scheme: ColorScheme
     var normalTabsCapability: NormalTabsCapability = .absent
-    /// Called right after the user picks a toolbar placement, so the screen
-    /// behind the sheet re-renders immediately instead of on dismissal.
-    var onToolbarPlacementChange: (ToolbarPlacement) -> Void = { _ in }
-    /// Same for the essentials-per-row choice, which the start-page grid reads.
+    /// Called right after the user picks the essentials-per-row count, so the
+    /// start-page grid re-renders immediately instead of on dismissal.
     var onEssentialsColumnsChange: (EssentialsColumns) -> Void = { _ in }
     /// Starts the Mozilla sign-in from the signed-out account row.
     var onSignIn: () -> Void = {}
@@ -51,7 +49,9 @@ struct SettingsSheet: View {
                     accountCard
                     saveKindCard
                     browserSection
-                    layoutSection(model: model)
+                    if access.showsEssentialsColumns {
+                        layoutSection(model: model)
+                    }
                     feedbackSection
                     aboutSection
                     footer
@@ -331,27 +331,6 @@ struct SettingsSheet: View {
                         } label: {
                             SettingsMenuValue(text: model.essentialsColumns.title, scheme: scheme)
                         }
-                    }
-
-                    SettingsHairline(scheme: scheme)
-                }
-
-                SettingsRow(title: "settings.toolbar", systemImage: "arrow.up.and.down", scheme: scheme) {
-                    Menu {
-                        ForEach(ToolbarPlacement.allCases) { placement in
-                            Button {
-                                model.toolbarPlacement = placement
-                                onToolbarPlacementChange(placement)
-                            } label: {
-                                if model.toolbarPlacement == placement {
-                                    Label(placement.title, systemImage: "checkmark")
-                                } else {
-                                    Text(placement.title)
-                                }
-                            }
-                        }
-                    } label: {
-                        SettingsMenuValue(text: model.toolbarPlacement.title, scheme: scheme)
                     }
                 }
             }

@@ -12,7 +12,6 @@ import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SnapshotCache
-import de.kjell.zencompanion.data.ToolbarPlacement
 import de.kjell.zencompanion.data.WhatsNewRepository
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.SyncError
@@ -324,26 +323,6 @@ class AppViewModelTests {
 
         repository.setSaveKind(SaveKind.PINNED)
         assertEquals(SaveKind.PINNED, repository.load().saveKind)
-    }
-
-    @Test
-    fun toolbarPlacementPersistsThroughPreferencesRepository() {
-        val repository = AndroidPreferencesRepository(context)
-
-        assertEquals(ToolbarPlacement.BOTTOM, repository.load().toolbarPlacement)
-
-        repository.setToolbarPlacement(ToolbarPlacement.BOTTOM)
-        assertEquals(ToolbarPlacement.BOTTOM, repository.load().toolbarPlacement)
-
-        repository.setToolbarPlacement(ToolbarPlacement.TOP)
-        assertEquals(ToolbarPlacement.TOP, repository.load().toolbarPlacement)
-    }
-
-    @Test
-    fun toolbarPlacementFromStorageIgnoresUnknownValue() {
-        assertEquals(ToolbarPlacement.BOTTOM, ToolbarPlacement.fromStorage(null))
-        assertEquals(ToolbarPlacement.BOTTOM, ToolbarPlacement.fromStorage("sideways"))
-        assertEquals(ToolbarPlacement.BOTTOM, ToolbarPlacement.fromStorage("bottom"))
     }
 
     private fun oneSpaceBrowser() = FakeBrowserRepository(
@@ -1013,10 +992,6 @@ private class FakePreferencesRepository : PreferencesRepository {
 
     override fun setSaveKind(kind: SaveKind) {
         state = state.copy(saveKind = kind)
-    }
-
-    override fun setToolbarPlacement(placement: ToolbarPlacement) {
-        state = state.copy(toolbarPlacement = placement)
     }
 
     override fun setOpenIntoSearch(enabled: Boolean) {

@@ -66,6 +66,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -257,6 +259,13 @@ internal fun OpenPagesOverview(
     val zen = LocalZenColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // The spaces behind the browser: the deck and they are one row.
+    val drawer = LocalSpacesDrawer.current
+    // Read inside the gesture's long-lived loop, so it always sees the current one.
+    val currentDrawer by rememberUpdatedState(drawer)
+    // The card under the deck moves while the spaces come and go; a finger on
+    // the deck is read in root coordinates, where that move does not show.
+    var deckCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     // Fixed when the deck comes up: like the running apps, the deck reorders
     // only the next time it opens, never under the finger or a tapped card.
     val order = remember { pages.store.deckOrder().filter { it.id != excludedCardId }.map { it.id } }
@@ -393,18 +402,22 @@ internal fun OpenPagesOverview(
         Box(
             Modifier
                 .fillMaxSize()
+                .onPlaced { deckCoordinates = it }
                 .then(
                     if (interactive) {
                         Modifier.pointerInput(deck.screen, deck.count) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 if (reveal() < 0.99f) return@awaitEachGesture
+                                fun rootOf(position: Offset): Offset =
+                                    deckCoordinates?.localToRoot(position) ?: position
                                 val list = current
                                 val touchedIndex = list.indices.reversed().firstOrNull { index ->
                                     deck.frame(index.toFloat(), focus.value).contains(down.position)
                                 }
+                                val downRoot = rootOf(down.position)
                                 val velocity = VelocityTracker()
-                                velocity.addPosition(down.uptimeMillis, down.position)
+                                velocity.addPosition(down.uptimeMillis, downRoot)
                                 var travelled = Offset.Zero
                                 val outcome = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                                     var result = DeckTouch.TAP
@@ -414,7 +427,7 @@ internal fun OpenPagesOverview(
                                             result = DeckTouch.LIFTED
                                             break
                                         }
-                                        velocity.addPosition(change.uptimeMillis, change.position)
+                                        velocity.addPosition(change.uptimeMillis, rootOf(change.position))
                                         travelled = change.position - down.position
                                         if (!change.pressed) {
                                             result = DeckTouch.TAP
@@ -456,23 +469,34 @@ internal fun OpenPagesOverview(
                                     else -> DeckDrag.IGNORED
                                 }
                                 val startFocus = focus.value
+                                // The last card; with no cards the empty overview's own place.
+                                val last = (list.size - 1).coerceAtLeast(0).toFloat()
                                 if (axis == DeckDrag.UP) liftedId = list[touchedIndex!!].id
                                 while (true) {
                                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed) break
                                     change.consume()
-                                    velocity.addPosition(change.uptimeMillis, change.position)
+                                    velocity.addPosition(change.uptimeMillis, rootOf(change.position))
                                     val moved = change.position - down.position
                                     when (axis) {
                                         DeckDrag.SIDEWAYS -> {
-                                            val last = (list.size - 1).coerceAtLeast(0).toFloat()
-                                            val raw = startFocus - moved.x / heldSpan
-                                            val banded = when {
-                                                raw < 0f -> raw * 0.3f
-                                                raw > last -> last + (raw - last) * 0.3f
-                                                else -> raw
+                                            // Past the last card the finger runs on into the
+                                            // spaces, which come with it as one row.
+                                            val rootX = rootOf(change.position).x
+                                            val pull = (startFocus - last) * heldSpan - (rootX - downRoot.x)
+                                            val spaces = currentDrawer
+                                            if (spaces != null && (pull > 0f || spaces.isTracking)) {
+                                                scope.launch { focus.snapTo(last) }
+                                                spaces.track(pull.coerceAtLeast(0f))
+                                            } else {
+                                                val raw = startFocus - moved.x / heldSpan
+                                                val banded = when {
+                                                    raw < 0f -> raw * 0.3f
+                                                    raw > last -> last + (raw - last) * 0.3f
+                                                    else -> raw
+                                                }
+                                                scope.launch { focus.snapTo(banded) }
                                             }
-                                            scope.launch { focus.snapTo(banded) }
                                         }
                                         DeckDrag.UP -> {
                                             // Up is one to one. Down gives a little and comes back.
@@ -495,17 +519,24 @@ internal fun OpenPagesOverview(
                                 val speed = velocity.calculateVelocity()
                                 when (axis) {
                                     DeckDrag.SIDEWAYS -> {
-                                        val last = (list.size - 1).coerceAtLeast(0).toFloat()
-                                        val cardsPerSecond = -speed.x / heldSpan
-                                        val settled = kotlin.math.round(focus.value)
-                                        val coasted = kotlin.math.round(focus.value + cardsPerSecond * 0.18f)
-                                        val target = coasted.coerceIn(settled - 4f, settled + 4f).coerceIn(0f, last)
-                                        scope.launch {
-                                            focus.animateTo(
-                                                target,
-                                                spring(stiffness = 220f, visibilityThreshold = 0.002f),
-                                                initialVelocity = cardsPerSecond,
-                                            )
+                                        val spaces = currentDrawer
+                                        if (spaces != null && spaces.isTracking) {
+                                            // The finger lets the spaces go; the deck rests on
+                                            // its last card, with no coast of its own.
+                                            spaces.endTracking(-speed.x)
+                                            scope.launch { focus.snapTo(last) }
+                                        } else {
+                                            val cardsPerSecond = -speed.x / heldSpan
+                                            val settled = kotlin.math.round(focus.value)
+                                            val coasted = kotlin.math.round(focus.value + cardsPerSecond * 0.18f)
+                                            val target = coasted.coerceIn(settled - 4f, settled + 4f).coerceIn(0f, last)
+                                            scope.launch {
+                                                focus.animateTo(
+                                                    target,
+                                                    spring(stiffness = 220f, visibilityThreshold = 0.002f),
+                                                    initialVelocity = cardsPerSecond,
+                                                )
+                                            }
                                         }
                                     }
                                     DeckDrag.UP -> {
@@ -603,6 +634,24 @@ internal fun OpenPagesOverview(
                             },
                     )
                 }
+            }
+        }
+
+        // The grip on the cards' right edge: the deck and the spaces are one
+        // row, and the finger goes on from the last card into them. Only once
+        // the deck has come to rest, like the deck's own gestures.
+        if (drawer != null && interactive) {
+            val currentReveal by rememberUpdatedState(reveal)
+            val settled by remember { derivedStateOf { currentReveal() >= 0.99f } }
+            if (settled) {
+                DrawerGrip(
+                    drawer = drawer,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        // Centred over the cards, above the strip under them.
+                        .offset(y = with(density) { -(bottomBandPx / 2f).toDp() })
+                        .zIndex(20f),
+                )
             }
         }
     }

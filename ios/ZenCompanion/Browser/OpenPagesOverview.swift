@@ -229,9 +229,15 @@ struct OpenPagesOverview: View {
     var topInset: CGFloat
     /// Height of the browser's dock, which stays over the overview.
     var bottomClearance: CGFloat
+    /// Settings, from the deck's top trailing corner. Nil hides the button:
+    /// screens without a settings sheet (the browser's own previews) keep none.
+    var onOpenSettings: (() -> Void)?
     var onOpen: (OpenPage) -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.spacesDrawer) private var spacesDrawer
+    /// A pull into the spaces is under way (see `DrawerDragCancellation`).
+    @GestureState private var pullingDrawer = false
     @State private var pinError: String?
     /// The card in focus; between two whole numbers while the deck moves.
     @State private var focus: CGFloat
@@ -261,6 +267,7 @@ struct OpenPagesOverview: View {
         aheadReveal: CGFloat,
         topInset: CGFloat,
         bottomClearance: CGFloat,
+        onOpenSettings: (() -> Void)? = nil,
         onOpen: @escaping (OpenPage) -> Void
     ) {
         self.pages = pages
@@ -274,6 +281,7 @@ struct OpenPagesOverview: View {
         self.aheadReveal = aheadReveal
         self.topInset = topInset
         self.bottomClearance = bottomClearance
+        self.onOpenSettings = onOpenSettings
         self.onOpen = onOpen
         let ordered = pages.deckOrder.filter { $0.id != excludedCardID }
         _order = State(initialValue: ordered.map(\.id))
@@ -306,6 +314,15 @@ struct OpenPagesOverview: View {
                 }
             }
             .simultaneousGesture(deckGesture(deck))
+            .simultaneousGesture(drawerPullGesture(deck))
+            .modifier(OptionalDrawerDragCancellation(drawer: spacesDrawer, dragging: pullingDrawer))
+            // On the spaces drawer, the spaces open from here and only here.
+            .overlay(alignment: .trailing) {
+                if let spacesDrawer, reveal > 0.99 {
+                    DrawerGrip(drawer: spacesDrawer)
+                        .padding(.bottom, bottomClearance / 2)
+                }
+            }
         }
         // The cards are laid out from the reader's origin, so the finger is
         // read from there too. In global space it would be off by the side
@@ -317,6 +334,16 @@ struct OpenPagesOverview: View {
         // be a little wider than its page, and the page would jump sideways
         // and resize as it turns into its card.
         .ignoresSafeArea(edges: .vertical)
+        // Settings sits in the deck's top corner, under the status bar. Only
+        // once the deck has come to rest, so it never rides a transition.
+        .overlay(alignment: .topTrailing) {
+            if let onOpenSettings, reveal > 0.99 {
+                // The overlay already keeps out of the status bar's safe area.
+                settingsButton(onOpenSettings)
+                    .padding(.top, 8)
+                    .padding(.trailing, 20)
+            }
+        }
         .onChange(of: pages.pages.map(\.id)) { _, _ in
             // A page can go without passing through `close`: a popup that
             // closes itself, a page that expires. The deck must rest on a
@@ -399,7 +426,17 @@ struct OpenPagesOverview: View {
                 switch dragAxis {
                 case .sideways:
                     let start = dragStartFocus ?? focus
-                    focus = rubberBanded(start - value.translation.width / span(deck))
+                    let position = start - value.translation.width / span(deck)
+                    let last = CGFloat(max(0, visiblePages.count - 1))
+                    // On the spaces drawer, past the last card the browser
+                    // moves aside instead (see `drawerPullGesture`) and the
+                    // deck holds. While the card moves, this space moves with
+                    // it, so the drawer's own pull decides, not this one.
+                    if let spacesDrawer, spacesDrawer.progress > 0 || position > last {
+                        focus = last
+                        return
+                    }
+                    focus = rubberBanded(position)
                 case .up:
                     let height = value.translation.height
                     // Up is one to one. Down gives a little and comes back.
@@ -414,10 +451,35 @@ struct OpenPagesOverview: View {
                 dragAxis = nil
                 dragStartFocus = nil
                 switch axis {
-                case .sideways: settle(velocity: value.velocity.width, in: deck)
+                case .sideways:
+                    // A swipe that ran on into the drawer leaves the deck where it is.
+                    let last = CGFloat(max(0, visiblePages.count - 1))
+                    let intoDrawer = spacesDrawer != nil && focus >= last && value.velocity.width < 0
+                    settle(velocity: intoDrawer ? 0 : value.velocity.width, in: deck)
                 case .up: releaseLift(value, in: deck)
                 default: break
                 }
+            }
+    }
+
+    /// The deck and the spaces are one row: a swipe to the left that runs
+    /// past the last card goes on to pull the browser aside, in the same
+    /// move. Measured on the screen, since the deck's own space moves with
+    /// the browser card and in it the finger would seem to stand still.
+    private func drawerPullGesture(_ deck: PageDeckGeometry) -> some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .updating($pullingDrawer) { _, pulling, _ in pulling = true }
+            .onChanged { value in
+                guard let drawer = spacesDrawer, dragAxis == .sideways, let start = dragStartFocus else { return }
+                let last = CGFloat(max(0, visiblePages.count - 1))
+                // Points the finger has gone past the place where the deck
+                // reached its last card.
+                let pull = (start - last) * span(deck) - value.translation.width
+                if pull > 0 || drawer.isTracking { drawer.track(max(0, pull)) }
+            }
+            .onEnded { value in
+                guard let drawer = spacesDrawer, drawer.isTracking else { return }
+                drawer.endTracking(velocity: -value.velocity.width)
             }
     }
 
@@ -526,6 +588,28 @@ struct OpenPagesOverview: View {
         .task(id: pages.activeID ?? pages.pages.first?.id) {
             if let page = pages.active ?? pages.pages.first { await pages.loadShot(of: page) }
         }
+    }
+
+    // MARK: - Settings
+
+    /// The dock's own round glass control, in the deck's top corner. It is the
+    /// only way into Settings from the browser now that the spaces carry no
+    /// action bar.
+    private func settingsButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "gearshape")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Palette.ink(scheme))
+                .frame(
+                    width: MiniBrowserChromeMetrics.overviewDockHeight,
+                    height: MiniBrowserChromeMetrics.overviewDockHeight
+                )
+                .contentShape(Capsule())
+                .floatingGlassCapsule()
+        }
+        .buttonStyle(PressedButtonStyle())
+        .accessibilityLabel(Text("Settings"))
+        .accessibilityHidden(spacesDrawer?.isOpen == true)
     }
 
     // MARK: - Empty
@@ -701,6 +785,7 @@ private struct OpenPageCard<Menu: View>: View {
     @ViewBuilder var menu: () -> Menu
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.spacesDrawer) private var spacesDrawer
 
     private let iconSide: CGFloat = 22
     private let headerInset: CGFloat = 20
@@ -767,7 +852,7 @@ private struct OpenPageCard<Menu: View>: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, onOpen)
             .accessibilityAction(named: Text("kept.close_page")) { onClose() }
-            .accessibilityHidden(hidesPicture)
+            .accessibilityHidden(hidesPicture || spacesDrawer?.isOpen == true)
             .task(id: isNear) {
                 if isNear {
                     await store.loadShot(of: page)
@@ -918,5 +1003,19 @@ struct PrivatePageCover: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .environment(\.colorScheme, .dark)
+    }
+}
+
+/// `DrawerDragCancellation` for a view that may not sit on a drawer.
+private struct OptionalDrawerDragCancellation: ViewModifier {
+    let drawer: SpacesDrawer?
+    let dragging: Bool
+
+    func body(content: Content) -> some View {
+        if let drawer {
+            content.modifier(DrawerDragCancellation(drawer: drawer, dragging: dragging))
+        } else {
+            content
+        }
     }
 }

@@ -44,10 +44,10 @@ import de.kjell.zencompanion.data.BrowserVisit
 import de.kjell.zencompanion.data.searchVisits
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.ZenListCardCorner
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.liftBorder
-import de.kjell.zencompanion.ui.theme.separatorRim
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -203,17 +203,16 @@ private fun DayRow(
 ) {
     val zen = LocalZenColors.current
     val shape = RoundedCornerShape(
-        topStart = if (first) 16.dp else 0.dp,
-        topEnd = if (first) 16.dp else 0.dp,
-        bottomStart = if (last) 16.dp else 0.dp,
-        bottomEnd = if (last) 16.dp else 0.dp,
+        topStart = if (first) ZenListCardCorner else 0.dp,
+        topEnd = if (first) ZenListCardCorner else 0.dp,
+        bottomStart = if (last) ZenListCardCorner else 0.dp,
+        bottomEnd = if (last) ZenListCardCorner else 0.dp,
     )
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(zen.cell)
-            .separatorRim(shape),
+            .background(zen.cell),
     ) {
         VisitRow(
             visit = visit,

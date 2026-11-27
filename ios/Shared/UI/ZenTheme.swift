@@ -36,9 +36,13 @@ enum Palette {
     }
 
     /// The grouped ground behind settings, history and download cards. A step
-    /// below `sheet`, so the white `cell` cards read as cards on it.
+    /// below `sheet`, so the white `cell` cards read as cards on it. Light is
+    /// a faint green-white of its own, not `paper`, so tuning the grouped pages
+    /// never moves a space's own ground.
     static func groupedBackground(_ scheme: ColorScheme) -> Color {
-        paper(scheme)
+        scheme == .dark
+            ? Color(red: 17 / 255, green: 20 / 255, blue: 18 / 255)
+            : Color(red: 241 / 255, green: 245 / 255, blue: 242 / 255)
     }
 
     /// One card or row cell on a grouped list. Opaque, so the grouped tint
@@ -91,6 +95,10 @@ enum Palette {
     /// enough to read as a squircle, and still leaves a flat edge.
     static let liftCornerRadius: CGFloat = 16
 
+    /// Grouped cards (settings, history, downloads, the sheets' sub-pages) use
+    /// the native Settings-app squircle: a big continuous corner, no rim.
+    static let groupedCornerRadius: CGFloat = 26
+
     /// One hairline weight for every lift surface, so a tile and a settings
     /// card share the same edge. Android keeps its own slightly lighter pair
     /// in `ButtonChrome.kt`.
@@ -137,6 +145,16 @@ extension View {
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
             .glassRim(cornerRadius: cornerRadius)
+    }
+
+    /// A card on a grouped page: opaque `cell` fill on the shared big
+    /// continuous corner, with no rim and no shadow, like a Settings-app card.
+    /// Rows inside keep their own separators; only the outer edge goes.
+    func groupedCard(_ scheme: ColorScheme, fill: Color? = nil) -> some View {
+        self.background(
+            fill ?? Palette.cell(scheme),
+            in: RoundedRectangle(cornerRadius: Palette.groupedCornerRadius, style: .continuous)
+        )
     }
 
     /// Pressed state for a custom button. Starts the moment the finger goes

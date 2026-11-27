@@ -179,7 +179,7 @@ struct SyncSetupSheet: View {
                 }
                 .padding(20)
             }
-            .background(Palette.sheet(scheme).ignoresSafeArea())
+            .background(Palette.groupedBackground(scheme).ignoresSafeArea())
             .navigationTitle(Text("sync.setup.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

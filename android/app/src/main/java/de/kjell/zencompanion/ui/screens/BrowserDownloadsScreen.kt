@@ -69,10 +69,10 @@ import de.kjell.zencompanion.ui.browser.typeForName
 import de.kjell.zencompanion.ui.sheets.SheetContentTopSpacing
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.ZenListCardCorner
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenType
-import de.kjell.zencompanion.ui.theme.separatorRim
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -277,17 +277,16 @@ private fun RecordRow(
 ) {
     val zen = LocalZenColors.current
     val shape = RoundedCornerShape(
-        topStart = if (first) 16.dp else 0.dp,
-        topEnd = if (first) 16.dp else 0.dp,
-        bottomStart = if (last) 16.dp else 0.dp,
-        bottomEnd = if (last) 16.dp else 0.dp,
+        topStart = if (first) ZenListCardCorner else 0.dp,
+        topEnd = if (first) ZenListCardCorner else 0.dp,
+        bottomStart = if (last) ZenListCardCorner else 0.dp,
+        bottomEnd = if (last) ZenListCardCorner else 0.dp,
     )
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(zen.cell)
-            .separatorRim(shape),
+            .background(zen.cell),
     ) {
         DownloadRow(record = record, openable = openable, onOpen = onOpen, onDelete = onDelete)
     }

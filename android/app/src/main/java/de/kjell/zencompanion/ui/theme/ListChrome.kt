@@ -27,18 +27,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
+ * The corner of one grouped card: the Settings-app radius, shared by every
+ * sub-page so a settings group, a history day and a downloads list all round
+ * off the same way.
+ */
+internal val ZenListCardCorner: Dp = 24.dp
+
+/** [ZenListCardCorner] as a shape, for cards built by hand out of rows. */
+internal val ZenListCardShape: Shape = RoundedCornerShape(ZenListCardCorner)
+
+/**
  * The app's grouped list: one rounded card per section holding native
- * Material 3 list items. The card is the opaque cell fill with the separator
- * hairline; the items are transparent, so the native press morph and ripple
- * read on top of that fill.
+ * Material 3 list items. The card is the opaque cell fill, flat on the grouped
+ * page: no rim and no shadow, so its own white block is the only edge. The
+ * items are transparent, so the native press morph and ripple read on top of
+ * that fill.
  */
 @Composable
 internal fun ZenListGroup(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(16.dp),
+    shape: Shape = ZenListCardShape,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val zen = LocalZenColors.current
@@ -46,7 +58,6 @@ internal fun ZenListGroup(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = zen.cell,
-        border = separatorBorder(),
     ) {
         Column(content = content)
     }

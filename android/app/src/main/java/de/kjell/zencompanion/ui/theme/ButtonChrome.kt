@@ -55,19 +55,6 @@ internal fun liftRimColor(): Color {
 @Composable
 internal fun liftBorder(): BorderStroke = BorderStroke(LiftRimWidth, liftRimColor())
 
-/**
- * The hairline around a list card and between its cells: black 7% / white 8%,
- * a touch stronger than the button rim so white cards still separate on a
- * grouped page.
- */
-@Composable
-internal fun separatorBorder(): BorderStroke = BorderStroke(LiftRimWidth, LocalZenColors.current.separator)
-
-/** [separatorBorder] as a modifier, for hand-built cards. */
-@Composable
-internal fun Modifier.separatorRim(shape: Shape): Modifier =
-    border(width = LiftRimWidth, color = LocalZenColors.current.separator, shape = shape)
-
 /** Flat hairline, just above the lift fill. */
 @Composable
 internal fun Modifier.liftRim(shape: Shape): Modifier =

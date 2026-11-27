@@ -132,7 +132,7 @@ struct SyncedActivitySheet: View {
             VStack(alignment: .leading, spacing: 0) {
                 content()
             }
-            .liftCard(scheme, fill: Palette.cell(scheme))
+            .groupedCard(scheme)
         }
     }
 

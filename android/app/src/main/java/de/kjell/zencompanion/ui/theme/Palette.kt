@@ -33,8 +33,9 @@ val PaperDark = Color(0xFF1F1F1F)
 /** The normal surface for chrome and pages: clean white with a faint green tint. */
 val BackgroundLight = Color(0xFFF8FAF9)
 val BackgroundDark = Color(0xFF1A1D1B)
-/** A grouped page — settings, history, downloads — behind its cards. */
-val GroupedLight = Color(0xFFF3F5F4)
+/** A grouped page — settings, history, downloads — behind its cards: a very
+ *  light, faint green-white, so the white cards read as the only bright block. */
+val GroupedLight = Color(0xFFF1F5F2)
 val GroupedDark = Color(0xFF111412)
 /** An opaque plain sheet, with no cards of its own. */
 val SheetLight = Color(0xFFFFFFFF)
@@ -66,7 +67,7 @@ class ZenColors(
     val grouped: Color,
     /** One card or cell on a grouped page. */
     val cell: Color,
-    /** The hairline around a card and between cells; never a button's rim. */
+    /** The hairline between the cells of one card; never a card's rim or a button's. */
     val separator: Color,
 ) {
     /** iOS `.opacity()` variants used across the app. */

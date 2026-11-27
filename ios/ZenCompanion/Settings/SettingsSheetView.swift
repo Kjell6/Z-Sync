@@ -115,7 +115,7 @@ struct SettingsSheet: View {
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 54)
-        .liftCard(scheme, fill: Palette.cell(scheme))
+        .groupedCard(scheme)
     }
 
     /// Signed out the account card is one row that starts the existing Mozilla
@@ -149,7 +149,7 @@ struct SettingsSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressedButtonStyle())
-        .liftCard(scheme, fill: Palette.cell(scheme))
+        .groupedCard(scheme)
     }
 
     /// The destructive action, square on its own card.
@@ -242,7 +242,7 @@ struct SettingsSheet: View {
                         }
                     }
                 }
-                .liftCard(scheme, fill: Palette.cell(scheme))
+                .groupedCard(scheme)
 
                 if normalTabsCapability == .disabled {
                     Text("settings.save_kind.normal_disabled_caption")
@@ -304,7 +304,7 @@ struct SettingsSheet: View {
                 }
                 .buttonStyle(PressedButtonStyle())
             }
-            .liftCard(scheme, fill: Palette.cell(scheme))
+            .groupedCard(scheme)
         }
     }
 
@@ -334,7 +334,7 @@ struct SettingsSheet: View {
                     }
                 }
             }
-            .liftCard(scheme, fill: Palette.cell(scheme))
+            .groupedCard(scheme)
         }
     }
 
@@ -358,7 +358,7 @@ struct SettingsSheet: View {
                 }
                 .buttonStyle(PressedButtonStyle())
             }
-            .liftCard(scheme, fill: Palette.cell(scheme))
+            .groupedCard(scheme)
         }
     }
 
@@ -392,7 +392,7 @@ struct SettingsSheet: View {
                         .foregroundStyle(Palette.ink(scheme).opacity(0.4))
                 }
             }
-            .liftCard(scheme, fill: Palette.cell(scheme))
+            .groupedCard(scheme)
         }
     }
 
@@ -469,7 +469,7 @@ private struct SearchSettingsPage: View {
                     }
                     .buttonStyle(PressedButtonStyle())
                 }
-                .liftCard(scheme, fill: Palette.cell(scheme))
+                .groupedCard(scheme)
             }
 
             VStack(spacing: 0) {
@@ -481,7 +481,7 @@ private struct SearchSettingsPage: View {
                     isOn: $model.openIntoSearch
                 )
             }
-            .liftCard(scheme, fill: Palette.cell(scheme))
+            .groupedCard(scheme)
         }
     }
 
@@ -567,7 +567,7 @@ private struct PagesSettingsPage: View {
                     }
                 }
             }
-            .liftCard(scheme, fill: Palette.cell(scheme))
+            .groupedCard(scheme)
 
             VStack(spacing: 0) {
                 SettingsToggleRow(
@@ -600,7 +600,7 @@ private struct PagesSettingsPage: View {
                     }
                 }
             }
-            .liftCard(scheme, fill: Palette.cell(scheme))
+            .groupedCard(scheme)
 
             VStack(spacing: 0) {
                 SettingsToggleRow(
@@ -610,7 +610,7 @@ private struct PagesSettingsPage: View {
                     isOn: $model.alwaysOpenExternally
                 )
             }
-            .liftCard(scheme, fill: Palette.cell(scheme))
+            .groupedCard(scheme)
         }
     }
 }
@@ -642,7 +642,7 @@ private struct PrivacySettingsPage: View {
                     }
                     .buttonStyle(PressedButtonStyle())
                 }
-                .liftCard(scheme, fill: Palette.cell(scheme))
+                .groupedCard(scheme)
             }
         }
         .confirmationDialog(
@@ -870,7 +870,7 @@ private struct AddSearchEngineView: View {
                 isURL: true
             )
         }
-        .liftCard(scheme, fill: Palette.cell(scheme))
+        .groupedCard(scheme)
         .onChange(of: pastedURL) { _, newValue in
             guard let derived = SearchEngineTemplate.derive(fromPastedURL: newValue) else { return }
             draftTemplate = derived
@@ -894,7 +894,7 @@ private struct AddSearchEngineView: View {
                 isURL: true
             )
         }
-        .liftCard(scheme, fill: Palette.cell(scheme))
+        .groupedCard(scheme)
     }
 
     private var addButton: some View {

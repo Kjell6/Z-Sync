@@ -42,7 +42,7 @@ private struct BlockingSwitches: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let rows = VStack(spacing: 0) {
             ForEach(Array(BlockCategory.allCases.enumerated()), id: \.element) { index, category in
                 if index > 0 {
                     Rectangle()
@@ -53,7 +53,13 @@ private struct BlockingSwitches: View {
                 row(category)
             }
         }
-        .liftCard(scheme, fill: fill)
+        // A grouped page gets the borderless card; the browser menu keeps the
+        // glass lift its rows sit on.
+        if let fill {
+            rows.groupedCard(scheme, fill: fill)
+        } else {
+            rows.liftCard(scheme)
+        }
     }
 
     private func row(_ category: BlockCategory) -> some View {

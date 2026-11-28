@@ -114,6 +114,7 @@ struct SettingsSheet: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
+        .padding(.vertical, 10)
         .frame(minHeight: 54)
         .groupedCard(scheme)
     }
@@ -724,7 +725,11 @@ private struct SettingsRow<Trailing: View>: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(minHeight: subtitle == nil ? 54 : 62)
+        // Breathing room above and below, so a row grows with its text: one
+        // line stays at the design height, a two-line subtitle gets taller
+        // instead of squeezed.
+        .padding(.vertical, 11)
+        .frame(minHeight: 54)
         .contentShape(Rectangle())
     }
 
@@ -735,7 +740,7 @@ private struct SettingsRow<Trailing: View>: View {
                 .foregroundStyle(tint.opacity(0.6))
                 .frame(width: 20, alignment: .center)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .zenFont(16, weight: .medium, design: .rounded)
                     .foregroundStyle(tint)
@@ -765,7 +770,7 @@ private struct SettingsToggleRow: View {
                     .foregroundStyle(Palette.ink(scheme).opacity(0.6))
                     .frame(width: 20, alignment: .center)
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .zenFont(16, weight: .medium, design: .rounded)
                         .foregroundStyle(Palette.ink(scheme))
@@ -779,7 +784,11 @@ private struct SettingsToggleRow: View {
         }
         .tint(Palette.coral(scheme))
         .padding(.horizontal, 16)
-        .frame(minHeight: subtitle == nil ? 54 : 62)
+        // Breathing room above and below, so a row grows with its text: one
+        // line stays at the design height, a two-line subtitle gets taller
+        // instead of squeezed.
+        .padding(.vertical, 11)
+        .frame(minHeight: 54)
     }
 }
 

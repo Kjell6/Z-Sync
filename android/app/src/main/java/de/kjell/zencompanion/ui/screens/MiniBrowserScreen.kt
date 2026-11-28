@@ -1333,8 +1333,8 @@ private fun BrowserPageScreen(
     val shownBgColor = if (colorJumps || colorArrives) targetBg else animatedBgColor
 
     // A loaded page steps back behind the address sheet while the address is
-    // edited: a dimmed card with round corners, the app's own background
-    // behind it. A new page has nothing to step back, so it stays put.
+    // edited: a dimmed card with round corners, the tab switcher's fog behind
+    // it. A new page has nothing to step back, so it stays put.
     val pageRecedes = state.isAddressFocused && state.readerArticle == null &&
         !session.isBlank(state)
     val recede by animateFloatAsState(
@@ -1342,6 +1342,10 @@ private fun BrowserPageScreen(
         animationSpec = tween(if (rememberReducedMotion()) 0 else BarMorphMs),
         label = "pageRecede",
     )
+    // A new page has nothing loaded in it yet: it wears the tab switcher's fog
+    // instead of a blank white sheet, until something loads in it. A private
+    // page keeps its own dark look.
+    val showsEmptyPage = !session.isPrivate && session.isBlank(state)
 
     // The bar stays put while a sheet, a reader, the find bar or a banner is up.
     val barVisible = !barHidden ||
@@ -1501,9 +1505,12 @@ private fun BrowserPageScreen(
         }
     }
 
-    // Behind a page that steps back for the address: the tab switcher's fog,
-    // coming in with the card. A page that is there keeps its own color.
-    val recededBackdrop = Modifier.nebelwaldBackground(alpha = { recede })
+    // Behind the page: the tab switcher's fog while a new page is still
+    // empty, and while a loaded page steps back for the address. Otherwise it
+    // is fully transparent and the page's own plate shows.
+    val recededBackdrop = Modifier.nebelwaldBackground(
+        alpha = { if (showsEmptyPage) 1f else recede },
+    )
 
     Surface(
         modifier = modifier

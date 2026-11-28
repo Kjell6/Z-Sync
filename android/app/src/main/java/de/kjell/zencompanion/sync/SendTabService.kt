@@ -1,0 +1,368 @@
+package de.kjell.zencompanion.sync
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import de.kjell.zencompanion.data.AccountStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.SecureRandom
+
+/**
+ * Send Tab, behind a small interface so the UI (and demo mode) can swap in a
+ * stand-in. Nothing here touches the account, kB, or the Sync token flow: it
+ * only borrows the existing session token for `/account/device` calls.
+ */
+interface SendTabProvider {
+    /** Registers this device once per session and again daily; otherwise no-op. */
+    suspend fun registerIfNeeded()
+
+    /** The account's other devices that can receive tabs, most recent first. */
+    suspend fun devices(): List<SendTabDevice>
+
+    /** Sends one tab to [to]. */
+    suspend fun send(url: String, title: String, to: SendTabDevice)
+
+    /** Polls the command stream and appends anything received to the inbox. */
+    suspend fun receive()
+
+    /** Returns the received tabs and clears them. */
+    suspend fun drainInbox(): List<ReceivedTab>
+
+    /** Forgets everything local, e.g. on sign-out. */
+    suspend fun reset()
+}
+
+/** The account details Send Tab needs; [isDemo] accounts have no network. */
+internal data class SendTabAccount(val sessionTokenHex: String, val kBHex: String)
+
+/** One JSON blob of Send Tab state, written atomically. */
+internal interface SendTabStateStore {
+    fun load(): String?
+    fun save(json: String)
+    fun clear()
+}
+
+/**
+ * The real Send Tab implementation, driven by Firefox Account device commands.
+ *
+ * - Registers this app as a device and publishes its send-tab keys, sealed
+ *   with the account Sync key, under the `open-uri` command.
+ * - Sends by opening the target device's published keys and encrypting the tab
+ *   for it (Web Push aes128gcm), then asking the account server to deliver it.
+ * - Receives by polling the command stream; there are no Mozilla push
+ *   credentials, so tabs are collected when the app next asks.
+ *
+ * A single [Mutex] serialises every entry point, so two concurrent
+ * [receive] calls cannot both deliver the same command, and a registration
+ * cannot race a poll.
+ */
+class SendTabService internal constructor(
+    private val store: SendTabStateStore,
+    private val account: () -> SendTabAccount?,
+    transport: SyncHttpTransport = UrlConnectionTransport(readTimeoutMs = 30_000),
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val random: SecureRandom = SecureRandom(),
+) : SendTabProvider {
+    private val client = FxAClient(transport)
+    private val mutex = Mutex()
+
+    override suspend fun registerIfNeeded() = mutex.withLock {
+        registerLocked(requireAccount())
+    }
+
+    override suspend fun devices(): List<SendTabDevice> = mutex.withLock {
+        val account = requireAccount()
+        registerLocked(account)
+        fetchDevices(account)
+    }
+
+    override suspend fun send(url: String, title: String, to: SendTabDevice) = mutex.withLock {
+        val account = requireAccount()
+        // Sent from a registered device, so the other end can name the source.
+        registerLocked(account)
+        val kB = FxACrypto.unhex(account.kBHex)
+        val keys = SendTabProtocol.parseKeysBlob(to.keysBlob, kB)
+        val payload = SendTabProtocol.buildPayload(
+            url = url,
+            title = title,
+            flowId = SendTabProtocol.randomId(random),
+            streamId = SendTabProtocol.randomId(random),
+        )
+        val encrypted = WebPushEce.encrypt(payload, keys.publicKey, keys.authSecret)
+        val body = JSONObject()
+            .put("command", SendTabProtocol.COMMAND)
+            .put("target", to.id)
+            .put("payload", JSONObject().put("encrypted", base64url(encrypted)))
+        client.deviceApi("account/devices/invoke_command", "POST", body, account.sessionTokenHex)
+        Unit
+    }
+
+    override suspend fun receive() = mutex.withLock {
+        val account = requireAccount()
+        registerLocked(account)
+        pollCommands(account)
+    }
+
+    override suspend fun drainInbox(): List<ReceivedTab> = mutex.withLock {
+        val state = loadState() ?: return@withLock emptyList<ReceivedTab>()
+        if (state.inbox.isEmpty()) return@withLock emptyList<ReceivedTab>()
+        val drained = state.inbox.toList()
+        state.inbox.clear()
+        saveState(state)
+        drained
+    }
+
+    override suspend fun reset() = mutex.withLock {
+        store.clear()
+    }
+
+    // MARK: - Registration
+
+    private suspend fun registerLocked(account: SendTabAccount) {
+        val kB = FxACrypto.unhex(account.kBHex)
+        val kid = SendTabProtocol.kid(kB)
+        val sessionHash = FxACrypto.hex(FxACrypto.sha256(account.sessionTokenHex.toByteArray(Charsets.UTF_8)))
+
+        val state = loadState() ?: SendTabState()
+        val newSession = state.sessionHash != sessionHash
+        if (newSession) {
+            // A new session is a new device: the old record, its command
+            // position and its unread tabs belong to the previous one.
+            state.deviceId = null
+            state.lastIndex = 0
+            state.inbox.clear()
+        }
+        if (state.privateKey == null || state.publicKey == null || state.authSecret == null) {
+            val (privateKey, publicKey) = WebPushEce.generateKeyPair()
+            state.privateKey = privateKey
+            state.publicKey = publicKey
+            state.authSecret = ByteArray(16).also { random.nextBytes(it) }
+        }
+        val upToDate = !newSession &&
+            state.deviceId != null &&
+            state.kidHex == kid &&
+            clock() - state.registeredAtMillis < REGISTER_INTERVAL_MS
+        if (upToDate) return
+
+        val publicKey = state.publicKey ?: return
+        val authSecret = state.authSecret ?: return
+        val blob = SendTabProtocol.buildKeysBlob(publicKey, authSecret, kB)
+        val body = JSONObject()
+            .put("name", DEVICE_NAME)
+            .put("type", "mobile")
+            .put("availableCommands", JSONObject().put(SendTabProtocol.COMMAND, blob))
+        state.deviceId?.let { body.put("id", it) }
+
+        val response = try {
+            client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The session may already own a record this process doesn't know
+            // of, or the one it knew may be gone. Update the session's own
+            // record if there is one, otherwise surface the original failure.
+            val current = currentDeviceId(account) ?: state.deviceId ?: throw e
+            body.put("id", current)
+            client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
+        }
+        val id = (response as? JSONObject)?.optString("id")?.takeIf { it.isNotEmpty() }
+            ?: throw SendTabException.Server("The account didn't accept this device.")
+
+        state.deviceId = id
+        state.sessionHash = sessionHash
+        state.kidHex = kid
+        state.registeredAtMillis = clock()
+        saveState(state)
+    }
+
+    /** The record the account keeps for this session, if any. */
+    private suspend fun currentDeviceId(account: SendTabAccount): String? {
+        val list = try {
+            client.deviceApi("account/devices", "GET", null, account.sessionTokenHex) as? JSONArray
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        for (i in 0 until list.length()) {
+            val device = list.optJSONObject(i) ?: continue
+            if (device.optBoolean("isCurrentDevice", false)) {
+                return device.optString("id").takeIf { it.isNotEmpty() }
+            }
+        }
+        return null
+    }
+
+    // MARK: - Device list
+
+    private suspend fun fetchDevices(account: SendTabAccount): List<SendTabDevice> {
+        val list = client.deviceApi("account/devices", "GET", null, account.sessionTokenHex) as? JSONArray
+            ?: return emptyList()
+        val devices = mutableListOf<Pair<Long, SendTabDevice>>()
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            if (item.optBoolean("isCurrentDevice", false)) continue
+            val id = item.optString("id").takeIf { it.isNotEmpty() } ?: continue
+            val commands = item.optJSONObject("availableCommands") ?: continue
+            val blob = commands.optString(SendTabProtocol.COMMAND).takeIf { it.isNotEmpty() } ?: continue
+            devices.add(
+                item.optLong("lastAccessTime", 0) to SendTabDevice(
+                    id = id,
+                    name = item.optString("name").takeIf { it.isNotEmpty() } ?: "Device",
+                    type = item.optString("type").takeIf { it.isNotEmpty() } ?: "desktop",
+                    keysBlob = blob,
+                ),
+            )
+        }
+        return devices.sortedByDescending { it.first }.map { it.second }
+    }
+
+    // MARK: - Receiving
+
+    private suspend fun pollCommands(account: SendTabAccount) {
+        var pages = 0
+        var names: Map<String, String>? = null
+        while (pages < MAX_POLL_PAGES) {
+            var state = loadState() ?: return
+            if (state.privateKey == null || state.publicKey == null || state.authSecret == null) return
+            val response = client.deviceApi(
+                "account/device/commands?index=${state.lastIndex + 1}",
+                "GET",
+                null,
+                account.sessionTokenHex,
+            )
+            val body = response as? JSONObject ?: return
+            val messages = SendTabProtocol.parseMessages(body)
+            if (messages.isNotEmpty()) {
+                val senderNames = names ?: deviceNames(account).also { names = it }
+                // Re-read after the network await: a save that landed while the
+                // request was in flight must not be overwritten.
+                state = loadState() ?: return
+                val privateKey = state.privateKey ?: return
+                val publicKey = state.publicKey ?: return
+                val authSecret = state.authSecret ?: return
+                val outcome = SendTabProtocol.mergeMessages(
+                    lastIndex = state.lastIndex,
+                    messages = messages,
+                    decrypt = { encrypted ->
+                        runCatching { WebPushEce.decrypt(encrypted, privateKey, publicKey, authSecret) }.getOrNull()
+                    },
+                    senderName = { sender -> sender?.let { senderNames[it] } },
+                )
+                // Index and inbox land in one write: nothing is lost if the
+                // app dies before the UI drains it.
+                state.lastIndex = outcome.lastIndex
+                state.inbox.addAll(outcome.tabs)
+                saveState(state)
+            }
+            if (body.optBoolean("last", true)) return
+            pages++
+        }
+    }
+
+    /** id → name of every device on the account, for "from" labels. */
+    private suspend fun deviceNames(account: SendTabAccount): Map<String, String> {
+        val list = try {
+            client.deviceApi("account/devices", "GET", null, account.sessionTokenHex) as? JSONArray
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return emptyMap()
+        val names = mutableMapOf<String, String>()
+        for (i in 0 until list.length()) {
+            val device = list.optJSONObject(i) ?: continue
+            val id = device.optString("id").takeIf { it.isNotEmpty() } ?: continue
+            val name = device.optString("name").takeIf { it.isNotEmpty() } ?: continue
+            names[id] = name
+        }
+        return names
+    }
+
+    // MARK: - Plumbing
+
+    private fun requireAccount(): SendTabAccount =
+        account() ?: throw SendTabException.NotSignedIn
+
+    private fun loadState(): SendTabState? = store.load()?.let(SendTabState::fromJSON)
+
+    private fun saveState(state: SendTabState) {
+        store.save(state.toJSON().toString())
+    }
+
+    companion object {
+        const val DEVICE_NAME = "Z-Sync on Android"
+        private const val REGISTER_INTERVAL_MS = 24L * 60 * 60 * 1000
+        private const val MAX_POLL_PAGES = 10
+
+        /** Production wiring: the account's existing session plus encrypted prefs. */
+        fun create(context: Context): SendTabProvider {
+            val app = context.applicationContext
+            return SendTabService(
+                store = PrefsSendTabStateStore.open(app),
+                account = {
+                    AccountStore.load(app)
+                        ?.takeUnless { it.isDemo }
+                        ?.let { SendTabAccount(sessionTokenHex = it.sessionTokenHex, kBHex = it.kBHex) }
+                },
+            )
+        }
+    }
+}
+
+/**
+ * Send Tab state in its own `EncryptedSharedPreferences` file, written with
+ * `commit()` so an index advance and its inbox are one durable write.
+ */
+internal class PrefsSendTabStateStore(private val prefs: SharedPreferences) : SendTabStateStore {
+    override fun load(): String? = runCatching { prefs.getString(KEY, null) }.getOrNull()
+
+    override fun save(json: String) {
+        val written = runCatching { prefs.edit().putString(KEY, json).commit() }.getOrDefault(false)
+        if (!written) throw SendTabException.Storage
+    }
+
+    override fun clear() {
+        runCatching { prefs.edit().remove(KEY).commit() }
+    }
+
+    companion object {
+        const val PREFS_NAME = "send_tab"
+        private const val KEY = "state"
+
+        fun open(context: Context): SendTabStateStore {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return PrefsSendTabStateStore(
+                EncryptedSharedPreferences.create(
+                    context,
+                    PREFS_NAME,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+                ),
+            )
+        }
+    }
+}
+
+/** In-memory store for tests and for a build without secure storage. */
+internal class MemorySendTabStateStore : SendTabStateStore {
+    var data: String? = null
+
+    override fun load(): String? = data
+
+    override fun save(json: String) {
+        data = json
+    }
+
+    override fun clear() {
+        data = null
+    }
+}

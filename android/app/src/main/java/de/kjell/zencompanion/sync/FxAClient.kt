@@ -129,6 +129,25 @@ class FxAClient(
         )
     }
 
+    /**
+     * A Firefox Account device call (`/account/device*`), signed with the
+     * existing session token exactly like `destroySession`. Returns the parsed
+     * JSON — an object or, for the device list, an array. No new scope: every
+     * device endpoint accepts the session token itself.
+     */
+    suspend fun deviceApi(
+        path: String,
+        method: String,
+        json: JSONObject? = null,
+        sessionTokenHex: String,
+    ): Any? = hawkAny(
+        url = URL("$authBase/${path.trimStart('/')}"),
+        method = method,
+        token = FxACrypto.unhex(sessionTokenHex),
+        tokenType = "sessionToken",
+        json = if (method == "GET") null else json,
+    )
+
     private suspend fun hawkJSON(
         url: URL,
         method: String,

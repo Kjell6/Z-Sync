@@ -129,6 +129,23 @@ actor FxAClient {
         )
     }
 
+    /// A device-command call on the auth server (`/v1/account/device*`),
+    /// authenticated with Hawk and the account's session token exactly like
+    /// `destroySession` — no extra OAuth scope. `path` is relative to the
+    /// `/v1` base, e.g. "account/devices".
+    func deviceAPI(
+        path: String,
+        method: String,
+        json: [String: Any]? = nil,
+        sessionTokenHex: String
+    ) async throws -> Any {
+        let token = try FxACrypto.unhex(sessionTokenHex)
+        guard let url = URL(string: Self.authBase.absoluteString + "/" + path) else {
+            throw SyncError.auth("Invalid account device path.")
+        }
+        return try await hawkAny(url: url, method: method, token: token, tokenType: "sessionToken", json: json)
+    }
+
     private func hawkJSON(
         url: URL,
         method: String,

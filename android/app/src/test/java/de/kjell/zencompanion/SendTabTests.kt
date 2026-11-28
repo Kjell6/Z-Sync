@@ -1,0 +1,515 @@
+package de.kjell.zencompanion
+
+import de.kjell.zencompanion.sync.CommandMessage
+import de.kjell.zencompanion.sync.FxACrypto
+import de.kjell.zencompanion.sync.MemorySendTabStateStore
+import de.kjell.zencompanion.sync.ReceivedTab
+import de.kjell.zencompanion.sync.SendTabAccount
+import de.kjell.zencompanion.sync.SendTabDevice
+import de.kjell.zencompanion.sync.SendTabException
+import de.kjell.zencompanion.sync.SendTabProtocol
+import de.kjell.zencompanion.sync.SendTabService
+import de.kjell.zencompanion.sync.SendTabState
+import de.kjell.zencompanion.sync.SyncHttpResponse
+import de.kjell.zencompanion.sync.WebPushEce
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.security.SecureRandom
+import java.util.Base64
+
+/**
+ * The Send Tab wire format and service: keys blobs, payloads, command
+ * polling and de-duplication, registration, sending, and sign-out reset.
+ *
+ * The protocol facts these assert come from Firefox's own implementation
+ * (`FxAccountsCommands.sys.mjs`, application-services `commands/send_tab.rs`)
+ * as written down in the Send Tab spec: kid is hex of the client state, the
+ * index only moves past messages actually returned, and every command becomes
+ * its own tab.
+ */
+class SendTabTests {
+    private val sessionTokenHex = "01".repeat(32)
+    private val kB = ByteArray(32) { 0x2A }
+    private val now = 1_700_000_000_000L
+
+    private val store = MemorySendTabStateStore()
+    private val keyPair = WebPushEce.generateKeyPair()
+    private val privateKey = keyPair.first
+    private val publicKey = keyPair.second
+    private val authSecret = ByteArray(16) { 0x11 }
+
+    private val command = SendTabProtocol.COMMAND
+
+    // MARK: - Protocol
+
+    @Test
+    fun kidIsLowercaseHexOfTheAccountClientState() {
+        val kid = SendTabProtocol.kid(kB)
+
+        assertEquals(FxACrypto.hex(FxACrypto.clientStateBytes(kB)), kid)
+        assertEquals(32, kid.length)
+        assertTrue(kid.matches(Regex("[0-9a-f]{32}")))
+    }
+
+    @Test
+    fun keysBlobRoundTripsAndCarriesTheKid() {
+        val blob = SendTabProtocol.buildKeysBlob(publicKey, authSecret, kB)
+
+        val envelope = JSONObject(blob)
+        assertEquals(SendTabProtocol.kid(kB), envelope.getString("kid"))
+        // The cleartext must be exactly the two key fields — Firefox publishes
+        // no id, and a stray field would break its parser.
+        val cleartext = JSONObject(
+            String(
+                de.kjell.zencompanion.sync.SyncCrypto.decryptBSO(
+                    blob,
+                    de.kjell.zencompanion.sync.SyncCrypto.syncKeyBundle(kB),
+                ),
+                Charsets.UTF_8,
+            ),
+        )
+        assertEquals(setOf("publicKey", "authSecret"), cleartext.keys().asSequence().toSet())
+
+        val keys = SendTabProtocol.parseKeysBlob(blob, kB)
+        assertArrayEquals(publicKey, keys.publicKey)
+        assertArrayEquals(authSecret, keys.authSecret)
+    }
+
+    @Test
+    fun keysBlobWithAnotherAccountsKidIsRejected() {
+        val blob = SendTabProtocol.buildKeysBlob(publicKey, authSecret, kB)
+        val otherKB = ByteArray(32) { 0x7C }
+
+        assertThrows(SendTabException.DeviceNeedsReconnect::class.java) {
+            SendTabProtocol.parseKeysBlob(blob, otherKB)
+        }
+    }
+
+    @Test
+    fun payloadUsesTheCurrentEntryWhenItIsInRange() {
+        val payload = payloadJson(
+            entries = listOf("https://example.com/first" to "First", "https://example.com/second" to "Second"),
+            current = 1,
+        )
+
+        val tab = SendTabProtocol.parsePayload(payload)
+
+        assertNotNull(tab)
+        assertEquals("https://example.com/second", tab!!.url)
+        assertEquals("Second", tab.title)
+    }
+
+    @Test
+    fun payloadFallsBackToTheLastEntry() {
+        val withoutCurrent = payloadJson(
+            entries = listOf("https://example.com/first" to "First", "https://example.com/second" to "Second"),
+            current = null,
+        )
+        val outOfRange = payloadJson(
+            entries = listOf("https://example.com/first" to "First", "https://example.com/second" to "Second"),
+            current = 9,
+        )
+
+        assertEquals("https://example.com/second", SendTabProtocol.parsePayload(withoutCurrent)?.url)
+        assertEquals("https://example.com/second", SendTabProtocol.parsePayload(outOfRange)?.url)
+    }
+
+    @Test
+    fun payloadRejectsNonHttpLinks() {
+        val payload = payloadJson(entries = listOf("file:///etc/passwd" to "Local"), current = null)
+
+        assertNull(SendTabProtocol.parsePayload(payload))
+    }
+
+    // MARK: - Merging polled commands
+
+    @Test
+    fun mergeDropsMessagesAtOrBelowTheStoredIndex() {
+        val messages = listOf(
+            message(3, encryptedFor("https://example.com/old-3")),
+            message(5, encryptedFor("https://example.com/old-5")),
+            message(6, encryptedFor("https://example.com/new")),
+        )
+
+        val outcome = SendTabProtocol.mergeMessages(5, messages, decrypt = ::identity, senderName = { null })
+
+        assertEquals(6L, outcome.lastIndex)
+        assertEquals(listOf("https://example.com/new"), outcome.tabs.map { it.url })
+    }
+
+    @Test
+    fun mergeNeverMovesTheIndexForAnEmptyPage() {
+        val outcome = SendTabProtocol.mergeMessages(9, emptyList(), decrypt = ::identity, senderName = { null })
+
+        assertEquals(9L, outcome.lastIndex)
+        assertTrue(outcome.tabs.isEmpty())
+    }
+
+    @Test
+    fun mergeAdvancesOnlyToTheHighestMessageActuallyReturned() {
+        val messages = listOf(message(4, encryptedFor("https://example.com/a")), message(5, encryptedFor("https://example.com/b")))
+
+        val outcome = SendTabProtocol.mergeMessages(0, messages, decrypt = ::identity, senderName = { null })
+
+        assertEquals(5L, outcome.lastIndex)
+    }
+
+    @Test
+    fun mergeTurnsEveryCommandIntoItsOwnTab() {
+        val messages = listOf(
+            message(10, encryptedFor("https://example.com/one")),
+            message(11, encryptedFor("https://example.com/two")),
+            message(12, encryptedFor("https://example.com/three")),
+        )
+
+        val outcome = SendTabProtocol.mergeMessages(0, messages, decrypt = ::identity, senderName = { "Zen on Mac" })
+
+        assertEquals(listOf("https://example.com/one", "https://example.com/two", "https://example.com/three"), outcome.tabs.map { it.url })
+        assertEquals(3, outcome.tabs.size)
+        assertEquals(listOf(10L, 11L, 12L), outcome.tabs.map { it.index })
+        assertTrue(outcome.tabs.all { it.fromDeviceName == "Zen on Mac" })
+    }
+
+    @Test
+    fun mergeAdvancesPastForeignAndUndecryptableCommandsWithoutATab() {
+        val messages = listOf(
+            CommandMessage(index = 2, command = "https://example.com/other", encrypted = null, sender = null),
+            CommandMessage(index = 3, command = command, encrypted = encryptedFor("https://example.com/x"), sender = null),
+        )
+
+        val outcome = SendTabProtocol.mergeMessages(0, messages, decrypt = { null }, senderName = { null })
+
+        assertEquals(3L, outcome.lastIndex)
+        assertTrue(outcome.tabs.isEmpty())
+    }
+
+    // MARK: - Registration
+
+    @Test
+    fun registersADeviceAndStoresItsIdAndKeys() {
+        val http = FakeHttpTransport()
+        http.enqueue(ok(JSONObject().put("id", "dev-42")))
+        val service = service(http)
+
+        runBlocking { service.registerIfNeeded() }
+
+        assertEquals(1, http.requests.size)
+        val request = http.requests.single()
+        assertEquals("POST", request.method)
+        assertEquals("/v1/account/device", request.url.path)
+        assertTrue(request.headers.getValue("Authorization").startsWith("Hawk "))
+
+        val body = JSONObject(String(request.body!!, Charsets.UTF_8))
+        assertEquals("Z-Sync on Android", body.getString("name"))
+        assertEquals("mobile", body.getString("type"))
+        assertTrue(body.getJSONObject("availableCommands").has(command))
+        assertFalse(body.has("id"))
+
+        val state = loadedState()
+        assertEquals("dev-42", state.deviceId)
+        assertEquals(SendTabProtocol.kid(kB), state.kidHex)
+        assertEquals(sessionHash(), state.sessionHash)
+        assertEquals(32, state.privateKey!!.size)
+        assertEquals(16, state.authSecret!!.size)
+
+        // Still fresh: a second call must not touch the network.
+        runBlocking { service.registerIfNeeded() }
+        assertEquals(1, http.requests.size)
+    }
+
+    @Test
+    fun registrationFallsBackToTheSessionsOwnDeviceRecord() {
+        val http = FakeHttpTransport()
+        http.enqueue(
+            SyncHttpResponse(400, emptyMap(), json("error" to "device already exists")),
+            ok(JSONArray().put(JSONObject().put("id", "existing-1").put("isCurrentDevice", true))),
+            ok(JSONObject().put("id", "existing-1")),
+        )
+        val service = service(http)
+
+        runBlocking { service.registerIfNeeded() }
+
+        assertEquals(3, http.requests.size)
+        assertEquals("/v1/account/devices", http.requests[1].url.path)
+        val retried = JSONObject(String(http.requests[2].body!!, Charsets.UTF_8))
+        assertEquals("existing-1", retried.getString("id"))
+        assertEquals("existing-1", loadedState().deviceId)
+    }
+
+    // MARK: - Devices and sending
+
+    @Test
+    fun sendsATabEncryptedForTheTargetDevice() {
+        seed()
+        val (targetPrivate, targetPublic) = WebPushEce.generateKeyPair()
+        val targetAuth = ByteArray(16) { 0x77 }
+        val target = SendTabDevice(
+            id = "dev-2",
+            name = "Zen on MacBook",
+            type = "desktop",
+            keysBlob = SendTabProtocol.buildKeysBlob(targetPublic, targetAuth, kB),
+        )
+        val http = FakeHttpTransport()
+        http.enqueue(ok(JSONObject().put("ok", true)))
+
+        runBlocking { service(http).send("https://example.com/read", "A page", target) }
+
+        val request = http.requests.single()
+        assertEquals("/v1/account/devices/invoke_command", request.url.path)
+        val body = JSONObject(String(request.body!!, Charsets.UTF_8))
+        assertEquals(command, body.getString("command"))
+        assertEquals("dev-2", body.getString("target"))
+
+        val sealed = Base64.getUrlDecoder().decode(body.getJSONObject("payload").getString("encrypted"))
+        val plaintext = WebPushEce.decrypt(sealed, targetPrivate, targetPublic, targetAuth)
+        val payload = JSONObject(String(plaintext, Charsets.UTF_8))
+        val entry = payload.getJSONArray("entries").getJSONObject(0)
+        assertEquals("https://example.com/read", entry.getString("url"))
+        assertEquals("A page", entry.getString("title"))
+        assertEquals(12, payload.getString("flowID").length)
+        assertEquals(12, payload.getString("streamID").length)
+    }
+
+    @Test
+    fun sendRefusesADeviceWhoseKidDoesNotMatch() {
+        seed()
+        val otherKB = ByteArray(32) { 0x55 }
+        val (_, otherPublic) = WebPushEce.generateKeyPair()
+        val target = SendTabDevice(
+            id = "dev-2",
+            name = "Zen on MacBook",
+            type = "desktop",
+            keysBlob = SendTabProtocol.buildKeysBlob(otherPublic, ByteArray(16) { 3 }, otherKB),
+        )
+        val http = FakeHttpTransport()
+
+        assertThrows(SendTabException.DeviceNeedsReconnect::class.java) {
+            runBlocking { service(http).send("https://example.com", "x", target) }
+        }
+        assertTrue(http.requests.isEmpty())
+    }
+
+    // MARK: - Receiving
+
+    @Test
+    fun receiveStoresEveryTabAndAdvancesTheIndexInOneWrite() {
+        seed(lastIndex = 0)
+        val receiverPublic = publicKey
+        val first = encryptFor(receiverPublic, "https://example.com/one", "One")
+        val skipped = encryptFor(receiverPublic, "https://example.com/two", "Two")
+        val third = encryptFor(receiverPublic, "https://example.com/three", "Three")
+
+        val http = FakeHttpTransport()
+        http.enqueue(
+            ok(
+                JSONObject()
+                    .put("index", 3)
+                    .put("last", true)
+                    .put(
+                        "messages",
+                        JSONArray()
+                            .put(command(1, command, first))
+                            .put(command(2, "https://identity.mozilla.com/cmd/close-uri", skipped))
+                            .put(command(3, command, third)),
+                    ),
+            ),
+            ok(
+                JSONArray()
+                    .put(JSONObject().put("id", "sender-1").put("name", "Zen on MacBook"))
+                    .put(JSONObject().put("id", "dev-1").put("name", "Z-Sync on Android").put("isCurrentDevice", true)),
+            ),
+        )
+        val service = service(http)
+
+        runBlocking { service.receive() }
+
+        assertEquals(2, http.requests.size)
+        assertEquals("/v1/account/device/commands", http.requests[0].url.path)
+        assertEquals("index=1", http.requests[0].url.query)
+
+        val state = loadedState()
+        assertEquals(3L, state.lastIndex)
+        assertEquals(listOf(1L, 3L), state.inbox.map { it.index })
+        assertEquals(listOf("https://example.com/one", "https://example.com/three"), state.inbox.map { it.url })
+        assertTrue(state.inbox.all { it.fromDeviceName == "Zen on MacBook" })
+
+        val drained = runBlocking { service.drainInbox() }
+        assertEquals(2, drained.size)
+        // Draining clears the inbox but keeps the read position.
+        assertEquals(3L, loadedState().lastIndex)
+        assertTrue(loadedState().inbox.isEmpty())
+        assertTrue(runBlocking { service.drainInbox() }.isEmpty())
+    }
+
+    @Test
+    fun receiveWithNoMessagesKeepsTheIndex() {
+        seed(lastIndex = 4)
+        val http = FakeHttpTransport()
+        http.enqueue(ok(JSONObject().put("index", 9).put("last", true).put("messages", JSONArray())))
+        val service = service(http)
+
+        runBlocking { service.receive() }
+
+        assertEquals(1, http.requests.size)
+        assertEquals("index=5", http.requests[0].url.query)
+        assertEquals(4L, loadedState().lastIndex)
+        assertTrue(loadedState().inbox.isEmpty())
+    }
+
+    @Test
+    fun receiveDoesNotRedeliverCommandsAlreadyHandled() {
+        seed(lastIndex = 3)
+        val receiverPublic = publicKey
+        val http = FakeHttpTransport()
+        http.enqueue(
+            ok(
+                JSONObject()
+                    .put("index", 3)
+                    .put("last", true)
+                    .put("messages", JSONArray().put(command(3, command, encryptFor(receiverPublic, "https://example.com/old", null)))),
+            ),
+            ok(JSONArray().put(JSONObject().put("id", "sender-1").put("name", "Zen on MacBook"))),
+        )
+        val service = service(http)
+
+        runBlocking { service.receive() }
+
+        assertEquals("index=4", http.requests[0].url.query)
+        assertEquals(3L, loadedState().lastIndex)
+        assertTrue(loadedState().inbox.isEmpty())
+    }
+
+    @Test
+    fun receiveWithoutAStoredStateDoesNothing() {
+        val http = FakeHttpTransport()
+        // registerIfNeeded creates the state first, so give it its response.
+        http.enqueue(ok(JSONObject().put("id", "dev-9")), ok(JSONObject().put("index", 1).put("last", true)))
+
+        runBlocking { service(http).receive() }
+
+        assertEquals(2, http.requests.size)
+        assertEquals("dev-9", loadedState().deviceId)
+        assertTrue(loadedState().inbox.isEmpty())
+    }
+
+    // MARK: - Reset
+
+    @Test
+    fun resetClearsKeysIndexAndInbox() {
+        seed(
+            lastIndex = 8,
+            inbox = listOf(ReceivedTab("https://example.com/waiting", null, null, 8)),
+        )
+        val service = service(FakeHttpTransport())
+
+        runBlocking { service.reset() }
+
+        assertNull(store.data)
+        assertTrue(runBlocking { service.drainInbox() }.isEmpty())
+    }
+
+    // MARK: - Fixtures
+
+    private fun service(http: FakeHttpTransport) = SendTabService(
+        store = store,
+        account = { SendTabAccount(sessionTokenHex, FxACrypto.hex(kB)) },
+        transport = http,
+        clock = { now },
+        random = SecureRandom(),
+    )
+
+    private fun sessionHash(): String =
+        FxACrypto.hex(FxACrypto.sha256(sessionTokenHex.toByteArray(Charsets.UTF_8)))
+
+    private fun seed(
+        lastIndex: Long = 0,
+        deviceId: String? = "dev-1",
+        registeredAt: Long = now,
+        kidHex: String = SendTabProtocol.kid(kB),
+        inbox: List<ReceivedTab> = emptyList(),
+    ) {
+        store.data = SendTabState(
+            privateKey = privateKey,
+            publicKey = publicKey,
+            authSecret = authSecret,
+            deviceId = deviceId,
+            sessionHash = sessionHash(),
+            kidHex = kidHex,
+            registeredAtMillis = registeredAt,
+            lastIndex = lastIndex,
+            inbox = inbox.toMutableList(),
+        ).toJSON().toString()
+    }
+
+    private fun loadedState(): SendTabState {
+        val raw = store.data ?: error("no Send Tab state")
+        return SendTabState.fromJSON(raw) ?: error("unreadable Send Tab state")
+    }
+
+    private fun message(index: Long, encrypted: String): CommandMessage =
+        CommandMessage(index = index, command = command, encrypted = encrypted, sender = null)
+
+    private fun command(index: Long, name: String, encrypted: String): JSONObject = JSONObject()
+        .put("index", index)
+        .put(
+            "data",
+            JSONObject()
+                .put("command", name)
+                .put("sender", "sender-1")
+                .put("payload", JSONObject().put("encrypted", encrypted)),
+        )
+
+    /** The merge tests feed decryption a fixed payload; [identity] passes it through. */
+    private fun identity(bytes: ByteArray): ByteArray = bytes
+
+    private fun encryptedFor(url: String): String {
+        val payload = SendTabProtocol.buildPayload(url, "title", "flow12345678", "stream123456")
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(payload)
+    }
+
+    private fun encryptFor(receiverPublic: ByteArray, url: String, title: String?): String {
+        val payload = JSONObject()
+            .put(
+                "entries",
+                JSONArray().put(
+                    JSONObject()
+                        .put("url", url)
+                        .apply { if (title != null) put("title", title) },
+                ),
+            )
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        val sealed = WebPushEce.encrypt(payload, receiverPublic, authSecret)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(sealed)
+    }
+
+    private fun payloadJson(entries: List<Pair<String, String>>, current: Int?): ByteArray {
+        val array = JSONArray()
+        for ((url, title) in entries) array.put(JSONObject().put("url", url).put("title", title))
+        val obj = JSONObject().put("entries", array)
+        current?.let { obj.put("current", it) }
+        return obj.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    private fun ok(body: JSONObject): SyncHttpResponse = ok(body.toString())
+
+    private fun ok(body: JSONArray): SyncHttpResponse = ok(body.toString())
+
+    private fun ok(body: String): SyncHttpResponse =
+        SyncHttpResponse(200, emptyMap(), body.toByteArray(Charsets.UTF_8))
+
+    private fun json(vararg entries: Pair<String, Any>): ByteArray {
+        val obj = JSONObject()
+        for ((key, value) in entries) obj.put(key, value)
+        return obj.toString().toByteArray(Charsets.UTF_8)
+    }
+}

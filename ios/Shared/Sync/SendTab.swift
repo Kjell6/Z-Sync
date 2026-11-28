@@ -1,0 +1,641 @@
+import CryptoKit
+import Foundation
+import Security
+import UIKit
+
+/// A device on the Firefox account that publishes send-tab keys.
+struct SendTabDevice: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    /// "desktop", "mobile", "tablet", … as the device reports itself.
+    let type: String
+    /// The device's send-tab keys as published: an encrypted JSON string.
+    let keysBlob: String
+}
+
+/// A tab another device sent here, as this app keeps it.
+struct ReceivedTab: Codable, Hashable, Sendable {
+    let url: URL
+    let title: String?
+    let fromDeviceName: String?
+    /// The account command index, monotonic per account.
+    let index: Int
+}
+
+enum SendTabError: LocalizedError, Equatable {
+    case notSignedIn
+    case noDevices
+    case deviceNeedsReconnect
+    case invalidURL
+    case server(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notSignedIn:
+            "Sign in with your Firefox account to send tabs."
+        case .noDevices:
+            "No other device is signed in to this Firefox account."
+        case .deviceNeedsReconnect:
+            "That device's keys can't be read. Open Firefox or Zen on it once, then try again."
+        case .invalidURL:
+            "Only web links can be sent to another device."
+        case .server(let message):
+            message
+        }
+    }
+}
+
+/// Send Tab over Firefox Account device commands: the protocol Firefox and
+/// Zen use. This app registers itself as a device, publishes its send-tab
+/// keys under the `open-uri` command, encrypts a tab for the target device,
+/// and polls the account for tabs other devices sent here.
+protocol SendTabProviding: Sendable {
+    func registerIfNeeded() async throws
+    func devices() async throws -> [SendTabDevice]
+    func send(url: URL, title: String, to device: SendTabDevice) async throws
+    func receive() async throws
+    func drainInbox() async -> [ReceivedTab]
+    func reset() async
+}
+
+/// What this device keeps for Send Tab. One Codable blob, so the command
+/// index and the inbox advance in a single write.
+struct SendTabState: Codable, Equatable, Sendable {
+    /// Raw representation of a P-256 key-agreement private key.
+    var privateKey: Data
+    var authSecret: Data
+    var deviceID: String?
+    /// Hash of the session token that registered the device: a new sign-in is
+    /// a new device on the account.
+    var sessionHash: String?
+    /// The kid published with the keys; a changed kB means the published blob
+    /// was sealed with a key no one can read any more.
+    var publishedKid: String?
+    var registeredAt: Date?
+    /// The highest command index already handled.
+    var lastIndex: Int
+    /// Tabs received but not yet taken by the UI.
+    var inbox: [ReceivedTab]
+
+    init(
+        privateKey: Data,
+        authSecret: Data,
+        deviceID: String? = nil,
+        sessionHash: String? = nil,
+        publishedKid: String? = nil,
+        registeredAt: Date? = nil,
+        lastIndex: Int = 0,
+        inbox: [ReceivedTab] = []
+    ) {
+        self.privateKey = privateKey
+        self.authSecret = authSecret
+        self.deviceID = deviceID
+        self.sessionHash = sessionHash
+        self.publishedKid = publishedKid
+        self.registeredAt = registeredAt
+        self.lastIndex = lastIndex
+        self.inbox = inbox
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case privateKey, authSecret, deviceID, sessionHash, publishedKid, registeredAt, lastIndex, inbox
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        privateKey = try c.decode(Data.self, forKey: .privateKey)
+        authSecret = try c.decode(Data.self, forKey: .authSecret)
+        deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID)
+        sessionHash = try c.decodeIfPresent(String.self, forKey: .sessionHash)
+        publishedKid = try c.decodeIfPresent(String.self, forKey: .publishedKid)
+        registeredAt = try c.decodeIfPresent(Date.self, forKey: .registeredAt)
+        lastIndex = try c.decodeIfPresent(Int.self, forKey: .lastIndex) ?? 0
+        inbox = try c.decodeIfPresent([ReceivedTab].self, forKey: .inbox) ?? []
+    }
+}
+
+/// Where the Send Tab state lives. The app and the ShareExtension share the
+/// Keychain access group, so both processes see the same device.
+protocol SendTabStateStore: Sendable {
+    func load() -> SendTabState?
+    func save(_ state: SendTabState)
+    func clear()
+}
+
+/// Keychain `AfterFirstUnlockThisDeviceOnly`, one generic password, shared
+/// with the ShareExtension through the keychain access group.
+final class KeychainSendTabStateStore: SendTabStateStore, @unchecked Sendable {
+    static let service = "de.kjell.zencompanion.sendtab"
+    static let account = "device"
+
+    func load() -> SendTabState? {
+        var query = Self.keychainBase
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data
+        else { return nil }
+        return try? JSONDecoder().decode(SendTabState.self, from: data)
+    }
+
+    func save(_ state: SendTabState) {
+        guard let data = try? JSONEncoder().encode(state) else { return }
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        if SecItemUpdate(Self.keychainBase as CFDictionary, attributes as CFDictionary) == errSecSuccess {
+            return
+        }
+        var entry = Self.keychainBase
+        entry.merge(attributes) { $1 }
+        SecItemAdd(entry as CFDictionary, nil)
+    }
+
+    func clear() {
+        SecItemDelete(Self.keychainBase as CFDictionary)
+    }
+
+    private static var keychainBase: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+    }
+}
+
+/// The protocol's pure pieces: how keys and payloads are shaped, how the
+/// device list is read, and how polled commands merge into the stored state.
+/// Everything here takes plain values so tests can drive it without a server.
+enum SendTabProtocol {
+    static let command = "https://identity.mozilla.com/cmd/open-uri"
+
+    /// How many pages one poll reads before leaving the rest for next time.
+    static let maxPages = 10
+
+    /// Re-register at most once a day.
+    static let registrationLifetime: TimeInterval = 24 * 3600
+
+    /// The key id Firefox publishes: lowercase hex of the first 16 bytes of
+    /// sha256(kB), i.e. the client-state bytes without the token-server
+    /// timestamp prefix.
+    static func kid(kB: Data) -> String {
+        FxACrypto.hex(FxACrypto.clientStateBytes(kB: kB))
+    }
+
+    static func sessionHash(_ sessionTokenHex: String) -> String {
+        FxACrypto.hex(Data(SHA256.hash(data: Data(sessionTokenHex.utf8))))
+    }
+
+    static func freshState() throws -> SendTabState {
+        SendTabState(
+            privateKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            authSecret: try SyncCrypto.secureRandomBytes(16)
+        )
+    }
+
+    static func defaultDeviceName() -> String {
+        "Z-Sync on \(UIDevice.current.model)"
+    }
+
+    static func publicKey(for state: SendTabState) throws -> Data {
+        try P256.KeyAgreement.PrivateKey(rawRepresentation: state.privateKey).publicKey.x963Representation
+    }
+
+    // MARK: - Keys blob
+
+    /// The published value: `{"kid", "IV", "hmac", "ciphertext"}` as a JSON
+    /// string, sealing `{"publicKey", "authSecret"}` with the account's Sync
+    /// key bundle.
+    static func keysBlob(kB: Data, publicKey: Data, authSecret: Data) throws -> String {
+        let plain: [String: String] = [
+            "publicKey": publicKey.base64URLNoPad,
+            "authSecret": authSecret.base64URLNoPad
+        ]
+        let sealed = try SyncCrypto.encryptBSO(
+            plaintext: try JSONSerialization.data(withJSONObject: plain),
+            keys: SyncCrypto.syncKeyBundle(fromKB: kB)
+        )
+        guard var envelope = try JSONSerialization.jsonObject(with: Data(sealed.utf8)) as? [String: Any] else {
+            throw SendTabError.server("Couldn't prepare this device's keys.")
+        }
+        envelope["kid"] = kid(kB: kB)
+        return String(decoding: try JSONSerialization.data(withJSONObject: envelope), as: UTF8.self)
+    }
+
+    /// Reads a published blob back. A kid that is not ours means that device
+    /// belongs to another account generation; never decrypt with a wrong key.
+    static func keys(fromBlob blob: String, kB: Data) throws -> (publicKey: Data, authSecret: Data) {
+        guard let envelope = try? JSONSerialization.jsonObject(with: Data(blob.utf8)) as? [String: Any],
+              let blobKid = envelope["kid"] as? String,
+              blobKid.lowercased() == kid(kB: kB)
+        else { throw SendTabError.deviceNeedsReconnect }
+        guard let plain = try? SyncCrypto.decryptBSO(
+                  payloadJSON: blob,
+                  keys: SyncCrypto.syncKeyBundle(fromKB: kB)
+              ),
+              let keys = try? JSONSerialization.jsonObject(with: plain) as? [String: Any],
+              let publicKey = (keys["publicKey"] as? String).flatMap(Data.init(base64URL:)),
+              let authSecret = (keys["authSecret"] as? String).flatMap(Data.init(base64URL:)),
+              publicKey.count == 65,
+              authSecret.count == 16
+        else { throw SendTabError.deviceNeedsReconnect }
+        return (publicKey, authSecret)
+    }
+
+    // MARK: - Payload
+
+    static func randomID() -> String {
+        let letters = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        return String((0..<12).map { _ in letters.randomElement()! })
+    }
+
+    /// `{"entries":[{"title", "url", "private": false}], "flowID", "streamID"}`
+    /// — one tab per payload, as Firefox sends it.
+    static func payloadJSON(url: URL, title: String, flowID: String, streamID: String) throws -> Data {
+        let entry: [String: Any] = ["title": title, "url": url.absoluteString, "private": false]
+        return try JSONSerialization.data(withJSONObject: [
+            "entries": [entry],
+            "flowID": flowID,
+            "streamID": streamID
+        ])
+    }
+
+    /// Mozilla's receiver rule: `entries[current]` when `current` is in range,
+    /// otherwise the last entry. Only web links are accepted.
+    static func tab(fromPayload data: Data) -> (url: URL, title: String?)? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = object["entries"] as? [[String: Any]],
+              !entries.isEmpty
+        else { return nil }
+        let current = (object["current"] as? NSNumber)?.intValue
+        let entry: [String: Any]?
+        if let current, entries.indices.contains(current) {
+            entry = entries[current]
+        } else {
+            entry = entries.last
+        }
+        guard let entry,
+              let text = entry["url"] as? String,
+              let url = URL(string: text),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https"
+        else { return nil }
+        return (url, entry["title"] as? String)
+    }
+
+    // MARK: - Device list
+
+    /// Every other device that publishes send-tab keys, most recently used
+    /// first.
+    static func devices(from response: Any) -> [SendTabDevice] {
+        guard let list = response as? [[String: Any]] else { return [] }
+        let parsed: [(device: SendTabDevice, seen: Double)] = list.compactMap { item in
+            guard (item["isCurrentDevice"] as? Bool) != true,
+                  let id = item["id"] as? String,
+                  let commands = item["availableCommands"] as? [String: Any],
+                  let blob = commands[command] as? String
+            else { return nil }
+            let seen = (item["lastAccessTime"] as? NSNumber)?.doubleValue ?? 0
+            let device = SendTabDevice(
+                id: id,
+                name: (item["name"] as? String) ?? "Device",
+                type: (item["type"] as? String) ?? "desktop",
+                keysBlob: blob
+            )
+            return (device, seen)
+        }
+        return parsed
+            .sorted { $0.seen > $1.seen }
+            .map(\.device)
+    }
+
+    static func currentDeviceID(in response: Any) -> String? {
+        guard let list = response as? [[String: Any]] else { return nil }
+        return list.first { ($0["isCurrentDevice"] as? Bool) == true }?["id"] as? String
+    }
+
+    static func deviceNames(from response: Any) -> [String: String] {
+        guard let list = response as? [[String: Any]] else { return [:] }
+        var names: [String: String] = [:]
+        for item in list {
+            if let id = item["id"] as? String, let name = item["name"] as? String {
+                names[id] = name
+            }
+        }
+        return names
+    }
+
+    // MARK: - Polled commands
+
+    /// One message from a poll, already decrypted when it was a readable
+    /// open-uri command.
+    struct PolledCommand: Hashable, Sendable {
+        let index: Int
+        let tab: ReceivedTab?
+
+        init(index: Int, tab: ReceivedTab?) {
+            self.index = index
+            self.tab = tab
+        }
+    }
+
+    static func receivedTab(
+        from message: [String: Any],
+        privateKey: P256.KeyAgreement.PrivateKey,
+        authSecret: Data,
+        senderNames: [String: String]
+    ) -> ReceivedTab? {
+        guard let index = (message["index"] as? NSNumber)?.intValue,
+              let data = message["data"] as? [String: Any],
+              data["command"] as? String == command,
+              let payload = data["payload"] as? [String: Any],
+              let encrypted = (payload["encrypted"] as? String).flatMap(Data.init(base64URL:)),
+              let plain = try? WebPushECE.decrypt(encrypted, privateKey: privateKey, authSecret: authSecret),
+              let tab = tab(fromPayload: plain)
+        else { return nil }
+        let sender = data["sender"] as? String
+        return ReceivedTab(
+            url: tab.url,
+            title: tab.title,
+            fromDeviceName: sender.flatMap { senderNames[$0] },
+            index: index
+        )
+    }
+
+    /// Merges a poll into the stored state: commands at or below `lastIndex`
+    /// were already handled and are dropped, the index only moves to the high
+    /// mark of what the server actually returned (skipped commands advance it
+    /// too), and every readable tab is appended in order.
+    static func merge(_ commands: [PolledCommand], into state: inout SendTabState) {
+        guard let highest = commands.map(\.index).max(), highest > state.lastIndex else { return }
+        for command in commands where command.index > state.lastIndex {
+            if let tab = command.tab {
+                state.inbox.append(tab)
+            }
+        }
+        state.lastIndex = highest
+    }
+}
+
+/// The real Send Tab implementation: Firefox Account device APIs over the
+/// existing `FxAClient` Hawk machinery, Web Push encryption, and polling for
+/// incoming commands. No push credentials, so tabs arrive when the app asks.
+actor SendTabService: SendTabProviding {
+    static let shared = SendTabService()
+
+    private let client: FxAClient
+    private let store: SendTabStateStore
+    private let accountProvider: @Sendable () -> AccountSnapshot?
+    private let deviceName: @Sendable () -> String
+    private let now: @Sendable () -> Date
+    /// A second poll would race the first for the same index, so it is
+    /// dropped while one is in flight.
+    private var receiveInFlight = false
+    /// Bumped by `reset()`. Work that was suspended across a sign-out checks
+    /// it before writing, so it can never bring back state sign-out cleared.
+    private var generation = 0
+
+    init(
+        transport: SyncHTTPTransport = URLSessionTransport.shared,
+        store: SendTabStateStore = KeychainSendTabStateStore(),
+        account: @escaping @Sendable () -> AccountSnapshot? = { AccountStore.load() },
+        deviceName: @escaping @Sendable () -> String = { SendTabProtocol.defaultDeviceName() },
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.client = FxAClient(transport: transport)
+        self.store = store
+        self.accountProvider = account
+        self.deviceName = deviceName
+        self.now = now
+    }
+
+    // MARK: - Registration
+
+    /// Registers this app as a device that receives tabs, once per session and
+    /// once a day, so the record keeps its keys and name.
+    func registerIfNeeded() async throws {
+        let startGeneration = generation
+        let account = try signedInAccount()
+        var state = try store.load() ?? SendTabProtocol.freshState()
+        let session = SendTabProtocol.sessionHash(account.sessionTokenHex)
+        let kB = try FxACrypto.unhex(account.kBHex)
+        let currentKid = SendTabProtocol.kid(kB: kB)
+        if state.sessionHash == session,
+           state.deviceID != nil,
+           state.publishedKid == currentKid,
+           let registeredAt = state.registeredAt,
+           now().timeIntervalSince(registeredAt) < SendTabProtocol.registrationLifetime {
+            return
+        }
+        if state.sessionHash != session {
+            // A new sign-in is a new device: the old record, index and inbox
+            // belong to a session that is gone.
+            state.deviceID = nil
+            state.lastIndex = 0
+            state.inbox = []
+        }
+
+        let blob = try SendTabProtocol.keysBlob(
+            kB: kB,
+            publicKey: try SendTabProtocol.publicKey(for: state),
+            authSecret: state.authSecret
+        )
+        var body: [String: Any] = [
+            "name": deviceName(),
+            "type": "mobile",
+            "availableCommands": [SendTabProtocol.command: blob]
+        ]
+        if let id = state.deviceID {
+            body["id"] = id
+        }
+
+        let response: Any
+        do {
+            response = try await client.deviceAPI(
+                path: "account/device",
+                method: "POST",
+                json: body,
+                sessionTokenHex: account.sessionTokenHex
+            )
+        } catch {
+            // The session may already have a record this process didn't know
+            // of (the app and the ShareExtension register independently), or
+            // the record it knew is gone. Update the session's own record.
+            guard let current = try? await currentDeviceID(sessionTokenHex: account.sessionTokenHex) else {
+                throw error
+            }
+            body["id"] = current
+            response = try await client.deviceAPI(
+                path: "account/device",
+                method: "POST",
+                json: body,
+                sessionTokenHex: account.sessionTokenHex
+            )
+        }
+        guard let id = (response as? [String: Any])?["id"] as? String else {
+            throw SendTabError.server("The account didn't accept this device.")
+        }
+        guard generation == startGeneration else { return }
+        state.deviceID = id
+        state.sessionHash = session
+        state.publishedKid = currentKid
+        state.registeredAt = now()
+        store.save(state)
+    }
+
+    private func currentDeviceID(sessionTokenHex: String) async throws -> String? {
+        let response = try await client.deviceAPI(
+            path: "account/devices",
+            method: "GET",
+            json: nil,
+            sessionTokenHex: sessionTokenHex
+        )
+        return SendTabProtocol.currentDeviceID(in: response)
+    }
+
+    // MARK: - Sending
+
+    /// The account's other devices that receive tabs, most recently used first.
+    func devices() async throws -> [SendTabDevice] {
+        let account = try signedInAccount()
+        // Listing still works when registration fails; it only costs the
+        // "current device" marker on the server.
+        try? await registerIfNeeded()
+        let response = try await client.deviceAPI(
+            path: "account/devices",
+            method: "GET",
+            json: nil,
+            sessionTokenHex: account.sessionTokenHex
+        )
+        return SendTabProtocol.devices(from: response)
+    }
+
+    /// Sends one tab to `device`.
+    func send(url: URL, title: String, to device: SendTabDevice) async throws {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            throw SendTabError.invalidURL
+        }
+        let account = try signedInAccount()
+        // Delivered from a registered device, so the other end can name the
+        // sender.
+        try await registerIfNeeded()
+        let kB = try FxACrypto.unhex(account.kBHex)
+        let keys = try SendTabProtocol.keys(fromBlob: device.keysBlob, kB: kB)
+        let payload = try SendTabProtocol.payloadJSON(
+            url: url,
+            title: title,
+            flowID: SendTabProtocol.randomID(),
+            streamID: SendTabProtocol.randomID()
+        )
+        let encrypted = try WebPushECE.encrypt(
+            payload,
+            receiverPublicKey: keys.publicKey,
+            authSecret: keys.authSecret
+        )
+        _ = try await client.deviceAPI(
+            path: "account/devices/invoke_command",
+            method: "POST",
+            json: [
+                "command": SendTabProtocol.command,
+                "target": device.id,
+                "payload": ["encrypted": encrypted.base64URLNoPad]
+            ],
+            sessionTokenHex: account.sessionTokenHex
+        )
+    }
+
+    // MARK: - Receiving
+
+    /// Collects the tabs other devices sent here since the last look into the
+    /// inbox. The index and the inbox are written together, so nothing is lost
+    /// if the app dies between requests and a later `drainInbox()` call.
+    func receive() async throws {
+        guard !receiveInFlight else { return }
+        receiveInFlight = true
+        defer { receiveInFlight = false }
+
+        let startGeneration = generation
+        let account = try signedInAccount()
+        try await registerIfNeeded()
+        guard generation == startGeneration, let state = store.load() else { return }
+        let privateKey: P256.KeyAgreement.PrivateKey
+        do {
+            privateKey = try P256.KeyAgreement.PrivateKey(rawRepresentation: state.privateKey)
+        } catch {
+            throw SendTabError.deviceNeedsReconnect
+        }
+
+        var senderNames: [String: String]?
+        for _ in 0..<SendTabProtocol.maxPages {
+            // Re-read after every await: another poll (or the ShareExtension)
+            // may have handled commands in the meantime.
+            let base = store.load() ?? state
+            let response = try await client.deviceAPI(
+                path: "account/device/commands?index=\(base.lastIndex + 1)",
+                method: "GET",
+                json: nil,
+                sessionTokenHex: account.sessionTokenHex
+            )
+            guard let object = response as? [String: Any],
+                  let messages = object["messages"] as? [[String: Any]]
+            else { break }
+
+            if !messages.isEmpty && senderNames == nil {
+                let list = (try? await client.deviceAPI(
+                    path: "account/devices",
+                    method: "GET",
+                    json: nil,
+                    sessionTokenHex: account.sessionTokenHex
+                )) ?? []
+                senderNames = SendTabProtocol.deviceNames(from: list)
+            }
+            let names = senderNames ?? [:]
+
+            let polled = messages.compactMap { message -> SendTabProtocol.PolledCommand? in
+                guard let index = (message["index"] as? NSNumber)?.intValue else { return nil }
+                let tab = SendTabProtocol.receivedTab(
+                    from: message,
+                    privateKey: privateKey,
+                    authSecret: base.authSecret,
+                    senderNames: names
+                )
+                return SendTabProtocol.PolledCommand(index: index, tab: tab)
+            }
+
+            guard generation == startGeneration else { return }
+            var merged = store.load() ?? base
+            SendTabProtocol.merge(polled, into: &merged)
+            store.save(merged)
+
+            if (object["last"] as? Bool) != false { break }
+        }
+    }
+
+    /// Hands the received tabs to the UI and clears them.
+    func drainInbox() async -> [ReceivedTab] {
+        guard var state = store.load(), !state.inbox.isEmpty else { return [] }
+        let tabs = state.inbox
+        state.inbox = []
+        store.save(state)
+        return tabs
+    }
+
+    // MARK: - Sign-out
+
+    /// Drops everything this device kept for Send Tab. The device record
+    /// itself goes away with the session `session/destroy` signs out, so this
+    /// never calls `/account/device/destroy` (which would kill the session).
+    func reset() async {
+        generation += 1
+        store.clear()
+        receiveInFlight = false
+    }
+
+    private func signedInAccount() throws -> AccountSnapshot {
+        guard let account = accountProvider(), !account.isDemo else { throw SendTabError.notSignedIn }
+        return account
+    }
+}

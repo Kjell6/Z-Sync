@@ -202,6 +202,34 @@ class OpenPagesTests {
     }
 
     @Test
+    fun closingANewPageBringsBackThePageBeforeIt() {
+        val pages = store()
+        val before = pages.open(a)
+        clock += 1
+        val blank = pages.open("")
+
+        assertEquals(blank.id, pages.activeId.value)
+        assertEquals(before.id, pages.close(blank.id))
+        assertEquals(before.id, pages.activeId.value)
+    }
+
+    @Test
+    fun aPageWithoutAnAddressIsNeverPutBack() {
+        val blank = OpenPage(id = "blank", url = "", title = "", keptAt = clock, lastUsedAt = clock)
+        java.io.File(folder.root, "pages.json").writeText(OpenPagesStore.encode(listOf(blank)))
+
+        assertTrue(store().pages.value.isEmpty())
+    }
+
+    @Test
+    fun aPageWithoutAnAddressIsNeverWritten() {
+        val blank = OpenPage(id = "blank", url = "", title = "", keptAt = clock, lastUsedAt = clock)
+        val kept = OpenPage(id = "kept", url = a, title = "A", keptAt = clock, lastUsedAt = clock)
+
+        assertEquals(listOf("kept"), OpenPagesStore.persisted(listOf(blank, kept)).map { it.id })
+    }
+
+    @Test
     fun switchingKeepsTheOrderUntilThePageIsChosen() {
         val pages = store()
         pages.open(a)

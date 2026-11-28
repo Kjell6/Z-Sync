@@ -145,6 +145,7 @@ import de.kjell.zencompanion.util.FriendlyError
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserRepository
 import de.kjell.zencompanion.ui.browser.BrowserDownload
+import de.kjell.zencompanion.ui.browser.AddressEditExit
 import de.kjell.zencompanion.ui.browser.BrowserDownloadCentre
 import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.DownloadFailure
@@ -846,6 +847,7 @@ fun MiniBrowserScreen(
                     onPullChange = ::updatePagePull,
                     onPullEnd = ::endPagePull,
                     onOpenOverview = ::openOverview,
+                    onShowOverview = ::fadeOverviewIn,
                     onOpenDownloads = { downloadsVisible = true },
                     onLeave = ::leaveBrowser,
                 )
@@ -1139,6 +1141,8 @@ private fun BrowserPageScreen(
     onPullChange: (Offset) -> Unit,
     onPullEnd: (PagePullEnd) -> Unit,
     onOpenOverview: () -> Unit,
+    /** A page left without an address: the tab switcher over what is left. */
+    onShowOverview: () -> Unit,
     /** The downloads sheet, shown over the browser, not over a page. */
     onOpenDownloads: () -> Unit,
     /** The way out of the browser; with the spaces behind it the page closes instead. */
@@ -1233,29 +1237,41 @@ private fun BrowserPageScreen(
         }
     }
 
+    /** The field sent this page somewhere: it is no blank new page any more. */
+    var addressSubmitted by remember(session.id) { mutableStateOf(false) }
+
     /**
-     * A new page nothing was typed into ends, and the page before it comes
-     * back. The last one closes the browser.
+     * A new page nothing was typed into ends when its edit ends: a blank tab is
+     * never left behind. The page before it comes back, or the tab switcher
+     * when there is none; a page that loaded stays as it is.
      */
     fun closeIfStillEmpty() {
-        if (state.currentUrl.isNotEmpty() || session.startUrl.isNotEmpty()) return
-        when {
-            // The way back runs the way it came: the page before slides in, live.
-            pages.store.neighbours().first != null -> scope.launch {
-                val before = pages.store.neighbours().first
+        val previous = pages.store.neighbours().first
+        when (
+            AddressEditExit.of(
+                submitted = addressSubmitted,
+                loaded = state.currentUrl.isNotEmpty() || session.startUrl.isNotEmpty(),
+                previousExists = previous != null,
+            )
+        ) {
+            AddressEditExit.KEEP_PAGE -> Unit
+            AddressEditExit.SHOW_TAB_SWITCHER -> {
+                pages.close(session.id)
+                onShowOverview()
+            }
+            AddressEditExit.REACTIVATE_PREVIOUS -> scope.launch {
+                // The way back runs the way it came: the page before slides in, live.
                 pages.prepareNeighbours()
                 pageSwipe.animateTo(paneWidth + pageGapPx, tween(300, easing = FastOutSlowInEasing))
                 colorJumps = true
                 // The page that slid in stays; closing alone would pick by list.
-                before?.let { pages.activate(it.id) }
+                previous?.let { pages.activate(it.id) }
                 pages.close(session.id)
                 pageSwipe.snapTo(0f)
                 withFrameNanos { }
                 withFrameNanos { }
                 colorJumps = false
             }
-            pageCount > 1 -> pages.close(session.id)
-            else -> onLeave()
         }
     }
 
@@ -1271,10 +1287,9 @@ private fun BrowserPageScreen(
             state.menuExpanded -> viewModel.collapseMenu()
             else -> when (viewModel.onBackPressed(webView?.canGoBack() == true)) {
                 MiniBrowserViewModel.BackAction.Handled -> Unit
-                MiniBrowserViewModel.BackAction.ClearAddressFocus -> {
-                    focusManager.clearFocus()
-                    closeIfStillEmpty()
-                }
+                // The edit ended: a new page nothing was typed into ends with
+                // it (see the effect below).
+                MiniBrowserViewModel.BackAction.ClearAddressFocus -> focusManager.clearFocus()
                 MiniBrowserViewModel.BackAction.GoBack -> webView?.goBack()
                 MiniBrowserViewModel.BackAction.Dismiss ->
                     // A page a link opened ends, and its opener comes back.
@@ -1304,6 +1319,38 @@ private fun BrowserPageScreen(
         focusManager.clearFocus()
         keyboardController?.hide()
         viewModel.endAddressEdit()
+    }
+
+    // The edit ended, however it ended: a tap on the page, Cancel, Back or the
+    // keyboard going away. A new page nothing was typed into ends with it.
+    // Only an edit that started here ends one; the first frame is not an edit.
+    var editedAddress by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isAddressFocused) {
+        if (state.isAddressFocused) {
+            editedAddress = true
+        } else if (editedAddress) {
+            editedAddress = false
+            closeIfStillEmpty()
+        }
+    }
+
+    // The keys go down before the field lets go, as on Back: the edit ends with
+    // them, so an empty new page does not stay behind a dismissed keyboard.
+    // Only a keyboard that was up counts, or the field would end the moment it
+    // opens, before the keys have risen.
+    val imeVisible = WindowInsets.isImeVisible
+    var imeWasUp by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isAddressFocused, imeVisible) {
+        if (!state.isAddressFocused) {
+            imeWasUp = false
+            return@LaunchedEffect
+        }
+        if (imeVisible) {
+            imeWasUp = true
+        } else if (imeWasUp) {
+            imeWasUp = false
+            finishAddressEdit()
+        }
     }
 
     /**
@@ -1798,10 +1845,11 @@ private fun BrowserPageScreen(
                             viewModel.endAddressEdit()
                             focusManager.clearFocus()
                             keyboardController?.hide()
-                            closeIfStillEmpty()
                         },
                         onSubmitAddress = { input ->
-                            openAddressTarget(viewModel.submitAddress(input))
+                            val target = viewModel.submitAddress(input)
+                            addressSubmitted = target.isNotEmpty()
+                            openAddressTarget(target)
                             finishAddressEdit()
                         },
                         isPrivate = session.isPrivate.takeIf {
@@ -1810,11 +1858,15 @@ private fun BrowserPageScreen(
                         onTogglePrivate = { pages.setPrivate(session, !session.isPrivate) },
                         permissions = session.permissions,
                         onPickSuggestion = { suggestion ->
-                            openAddressTarget(viewModel.selectSuggestion(suggestion))
+                            val target = viewModel.selectSuggestion(suggestion)
+                            addressSubmitted = target.isNotEmpty()
+                            openAddressTarget(target)
                             finishAddressEdit()
                         },
                         onPickVisit = { visit ->
-                            openAddressTarget(viewModel.selectVisit(visit))
+                            val target = viewModel.selectVisit(visit)
+                            addressSubmitted = target.isNotEmpty()
+                            openAddressTarget(target)
                             finishAddressEdit()
                         },
                         // A page that failed to load has nothing worth pinning.

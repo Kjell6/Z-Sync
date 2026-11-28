@@ -404,7 +404,7 @@ class OpenPagesStore(
             // A full disk must not take the app down: the list in memory still
             // holds and the next write tries again.
             val written = runCatching {
-                temp.writeText(encode(next.filter { it.isKept }))
+                temp.writeText(encode(persisted(next)))
                 temp.renameTo(File(dir, FILE_NAME))
             }.getOrDefault(false)
             if (!written) temp.delete()
@@ -448,13 +448,21 @@ class OpenPagesStore(
             return array.toString()
         }
 
+        /** What a restart brings back: pages that stay, and only with an address to open. */
+        internal fun persisted(pages: List<OpenPage>): List<OpenPage> =
+            pages.filter { it.isKept && it.url.isNotEmpty() }
+
         internal fun decode(raw: String): List<OpenPage> {
             val array = JSONArray(raw)
-            return (0 until array.length()).map { index ->
+            // A page without an address is only a new tab: it is never put
+            // back, however it reached the file.
+            return (0 until array.length()).mapNotNull { index ->
                 val item = array.getJSONObject(index)
+                val url = item.getString("url")
+                if (url.isEmpty()) return@mapNotNull null
                 OpenPage(
                     id = item.getString("id"),
-                    url = item.getString("url"),
+                    url = url,
                     title = item.optString("title"),
                     keptAt = item.getLong("keptAt"),
                     lastUsedAt = item.getLong("lastUsedAt"),

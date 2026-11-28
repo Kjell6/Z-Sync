@@ -303,6 +303,12 @@ struct SpacesBrowserView: View {
                                 .scrollTargetLayout()
                             }
                             .scrollTargetBehavior(.paging)
+                            // A new width builds a new pager. Paging keeps its
+                            // offset in points, so after the width changes
+                            // (full-screen spaces on or off, rotating, iPhone
+                            // Duo, iPad windows) it rested between two spaces;
+                            // a fresh pager starts on the selected one.
+                            .id(width)
                             .coordinateSpace(name: SpacesPagerSpace.name)
                             // A scroll view draws on into the safe area beside
                             // it. iPhone Duo keeps its status bar and camera in

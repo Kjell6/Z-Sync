@@ -215,6 +215,8 @@ fun MiniBrowserScreen(
     signedIn: Boolean,
     /** Opened from the count on home: the overview first, no page yet. */
     startsInOverview: Boolean,
+    /** A cold start onto the page that was on screen last. */
+    startsOnLastPage: Boolean = false,
     /** Set when the app came back without its pages, after the process died. */
     launchUrl: String?,
     launchTitle: String?,
@@ -251,7 +253,13 @@ fun MiniBrowserScreen(
     remember {
         pages.updateSpaces(allSpaces, currentSpace.id)
         if (pages.active == null && !startsInOverview) {
-            val lastUsed = if (launched) pages.store.pages.value.maxByOrNull { it.lastUsedAt } else null
+            // A cold start onto the last page: it is simply there, with no way
+            // in of its own. Otherwise the page a choice in the spaces brought.
+            val lastUsed = if (launched || startsOnLastPage) {
+                pages.store.pages.value.maxByOrNull { it.lastUsedAt }
+            } else {
+                null
+            }
             if (lastUsed != null) pages.activate(lastUsed.id) else pages.open(launchUrl, launchTitle)
         }
         launched = true

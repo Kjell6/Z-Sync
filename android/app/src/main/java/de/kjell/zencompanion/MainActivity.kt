@@ -196,10 +196,29 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         )
     }
     val pages = remember { BrowserPages.shared(context, viewModel.browserRepository) }
+    val incomingLink by viewModel.incomingLink.collectAsState()
+    // "Open app to" is where the app already is on the first frame, instead of
+    // coming in after the start: the spaces open, or the page is showing. A
+    // link from another app is the page this launch is for, so it keeps the
+    // usual way in.
+    val launchDeferred = incomingLink != null || showSettings
+    val launchDestination = remember { preferences.launchDestination }
+    // A new tab with the field focused. The blocker's question goes first, so
+    // it is not opened here before the answer.
+    val launchIntoSearch = !launchDeferred && blockingAsked &&
+        launchDestination == LaunchDestination.SEARCH
+    // The page on screen when the app last left, when one stayed.
+    val launchIntoLastPage = !launchDeferred &&
+        launchDestination == LaunchDestination.LAST_TAB &&
+        pages.store.lastUsedPage() != null
+    val launchIntoSpaces = signedIn && launchDestination == LaunchDestination.SPACES
     // The browser is the app's screen; the spaces lie behind it on the right.
     // With no page open the app starts on the spaces, otherwise on the
     // overview of the open pages.
-    val drawer = rememberSpacesDrawerState(initiallyOpen = pages.store.pages.value.isEmpty())
+    val drawer = rememberSpacesDrawerState(
+        initiallyOpen = !launchIntoSearch && !launchIntoLastPage &&
+            (pages.store.pages.value.isEmpty() || launchIntoSpaces),
+    )
 
     // The browser's pin path follows the account, including a sign-out that
     // happened while a page stayed open.
@@ -308,7 +327,6 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val incomingLink by viewModel.incomingLink.collectAsState()
     val launchPending by viewModel.launchPending.collectAsState()
     LaunchedEffect(launchPending) {
         val destination = launchPending ?: return@LaunchedEffect
@@ -316,19 +334,22 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         // from another app is the tab this launch is for.
         if (incomingLink == null && !showSettings) {
             when (destination) {
-                // A new tab with the address field focused and the keyboard up.
-                LaunchDestination.SEARCH -> openBrowser(null, null)
+                // A new tab with the address field focused and the keyboard
+                // up: the browser opened it on its first frame. Only when it
+                // could not (the blocker's question goes first) it opens here.
+                LaunchDestination.SEARCH -> if (pages.active == null) openBrowser(null, null)
                 // The tab switcher is where the browser starts already.
                 LaunchDestination.TABS -> Unit
                 // The page on screen when the app last left; the tab switcher
-                // when nothing stayed.
+                // when nothing stayed. The browser opened onto it already.
                 LaunchDestination.LAST_TAB -> {
                     val last = pages.store.lastUsedPage()
-                    if (last != null) {
+                    if (last != null && pages.active?.id != last.id) {
                         pages.activate(last.id)
                         drawer.showRequestedPage()
                     }
                 }
+                // Already open from the first frame: nothing to do and no glide.
                 LaunchDestination.SPACES -> drawer.open()
             }
         }
@@ -409,7 +430,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             MiniBrowserScreen(
                 pages = pages,
                 signedIn = signedIn,
-                startsInOverview = true,
+                // A launch that lands on a page shows it from the first frame.
+                startsInOverview = !(launchIntoSearch || launchIntoLastPage),
+                startsOnLastPage = launchIntoLastPage,
                 launchUrl = null,
                 launchTitle = null,
                 currentSpace = currentSpace,

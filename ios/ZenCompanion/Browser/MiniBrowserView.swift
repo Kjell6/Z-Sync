@@ -146,8 +146,8 @@ struct MiniBrowserView: View {
     /// The receded card's corner on screen.
     private static let recededCorner: CGFloat = 40
 
-    /// Behind the receded page: the app's own background.
-    private var recededBackdrop: Color { Palette.background(scheme) }
+    /// Behind the receded page: the tab switcher's fog.
+    private var recededBackdrop: some View { NebelwaldBackground() }
 
     /// Keyboard focus, the tap that opens the composer, or the search-open first paint.
     private var addressEditing: Bool { editingAddress || isAddressFocused || startsInSearch }

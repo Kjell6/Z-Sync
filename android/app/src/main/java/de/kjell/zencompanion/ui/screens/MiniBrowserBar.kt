@@ -19,13 +19,17 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
@@ -63,6 +67,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.ArrowOutward
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.History
@@ -110,7 +115,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -177,12 +181,12 @@ import de.kjell.zencompanion.ui.browser.AddressSuggestion
 import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
+import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sheets.icon
 import de.kjell.zencompanion.ui.sheets.title
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListGroup
-import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuCheck
@@ -346,9 +350,55 @@ internal fun MiniBrowserBar(
     val zen = LocalZenColors.current
 
     val motion = MaterialTheme.motionScheme
+    // The suggestions and the bar sit on one sheet that is up for as long as
+    // the address is edited: it runs from edge to edge and on under the
+    // keyboard, so the keys sit in it like in a system sheet instead of the
+    // list floating above them. Without suggestions it folds down to just
+    // behind the bar, and opens its top corners as the list arrives.
+    val sheetCorner by animateDpAsState(
+        targetValue = if (state.suggestionRows.isEmpty()) {
+            SuggestionSheetCornerFolded
+        } else {
+            SuggestionSheetCornerOpen
+        },
+        animationSpec = tween(if (rememberReducedMotion()) 0 else SuggestionMs),
+        label = "addressSheetCorner",
+    )
+    val sheetColor = zen.sheet
     // On a tablet or an unfolded foldable the controls keep to a centred
     // column; the bar's background strip still runs from edge to edge.
-    Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawBehind {
+                if (!state.isAddressFocused) return@drawBehind
+                val top = -SuggestionSheetTopInset.toPx()
+                val shadow = SuggestionSheetShadow.toPx()
+                // A soft shadow above the edge: the sheet lifts off the page.
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0f),
+                        1f to Color.Black.copy(alpha = 0.16f),
+                        startY = top - shadow,
+                        endY = top,
+                    ),
+                    topLeft = Offset(0f, top - shadow),
+                    size = Size(size.width, shadow),
+                )
+                // Down past the bar and off the screen: the sheet never shows
+                // a bottom edge.
+                drawRoundRect(
+                    color = sheetColor,
+                    topLeft = Offset(0f, top),
+                    size = Size(
+                        width = size.width,
+                        height = size.height - top + SuggestionSheetRunout.toPx(),
+                    ),
+                    cornerRadius = CornerRadius(sheetCorner.toPx()),
+                )
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         // The open menu is its own layer: it floats over the page, above the
         // bar, and leaves the bar and the page where they are.
         AnimatedVisibility(
@@ -423,27 +473,35 @@ internal fun MiniBrowserBar(
             }
         }
 
-        // Part of the address editing state: the list floats over the page
-        // above the composer, like the menu, and goes away with it. It keeps
-        // each row's identity, so an answer that arrives only adds rows to
-        // what is already on screen.
+        // Part of the address editing state, on the same sheet as the bar: the
+        // list grows up out of it and goes away with the field. It keeps each
+        // row's identity, so an answer that arrives only adds rows to what is
+        // already on screen.
         val suggestionMs = if (rememberReducedMotion()) 0 else SuggestionMs
         AnimatedVisibility(
             visible = state.isAddressFocused && state.suggestionRows.isNotEmpty(),
             modifier = Modifier.weight(1f, fill = false),
-            enter = fadeIn(motion.fastEffectsSpec()) +
-                scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f, transformOrigin = SuggestionGrowOrigin),
-            exit = fadeOut(motion.fastEffectsSpec()) +
-                scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f, transformOrigin = SuggestionGrowOrigin),
+            enter = fadeIn(animationSpec = motion.fastEffectsSpec()) +
+                expandVertically(
+                    animationSpec = tween(suggestionMs),
+                    expandFrom = Alignment.Bottom,
+                ),
+            exit = fadeOut(animationSpec = motion.fastEffectsSpec()) +
+                shrinkVertically(
+                    animationSpec = tween(suggestionMs),
+                    shrinkTowards = Alignment.Bottom,
+                ),
         ) {
             SuggestionPanel(
                 rows = state.suggestionRows,
                 motionMs = suggestionMs,
                 onSelectVisit = onPickVisit,
                 onSelect = onPickSuggestion,
+                onComplete = { text ->
+                    onAddressTextChange(TextFieldValue(text, TextRange(text.length)))
+                },
                 modifier = Modifier
-                    .widthIn(max = ZenLayout.MaxContentWidth + 24.dp)
-                    .padding(start = 12.dp, end = 12.dp, bottom = RowGap),
+                    .widthIn(max = ZenLayout.MaxContentWidth + 32.dp),
             )
         }
 
@@ -452,8 +510,9 @@ internal fun MiniBrowserBar(
                 .fillMaxWidth()
                 // The bar area has its own background already (the page ends above
                 // it). Painting it here keeps the translucent tiles compositing
-                // against that background instead of the page.
-                .drawBehind { drawRect(liveBarColor()) }
+                // against that background instead of the page. While the address
+                // is edited, the sheet is that ground instead.
+                .drawBehind { if (!state.isAddressFocused) drawRect(liveBarColor()) }
                 // The strip is painted full width; the controls in it keep to
                 // the centred column.
                 .wrapContentWidth()
@@ -591,11 +650,19 @@ internal fun MiniBrowserBarPicture(
 /** The menu grows out of its button, next to the reload at the bar's end. */
 private val MenuGrowOrigin = TransformOrigin(0.85f, 1f)
 
-/** The address list grows up out of the composer. */
-private val SuggestionGrowOrigin = TransformOrigin(0.5f, 1f)
-
 /** How long the suggestion list takes to resize or fade a row in. */
 private const val SuggestionMs = 260
+
+/** The sheet under the suggestions and the bar while the address is edited. */
+private val SuggestionSheetCornerFolded = 36.dp
+/** With the list up, a sheet's full round top. */
+private val SuggestionSheetCornerOpen = 44.dp
+/** Air above the first suggestion, inside the sheet. */
+private val SuggestionSheetTopInset = 14.dp
+/** How far the sheet runs on below the bar: past the keyboard, off the screen. */
+private val SuggestionSheetRunout = 700.dp
+/** Reach of the soft shadow above the sheet's edge. */
+private val SuggestionSheetShadow = 18.dp
 
 /**
  * A pane in the bar: same fill and hairline as the dock buttons, no shadow.
@@ -1343,8 +1410,8 @@ internal fun DockButton(
 // MARK: - Suggestions
 
 /**
- * The address list, as a card floating over the page with the app's native
- * list rows, the same layer as the open menu.
+ * The address list on the sheet the bar sits on: only the rows, in the app's
+ * own row metrics.
  *
  * One list, keyed by what each row says: the model puts the pages from the
  * history first and appends the engine's phrases, so a row that stays is not
@@ -1356,32 +1423,30 @@ private fun SuggestionPanel(
     motionMs: Int,
     onSelectVisit: (BrowserVisit) -> Unit,
     onSelect: (String) -> Unit,
+    onComplete: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 12.dp,
-        border = liftBorder(),
+    // The list can outgrow the space over the keyboard, so it scrolls inside
+    // the sheet instead of pushing the bar off the screen. The sheet's own
+    // height follows the row count instead of jumping when an answer brings a
+    // longer list.
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = tween(motionMs))
+            .verticalScroll(rememberScrollState())
+            .padding(top = 4.dp, bottom = 4.dp),
     ) {
-        // The list can outgrow the space over the keyboard, so it scrolls
-        // inside its own card instead of pushing the bar off the screen.
-        Column(
-            modifier = Modifier
-                // The card's own height follows the row count instead of jumping
-                // when an answer brings a longer list. Inside the card: on the
-                // card itself, the size animation clips the card's shadow to a
-                // square and leaves hard corners behind the round ones.
-                .animateContentSize(animationSpec = tween(motionMs))
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 6.dp),
-        ) {
-            rows.forEach { row ->
-                key(row.id) {
-                    SuggestionRowFade(tween(motionMs)) {
-                        SuggestionRow(row = row, onSelectVisit = onSelectVisit, onSelect = onSelect)
-                    }
+        rows.forEachIndexed { index, row ->
+            key(row.id) {
+                SuggestionRowFade(tween(motionMs)) {
+                    SuggestionRow(
+                        row = row,
+                        last = index == rows.lastIndex,
+                        onSelectVisit = onSelectVisit,
+                        onSelect = onSelect,
+                        onComplete = onComplete,
+                    )
                 }
             }
         }
@@ -1398,27 +1463,85 @@ private fun SuggestionRowFade(motion: FiniteAnimationSpec<Float>, content: @Comp
     }
 }
 
-/** A page prints its name over its address, a search phrase prints alone. */
+/**
+ * One line per row: a page prints only its name, a search its phrase. The
+ * arrow on the right puts the row into the field without opening it, as in
+ * most browsers. A row has no pressed look at all: what is tapped looks the
+ * same until it acts.
+ */
 @Composable
 private fun SuggestionRow(
     row: AddressSuggestion,
+    last: Boolean,
     onSelectVisit: (BrowserVisit) -> Unit,
     onSelect: (String) -> Unit,
+    onComplete: (String) -> Unit,
 ) {
+    val zen = LocalZenColors.current
     val visit = row.visit
-    ZenListItem(
-        headline = row.text,
-        supportingText = visit?.displayAddress,
-        singleLine = true,
-        onClick = { if (visit != null) onSelectVisit(visit) else onSelect(row.text) },
-        leadingContent = {
-            Icon(
-                imageVector = if (visit != null) Icons.Outlined.Schedule else Icons.Outlined.Search,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { if (visit != null) onSelectVisit(visit) else onSelect(row.text) },
+                )
+                .heightIn(min = 44.dp)
+                .padding(start = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                if (visit != null) {
+                    Favicon(urlString = visit.url, size = 18.dp)
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = zen.ink45,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = row.text,
+                style = ZenType.rounded(16, FontWeight.Medium),
+                color = zen.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-        },
-    )
+            // The arrow's slot, on top of the row, so its own tap wins.
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onComplete(visit?.displayAddress ?: row.text) },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ArrowOutward,
+                    contentDescription = stringResource(R.string.browser_complete_suggestion),
+                    tint = zen.ink50,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        if (!last) {
+            Box(
+                Modifier
+                    .padding(start = 48.dp, end = 16.dp)
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(zen.separator),
+            )
+        }
+    }
 }
 
 // MARK: - Composer

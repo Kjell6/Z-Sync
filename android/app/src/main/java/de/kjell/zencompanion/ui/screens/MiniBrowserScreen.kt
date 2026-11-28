@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -165,6 +166,7 @@ import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
+import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
@@ -1321,6 +1323,18 @@ private fun BrowserPageScreen(
     // spare: the plate would go back to the old page's color for a moment.
     val shownBgColor = if (colorJumps || colorArrives) targetBg else animatedBgColor
 
+    // A loaded page steps back behind the address sheet while the address is
+    // edited: a dimmed card with round corners, the app's own background
+    // behind it. A new page has nothing to step back, so it stays put.
+    val pageRecedes = state.isAddressFocused && state.readerArticle == null &&
+        !session.isBlank(state)
+    val recede by animateFloatAsState(
+        targetValue = if (pageRecedes) 1f else 0f,
+        animationSpec = tween(if (rememberReducedMotion()) 0 else BarMorphMs),
+        label = "pageRecede",
+    )
+    val zen = LocalZenColors.current
+
     // The bar stays put while a sheet, a reader, the find bar or a banner is up.
     val barVisible = !barHidden ||
         state.isAddressFocused ||
@@ -1482,7 +1496,11 @@ private fun BrowserPageScreen(
     Surface(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind { drawRect(livePageColor()) },
+            .drawBehind {
+                // A stepping-back page shows the app's own background around
+                // it instead of the site's color.
+                drawRect(lerp(livePageColor(), zen.background, recede))
+            },
         color = Color.Transparent,
     ) {
         Box(
@@ -1519,66 +1537,114 @@ private fun BrowserPageScreen(
                     .onSizeChanged { paneWidth = it.width }
                     .clipToBounds(),
             ) {
-                PageStack(
-                    pages = pages,
-                    active = session,
-                    requests = requests,
-                    offset = { pageSwipe.value },
-                    gap = pageGapPx,
-                    offersNewPage = offersNewPage,
-                    blockingSettings = blockingSettings,
-                    consentBundle = consentBundle,
-                    forceDark = forceDark,
-                    forceDarkSchedule = forceDarkSchedule,
-                    onActiveScroll = onPageScroll,
-                    onActivePageStarted = {
-                        barHidden = false
-                        scroll.downRun = 0
-                        scroll.lastY = 0
-                    },
-                    onHitLongPress = { hitMenu = it },
-                    onPullRefresh = ::reloadPage,
-                )
-
-                if (state.readerArticle != null) {
-                    MiniBrowserReader(
-                        article = state.readerArticle!!,
-                        onClose = viewModel::closeReader,
-                    )
-                }
-
-                if (session.isPrivate && session.isBlank(state)) {
-                    PrivatePageNote()
-                }
-
-                state.pageError?.let { error ->
-                    val isDefaultBrowser by rememberIsDefaultBrowser()
-                    BrowserErrorPanel(
-                        error = error,
-                        host = addressDisplay(state.failedUrl),
-                        isLoading = state.isLoading,
-                        onRetry = {
-                            val target = state.failedUrl
-                            if (error == BrowserPageError.CRASHED) viewModel.clearPageError()
-                            openAddressTarget(target)
-                        },
-                        onSearch = { openAddressTarget(viewModel.searchForFailedHost()) },
-                        onOpenExternally = if (isDefaultBrowser) null else {
-                            { openURLExternally(context, state.failedUrl) }
-                        },
-                        onLeave = {
-                            val web = webView
-                            when (browserErrorExit(web?.url, state.failedUrl, web?.canGoBack() == true)) {
-                                BrowserErrorExit.REVEAL -> viewModel.revealPage(web?.url.orEmpty())
-                                BrowserErrorExit.GO_BACK -> web?.goBack()
-                                BrowserErrorExit.DISMISS -> {
-                                    viewModel.commitPendingPinSave()
-                                    if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onLeave()
+                // While the address is edited the page steps back: a dimmed
+                // card with round corners, the app's own background behind it.
+                // A new page has nothing to step back and stays put.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (recede > 0f) {
+                                // Shrunk until 12dp stays free on each side,
+                                // about the top edge, and a touch down.
+                                transformOrigin = TransformOrigin(0.5f, 0f)
+                                val margin = 12.dp.toPx()
+                                if (size.width > 0f) {
+                                    scaleX = 1f - margin * 2f / size.width * recede
+                                    scaleY = scaleX
                                 }
+                                translationY = 6.dp.toPx() * recede
                             }
+                            shape = RoundedCornerShape(40.dp * recede)
+                            clip = recede > 0f
                         },
+                ) {
+                    PageStack(
+                        pages = pages,
+                        active = session,
+                        requests = requests,
+                        offset = { pageSwipe.value },
+                        gap = pageGapPx,
+                        offersNewPage = offersNewPage,
+                        blockingSettings = blockingSettings,
+                        consentBundle = consentBundle,
+                        forceDark = forceDark,
+                        forceDarkSchedule = forceDarkSchedule,
+                        onActiveScroll = onPageScroll,
+                        onActivePageStarted = {
+                            barHidden = false
+                            scroll.downRun = 0
+                            scroll.lastY = 0
+                        },
+                        onHitLongPress = { hitMenu = it },
+                        onPullRefresh = ::reloadPage,
                     )
+
+                    if (state.readerArticle != null) {
+                        MiniBrowserReader(
+                            article = state.readerArticle!!,
+                            onClose = viewModel::closeReader,
+                        )
+                    }
+
+                    if (session.isPrivate && session.isBlank(state)) {
+                        PrivatePageNote()
+                    }
+
+                    state.pageError?.let { error ->
+                        val isDefaultBrowser by rememberIsDefaultBrowser()
+                        BrowserErrorPanel(
+                            error = error,
+                            host = addressDisplay(state.failedUrl),
+                            isLoading = state.isLoading,
+                            onRetry = {
+                                val target = state.failedUrl
+                                if (error == BrowserPageError.CRASHED) viewModel.clearPageError()
+                                openAddressTarget(target)
+                            },
+                            onSearch = { openAddressTarget(viewModel.searchForFailedHost()) },
+                            onOpenExternally = if (isDefaultBrowser) null else {
+                                { openURLExternally(context, state.failedUrl) }
+                            },
+                            onLeave = {
+                                val web = webView
+                                when (browserErrorExit(web?.url, state.failedUrl, web?.canGoBack() == true)) {
+                                    BrowserErrorExit.REVEAL -> viewModel.revealPage(web?.url.orEmpty())
+                                    BrowserErrorExit.GO_BACK -> web?.goBack()
+                                    BrowserErrorExit.DISMISS -> {
+                                        viewModel.commitPendingPinSave()
+                                        if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onLeave()
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
+
+                // The receded card takes no touches: a tap ends the edit, as
+                // the composer's Cancel does.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = recede }
+                        .background(Color.Black.copy(alpha = 0.18f))
+                        .then(
+                            if (pageRecedes) {
+                                Modifier.pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false).consume()
+                                        finishAddressEdit()
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            event.changes.forEach { it.consume() }
+                                        } while (event.changes.any { it.pressed })
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                )
 
                 if (state.findVisible) {
                     ZenTheme(darkTheme = barIsDark, jumps = colorJumps, systemInk = session.isPrivate) {

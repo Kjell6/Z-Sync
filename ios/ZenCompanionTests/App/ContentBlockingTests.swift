@@ -215,12 +215,13 @@ final class ContentBlockingTests: XCTestCase {
         XCTAssertEqual(BlockingCard.of(settings: off, host: "www.news.example", blockedCount: 0, showingOriginal: false), .offForSite("news.example"))
     }
 
-    func testListsAreDueWeeklyAndAfterTheClockMovesBack() {
+    func testListsAreDueDailyAndAfterTheClockMovesBack() {
+        XCTAssertEqual(FilterListUpdates.interval, 24 * 60 * 60)
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        XCTAssertTrue(FilterListUpdates.isDue(lastUpdate: nil, now: now))
-        XCTAssertFalse(FilterListUpdates.isDue(lastUpdate: now.addingTimeInterval(-FilterListUpdates.interval + 1), now: now))
-        XCTAssertTrue(FilterListUpdates.isDue(lastUpdate: now.addingTimeInterval(-FilterListUpdates.interval), now: now))
-        XCTAssertTrue(FilterListUpdates.isDue(lastUpdate: now.addingTimeInterval(60), now: now))
+        XCTAssertTrue(FilterListUpdates.isDue(lastCheck: nil, now: now))
+        XCTAssertFalse(FilterListUpdates.isDue(lastCheck: now.addingTimeInterval(-FilterListUpdates.interval + 1), now: now))
+        XCTAssertTrue(FilterListUpdates.isDue(lastCheck: now.addingTimeInterval(-FilterListUpdates.interval), now: now))
+        XCTAssertTrue(FilterListUpdates.isDue(lastCheck: now.addingTimeInterval(60), now: now))
     }
 
     func testDownloadsMustBeRealFilterLists() {
@@ -229,6 +230,16 @@ final class ContentBlockingTests: XCTestCase {
         var big = "[Adblock Plus 2.0]\n! Version: 1\n"
         for index in 0..<FilterListUpdates.minRules { big += "||ads\(index).example^\n" }
         XCTAssertNotNil(FilterListUpdates.accept(big))
+    }
+
+    /// The smallest real list, Peter Lowe's, has about 3,500 rules and no
+    /// version line; the floor must let it through.
+    func testASmallButRealListIsAccepted() {
+        var peterLowe = "[Adblock Plus 1.1]\n!Last modified: Thu, 26 Nov 2026 22:00:47 GMT\n"
+        for index in 0..<3_500 { peterLowe += "||ads\(index).example^\n" }
+        let parsed = FilterListUpdates.accept(peterLowe)
+        XCTAssertEqual(parsed?.ruleCount, 3_500)
+        XCTAssertNil(parsed?.version)
     }
 
     func testBundledListWinsWhenTheDownloadIsOlder() {
@@ -264,7 +275,74 @@ final class ContentBlockingTests: XCTestCase {
 
     func testCaptionUsesTheListDate() {
         XCTAssertEqual(FilterListUpdates.displayDate("24 Oct 2026 21:50 UTC"), "24 Oct 2026")
+        // A header may double a space: empty fields are not fields.
+        XCTAssertEqual(FilterListUpdates.displayDate("24  Oct 2026 21:50 UTC"), "24 Oct 2026")
+        // Peter Lowe's header puts the weekday before the day.
+        XCTAssertEqual(FilterListUpdates.displayDate("Thu, 26 Nov 2026 22:00:47 GMT"), "26 Nov 2026")
         XCTAssertNil(FilterListUpdates.displayDate("soon"))
+    }
+
+    /// Peter Lowe's file writes `!Last modified:` and `!Version:` without the
+    /// space EasyList has after the `!`.
+    func testPeterLowesHeaderNeedsNoSpaceAfterTheBang() {
+        let list = BlockList.parse("""
+        [Adblock Plus 1.1]
+        !Version: 202611260001
+        !Last modified: Thu, 26 Nov 2026 22:00:47 GMT
+        ||ads.example^
+
+        """)
+        XCTAssertEqual(list.version, "202611260001")
+        XCTAssertEqual(list.lastModified, "Thu, 26 Nov 2026 22:00:47 GMT")
+        // The header reaches the caption as the newest list date.
+        XCTAssertEqual(
+            FilterListUpdates.newestLastModified([list.lastModified].compactMap { $0 })
+                .flatMap(FilterListUpdates.displayDate),
+            "26 Nov 2026"
+        )
+    }
+
+    func testCaptionUsesTheNewestListDate() {
+        XCTAssertEqual(
+            FilterListUpdates.newestLastModified(["24 Oct 2026 21:50 UTC", "Thu, 26 Nov 2026 22:00:47 GMT"])
+                .flatMap(FilterListUpdates.displayDate),
+            "26 Nov 2026"
+        )
+        XCTAssertEqual(
+            FilterListUpdates.newestLastModified(["Thu, 26 Nov 2026 22:00:47 GMT", "1 Dec 2026 03:00 UTC"])
+                .flatMap(FilterListUpdates.displayDate),
+            "1 Dec 2026"
+        )
+        // Undated lines never win, and a list with none leaves the caption alone.
+        XCTAssertEqual(
+            FilterListUpdates.newestLastModified(["soon", "24 Oct 2026 21:50 UTC"]),
+            "24 Oct 2026 21:50 UTC"
+        )
+        XCTAssertNil(FilterListUpdates.newestLastModified(["soon", ""]))
+    }
+
+    /// The list in use is never deleted before the new copy is in place: a
+    /// failed write or rename leaves the last good file and the update retries.
+    func testAFailedReplaceKeepsTheLastGoodCopy() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("easylist.txt")
+        try "[old]".write(to: file, atomically: true, encoding: .utf8)
+
+        XCTAssertTrue(ContentBlocker.replaceFile(file, with: "[new]"))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "[new]")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path + ".part"))
+
+        // A folder where the partial file goes makes the write fail.
+        try FileManager.default.removeItem(at: file)
+        try "[old]".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent("easylist.txt.part"),
+            withIntermediateDirectories: true
+        )
+        XCTAssertFalse(ContentBlocker.replaceFile(file, with: "[new]"))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "[old]")
     }
 
     func testOriginalPageTurnsEverythingOff() {
@@ -287,9 +365,119 @@ final class ContentBlockingTests: XCTestCase {
     }
 }
 
+final class FilterListUpdatesTests: XCTestCase {
+    func testListsAreCheckedOnceADay() {
+        XCTAssertEqual(FilterListUpdates.interval, 24 * 60 * 60)
+    }
+
+    func testValidatorsBecomeConditionalHeaders() {
+        XCTAssertEqual(
+            FilterListValidators(etag: "\"abc\"", lastModified: nil).requestHeaders,
+            ["If-None-Match": "\"abc\""]
+        )
+        XCTAssertEqual(
+            FilterListValidators(etag: nil, lastModified: "Fri, 27 Nov 2026 03:04:05 GMT").requestHeaders,
+            ["If-Modified-Since": "Fri, 27 Nov 2026 03:04:05 GMT"]
+        )
+        XCTAssertEqual(
+            FilterListValidators(etag: "\"abc\"", lastModified: "Fri, 27 Nov 2026 03:04:05 GMT").requestHeaders,
+            ["If-None-Match": "\"abc\"", "If-Modified-Since": "Fri, 27 Nov 2026 03:04:05 GMT"]
+        )
+        XCTAssertTrue(FilterListValidators.none.isEmpty)
+        XCTAssertEqual(FilterListValidators.none.requestHeaders, [:])
+    }
+
+    /// 304 keeps the file, 200 replaces it, anything else is retried.
+    func testTheAnswerDecidesKeepReplaceOrRetry() {
+        XCTAssertEqual(FilterListUpdates.outcome(status: 304, text: nil, etag: nil, lastModified: nil), .notModified)
+        XCTAssertEqual(
+            FilterListUpdates.outcome(status: 200, text: "[Adblock Plus 2.0]\n", etag: "\"new\"", lastModified: "Fri"),
+            .downloaded(text: "[Adblock Plus 2.0]\n", validators: FilterListValidators(etag: "\"new\"", lastModified: "Fri"))
+        )
+        // A 200 without a body is as useless as a failure.
+        XCTAssertEqual(FilterListUpdates.outcome(status: 200, text: nil, etag: nil, lastModified: nil), .failed)
+        XCTAssertEqual(FilterListUpdates.outcome(status: 500, text: "oops", etag: nil, lastModified: nil), .failed)
+        XCTAssertEqual(FilterListUpdates.outcome(status: 404, text: nil, etag: nil, lastModified: nil), .failed)
+        XCTAssertEqual(FilterListUpdates.outcome(status: 429, text: nil, etag: nil, lastModified: nil), .failed)
+    }
+
+    func testEachListKeepsItsOwnState() {
+        let state = FilterListState(etag: "\"abc\"", lastModified: "Fri", checkedAt: Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertEqual(state.validators, FilterListValidators(etag: "\"abc\"", lastModified: "Fri"))
+        let unchecked = FilterListState(etag: "\"abc\"", lastModified: nil, checkedAt: nil)
+        XCTAssertTrue(FilterListUpdates.isDue(lastCheck: unchecked.checkedAt, now: Date(timeIntervalSince1970: 1_800_000_000)))
+        XCTAssertFalse(FilterListUpdates.isDue(lastCheck: state.checkedAt, now: Date(timeIntervalSince1970: 1_800_000_060)))
+    }
+
+    func testStatesSurviveTheFileRoundTrip() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = FilterListStateStore(file: folder.appendingPathComponent("updates.json"))
+        XCTAssertTrue(store.load().isEmpty)
+        let state = FilterListState(
+            etag: "\"abc\"",
+            lastModified: "Fri, 27 Nov 2026 03:04:05 GMT",
+            checkedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        store.save(["easylist": state])
+        XCTAssertEqual(store.load(), ["easylist": state])
+    }
+
+    func testTheListTableNamesEachListOnce() {
+        XCTAssertEqual(FilterList.all.map(\.id), ["easylist", "easyprivacy", "peterlowe", "hagezi-light"])
+        XCTAssertEqual(Set(FilterList.all.map(\.id)).count, FilterList.all.count)
+        XCTAssertEqual(FilterList.all.map(\.category), [.ads, .trackers, .ads, .ads])
+        for list in FilterList.all {
+            XCTAssertTrue(list.url.absoluteString.hasPrefix("https://"))
+            XCTAssertEqual(list.fileName, "\(list.id).txt")
+        }
+        // The two new lists are fetched at runtime only, never shipped.
+        XCTAssertEqual(FilterList.all.filter(\.isRuntimeOnly).map(\.id), ["peterlowe", "hagezi-light"])
+        XCTAssertEqual(FilterList.all.filter { !$0.isRuntimeOnly }.map(\.id), ["easylist", "easyprivacy"])
+        XCTAssertEqual(FilterList.easylist.assetName, "easylist")
+        XCTAssertNil(FilterList.peterLowe.assetName)
+    }
+
+    /// One category can hold several lists: both compiled rule lists are
+    /// handed to a page when the ads switch is on.
+    @MainActor
+    func testEveryListOfAnEnabledCategoryIsApplied() {
+        let compiled = ["easylist": "zsync-easylist-1", "peterlowe": "zsync-peterlowe-ab", "hagezi-light": "zsync-hagezi-light-cd"]
+        let all = ContentBlocker.wantedLists(host: "news.example", settings: ContentBlockingSettings(), compiled: compiled)
+        XCTAssertEqual(all.sorted(), compiled.values.sorted())
+        // A list that has no compiled version yet is simply absent.
+        XCTAssertEqual(
+            ContentBlocker.wantedLists(
+                host: "news.example",
+                settings: ContentBlockingSettings(),
+                compiled: ["easylist": "zsync-easylist-1"]
+            ),
+            ["zsync-easylist-1"]
+        )
+        // The ads switch covers every list in its category.
+        XCTAssertEqual(
+            ContentBlocker.wantedLists(
+                host: "news.example",
+                settings: ContentBlockingSettings(ads: false),
+                compiled: compiled
+            ),
+            []
+        )
+    }
+
+    /// A list without a version line is named by its rules, the same on every
+    /// launch, so a changed list compiles again and an unchanged one is reused.
+    func testAHashNamesAListWithoutAVersion() {
+        let hash = filterListHash("[{\"a\":1}]")
+        XCTAssertEqual(hash.count, 12)
+        XCTAssertEqual(hash, filterListHash("[{\"a\":1}]"))
+        XCTAssertNotEqual(hash, filterListHash("[{\"a\":2}]"))
+        XCTAssertEqual(Set([filterListHash("x"), filterListHash("y")]).count, 2)
+    }
+}
+
 @MainActor
-private final class MemoryPreferences: PreferencesStoring {
-    private var strings: [String: String] = [:]
+private final class MemoryPreferences: PreferencesStoring {    private var strings: [String: String] = [:]
     private var bools: [String: Bool] = [:]
 
     func string(_ key: String, scope: PreferenceScope) -> String? { strings[key] }

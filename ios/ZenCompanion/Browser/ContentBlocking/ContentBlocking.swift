@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import WebKit
 
 /// What the quick browser can block. Each has its own switch.
@@ -87,38 +88,81 @@ enum BlockingCard: Equatable {
     }
 }
 
-/// One of the two filter lists, as shipped and as downloaded.
-enum FilterList: String, CaseIterable, Sendable {
-    case easylist
-    case easyprivacy
+/// One filter list, as shipped in the app and as downloaded. The table is a
+/// plain array, so adding a list is one line.
+struct FilterList: Hashable, Sendable {
+    /// Stable key for the downloaded file and the saved validators.
+    let id: String
+    let url: URL
+    /// The copy in the app bundle, without `.txt`; nil for a list that only
+    /// ever comes from the network, and is used once it arrived.
+    let assetName: String?
+    let category: BlockCategory
 
-    var url: URL {
-        switch self {
-        case .easylist: return URL(string: "https://easylist.to/easylist/easylist.txt")!
-        case .easyprivacy: return URL(string: "https://easylist.to/easylist/easyprivacy.txt")!
-        }
-    }
+    /// The download in Application Support, next to the bundled one.
+    var fileName: String { "\(id).txt" }
 
-    var category: BlockCategory {
-        switch self {
-        case .easylist: return .ads
-        case .easyprivacy: return .trackers
-        }
-    }
+    /// True for a list that has no copy in the app.
+    var isRuntimeOnly: Bool { assetName == nil }
+
+    static let easylist = FilterList(
+        id: "easylist",
+        url: URL(string: "https://easylist.to/easylist/easylist.txt")!,
+        assetName: "easylist",
+        category: .ads
+    )
+
+    static let easyprivacy = FilterList(
+        id: "easyprivacy",
+        url: URL(string: "https://easylist.to/easylist/easyprivacy.txt")!,
+        assetName: "easyprivacy",
+        category: .trackers
+    )
+
+    /// Peter Lowe's list and HaGeZi's light list are fetched only, never
+    /// shipped: their licenses don't allow a bundled copy here (see
+    /// `docs/content-blocking-lists.md`). Both are ad lists.
+    static let peterLowe = FilterList(
+        id: "peterlowe",
+        url: URL(string: "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&mimetype=plaintext")!,
+        assetName: nil,
+        category: .ads
+    )
+
+    static let hageziLight = FilterList(
+        id: "hagezi-light",
+        url: URL(string: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt")!,
+        assetName: nil,
+        category: .ads
+    )
+
+    static let all: [FilterList] = [.easylist, .easyprivacy, .peterLowe, .hageziLight]
 }
 
 /// When to download fresh lists, and which downloads to trust.
 enum FilterListUpdates {
-    static let interval: TimeInterval = 7 * 24 * 60 * 60
+    /// Checked once a day. A list that hasn't changed costs one small request
+    /// ("only if changed"), answered with 304 and no body.
+    static let interval: TimeInterval = 24 * 60 * 60
     /// Well above the real lists, so a broken server can't fill the phone.
     static let maxBytes = 16 * 1024 * 1024
-    /// Both real lists have tens of thousands; far fewer means a bad download.
+    /// The smallest real list (Peter Lowe's) has about 3,500 rules, the biggest
+    /// tens of thousands; far fewer means a bad download.
     static let minRules = 1_000
 
     /// A clock set back (or a date in the future) counts as due.
-    static func isDue(lastUpdate: Date?, now: Date) -> Bool {
-        guard let lastUpdate else { return true }
-        return now.timeIntervalSince(lastUpdate) >= interval || lastUpdate > now
+    static func isDue(lastCheck: Date?, now: Date) -> Bool {
+        guard let lastCheck else { return true }
+        return now.timeIntervalSince(lastCheck) >= interval || lastCheck > now
+    }
+
+    /// What one answer means for the list: a 304 keeps the file, a 200 brings
+    /// a new text, and anything else (or a 200 without a body) is retried next
+    /// time. Each list is decided alone.
+    static func outcome(status: Int, text: String?, etag: String?, lastModified: String?) -> FilterListDownload {
+        if status == 304 { return .notModified }
+        guard status == 200, let text else { return .failed }
+        return .downloaded(text: text, validators: FilterListValidators(etag: etag, lastModified: lastModified))
     }
 
     /// The parsed list, or nil when the download isn't a usable filter list.
@@ -134,16 +178,64 @@ enum FilterListUpdates {
     /// timestamps (`202610242150`), so plain string order is newness; a version
     /// missing on either side keeps the download, as before.
     static func chooseList(bundled: BlockList?, downloaded: BlockList?) -> BlockList? {
-        guard let downloaded else { return bundled }
-        guard let bundled else { return downloaded }
-        guard let bundledVersion = bundled.version, let downloadedVersion = downloaded.version else { return downloaded }
-        return downloadedVersion >= bundledVersion ? downloaded : bundled
+        usesDownload(bundled: bundled, downloaded: downloaded) ? downloaded : bundled
     }
 
-    /// `24 Oct 2026 21:50 UTC` from the list header becomes `24 Oct 2026`.
+    /// Whether `chooseList` picks the downloaded copy: it parsed, and the
+    /// bundled copy is missing or no newer than it.
+    static func usesDownload(bundled: BlockList?, downloaded: BlockList?) -> Bool {
+        guard let downloaded else { return false }
+        guard let bundled else { return true }
+        guard let bundledVersion = bundled.version, let downloadedVersion = downloaded.version else { return true }
+        return downloadedVersion >= bundledVersion
+    }
+
+    /// The day in a list's "Last modified" line, as the caption shows it:
+    /// `24 Oct 2026` from `24 Oct 2026 21:50 UTC` (EasyList) and from
+    /// `Thu, 26 Nov 2026 22:00:47 GMT` (Peter Lowe's) alike.
     static func displayDate(_ lastModified: String) -> String? {
-        let parts = lastModified.split(separator: " ").prefix(3)
-        return parts.count == 3 ? parts.joined(separator: " ") : nil
+        listDay(lastModified)?.text
+    }
+
+    /// The newest day among the lists' "Last modified" lines. A line without a
+    /// date is ignored, so a caption never shows an old list's day because a
+    /// newer, undated list happened to be first.
+    static func newestLastModified(_ values: [String]) -> String? {
+        values.compactMap { value in listDay(value).map { ($0.key, value) } }
+            .max { $0.0 < $1.0 }?.1
+    }
+
+    /// One list date, parsed from either header shape.
+    private struct ListDay {
+        let year: Int
+        let month: Int
+        let day: Int
+        let name: String
+
+        /// Orders day by day: `20261024`.
+        var key: Int { year * 10_000 + month * 100 + day }
+        var text: String { "\(day) \(name) \(year)" }
+    }
+
+    private static let monthNames = [
+        "jan", "feb", "mar", "apr", "may", "jun",
+        "jul", "aug", "sep", "oct", "nov", "dec",
+    ]
+
+    /// The first `day month year` in a header line. The weekday and time
+    /// around it are ignored.
+    private static func listDay(_ lastModified: String) -> ListDay? {
+        let parts = lastModified.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
+        guard parts.count >= 3 else { return nil }
+        for index in 0..<(parts.count - 2) {
+            guard let day = Int(parts[index]), (1...31).contains(day),
+                  let month = monthNames.firstIndex(of: parts[index + 1].lowercased()),
+                  let year = Int(parts[index + 2]), (1000...9999).contains(year)
+            else { continue }
+            let name = parts[index + 1].lowercased().capitalized
+            return ListDay(year: year, month: month + 1, day: day, name: name)
+        }
+        return nil
     }
 }
 
@@ -168,8 +260,21 @@ func consentScriptSource(bundle: String, skip: Set<String>) -> String {
     """
 }
 
+/// A short, stable name for a list without a version line: twelve hex digits
+/// of an FNV-1a hash of its rules. Unlike `hashValue` it is the same on every
+/// launch, so the identifier saved in the preferences still names the list, and
+/// a list whose rules changed gets a new one.
+func filterListHash(_ text: String) -> String {
+    var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+    for byte in text.utf8 {
+        hash ^= UInt64(byte)
+        hash = hash &* 0x0000_0100_0000_01b3
+    }
+    return String(String(hash, radix: 16).suffix(12))
+}
+
 /// What one web view should have: which compiled rule lists (by identifier,
-/// so a weekly refresh counts as a change), and which sites the cookie banner
+/// so a daily refresh counts as a change), and which sites the cookie banner
 /// script skips (nil: no script at all).
 struct BlockingConfiguration: Equatable {
     var ruleLists: [String]
@@ -178,8 +283,8 @@ struct BlockingConfiguration: Equatable {
 
 /// The app's content blocker: the switches, the parsed lists and their
 /// compiled WebKit rule lists. Lists load and compile in the background at
-/// app start; until then nothing is blocked, which only matters for a page
-/// opened in the first moments after the first launch.
+/// app start; the rule lists compiled last time are used at once, so a page
+/// opened in the first moments is still protected.
 @MainActor
 @Observable
 final class ContentBlocker {
@@ -191,11 +296,21 @@ final class ContentBlocker {
     /// The ad list's own date, for the caption in Settings.
     private(set) var lastModified: String?
 
-    @ObservationIgnored private var lists: [BlockCategory: BlockList] = [:]
-    @ObservationIgnored private var ruleLists: [BlockCategory: WKContentRuleList] = [:]
+    @ObservationIgnored private var lists: [String: BlockList] = [:]
+    /// One compiled rule list per filter list, by list id: a category can have
+    /// several lists, and each is applied on its own.
+    @ObservationIgnored private var ruleLists: [String: WKContentRuleList] = [:]
     @ObservationIgnored private var consentBundle: String?
     @ObservationIgnored private let preferences: PreferencesStoring
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var updating = false
+    /// A list's text is on disk but its rules could not compile: the next
+    /// daily check tries again even when the server sends no new copy (a 304).
+    @ObservationIgnored private var needsCompile = false
+    /// Counts started loads. Only the newest one publishes, so an older load
+    /// that finishes late cannot replace newer rules or clean them up.
+    @ObservationIgnored private var loadGeneration = 0
+    @ObservationIgnored private var foregroundObserver: NSObjectProtocol?
 
     init(preferences: PreferencesStoring = AppServices.preferences) {
         self.preferences = preferences
@@ -209,15 +324,63 @@ final class ContentBlocker {
         consentBundle = Bundle.main.url(forResource: "autoconsent", withExtension: "js")
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         Task {
+            // The lists compiled last time, at once: pages are protected from
+            // the first moment, while the current texts are read and checked.
+            await restoreCompiledLists()
             await loadLists()
-            let last = preferences.string(Keys.updatedAt, scope: .standard).flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
-            // Nothing to keep current while both list switches are off.
-            let listsInUse = settings.ads || settings.trackers
-            if listsInUse, FilterListUpdates.isDue(lastUpdate: last, now: Date()), await Self.downloadLists() {
-                preferences.setString(String(Date().timeIntervalSince1970), Keys.updatedAt, scope: .standard)
-                await loadLists()
+            await updateIfDue()
+        }
+        // An app left open for days still updates: checked each time it comes
+        // back, throttled by the same daily interval.
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task { await self.updateIfDue() }
             }
         }
+    }
+
+    /// Downloads what changed, at most once a day per list, and swaps in the
+    /// new rules. The rules in use stay in place while the new ones compile.
+    private func updateIfDue() async {
+        guard !updating else { return }
+        // Nothing to keep current while both list switches are off.
+        guard settings.ads || settings.trackers else { return }
+        let now = Date()
+        var states = Self.stateStore().load()
+        // Each list is decided alone: the one that failed is retried, the one
+        // checked a minute ago waits for tomorrow.
+        let due = FilterList.all.filter { FilterListUpdates.isDue(lastCheck: states[$0.id]?.checkedAt, now: now) }
+        guard !due.isEmpty else { return }
+        updating = true
+        defer { updating = false }
+        let result = await Self.download(due, states: states, now: now)
+        states = result.states
+        Self.stateStore().save(states)
+        // An unchanged list still needs a load when an earlier compile of it
+        // failed: the text is on disk, so only compiling was left.
+        if result.changed || needsCompile { await loadLists() }
+    }
+
+    /// The compiled lists last used, looked up by the identifier saved after
+    /// they compiled. Looking up is quick; compiling is what takes a while.
+    private func restoreCompiledLists() async {
+        guard ruleLists.isEmpty, let store = WKContentRuleListStore.default() else { return }
+        var restored: [String: WKContentRuleList] = [:]
+        for list in FilterList.all {
+            var identifier = preferences.string(Keys.compiled(list.id), scope: .standard)
+            if identifier == nil, Self.firstList(in: list.category)?.id == list.id {
+                // Saved by a version that kept one identifier per category.
+                identifier = preferences.string(Keys.legacyCompiled(list.category), scope: .standard)
+            }
+            guard let identifier, let ruleList = await store.lookUp(identifier) else { continue }
+            restored[list.id] = ruleList
+            preferences.setString(identifier, Keys.compiled(list.id), scope: .standard)
+        }
+        // `loadLists` may have finished first; its lists are newer.
+        if ruleLists.isEmpty { ruleLists = restored }
     }
 
     func update(_ settings: ContentBlockingSettings) {
@@ -236,19 +399,34 @@ final class ContentBlocker {
     /// count on iOS, where WebKit doesn't report what it blocked.
     func blocks(_ url: URL, pageHost: String?) -> Bool {
         guard let host = url.host, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
-        return lists.contains { entry in
-            settings.isOn(entry.key, host: pageHost) && entry.value.blocks(requestHost: host, pageHost: pageHost)
+        return FilterList.all.contains { list in
+            guard settings.isOn(list.category, host: pageHost) else { return false }
+            return lists[list.id]?.blocks(requestHost: host, pageHost: pageHost) ?? false
         }
     }
 
     /// What a web view needs for a page on `host`; `original` turns blocking off.
     func configuration(host: String?, original: Bool) -> BlockingConfiguration {
         if original { return BlockingConfiguration(ruleLists: [], consentSkip: nil) }
-        let wanted = [BlockCategory.ads, .trackers]
-            .filter { settings.isOn($0, host: host) }
-            .compactMap { ruleLists[$0]?.identifier }
+        let wanted = Self.wantedLists(
+            host: host,
+            settings: settings,
+            compiled: ruleLists.mapValues(\.identifier)
+        )
         let skip = settings.isOn(.cookieBanners) && consentBundle != nil ? settings.cookieBannerSitesOff : nil
         return BlockingConfiguration(ruleLists: wanted, consentSkip: skip)
+    }
+
+    /// The compiled lists a page needs: every list whose category is on for
+    /// the site, which can be more than one per category.
+    static func wantedLists(
+        host: String?,
+        settings: ContentBlockingSettings,
+        compiled: [String: String]
+    ) -> [String] {
+        FilterList.all
+            .filter { settings.isOn($0.category, host: host) }
+            .compactMap { compiled[$0.id] }
     }
 
     /// Puts a configuration on a web view's content controller. The caller
@@ -272,24 +450,37 @@ final class ContentBlocker {
     // MARK: - Lists
 
     private func loadLists() async {
-        var loaded: [BlockCategory: BlockList] = [:]
-        var compiled: [BlockCategory: WKContentRuleList] = [:]
-        for list in FilterList.allCases {
+        loadGeneration += 1
+        let generation = loadGeneration
+        // Read and compile everything first and publish afterwards in one
+        // step: a load that started earlier must not overwrite what a later
+        // one already published, nor remove the newer compiled lists.
+        var loaded = lists
+        for list in FilterList.all {
             guard let parsed = await Task.detached(priority: .utility, operation: { Self.readList(list) }).value else { continue }
-            loaded[list.category] = parsed
-            if let ruleList = await Self.ruleList(for: list, parsed) {
-                compiled[list.category] = ruleList
-            }
+            loaded[list.id] = parsed
+            // Swapped in per list, and only when it is ready: a list whose
+            // compile failed keeps the rules it had.
+            guard let ruleList = await Self.ruleList(for: list, parsed) else { continue }
+            ruleLists[list.id] = ruleList
+            preferences.setString(ruleList.identifier, Keys.compiled(list.id), scope: .standard)
         }
         lists = loaded
-        ruleLists = compiled
-        lastModified = loaded[.ads]?.lastModified
+        lastModified = FilterList.all
+            .filter { $0.category == .ads }
+            .compactMap { loaded[$0.id]?.lastModified }
+            .first
+        // Old versions go only once the new ones are in use, so a failed
+        // compile leaves the previous rules active and on disk.
+        await Self.removeStaleRuleLists(keeping: Set(ruleLists.values.compactMap(\.identifier)))
     }
 
     /// The list to use: the downloaded copy when it is accepted and at least as
-    /// new as the bundled one, otherwise the copy in the app.
+    /// new as the bundled one, otherwise the copy in the app. A list with no
+    /// bundled copy is simply absent until its first download arrives.
     private nonisolated static func readList(_ list: FilterList) -> BlockList? {
-        let bundled = Bundle.main.url(forResource: list.rawValue, withExtension: "txt")
+        let bundled = list.assetName
+            .flatMap { Bundle.main.url(forResource: $0, withExtension: "txt") }
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
             .map { BlockList.parse($0) }
         let downloadedText = try? String(contentsOf: downloadedFile(list), encoding: .utf8)
@@ -298,49 +489,87 @@ final class ContentBlocker {
     }
 
     /// Looks up the compiled list for this version, compiling it when needed.
-    /// Older versions are removed so the store doesn't grow every week.
+    /// A list without a version line is named by a hash of its rules instead,
+    /// so a changed list compiles again.
     private static func ruleList(for list: FilterList, _ parsed: BlockList) async -> WKContentRuleList? {
         guard let store = WKContentRuleListStore.default() else { return nil }
-        let prefix = "zsync-\(list.rawValue)-"
-        let identifier = prefix + (parsed.version ?? "bundled")
+        let identifier = "zsync-\(list.id)-" + (parsed.version ?? filterListHash(parsed.contentRuleListJSON()))
         if let existing = await store.lookUp(identifier) {
             return existing
         }
         let json = await Task.detached(priority: .utility) { parsed.contentRuleListJSON() }.value
-        let compiled = await store.compile(identifier, json)
-        if compiled != nil {
-            for old in await store.availableIdentifiers() where old.hasPrefix(prefix) && old != identifier {
-                await store.remove(old)
-            }
-        }
-        return compiled
+        return await store.compile(identifier, json)
     }
 
-    /// Fetches both lists; keeps the old files unless both downloads are good.
-    private nonisolated static func downloadLists() async -> Bool {
-        var fetched: [FilterList: String] = [:]
-        for list in FilterList.allCases {
-            guard let text = await fetch(list.url), FilterListUpdates.accept(text) != nil else { return false }
-            fetched[list] = text
+    private static func firstList(in category: BlockCategory) -> FilterList? {
+        FilterList.all.first { $0.category == category }
+    }
+
+    /// Removes compiled versions of our lists that are no longer in use, so
+    /// the store doesn't grow. Identifiers of a list still in use stay.
+    private nonisolated static func removeStaleRuleLists(keeping active: Set<String>) async {
+        guard let store = WKContentRuleListStore.default() else { return }
+        let prefixes = FilterList.all.map { "zsync-\($0.id)-" }
+        for identifier in await store.availableIdentifiers()
+        where prefixes.contains(where: identifier.hasPrefix) && !active.contains(identifier) {
+            await store.remove(identifier)
         }
-        let folder = downloadedFile(.easylist).deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for (list, text) in fetched {
-            try? text.write(to: downloadedFile(list), atomically: true, encoding: .utf8)
+    }
+
+    /// One conditional request per due list. A good download replaces that
+    /// list's own file only, so one list that fails doesn't touch the others.
+    /// `checkedAt` moves only when a server answered, so a failure is retried.
+    private nonisolated static func download(
+        _ lists: [FilterList], states: [String: FilterListState], now: Date
+    ) async -> (states: [String: FilterListState], changed: Bool) {
+        var states = states
+        var changed = false
+        for list in lists {
+            let file = downloadedFile(list)
+            // Validators only count while the file they describe is there.
+            let state = states[list.id] ?? FilterListState()
+            let validators = FileManager.default.fileExists(atPath: file.path) ? state.validators : .none
+            switch await fetch(list.url, validators: validators) {
+            case .notModified:
+                states[list.id] = FilterListState(etag: state.etag, lastModified: state.lastModified, checkedAt: now)
+            case let .downloaded(text, validators):
+                guard FilterListUpdates.accept(text) != nil, replaceFile(file, with: text) else { continue }
+                states[list.id] = FilterListState(
+                    etag: validators.etag, lastModified: validators.lastModified, checkedAt: now
+                )
+                changed = true
+            case .failed:
+                continue
+            }
         }
-        return true
+        return (states, changed)
+    }
+
+    /// One list's answer, decided by `outcome`: a 304 costs no body.
+    private nonisolated static func fetch(_ url: URL, validators: FilterListValidators) async -> FilterListDownload {
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        for (field, value) in validators.requestHeaders {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        guard let (bytes, response) = try? await URLSession.shared.bytes(for: request),
+              let http = response as? HTTPURLResponse else { return .failed }
+        let text = http.statusCode == 200 && response.expectedContentLength <= Int64(FilterListUpdates.maxBytes)
+            ? await read(bytes, expected: response.expectedContentLength)
+            : nil
+        return FilterListUpdates.outcome(
+            status: http.statusCode,
+            text: text,
+            etag: http.value(forHTTPHeaderField: "ETag"),
+            lastModified: http.value(forHTTPHeaderField: "Last-Modified")
+        )
     }
 
     /// The body as text, or nil on any failure. Reading stops at the size
     /// limit, so a broken server can't fill memory.
-    private nonisolated static func fetch(_ url: URL) async -> String? {
-        var request = URLRequest(url: url, timeoutInterval: 30)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        guard let (bytes, response) = try? await URLSession.shared.bytes(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              response.expectedContentLength <= Int64(FilterListUpdates.maxBytes) else { return nil }
+    private nonisolated static func read(_ bytes: URLSession.AsyncBytes, expected: Int64) async -> String? {
         var data = Data()
-        data.reserveCapacity(max(0, Int(response.expectedContentLength)))
+        data.reserveCapacity(max(0, Int(min(expected, Int64(FilterListUpdates.maxBytes)))))
         do {
             for try await byte in bytes {
                 data.append(byte)
@@ -355,17 +584,50 @@ final class ContentBlocker {
         return String(data: data, encoding: .utf8)
     }
 
-    private nonisolated static func downloadedFile(_ list: FilterList) -> URL {
+    /// Writes the new text next to the list and renames it over the old copy,
+    /// so a failed or partial write leaves the list that is in use untouched.
+    nonisolated static func replaceFile(_ file: URL, with text: String) -> Bool {
+        let folder = file.deletingLastPathComponent()
+        let partial = folder.appendingPathComponent(file.lastPathComponent + ".part")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try text.write(to: partial, atomically: true, encoding: .utf8)
+        } catch {
+            try? FileManager.default.removeItem(at: partial)
+            return false
+        }
+        // `rename(2)` replaces the old file in one step: the list in use is
+        // never deleted first, so a failure leaves the last good copy and the
+        // next check retries the update.
+        guard rename(partial.path, file.path) == 0 else {
+            try? FileManager.default.removeItem(at: partial)
+            return false
+        }
+        return true
+    }
+
+    private nonisolated static func downloadedFolder() -> URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return support.appendingPathComponent("content-blocking", isDirectory: true)
-            .appendingPathComponent("\(list.rawValue).txt")
+    }
+
+    private nonisolated static func downloadedFile(_ list: FilterList) -> URL {
+        downloadedFolder().appendingPathComponent(list.fileName)
+    }
+
+    private nonisolated static func stateStore() -> FilterListStateStore {
+        FilterListStateStore(file: downloadedFolder().appendingPathComponent("updates.json"))
     }
 
     // MARK: - Settings storage
 
     private enum Keys {
         static let asked = "content_blocking_setup_asked"
-        static let updatedAt = "content_blocking_lists_updated_at"
+        /// The compiled list in use, one identifier per list, so the next
+        /// launch can protect the first page without compiling again.
+        static func compiled(_ id: String) -> String { "content_blocking_compiled_list_\(id)" }
+        /// Where a version before per-list keys saved it: one per category.
+        static func legacyCompiled(_ category: BlockCategory) -> String { "content_blocking_compiled_\(category.rawValue)" }
         static func on(_ category: BlockCategory) -> String { "content_blocking_\(category.rawValue)" }
         static func sites(_ category: BlockCategory) -> String { "content_blocking_off_for_sites_\(category.rawValue)" }
     }

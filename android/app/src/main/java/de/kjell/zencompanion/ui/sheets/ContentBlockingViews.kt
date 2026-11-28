@@ -40,6 +40,7 @@ import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.FilterListUpdates
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
@@ -111,9 +112,11 @@ internal fun SettingsContentBlockingBody() {
     }
 }
 
-/** `24 Oct 2026 21:50 UTC` from the list header becomes `24 Oct 2026`. */
-internal fun listDate(lastModified: String): String? =
-    lastModified.split(' ').filter { it.isNotEmpty() }.take(3).takeIf { it.size == 3 }?.joinToString(" ")
+/**
+ * `24 Oct 2026` from the list header's date, whether it reads
+ * `24 Oct 2026 21:50 UTC` or `Thu, 26 Nov 2026 22:00:47 GMT`.
+ */
+internal fun listDate(lastModified: String): String? = FilterListUpdates.displayDate(lastModified)
 
 /**
  * The setup question: asked once, in front of the first browser the reader

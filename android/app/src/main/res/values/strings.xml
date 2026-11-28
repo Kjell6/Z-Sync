@@ -284,8 +284,8 @@
     <string name="blocking_cookie_banners_detail">Answers \"Reject all\" for you</string>
     <string name="blocking_off_in_settings">Off in Settings</string>
     <string name="site_settings_footer">Only for %s. To change blocking everywhere, open Settings.</string>
-    <string name="settings_content_blocking_caption">Ad and tracker lists by EasyList, updated weekly. Last update: %s. Cookie banners are handled by DuckDuckGo\'s autoconsent.</string>
-    <string name="settings_content_blocking_caption_undated">Ad and tracker lists by EasyList, updated weekly. Cookie banners are handled by DuckDuckGo\'s autoconsent.</string>
+    <string name="settings_content_blocking_caption">Ad and tracker lists by EasyList, Peter Lowe and HaGeZi, checked daily. Last update: %s. Cookie banners are handled by DuckDuckGo\'s autoconsent.</string>
+    <string name="settings_content_blocking_caption_undated">Ad and tracker lists by EasyList, Peter Lowe and HaGeZi, checked daily. Cookie banners are handled by DuckDuckGo\'s autoconsent.</string>
     <string name="blocking_setup_title">Block ads and trackers?</string>
     <string name="blocking_setup_body">Pages you open in Z-Sync load without ads and trackers, and cookie banners are refused for you.</string>
     <string name="blocking_setup_continue">Continue</string>

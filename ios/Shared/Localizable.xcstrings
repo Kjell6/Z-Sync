@@ -1547,7 +1547,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ad and tracker lists by EasyList, updated weekly. Last update: %@. Cookie banners are handled by DuckDuckGo’s autoconsent."
+            "value": "Ad and tracker lists by EasyList, Peter Lowe and HaGeZi, checked daily. Last update: %@. Cookie banners are handled by DuckDuckGo’s autoconsent."
           }
         }
       }
@@ -1557,7 +1557,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ad and tracker lists by EasyList, updated weekly. Cookie banners are handled by DuckDuckGo’s autoconsent."
+            "value": "Ad and tracker lists by EasyList, Peter Lowe and HaGeZi, checked daily. Cookie banners are handled by DuckDuckGo’s autoconsent."
           }
         }
       }

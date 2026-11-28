@@ -3,7 +3,9 @@ package de.kjell.zencompanion
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.BlockList
 import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.FilterList
 import de.kjell.zencompanion.data.FilterListUpdates
+import de.kjell.zencompanion.data.blockingCategory
 import de.kjell.zencompanion.data.blockingSiteKey
 import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.consentScriptSource
@@ -73,8 +75,9 @@ class ContentBlockingTests {
     }
 
     @Test
-    fun listsAreDueWeeklyAndAfterTheClockMovesBack() {
+    fun listsAreDueDailyAndAfterTheClockMovesBack() {
         val now = 1_800_000_000_000L
+        assertEquals(24L * 60 * 60 * 1000, FilterListUpdates.INTERVAL_MS)
         assertTrue(FilterListUpdates.isDue(0, now))
         assertFalse(FilterListUpdates.isDue(now - FilterListUpdates.INTERVAL_MS + 1, now))
         assertTrue(FilterListUpdates.isDue(now - FilterListUpdates.INTERVAL_MS, now))
@@ -90,6 +93,47 @@ class ContentBlockingTests {
             repeat(FilterListUpdates.MIN_RULES) { append("||ads$it.example^\n") }
         }
         assertNotNull(FilterListUpdates.accept(big))
+    }
+
+    /** The smallest real list, Peter Lowe's, has about 3,500 rules. */
+    @Test
+    fun aSmallButRealListIsAccepted() {
+        val peterLowe = buildString {
+            append("[Adblock Plus 1.1]\n")
+            append("!Blocklist for use with Adblock Plus. Use the following URL to add\n")
+            append("!Last modified: Thu, 26 Nov 2026 22:00:47 GMT\n")
+            repeat(3_500) { append("||ads$it.example^\n") }
+        }
+        val parsed = FilterListUpdates.accept(peterLowe)
+        assertNotNull(parsed)
+        assertEquals(3_500, parsed!!.ruleCount)
+    }
+
+    @Test
+    fun listsWithoutABundledCopyAreUsedOnlyAfterADownload() {
+        val peterLowe = FilterList.byId.getValue("peterlowe")
+        assertNull(peterLowe.assetName)
+        assertNull(FilterList.byId.getValue("hagezi-light").assetName)
+        assertEquals("easylist.txt", FilterList.EASYLIST.assetName)
+        assertEquals("easyprivacy.txt", FilterList.EASYPRIVACY.assetName)
+    }
+
+    @Test
+    fun everyListOfAnEnabledCategoryBlocks() {
+        val ads1 = BlockList.parse("[Adblock Plus 2.0]\n||one.example^\n")
+        val ads2 = BlockList.parse("[Adblock Plus 2.0]\n||two.example^\n")
+        val lists = mapOf("easylist" to ads1, "peterlowe" to ads2)
+        val on = ContentBlockingSettings()
+        assertEquals(BlockCategory.ADS, blockingCategory(lists, "one.example", "news.example", on))
+        assertEquals(BlockCategory.ADS, blockingCategory(lists, "cdn.two.example", "news.example", on))
+        assertNull(blockingCategory(lists, "three.example", "news.example", on))
+        // The ads switch covers every list in the category, a site's own off
+        // switch too.
+        val adsOff = ContentBlockingSettings(ads = false)
+        assertNull(blockingCategory(lists, "two.example", "news.example", adsOff))
+        val offForSite = on.withSite(BlockCategory.ADS, "news.example", on = false)
+        assertNull(blockingCategory(lists, "two.example", "news.example", offForSite))
+        assertEquals(BlockCategory.ADS, blockingCategory(lists, "two.example", "other.example", offForSite))
     }
 
     @Test
@@ -128,6 +172,10 @@ class ContentBlockingTests {
     @Test
     fun captionUsesTheListDate() {
         assertEquals("24 Oct 2026", listDate("24 Oct 2026 21:50 UTC"))
+        // A header may double a space: empty fields are not fields.
+        assertEquals("24 Oct 2026", listDate("24  Oct 2026 21:50 UTC"))
+        // Peter Lowe's header puts the weekday before the day.
+        assertEquals("26 Nov 2026", listDate("Thu, 26 Nov 2026 22:00:47 GMT"))
         assertNull(listDate("soon"))
     }
 

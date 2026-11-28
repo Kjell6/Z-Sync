@@ -132,8 +132,13 @@ class BlockList(
             )
         }
 
-        private fun String.headerValue(prefix: String): String? =
-            if (startsWith(prefix, ignoreCase = true)) substring(prefix.length).trim().ifEmpty { null } else null
+        /** `! Version: 1` and Peter Lowe's `!Version: 1` both name a value. */
+        private fun String.headerValue(prefix: String): String? {
+            val name = prefix.trimStart('!').trim()
+            val rest = removePrefix("!").trimStart()
+            if (!rest.startsWith(name, ignoreCase = true)) return null
+            return rest.substring(name.length).trim().ifEmpty { null }
+        }
 
         /** `a.b.example.com`, `b.example.com`, `example.com`: never the bare top-level domain. */
         internal fun suffixes(host: String): Sequence<String> = sequence {

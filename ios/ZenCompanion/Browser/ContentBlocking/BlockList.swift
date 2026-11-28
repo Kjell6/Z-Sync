@@ -159,9 +159,12 @@ struct BlockList: Sendable {
         }
     }
 
+    /// `! Version: 1` and Peter Lowe's `!Version: 1` both name a value.
     private static func headerValue(_ line: String, prefix: String) -> String? {
-        guard line.lowercased().hasPrefix(prefix.lowercased()) else { return nil }
-        let value = line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+        let name = prefix.drop(while: { $0 == "!" }).trimmingCharacters(in: .whitespaces)
+        let rest = line.drop(while: { $0 == "!" }).drop(while: { $0 == " " || $0 == "\t" })
+        guard rest.lowercased().hasPrefix(name.lowercased()) else { return nil }
+        let value = rest.dropFirst(name.count).trimmingCharacters(in: .whitespaces)
         return value.isEmpty ? nil : value
     }
 

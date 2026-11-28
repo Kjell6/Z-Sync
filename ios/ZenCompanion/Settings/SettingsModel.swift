@@ -157,6 +157,12 @@ final class SettingsModel {
         }
     }
 
+    /// The spaces open the whole width, with a handle on their left edge back
+    /// to the browser. Off by default; read by the browser screen.
+    var spacesFullScreen: Bool {
+        didSet { preferences.setBool(spacesFullScreen, PreferenceKeys.spacesFullScreen, scope: .standard) }
+    }
+
     private let searchEngine: SearchEngineProviding
     private let preferences: PreferencesStoring
     private let signerOut: SessionSigningOut
@@ -182,6 +188,7 @@ final class SettingsModel {
         self.forceDark = preferences.bool(PreferenceKeys.forceDark, scope: .standard)
         self.forceDarkSchedule = ForceDarkSchedule.stored(in: preferences)
         self.essentialsColumns = Self.loadEssentialsColumns(preferences)
+        self.spacesFullScreen = preferences.bool(PreferenceKeys.spacesFullScreen, scope: .standard)
     }
 
     /// AppGroup first, standard defaults fallback, `.automatic` default.

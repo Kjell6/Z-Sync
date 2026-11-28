@@ -31,9 +31,12 @@ enum DrawerMotion {
     /// when the finger lifts, even short of `commitFraction`.
     static let overswipeDistance: CGFloat = 60
 
-    /// How far the browser moves aside on a screen this wide.
-    static func travel(forWidth width: CGFloat) -> CGFloat {
-        max(0, min(width * widthShare, maxTravel))
+    /// How far the browser moves aside on a screen this wide. Full screen the
+    /// spaces take the whole width, with no share of it and no cap, so no
+    /// strip of the browser stays at the leading edge.
+    static func travel(forWidth width: CGFloat, fullScreen: Bool = false) -> CGFloat {
+        guard width > 0 else { return 0 }
+        return fullScreen ? width : min(width * widthShare, maxTravel)
     }
 
     /// Where the drawer stands with the finger this far from where it rested.
@@ -343,6 +346,9 @@ struct DrawerCardShadow: View {
 struct DrawerCardLayer: ViewModifier {
     let drawer: SpacesDrawer
     let travel: CGFloat
+    /// The spaces take the whole width: no strip of the browser stays, and
+    /// the left edge handle brings it back instead.
+    var fullScreen = false
 
     func body(content: Content) -> some View {
         let progress = drawer.progress
@@ -356,7 +362,7 @@ struct DrawerCardLayer: ViewModifier {
                     .allowsHitTesting(false)
             }
             .overlay {
-                if drawer.isOpen {
+                if drawer.isOpen, !fullScreen {
                     DrawerReturnStrip(drawer: drawer)
                 }
             }
@@ -424,6 +430,52 @@ struct DrawerGrip: View {
             .accessibilityLabel(Text("Show spaces"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { drawer.open() }
+    }
+}
+
+/// The grip on the left edge of spaces opened full screen: the mirrored
+/// twin of `DrawerGrip`. Tap it, or drag it to the right, and the browser
+/// comes back.
+struct DrawerBackHandle: View {
+    let drawer: SpacesDrawer
+
+    var body: some View {
+        // The progress is read here, in this small view, so the slide
+        // rebuilds the handle and not the spaces.
+        let shown = drawer.isOpen && drawer.progress > 0.999
+        Capsule()
+            .fill(Color.black.opacity(0.38))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.7), lineWidth: 1))
+            .frame(width: 6, height: 56)
+            .shadow(color: .black.opacity(0.12), radius: 2)
+            .padding(.leading, 5)
+            // The same target as the grip, mirrored: the grip's size, no more.
+            .frame(width: 32, height: 120, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { drawer.close() }
+            .gesture(
+                DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                    .onChanged { value in
+                        guard value.translation.width > 0 else { return }
+                        drawer.track(-value.translation.width)
+                    }
+                    .onEnded { value in
+                        // A drag that ends back to the left stays the pager's:
+                        // it never tried to close.
+                        guard value.translation.width > 0 else {
+                            if drawer.isTracking { drawer.endTracking(velocity: 0) }
+                            return
+                        }
+                        drawer.endTracking(velocity: -value.velocity.width)
+                    }
+            )
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(shown)
+            .accessibilityElement()
+            .accessibilityLabel(Text("Back to browser"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { drawer.close() }
+            .accessibilityHidden(!shown)
     }
 }
 

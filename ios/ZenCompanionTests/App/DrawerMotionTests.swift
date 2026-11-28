@@ -22,6 +22,24 @@ final class DrawerMotionTests: XCTestCase {
         XCTAssertEqual(DrawerMotion.travel(forWidth: 0), 0)
     }
 
+    func testFullScreenTravelIsTheWholeWidth() {
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 402, fullScreen: true), 402)
+        // No 560 cap on a wide screen: the spaces take all of it.
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 1024, fullScreen: true), 1024)
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 640, fullScreen: true), 640)
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 0, fullScreen: true), 0)
+    }
+
+    func testTravelWithoutFullScreenStaysTheShare() {
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 402, fullScreen: false), 402 * 0.88, accuracy: 0.001)
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 1024, fullScreen: false), 560)
+        // The same as no flag at all, so existing callers keep their motion.
+        XCTAssertEqual(
+            DrawerMotion.travel(forWidth: 402, fullScreen: false),
+            DrawerMotion.travel(forWidth: 402)
+        )
+    }
+
     // MARK: - Progress
 
     func testProgressFromClosedFollowsTheFinger() {

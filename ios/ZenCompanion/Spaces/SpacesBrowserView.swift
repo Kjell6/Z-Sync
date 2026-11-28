@@ -63,6 +63,10 @@ struct SpacesBrowserView: View {
     /// The spaces behind the browser. With no page open the app starts on
     /// them; otherwise on the open pages' overview.
     @State private var drawer: SpacesDrawer
+    /// "Show spaces full screen": the spaces take the whole width, without a
+    /// strip of the browser left at the leading edge. Live: toggling it in
+    /// Settings applies to the next layout.
+    @AppStorage(PreferenceKeys.spacesFullScreen) private var spacesFullScreen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// A page to open once the content-blocking question is answered.
@@ -128,8 +132,8 @@ struct SpacesBrowserView: View {
         // (iPad split view, Slide Over). `travel` is read by gestures only,
         // never by a body, so keeping it current updates nothing.
         GeometryReader { proxy in
-            let travel = DrawerMotion.travel(forWidth: proxy.size.width)
-            stage(travel: travel, width: proxy.size.width)
+            let travel = DrawerMotion.travel(forWidth: proxy.size.width, fullScreen: spacesFullScreen)
+            stage(travel: travel, width: proxy.size.width, fullScreen: spacesFullScreen)
                 .onChange(of: travel, initial: true) { _, travel in drawer.travel = travel }
         }
         .onChange(of: reduceMotion, initial: true) { _, reduce in drawer.reduceMotion = reduce }
@@ -153,11 +157,11 @@ struct SpacesBrowserView: View {
     /// The spaces full screen behind, the browser over them as a card. The
     /// drawer's progress is read only inside the layer modifiers, so a swipe
     /// rebuilds neither the browser nor the spaces.
-    private func stage(travel: CGFloat, width: CGFloat) -> some View {
+    private func stage(travel: CGFloat, width: CGFloat, fullScreen: Bool) -> some View {
         ZStack {
             // One background over the whole screen; the content keeps to the
             // part the browser card uncovers.
-            spacesScreen(inset: max(0, width - travel))
+            spacesScreen(inset: max(0, width - travel), showsBackHandle: fullScreen)
                 // Before the first space (or anywhere without a pager) a swipe
                 // to the right brings the browser back with the finger.
                 .drawerClosePan(drawer) { [model, isSignedIn] in
@@ -172,12 +176,12 @@ struct SpacesBrowserView: View {
             miniBrowser
                 .environment(\.spacesDrawer, drawer)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .modifier(DrawerCardLayer(drawer: drawer, travel: travel))
+                .modifier(DrawerCardLayer(drawer: drawer, travel: travel, fullScreen: fullScreen))
         }
         .frame(width: width)
     }
 
-    private func spacesScreen(inset: CGFloat) -> some View {
+    private func spacesScreen(inset: CGFloat, showsBackHandle: Bool) -> some View {
         @Bindable var model = model
 
         return NavigationStack {
@@ -369,6 +373,14 @@ struct SpacesBrowserView: View {
                 .ignoresSafeArea(.container, edges: .bottom)
                 // The browser card covers the leading strip.
                 .padding(.leading, inset)
+            }
+            // Full screen there is no strip of browser to tap or drag: the
+            // handle on the left edge brings it back instead. Inside the
+            // accessibility container, so VoiceOver reaches it.
+            .overlay(alignment: .leading) {
+                if showsBackHandle {
+                    DrawerBackHandle(drawer: drawer)
+                }
             }
             .modifier(DrawerAccessibility(drawer: drawer, shownWhenOpen: true))
         }

@@ -53,8 +53,32 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertFalse(prefs.hasObject(PreferenceKeys.openIntoSearch, scope: .standard))
     }
 
-    // MARK: - Signed-out access
+    // MARK: - Spaces full screen
 
+    func testSpacesFullScreenIsOffByDefaultAndPersists() {
+        let prefs = FakePreferences()
+        let model = makeModel(prefs)
+        XCTAssertFalse(model.spacesFullScreen)
+
+        model.spacesFullScreen = true
+
+        XCTAssertTrue(prefs.bool(PreferenceKeys.spacesFullScreen, scope: .standard))
+        XCTAssertTrue(makeModel(prefs).spacesFullScreen)
+    }
+
+    func testSpacesFullScreenCanBeTurnedOffAgain() {
+        let prefs = FakePreferences()
+        prefs.setBool(true, PreferenceKeys.spacesFullScreen, scope: .standard)
+        let model = makeModel(prefs)
+        XCTAssertTrue(model.spacesFullScreen)
+
+        model.spacesFullScreen = false
+
+        XCTAssertFalse(prefs.bool(PreferenceKeys.spacesFullScreen, scope: .standard))
+        XCTAssertFalse(makeModel(prefs).spacesFullScreen)
+    }
+
+    // MARK: - Signed-out access
     func testSignedOutHidesTheRowsThatNeedAnAccount() {
         let access = SettingsAccess(isSignedIn: false)
 

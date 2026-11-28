@@ -1894,6 +1894,16 @@
         }
       }
     },
+    "settings.spaces_full_screen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show spaces full screen"
+          }
+        }
+      }
+    },
     "settings.toolbar": {
       "localizations": {
         "en": {

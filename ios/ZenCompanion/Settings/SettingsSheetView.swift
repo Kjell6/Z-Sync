@@ -49,6 +49,9 @@ struct SettingsSheet: View {
                 VStack(spacing: 20) {
                     accountCard
                     startCard
+                    if access.showsLaunchDestinationSpaces {
+                        spacesFullScreenCard
+                    }
                     browserSection
                     if access.showsEssentialsColumns {
                         layoutSection(model: model)
@@ -297,6 +300,21 @@ struct SettingsSheet: View {
                 SettingsMenuValue(text: displayedLaunchDestination.title, scheme: scheme)
             }
         }
+    }
+
+    /// The spaces full screen, on its own card under "Open app to". Signed
+    /// out there are no spaces, so the row goes like that option.
+    private var spacesFullScreenCard: some View {
+        @Bindable var model = model
+        return VStack(spacing: 0) {
+            SettingsToggleRow(
+                title: "settings.spaces_full_screen",
+                systemImage: "rectangle.portrait.on.rectangle.portrait",
+                scheme: scheme,
+                isOn: $model.spacesFullScreen
+            )
+        }
+        .groupedCard(scheme)
     }
 
     // MARK: Browser

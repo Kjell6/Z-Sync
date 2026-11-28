@@ -26,6 +26,8 @@ enum PreferenceKeys {
     static let forceDark = "force_dark"
     static let forceDarkSchedule = "force_dark_schedule"
     static let essentialsColumns = "essentials_columns"
+    /// The spaces take the whole width, with a handle back to the browser.
+    static let spacesFullScreen = "spaces_full_screen"
     /// Marketing version whose What's New sheet was already presented.
     static let whatsNewShownVersion = "whatsNewShownVersion"
     /// Marketing version of the first launch that recorded it, or

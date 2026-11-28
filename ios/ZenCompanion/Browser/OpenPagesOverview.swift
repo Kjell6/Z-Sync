@@ -229,9 +229,6 @@ struct OpenPagesOverview: View {
     var topInset: CGFloat
     /// Height of the browser's dock, which stays over the overview.
     var bottomClearance: CGFloat
-    /// Landscape: the rail's column on the right, which the deck keeps clear
-    /// of, exactly as the page does. The fog still runs under it.
-    var trailingInset: CGFloat = 0
     /// Settings, from the deck's top trailing corner. Nil hides the button:
     /// screens without a settings sheet (the browser's own previews) keep none.
     var onOpenSettings: (() -> Void)?
@@ -270,7 +267,6 @@ struct OpenPagesOverview: View {
         aheadReveal: CGFloat,
         topInset: CGFloat,
         bottomClearance: CGFloat,
-        trailingInset: CGFloat = 0,
         onOpenSettings: (() -> Void)? = nil,
         onOpen: @escaping (OpenPage) -> Void
     ) {
@@ -285,7 +281,6 @@ struct OpenPagesOverview: View {
         self.aheadReveal = aheadReveal
         self.topInset = topInset
         self.bottomClearance = bottomClearance
-        self.trailingInset = trailingInset
         self.onOpenSettings = onOpenSettings
         self.onOpen = onOpen
         let ordered = pages.deckOrder.filter { $0.id != excludedCardID }
@@ -305,16 +300,7 @@ struct OpenPagesOverview: View {
 
     var body: some View {
         GeometryReader { proxy in
-            // Landscape: the deck is the page's area, left of the rail, so a
-            // page lands exactly on its card. The fog behind runs full width.
-            let deck = PageDeckGeometry(
-                screen: CGSize(
-                    width: max(0, proxy.size.width - trailingInset),
-                    height: proxy.size.height
-                ),
-                count: CGFloat(visiblePages.count),
-                topInset: topInset
-            )
+            let deck = PageDeckGeometry(screen: proxy.size, count: CGFloat(visiblePages.count), topInset: topInset)
             ZStack {
                 backdrop
                     .ignoresSafeArea()
@@ -334,7 +320,6 @@ struct OpenPagesOverview: View {
             .overlay(alignment: .trailing) {
                 if let spacesDrawer, reveal > 0.99 {
                     DrawerGrip(drawer: spacesDrawer)
-                        .padding(.trailing, trailingInset)
                         .padding(.bottom, bottomClearance / 2)
                 }
             }
@@ -356,7 +341,7 @@ struct OpenPagesOverview: View {
                 // The overlay already keeps out of the status bar's safe area.
                 settingsButton(onOpenSettings)
                     .padding(.top, 8)
-                    .padding(.trailing, 20 + trailingInset)
+                    .padding(.trailing, 20)
             }
         }
         .onChange(of: pages.pages.map(\.id)) { _, _ in

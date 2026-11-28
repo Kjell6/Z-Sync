@@ -365,20 +365,27 @@ internal fun MiniBrowserBar(
         label = "addressSheetCorner",
     )
     val sheetColor = zen.sheet
+    // The sheet comes and goes with the composer rather than popping in
+    // under it.
+    val sheetAlpha by animateFloatAsState(
+        targetValue = if (state.isAddressFocused) 1f else 0f,
+        animationSpec = tween(if (rememberReducedMotion()) 0 else BarMorphMs),
+        label = "addressSheetAlpha",
+    )
     // On a tablet or an unfolded foldable the controls keep to a centred
     // column; the bar's background strip still runs from edge to edge.
     Column(
         modifier = modifier
             .fillMaxWidth()
             .drawBehind {
-                if (!state.isAddressFocused) return@drawBehind
+                if (sheetAlpha <= 0f) return@drawBehind
                 val top = -SuggestionSheetTopInset.toPx()
                 val shadow = SuggestionSheetShadow.toPx()
                 // A soft shadow above the edge: the sheet lifts off the page.
                 drawRect(
                     brush = Brush.verticalGradient(
                         0f to Color.Black.copy(alpha = 0f),
-                        1f to Color.Black.copy(alpha = 0.16f),
+                        1f to Color.Black.copy(alpha = 0.16f * sheetAlpha),
                         startY = top - shadow,
                         endY = top,
                     ),
@@ -388,7 +395,7 @@ internal fun MiniBrowserBar(
                 // Down past the bar and off the screen: the sheet never shows
                 // a bottom edge.
                 drawRoundRect(
-                    color = sheetColor,
+                    color = sheetColor.copy(alpha = sheetColor.alpha * sheetAlpha),
                     topLeft = Offset(0f, top),
                     size = Size(
                         width = size.width,
@@ -511,8 +518,11 @@ internal fun MiniBrowserBar(
                 // The bar area has its own background already (the page ends above
                 // it). Painting it here keeps the translucent tiles compositing
                 // against that background instead of the page. While the address
-                // is edited, the sheet is that ground instead.
-                .drawBehind { if (!state.isAddressFocused) drawRect(liveBarColor()) }
+                // is edited, the sheet takes that ground over as it comes in.
+                .drawBehind {
+                    val fade = 1f - sheetAlpha
+                    if (fade > 0f) drawRect(liveBarColor(), alpha = fade)
+                }
                 // The strip is painted full width; the controls in it keep to
                 // the centred column.
                 .wrapContentWidth()

@@ -556,10 +556,6 @@ internal fun MiniBrowserBar(
                             onStop = onStop,
                             onBeginAddressEdit = onBeginAddressEdit,
                             barColor = barColor,
-                            menuOpen = state.menuExpanded,
-                            onToggleMenu = {
-                                if (state.menuExpanded) viewModel.collapseMenu() else viewModel.toggleMenu()
-                            },
                         )
                     }
                 }
@@ -594,6 +590,10 @@ internal fun MiniBrowserBar(
                         onNewPage = onNewPage,
                         onClose = onClose,
                         leavesToSpaces = leavesToSpaces,
+                        menuOpen = state.menuExpanded,
+                        onToggleMenu = {
+                            if (state.menuExpanded) viewModel.collapseMenu() else viewModel.toggleMenu()
+                        },
                     )
                 }
             }
@@ -921,9 +921,6 @@ private fun NavBar(
     onStop: () -> Unit,
     onBeginAddressEdit: () -> Unit,
     barColor: Color,
-    /** The page menu is open above the bar. */
-    menuOpen: Boolean = false,
-    onToggleMenu: () -> Unit = {},
 ) {
     val zen = LocalZenColors.current
     // However the load ends, the fill first reaches the end of the bar and
@@ -1009,12 +1006,6 @@ private fun NavBar(
             ) {}
 
             NavGlyph(
-                icon = Icons.Outlined.MoreVert,
-                description = stringResource(if (menuOpen) R.string.browser_close_menu else R.string.browser_more),
-                enabled = true,
-                onClick = onToggleMenu,
-            )
-            NavGlyph(
                 icon = if (isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh,
                 description = stringResource(
                     if (isLoading) R.string.browser_stop else R.string.browser_reload,
@@ -1039,7 +1030,9 @@ private fun NavBar(
             symbol = domainSymbol(effectiveUrl, pageFailed),
             dimmed = effectiveUrl.isEmpty(),
             leadingInset = leading,
-            trailingInset = BarPadding + GlyphWidth * 2,
+            // The reload is the bar's only trailing glyph: the menu lives in
+            // the dock, and the address gets the room.
+            trailingInset = BarPadding + GlyphWidth,
             modifier = Modifier.matchParentSize(),
         )
     }
@@ -1186,6 +1179,9 @@ private fun Dock(
     leavesToSpaces: Boolean = false,
     onNewPage: () -> Unit = {},
     onClose: () -> Unit,
+    /** The page menu is open above the bar. */
+    menuOpen: Boolean = false,
+    onToggleMenu: () -> Unit = {},
 ) {
     Row(
         modifier = modifier
@@ -1229,7 +1225,21 @@ private fun Dock(
 
         Spacer(Modifier.weight(1f))
 
-        LeaveBrowserButton(ink = ink, onClick = onClose)
+        // The page's own menu, as iOS keeps it in the dock: the address bar
+        // hands the ellipsis over so the address gets the room. A browser
+        // without the spaces behind it still ends on its way out.
+        if (leavesToSpaces) {
+            DockButton(
+                icon = Icons.Outlined.MoreVert,
+                description = stringResource(
+                    if (menuOpen) R.string.browser_close_menu else R.string.browser_more,
+                ),
+                tint = ink,
+                onClick = onToggleMenu,
+            )
+        } else {
+            LeaveBrowserButton(ink = ink, onClick = onClose)
+        }
     }
 }
 

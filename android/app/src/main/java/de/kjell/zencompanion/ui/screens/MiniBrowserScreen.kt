@@ -163,7 +163,9 @@ import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
+import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
+import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenMenu
@@ -1696,8 +1698,20 @@ private fun BrowserPageScreen(
     }
 
     hitMenu?.let { menu ->
+        // A web link another app claims (a universal link) offers that app,
+        // but only when the reader asks for it from this menu.
+        val canOpenInApp = remember(menu.link) {
+            menu.link?.let { link -> nonBrowserApp(context, Uri.parse(link)) } != null
+        }
         LinkMenu(
             menu = menu,
+            canOpenInApp = canOpenInApp,
+            onOpenInApp = {
+                hitMenu = null
+                menu.link?.let { link ->
+                    if (!openURLInApp(context, Uri.parse(link))) viewModel.onLinkUnavailable()
+                }
+            },
             onOpenInNewPage = {
                 hitMenu = null
                 menu.link?.let { link ->
@@ -1920,6 +1934,9 @@ private fun PageStack(
                                     view.loadUrl(url)
                                 }
                             }
+                        },
+                        onExternalAppRequested = { appLabel, open ->
+                            viewModel.onExternalAppRequested(appLabel, open)
                         },
                         onHitLongPress = onHitLongPress,
                         onPageLoaded = { pages.pageLoaded(session) },

@@ -2,8 +2,6 @@ package de.kjell.zencompanion.ui.screens
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -63,6 +61,7 @@ import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.grantableResources
 import de.kjell.zencompanion.ui.browser.sitePermissionsFor
+import de.kjell.zencompanion.ui.components.externalAppLabel
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import java.io.ByteArrayInputStream
@@ -108,6 +107,11 @@ internal fun MiniBrowserWebView(
     onBlockedPopup: (String) -> Unit,
     /** A cross-site redirect the page tried with no recent tap. */
     onBlockedRedirect: (String) -> Unit,
+    /**
+     * A tapped link that leaves for another app: the screen asks the reader
+     * first. [appLabel] names the app that answers it, or is null when none does.
+     */
+    onExternalAppRequested: (appLabel: String?, open: () -> Unit) -> Unit,
     /** Long press on a link or an image. */
     onHitLongPress: (BrowserHitMenu) -> Unit,
     onLoadingChange: (Boolean) -> Unit,
@@ -160,6 +164,7 @@ internal fun MiniBrowserWebView(
     val closeWindow by rememberUpdatedState(onCloseWindow)
     val blockedPopup by rememberUpdatedState(onBlockedPopup)
     val blockedRedirect by rememberUpdatedState(onBlockedRedirect)
+    val externalAppRequested by rememberUpdatedState(onExternalAppRequested)
     val hitLongPress by rememberUpdatedState(onHitLongPress)
     val pullRefresh by rememberUpdatedState(onPullRefresh)
     val webViewReleased by rememberUpdatedState(onWebViewReleased)
@@ -204,6 +209,14 @@ internal fun MiniBrowserWebView(
                 ),
             )
             page.webView = webView
+            // A link to another app, chosen by a tap. Mail, dialer and messages
+            // go at once; every other scheme is named and confirmed first.
+            fun openAppNow(uri: Uri) {
+                if (!openURLExternally(ctx, uri)) linkUnavailable()
+            }
+            fun askForApp(uri: Uri) {
+                externalAppRequested(externalAppLabel(ctx, uri)) { openAppNow(uri) }
+            }
             page.setOnRefreshListener {
                 // A page that never reports back must not keep the spinner going.
                 page.beginRefreshTimeout()
@@ -418,19 +431,18 @@ internal fun MiniBrowserWebView(
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         if (view == null || request == null) return false
                         if (request.isForMainFrame) mainFrameRequest = request.url.toString()
-                        val context = view.context
                         val action = browserLinkAction(
                             scheme = request.url.scheme,
-                            isRedirect = request.isRedirect,
                             hasGesture = request.hasGesture(),
                             isMainFrame = request.isForMainFrame,
-                            resolvedPackage = resolveHandlerPackage(context, request.url),
-                            browserPackages = browserPackages(context),
-                            ownPackage = context.packageName,
                         )
                         return when (action) {
-                            BrowserLinkAction.OPEN_EXTERNALLY -> {
-                                if (!openURLExternally(context, request.url)) linkUnavailable()
+                            BrowserLinkAction.OPEN_NOW -> {
+                                openAppNow(request.url)
+                                true
+                            }
+                            BrowserLinkAction.ASK -> {
+                                askForApp(request.url)
                                 true
                             }
                             BrowserLinkAction.BLOCK -> true
@@ -535,11 +547,17 @@ internal fun MiniBrowserWebView(
                             return false
                         }
                         // A popup aimed at another app's scheme goes to that app,
-                        // never into a window we cannot render.
+                        // never into a window we cannot render. A mail, dialer or
+                        // messages scheme goes at once; anything else is confirmed.
                         if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
                             val extra = hit.extra?.trim().orEmpty()
                             if (extra.isNotEmpty() && !loadsInWebView(extra)) {
-                                if (!openURLExternally(view.context, Uri.parse(extra))) linkUnavailable()
+                                val uri = Uri.parse(extra)
+                                when (browserLinkAction(uri.scheme, hasGesture = true, isMainFrame = true)) {
+                                    BrowserLinkAction.OPEN_NOW -> openAppNow(uri)
+                                    BrowserLinkAction.ASK -> askForApp(uri)
+                                    else -> Unit
+                                }
                                 return true
                             }
                         }
@@ -1073,33 +1091,6 @@ internal fun addressDisplay(url: String): String {
     val host = runCatching { Uri.parse(url).host?.removePrefix("www.") }.getOrNull()
     return if (!host.isNullOrEmpty()) host else url
 }
-
-@Suppress("DEPRECATION")
-private fun resolveHandlerPackage(context: Context, uri: Uri): String? =
-    context.packageManager
-        .resolveActivity(Intent(Intent.ACTION_VIEW, uri), PackageManager.MATCH_DEFAULT_ONLY)
-        ?.activityInfo
-        ?.packageName
-
-@Suppress("DEPRECATION")
-private fun browserPackages(context: Context): Set<String> {
-    val packageManager = context.packageManager
-    val packages = packageManager.queryIntentActivities(
-        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER),
-        0,
-    ).mapTo(mutableSetOf()) { it.activityInfo.packageName }
-    packageManager
-        .resolveActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse(BROWSER_PROBE_URL)),
-            PackageManager.MATCH_DEFAULT_ONLY,
-        )
-        ?.activityInfo
-        ?.packageName
-        ?.let(packages::add)
-    return packages
-}
-
-private const val BROWSER_PROBE_URL = "https://example.com"
 
 /**
  * The cookie banner script added to every document the WebView loads. Swapped

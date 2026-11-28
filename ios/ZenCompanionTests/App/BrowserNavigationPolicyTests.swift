@@ -73,6 +73,91 @@ final class BrowserNavigationPolicyTests: XCTestCase {
         XCTAssertFalse(BrowserNavigationPolicy.opensExternally(userTapped: false, isMainFrame: false))
     }
 
+    /// A message app is what the reader meant: no question in between.
+    func testMessageAppsOpenAtOnce() {
+        let urls = [
+            "mailto:test@example.com",
+            "tel:+491234567",
+            "sms:+491234567",
+            "facetime:+491234567",
+            "facetime-audio:+491234567",
+        ]
+        for raw in urls {
+            XCTAssertEqual(
+                BrowserNavigationPolicy.externalSchemeAction(
+                    URL(string: raw)!, tapped: true, mainFrame: true
+                ),
+                .openNow,
+                raw
+            )
+        }
+    }
+
+    /// Every other app is named in the question the reader answers.
+    func testOtherAppsAreAskedAboutFirst() {
+        let known = [
+            ("instagram://app", "Instagram"),
+            ("whatsapp://send?text=hi", "WhatsApp"),
+            ("spotify://track/1", "Spotify"),
+            ("youtube://watch?v=abc", "YouTube"),
+            ("twitter://user?screen_name=abc", "X"),
+            ("x://user?screen_name=abc", "X"),
+            ("fb://profile/1", "Facebook"),
+            ("facebook://profile/1", "Facebook"),
+            ("maps://?q=Berlin", "Maps"),
+            ("comgooglemaps://?q=Berlin", "Maps"),
+        ]
+        for (raw, app) in known {
+            XCTAssertEqual(
+                BrowserNavigationPolicy.externalSchemeAction(
+                    URL(string: raw)!, tapped: true, mainFrame: true
+                ),
+                .ask(appName: app),
+                raw
+            )
+            XCTAssertEqual(BrowserNavigationPolicy.appName(forScheme: URL(string: raw)!.scheme), app, raw)
+        }
+        XCTAssertEqual(
+            BrowserNavigationPolicy.externalSchemeAction(
+                URL(string: "someapp://open")!, tapped: true, mainFrame: true
+            ),
+            .ask(appName: nil)
+        )
+        XCTAssertNil(BrowserNavigationPolicy.appName(forScheme: "someapp"))
+        XCTAssertNil(BrowserNavigationPolicy.appName(forScheme: nil))
+    }
+
+    /// Without a tap, or from a subframe, nothing is asked and nothing opens.
+    func testAppLinksWithoutATapInTheMainFrameStayPut() {
+        let url = URL(string: "instagram://app")!
+        XCTAssertEqual(
+            BrowserNavigationPolicy.externalSchemeAction(url, tapped: false, mainFrame: true),
+            .block
+        )
+        XCTAssertEqual(
+            BrowserNavigationPolicy.externalSchemeAction(url, tapped: true, mainFrame: false),
+            .block
+        )
+        XCTAssertEqual(
+            BrowserNavigationPolicy.externalSchemeAction(url, tapped: false, mainFrame: false),
+            .block
+        )
+    }
+
+    /// http(s) never leaves the app on its own: it always stays in the web
+    /// view, so no undocumented navigation policy is needed.
+    func testWebAddressesNeverOpenAnotherApp() {
+        for raw in ["https://example.com", "http://example.com", "about:blank"] {
+            XCTAssertEqual(
+                BrowserNavigationPolicy.externalSchemeAction(
+                    URL(string: raw)!, tapped: true, mainFrame: true
+                ),
+                .block,
+                raw
+            )
+        }
+    }
+
     /// Sites such as X send a user agent without Safari's ending to
     /// `x-safari-https://`, which leaves the page blank.
     func testUserAgentEndsLikeSafari() {

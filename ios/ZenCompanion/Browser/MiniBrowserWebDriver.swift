@@ -183,8 +183,26 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard navigationAction.targetFrame == nil else { return nil }
         let url = navigationAction.request.url
         if let url, !BrowserNavigationPolicy.loadsInWebView(url) {
-            // A popup aimed at an app: hand it over instead of dropping it.
-            handOff(url)
+            // A popup aimed at an app: never drop it silently. A tapped one
+            // is handed over or asked about as in the main frame; a popup the
+            // page made on its own asks instead of opening anything.
+            MainActor.assumeIsolated {
+                switch BrowserNavigationPolicy.externalSchemeAction(
+                    url,
+                    tapped: navigationAction.navigationType == .linkActivated,
+                    mainFrame: true
+                ) {
+                case .openNow:
+                    model?.openExternally(url)
+                case .ask(let appName):
+                    model?.confirmExternalOpen(url, appName: appName)
+                case .block:
+                    model?.confirmExternalOpen(
+                        url,
+                        appName: BrowserNavigationPolicy.appName(forScheme: url.scheme)
+                    )
+                }
+            }
             return nil
         }
         if let url, PopupBlocking.blocksPopup(
@@ -238,7 +256,17 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
                     model.host?.openInNewPage(url, from: model)
                 }
             }
-            return UIMenu(children: [open] + suggested)
+            // A web link may also be a universal link: the app it names opens
+            // it, and the page stays when none does (see `openInApp`).
+            let openInApp = UIAction(
+                title: "Open in App",
+                image: UIImage(systemName: "arrow.up.forward.app")
+            ) { _ in
+                MainActor.assumeIsolated {
+                    self?.model?.openInApp(url)
+                }
+            }
+            return UIMenu(children: [open, openInApp] + suggested)
         })
     }
 
@@ -396,18 +424,6 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// Offers a link to the app that owns its scheme. When nothing takes it
-    /// the page stays where it is and the toast says why - silently doing
-    /// nothing reads like a broken browser.
-    private func handOff(_ url: URL) {
-        ExternalBrowser.open(url) { [weak self] opened in
-            guard !opened else { return }
-            DispatchQueue.main.async {
-                self?.model?.showNotice(String(localized: "browser.link_unavailable"))
-            }
-        }
-    }
-
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
@@ -448,13 +464,20 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.allow, preferences)
             return
         }
-        // Only a tap in the main frame may leave the app; a page that
-        // opens another app on its own is ignored.
-        if BrowserNavigationPolicy.opensExternally(
-            userTapped: navigationAction.navigationType == .linkActivated,
-            isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true
+        // Only a tap in the main frame may leave the app; a page that opens
+        // another app on its own is ignored. A message app goes at once, any
+        // other app is asked about first (see `externalSchemeAction`).
+        switch BrowserNavigationPolicy.externalSchemeAction(
+            url,
+            tapped: navigationAction.navigationType == .linkActivated,
+            mainFrame: navigationAction.targetFrame?.isMainFrame ?? true
         ) {
-            handOff(url)
+        case .openNow:
+            model?.openExternally(url)
+        case .ask(let appName):
+            model?.confirmExternalOpen(url, appName: appName)
+        case .block:
+            break
         }
         decisionHandler(.cancel, preferences)
     }

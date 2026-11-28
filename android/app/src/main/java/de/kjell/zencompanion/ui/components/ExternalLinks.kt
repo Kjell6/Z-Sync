@@ -5,8 +5,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.net.Uri
+import android.os.Build
 import de.kjell.zencompanion.MainActivity
+
+/** The package of the system's chooser, never an app the reader picked. */
+private const val SYSTEM_PACKAGE = "android"
 
 fun openURLExternally(context: Context, url: String) {
     openURLExternally(context, Uri.parse(url))
@@ -26,6 +31,63 @@ private fun parseExternalIntent(uri: Uri): Intent? {
     val intent = runCatching { Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME) }.getOrNull()
         ?: return null
     return sanitizeWebIntent(intent)
+}
+
+/**
+ * The app the reader would see take [uri], for a notice that names it.
+ * A chooser activity (`android`) is not an app the reader chose, and Z-Sync
+ * itself would only land back here, so neither is ever the answer.
+ */
+internal fun externalAppLabel(context: Context, uri: Uri): String? {
+    val intent = parseExternalIntent(uri) ?: return null
+    val packageManager = context.packageManager
+    fun isAnswer(info: ResolveInfo?): Boolean =
+        info != null &&
+            info.activityInfo.packageName != SYSTEM_PACKAGE &&
+            info.activityInfo.packageName != context.packageName
+
+    val resolved = packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+    if (isAnswer(resolved)) {
+        resolved?.loadLabel(packageManager)?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    }
+    return packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        .firstOrNull(::isAnswer)
+        ?.loadLabel(packageManager)
+        ?.toString()
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * The package of the non-browser app that would take [uri], or null when only
+ * browsers do. A web link whose app handles it is a universal link: the
+ * long-press menu offers that app instead of following it on its own.
+ */
+internal fun nonBrowserApp(context: Context, uri: Uri): String? {
+    val packageManager = context.packageManager
+    val intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+    val browsers = browserPackages(packageManager).toSet() + context.packageName
+    return packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        .firstOrNull { it.activityInfo.packageName !in browsers }
+        ?.activityInfo
+        ?.packageName
+}
+
+/**
+ * Opens [uri] in the app that claims it, never in a browser: the reader chose
+ * the app itself from the long-press menu.
+ */
+internal fun openURLInApp(context: Context, uri: Uri): Boolean {
+    val appPackage = nonBrowserApp(context, uri) ?: return false
+    // Name the app on every version, so the system cannot pick a browser that
+    // also claims the link.
+    val target = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(appPackage)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        // The system itself also refuses a browser for this launch.
+        target.addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER)
+    }
+    if (context !is Activity) target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return runCatching { context.startActivity(target) }.isSuccess
 }
 
 /**

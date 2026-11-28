@@ -5,10 +5,13 @@ import de.kjell.zencompanion.ui.components.ExternalLinkRoute
 import de.kjell.zencompanion.ui.components.externalLinkRoute
 import de.kjell.zencompanion.ui.screens.BrowserHitMenu
 import de.kjell.zencompanion.ui.screens.BrowserLinkAction
+import de.kjell.zencompanion.ui.screens.OPEN_IN_APP_ACTION
+import de.kjell.zencompanion.ui.screens.OPEN_IN_APP_LABEL
 import de.kjell.zencompanion.ui.screens.browserLinkAction
 import de.kjell.zencompanion.ui.screens.incomingWebLink
 import de.kjell.zencompanion.ui.screens.isWebScheme
 import de.kjell.zencompanion.ui.screens.loadsInWebView
+import de.kjell.zencompanion.ui.screens.openInAppMessage
 import de.kjell.zencompanion.ui.screens.schemeLoadsInWebView
 import de.kjell.zencompanion.ui.screens.sameTabUrl
 import de.kjell.zencompanion.ui.screens.tappedLinkUrl
@@ -22,122 +25,102 @@ class BrowserLinkPolicyTests {
 
     private val ownPackage = "de.kjell.zencompanion"
     private val browsers = setOf("com.android.chrome", "org.mozilla.firefox")
-    private val youtubePackage = "com.google.android.youtube"
 
     private fun action(
         scheme: String?,
-        isRedirect: Boolean = false,
         hasGesture: Boolean = true,
         isMainFrame: Boolean = true,
-        resolvedPackage: String? = youtubePackage,
     ): BrowserLinkAction = browserLinkAction(
         scheme = scheme,
-        isRedirect = isRedirect,
         hasGesture = hasGesture,
         isMainFrame = isMainFrame,
-        resolvedPackage = resolvedPackage,
-        browserPackages = browsers,
-        ownPackage = ownPackage,
     )
 
     @Test
-    fun webUrlClaimedByAppOpensExternally() {
-        assertEquals(BrowserLinkAction.OPEN_EXTERNALLY, action("https"))
-        assertEquals(BrowserLinkAction.OPEN_EXTERNALLY, action("http"))
+    fun webLinksAlwaysStayInTheWebView() {
+        // A universal link may have an app, but the page never pulls the
+        // reader out of the browser on its own.
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action("https"))
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action("http"))
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action("https", hasGesture = false))
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action("https", isMainFrame = false))
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action(null))
     }
 
     @Test
     fun schemeMatchingIsCaseInsensitive() {
-        assertEquals(BrowserLinkAction.OPEN_EXTERNALLY, action("HTTPS"))
-        assertEquals(BrowserLinkAction.OPEN_EXTERNALLY, action("HtTp"))
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action("HTTPS"))
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action("HtTp"))
+        assertEquals(BrowserLinkAction.OPEN_NOW, action("MAILTO"))
+        assertEquals(BrowserLinkAction.ASK, action("Instagram"))
     }
 
     @Test
-    fun webUrlResolvedToBrowserStaysInWebView() {
-        assertEquals(
-            BrowserLinkAction.LOAD_IN_WEBVIEW,
-            action("https", resolvedPackage = "com.android.chrome"),
-        )
-    }
-
-    @Test
-    fun webUrlWithoutHandlerStaysInWebView() {
-        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action("https", resolvedPackage = null))
-    }
-
-    @Test
-    fun webUrlResolvedToOwnAppStaysInWebView() {
-        assertEquals(
-            BrowserLinkAction.LOAD_IN_WEBVIEW,
-            action("https", resolvedPackage = ownPackage),
-        )
-    }
-
-    /** Declaring the browser filter puts Z-Sync in `browserPackages`; that must
-     * change nothing for a link the WebView can load itself. */
-    @Test
-    fun ownPackageInTheBrowserListStillLoadsInTheWebView() {
-        assertEquals(
-            BrowserLinkAction.LOAD_IN_WEBVIEW,
-            browserLinkAction(
-                scheme = "https",
-                isRedirect = false,
-                hasGesture = true,
-                isMainFrame = true,
-                resolvedPackage = ownPackage,
-                browserPackages = browsers + ownPackage,
-                ownPackage = ownPackage,
-            ),
-        )
-    }
-
-    @Test
-    fun typedUrlWithoutGestureStaysInWebView() {
+    fun webUrlWithoutGestureStaysInWebView() {
         assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action("https", hasGesture = false))
     }
 
+    /** A typed address, a redirect and a tapped one are all the WebView's. */
     @Test
-    fun redirectStaysInWebView() {
-        assertEquals(
-            BrowserLinkAction.LOAD_IN_WEBVIEW,
-            action("https", isRedirect = true),
-        )
+    fun aWebLinkNeverNeedsATap() {
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action("https", hasGesture = false))
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action("http", hasGesture = true))
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action("https", hasGesture = false, isMainFrame = false))
     }
 
     @Test
-    fun nonWebSchemesOpenExternallyOnlyAfterATap() {
-        for (scheme in listOf("mailto", "tel", "intent", "youtube")) {
+    fun mailAndMessageSchemesOpenAtOnce() {
+        for (scheme in listOf("mailto", "tel", "sms", "smsto", "mms")) {
             assertEquals(
                 scheme,
-                BrowserLinkAction.OPEN_EXTERNALLY,
-                action(scheme, hasGesture = true, resolvedPackage = null),
+                BrowserLinkAction.OPEN_NOW,
+                action(scheme, hasGesture = true, isMainFrame = true),
             )
+        }
+    }
+
+    /** Every other app scheme is confirmed first: the page picked it. */
+    @Test
+    fun otherAppSchemesAskBeforeOpening() {
+        for (scheme in listOf("intent", "instagram", "market", "youtube", "snssdk1340")) {
             assertEquals(
                 scheme,
-                BrowserLinkAction.BLOCK,
-                action(scheme, hasGesture = false, resolvedPackage = null),
+                BrowserLinkAction.ASK,
+                action(scheme, hasGesture = true, isMainFrame = true),
             )
         }
     }
 
     /**
-     * A tap inside an iframe must not leave the app; only a tap in the main
-     * frame may. Mirrors iOS `BrowserNavigationPolicy.opensExternally`.
+     * A link a page starts without a tap, or a tap inside an iframe, never
+     * leaves the app: mail, dialer and messages included. Mirrors iOS
+     * `BrowserNavigationPolicy.opensExternally`.
      */
     @Test
-    fun appSchemesOpenOnlyFromAMainFrameTap() {
-        for (scheme in listOf("mailto", "tel", "intent", "youtube")) {
+    fun appSchemesLeaveOnlyFromAMainFrameTap() {
+        for (scheme in listOf("mailto", "tel", "sms", "intent", "instagram")) {
             assertEquals(
                 scheme,
-                BrowserLinkAction.OPEN_EXTERNALLY,
-                action(scheme, hasGesture = true, isMainFrame = true, resolvedPackage = null),
+                BrowserLinkAction.BLOCK,
+                action(scheme, hasGesture = false, isMainFrame = true),
             )
             assertEquals(
                 scheme,
                 BrowserLinkAction.BLOCK,
-                action(scheme, hasGesture = true, isMainFrame = false, resolvedPackage = null),
+                action(scheme, hasGesture = true, isMainFrame = false),
             )
         }
+    }
+
+    @Test
+    fun theNoticeNamesTheAppOrAsksWithoutOne() {
+        assertEquals("Open in Instagram?", openInAppMessage("Instagram"))
+        assertEquals("Open in Firefox?", openInAppMessage("  Firefox  "))
+        assertEquals("Open in app?", openInAppMessage(null))
+        assertEquals("Open in app?", openInAppMessage(""))
+        assertEquals("Open in app?", openInAppMessage("   "))
+        assertEquals("Open", OPEN_IN_APP_ACTION)
+        assertEquals("Open in App", OPEN_IN_APP_LABEL)
     }
 
     @Test
@@ -190,15 +173,15 @@ class BrowserLinkPolicyTests {
     fun inPageSchemesStayInWebView() {
         assertEquals(
             BrowserLinkAction.LOAD_IN_WEBVIEW,
-            action("about", hasGesture = false, resolvedPackage = null),
+            action("about", hasGesture = false),
         )
         assertEquals(
             BrowserLinkAction.LOAD_IN_WEBVIEW,
-            action("data", hasGesture = false, resolvedPackage = null),
+            action("data", hasGesture = false),
         )
         assertEquals(
             BrowserLinkAction.LOAD_IN_WEBVIEW,
-            action("javascript", hasGesture = false, resolvedPackage = null),
+            action("javascript", hasGesture = false),
         )
     }
 

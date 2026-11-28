@@ -793,6 +793,45 @@ final class MiniBrowserModel {
         })
     }
 
+    /// An app link the reader tapped, handed over after they agreed. [appName]
+    /// is nil for a scheme this browser does not recognise.
+    func confirmExternalOpen(_ url: URL, appName: String?) {
+        let message = appName.map { "Open in \($0)?" } ?? "Open in app?"
+        showActionNotice(BrowserActionNotice(message: message, actionTitle: "Open") { [weak self] in
+            self?.openExternally(url)
+        })
+    }
+
+    /// Offers the link to the app that owns its scheme. When nothing takes it
+    /// the page stays where it is and the toast says why - silently doing
+    /// nothing reads like a broken browser.
+    func openExternally(_ url: URL) {
+        ExternalBrowser.open(url) { [weak self] opened in
+            guard !opened else { return }
+            Task { @MainActor in
+                self?.showNotice(String(localized: "browser.link_unavailable"))
+            }
+        }
+    }
+
+    /// Long press → "Open in App": only an app claiming the web address may
+    /// take it, so a site whose app is not installed keeps its page. The
+    /// notice then offers to load the link here instead.
+    func openInApp(_ url: URL) {
+        ExternalBrowser.openUniversalLink(url) { [weak self] opened in
+            guard !opened else { return }
+            Task { @MainActor in
+                guard let self else { return }
+                self.showActionNotice(BrowserActionNotice(
+                    message: "No app opens this link",
+                    actionTitle: "Open here"
+                ) { [weak self] in
+                    self?.load(url: url)
+                })
+            }
+        }
+    }
+
     /// Shows [notice] and takes it away again after a while, unless the reader
     /// acts on it or closes it first.
     func showActionNotice(_ notice: BrowserActionNotice, duration: TimeInterval = 6.0) {

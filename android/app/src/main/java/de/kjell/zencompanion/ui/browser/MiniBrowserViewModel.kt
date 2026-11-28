@@ -17,7 +17,9 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserRepository
 import de.kjell.zencompanion.ui.components.PinDestination
 import de.kjell.zencompanion.ui.screens.BrowserPageError
+import de.kjell.zencompanion.ui.screens.OPEN_IN_APP_ACTION
 import de.kjell.zencompanion.ui.screens.formatBrowserInput
+import de.kjell.zencompanion.ui.screens.openInAppMessage
 import de.kjell.zencompanion.util.FriendlyError
 import de.kjell.zencompanion.util.PageTitle
 import kotlinx.coroutines.CancellationException
@@ -686,6 +688,19 @@ class MiniBrowserViewModel(
     /** A cross-site redirect the page tried on its own; the reader can allow it. */
     fun onRedirectBlocked(url: String, loadAnyway: () -> Unit) {
         showActionNotice(PopupBlocking.redirectBlockedMessage(url), loadAnyway)
+    }
+
+    /**
+     * A tapped link that leaves for another app: the page picked the scheme,
+     * so the reader confirms. [appLabel] names the app that answers it, or is
+     * null when none does and the link will fail once tried.
+     */
+    fun onExternalAppRequested(appLabel: String?, open: () -> Unit) {
+        showActionNotice(
+            message = openInAppMessage(appLabel),
+            onAction = open,
+            actionLabel = OPEN_IN_APP_ACTION,
+        )
     }
 
     /**

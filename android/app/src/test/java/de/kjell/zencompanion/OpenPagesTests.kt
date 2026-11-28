@@ -72,6 +72,27 @@ class OpenPagesTests {
     }
 
     @Test
+    fun thePageOnScreenLastIsTheOneToReopen() {
+        val pages = store()
+        val first = pages.open(a)
+        pages.toggleKeep(first.id, failed = false)
+        clock += 10
+        val second = pages.open(b)
+        pages.toggleKeep(second.id, failed = false)
+        pages.activate(first.id)
+        // Leaving the app marks the page on screen as used then.
+        clock += 10
+        pages.markActiveUsed()
+
+        assertEquals(first.id, store().lastUsedPage()?.id)
+    }
+
+    @Test
+    fun nothingToReopenWithoutSavedPages() {
+        assertNull(store().lastUsedPage())
+    }
+
+    @Test
     fun tappingKeptAgainMakesThePageThrowaway() {
         val pages = store()
         val page = pages.open(a)

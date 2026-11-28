@@ -18,6 +18,23 @@ enum class SaveKind(val storageValue: String) {
 }
 
 /**
+ * What a cold start of the app opens: a new search tab, the tab switcher
+ * (default), the page that was on screen last, or the spaces.
+ */
+enum class LaunchDestination(val key: String) {
+    SEARCH("search"),
+    TABS("tabs"),
+    LAST_TAB("last_tab"),
+    SPACES("spaces"),
+    ;
+
+    companion object {
+        fun fromStorage(value: String?): LaunchDestination =
+            entries.firstOrNull { it.key == value } ?: TABS
+    }
+}
+
+/**
  * How many essentials sit on one row of the start-page grid.
  *
  * A local layout preference stored under [BrowserSettings.KEY_ESSENTIALS_COLUMNS]
@@ -83,7 +100,10 @@ object BrowserSettings {
     const val KEY_ALWAYS_OPEN_EXTERNALLY = "always_open_links_externally"
     const val KEY_ESSENTIALS_COLUMNS = "essentials_columns"
     const val KEY_SAVE_KIND = "save_tab_kind"
-    const val KEY_OPEN_INTO_SEARCH = "open_into_search"
+    const val KEY_LAUNCH_DESTINATION = "launch_destination"
+
+    /** Where the earlier "open into search" switch left its answer; read, never written. */
+    private const val KEY_LEGACY_OPEN_INTO_SEARCH = "open_into_search"
     const val KEY_KEEP_ONLY_CHOSEN_PAGES = "keep_only_chosen_pages"
     const val KEY_KEPT_PAGE_LIFETIME = "kept_page_lifetime"
     const val KEY_FORCE_DARK = "force_dark"
@@ -128,15 +148,27 @@ object BrowserSettings {
             .apply()
     }
 
-    /** Whether the app opens into a new search tab; off when never chosen. */
-    fun getOpenIntoSearch(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_OPEN_INTO_SEARCH, false)
+    /**
+     * What the app opens on a cold start; tabs when never chosen. An earlier
+     * version's "open into search" switch is read as [LaunchDestination.SEARCH]
+     * until the new choice is stored.
+     */
+    fun getLaunchDestination(context: Context): LaunchDestination {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.getString(KEY_LAUNCH_DESTINATION, null)?.let {
+            return LaunchDestination.fromStorage(it)
+        }
+        return if (prefs.getBoolean(KEY_LEGACY_OPEN_INTO_SEARCH, false)) {
+            LaunchDestination.SEARCH
+        } else {
+            LaunchDestination.TABS
+        }
+    }
 
-    fun setOpenIntoSearch(context: Context, enabled: Boolean) {
+    fun setLaunchDestination(context: Context, destination: LaunchDestination) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_OPEN_INTO_SEARCH, enabled)
+            .putString(KEY_LAUNCH_DESTINATION, destination.key)
             .apply()
     }
 

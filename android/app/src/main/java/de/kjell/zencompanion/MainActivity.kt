@@ -66,6 +66,7 @@ import de.kjell.zencompanion.ui.sheets.SyncedActivityContent
 import de.kjell.zencompanion.ui.sheets.WhatsNewSheet
 import de.kjell.zencompanion.ui.sheets.ContentBlockingSetupScreen
 import de.kjell.zencompanion.data.ContentBlocking
+import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.OnboardingStore
 import de.kjell.zencompanion.ui.screens.OnboardingScreen
 import androidx.compose.ui.window.Dialog
@@ -295,7 +296,6 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 }
                 Lifecycle.Event.ON_STOP ->
                     if ((context as? Activity)?.isChangingConfigurations != true) {
-                        viewModel.appWentToBackground()
                         pages.appWentToBackground()
                         // The browser is never left now: a pin still waiting to
                         // save goes through even if the process ends here.
@@ -309,15 +309,30 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     }
 
     val incomingLink by viewModel.incomingLink.collectAsState()
-    val searchOnOpenPending by viewModel.searchOnOpenPending.collectAsState()
-    LaunchedEffect(searchOnOpenPending) {
-        if (!searchOnOpenPending) return@LaunchedEffect
+    val launchPending by viewModel.launchPending.collectAsState()
+    LaunchedEffect(launchPending) {
+        val destination = launchPending ?: return@LaunchedEffect
         // Leave the settings or activity sheet where the user left it. A link
         // from another app is the tab this launch is for.
         if (incomingLink == null && !showSettings) {
-            openBrowser(null, null)
+            when (destination) {
+                // A new tab with the address field focused and the keyboard up.
+                LaunchDestination.SEARCH -> openBrowser(null, null)
+                // The tab switcher is where the browser starts already.
+                LaunchDestination.TABS -> Unit
+                // The page on screen when the app last left; the tab switcher
+                // when nothing stayed.
+                LaunchDestination.LAST_TAB -> {
+                    val last = pages.store.lastUsedPage()
+                    if (last != null) {
+                        pages.activate(last.id)
+                        drawer.showRequestedPage()
+                    }
+                }
+                LaunchDestination.SPACES -> drawer.open()
+            }
         }
-        viewModel.consumeSearchOnOpen()
+        viewModel.consumeLaunchDestination()
     }
 
     // A web link from another app: the reader chose Z-Sync for it, so it opens
@@ -459,7 +474,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onSetAlwaysOpenExternally = { viewModel.setAlwaysOpenExternally(it) },
             onSetEssentialsColumns = { viewModel.setEssentialsColumns(it) },
             onSetSaveKind = { viewModel.setSaveKind(it) },
-            onSetOpenIntoSearch = { viewModel.setOpenIntoSearch(it) },
+            onSetLaunchDestination = { viewModel.setLaunchDestination(it) },
             onSetKeepOnlyChosenPages = { viewModel.setKeepOnlyChosenPages(it) },
             onSetKeptPageLifetime = { viewModel.setKeptPageLifetime(it) },
             onSetForceDark = { viewModel.setForceDark(it) },

@@ -14,6 +14,7 @@ import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.DemoCatalog
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.ForceDarkSchedule
+import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngines
@@ -174,8 +175,8 @@ data class PreferencesState(
     val essentialsColumns: EssentialsColumns = EssentialsColumns.AUTOMATIC,
     /** Pinned (default) or normal tab for tabs saved from share/mini browser. */
     val saveKind: SaveKind = SaveKind.PINNED,
-    /** Open a new search tab whenever the app comes to the foreground. */
-    val openIntoSearch: Boolean = false,
+    /** What a cold start opens: the tab switcher (default), search, last tab or spaces. */
+    val launchDestination: LaunchDestination = LaunchDestination.TABS,
     /** Only the pages the user keeps stay open. */
     val keepOnlyChosenPages: Boolean = false,
     /** How long an open page stays once it was last used. */
@@ -197,7 +198,7 @@ interface PreferencesRepository {
     fun setAlwaysOpenExternally(enabled: Boolean)
     fun setEssentialsColumns(columns: EssentialsColumns)
     fun setSaveKind(kind: SaveKind)
-    fun setOpenIntoSearch(enabled: Boolean)
+    fun setLaunchDestination(destination: LaunchDestination)
     fun setKeepOnlyChosenPages(enabled: Boolean)
     fun setKeptPageLifetime(lifetime: KeptPageLifetime)
     fun setForceDark(enabled: Boolean)
@@ -222,7 +223,7 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         alwaysOpenExternally = BrowserSettings.get(context),
         essentialsColumns = BrowserSettings.getEssentialsColumns(context),
         saveKind = BrowserSettings.getSaveKind(context),
-        openIntoSearch = BrowserSettings.getOpenIntoSearch(context),
+        launchDestination = BrowserSettings.getLaunchDestination(context),
         keepOnlyChosenPages = BrowserSettings.getKeepOnlyChosenPages(context),
         keptPageLifetime = BrowserSettings.getKeptPageLifetime(context),
         forceDark = BrowserSettings.getForceDark(context),
@@ -241,8 +242,8 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
 
     override fun setSaveKind(kind: SaveKind) = BrowserSettings.setSaveKind(context, kind)
 
-    override fun setOpenIntoSearch(enabled: Boolean) =
-        BrowserSettings.setOpenIntoSearch(context, enabled)
+    override fun setLaunchDestination(destination: LaunchDestination) =
+        BrowserSettings.setLaunchDestination(context, destination)
 
     override fun setKeepOnlyChosenPages(enabled: Boolean) =
         BrowserSettings.setKeepOnlyChosenPages(context, enabled)
@@ -365,10 +366,10 @@ class AppViewModel(
     private val _reviewRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val reviewRequests: SharedFlow<Unit> = _reviewRequests
 
-    // Set when the app opens with "Open into search" on; the spaces screen
-    // consumes it by opening a new tab.
-    private val _searchOnOpenPending = MutableStateFlow(false)
-    val searchOnOpenPending: StateFlow<Boolean> = _searchOnOpenPending
+    // What this launch should open, once the spaces screen is up; the screen
+    // consumes it by opening the choice. Null means nothing is opening.
+    private val _launchPending = MutableStateFlow<LaunchDestination?>(null)
+    val launchPending: StateFlow<LaunchDestination?> = _launchPending
 
     // A web link another app handed to Z-Sync, opened by the spaces screen as
     // soon as it is up — signed in or not. Never kept for a later sign-in.
@@ -385,9 +386,9 @@ class AppViewModel(
     private var reviewArmedThisProcess = false
     private var reviewWaitElapsed = false
 
-    // True from process start and after each trip to the background, until
-    // the next open has been considered for "Open into search".
-    private var searchOnOpenArmed = true
+    // A cold start is the only open that counts: one process launch, one
+    // consideration of where the app should open.
+    private var launchArmed = true
 
     private fun BrowserState.withCachedSnapshot(): BrowserState {
         if (_session.value == null) return this
@@ -499,7 +500,7 @@ class AppViewModel(
         _browser.value = BrowserState()
         _activity.value = ActivityState()
         _whatsNewVisible.value = false
-        _searchOnOpenPending.value = false
+        _launchPending.value = null
         _sessionNotice.value = null
         if (account != null) {
             // Best effort, and not tied to this screen's lifetime.
@@ -895,9 +896,9 @@ class AppViewModel(
         _preferences.value = _preferences.value.copy(saveKind = kind)
     }
 
-    fun setOpenIntoSearch(enabled: Boolean) {
-        preferencesRepository.setOpenIntoSearch(enabled)
-        _preferences.value = _preferences.value.copy(openIntoSearch = enabled)
+    fun setLaunchDestination(destination: LaunchDestination) {
+        preferencesRepository.setLaunchDestination(destination)
+        _preferences.value = _preferences.value.copy(launchDestination = destination)
     }
 
     fun setKeepOnlyChosenPages(enabled: Boolean) {
@@ -921,26 +922,30 @@ class AppViewModel(
     }
 
     /**
-     * The spaces screen started: on launch, or back from the background. Asks
-     * for a new tab once per open when the setting is on. Signed in it waits
-     * for a space to pin into; signed out there is none, so the tab opens
-     * right away.
+     * The spaces screen started: a cold start only. Asks for the chosen
+     * destination once per process launch. Signed in, search waits for a space
+     * to pin into; signed out there is none, so the tab opens right away.
+     * Spaces need an account: signed out the choice falls back to the tabs.
      */
     fun appCameToForeground() {
-        if (!searchOnOpenArmed) return
-        searchOnOpenArmed = false
-        val hasWhereToOpen = _session.value == null || _browser.value.snapshot.spaces.isNotEmpty()
-        if (_preferences.value.openIntoSearch && hasWhereToOpen) {
-            _searchOnOpenPending.value = true
+        if (!launchArmed) return
+        launchArmed = false
+        when (_preferences.value.launchDestination) {
+            LaunchDestination.TABS -> Unit
+            LaunchDestination.LAST_TAB -> _launchPending.value = LaunchDestination.LAST_TAB
+            LaunchDestination.SEARCH -> {
+                val hasWhereToOpen = _session.value == null ||
+                    _browser.value.snapshot.spaces.isNotEmpty()
+                if (hasWhereToOpen) _launchPending.value = LaunchDestination.SEARCH
+            }
+            LaunchDestination.SPACES -> {
+                if (_session.value != null) _launchPending.value = LaunchDestination.SPACES
+            }
         }
     }
 
-    fun appWentToBackground() {
-        searchOnOpenArmed = true
-    }
-
-    fun consumeSearchOnOpen() {
-        _searchOnOpenPending.value = false
+    fun consumeLaunchDestination() {
+        _launchPending.value = null
     }
 
     /**

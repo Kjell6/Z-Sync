@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
@@ -47,6 +48,7 @@ import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.ForceDarkSchedule
+import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngineValidation
@@ -101,7 +103,7 @@ fun SettingsSheet(
     onClearWebsiteData: () -> Unit,
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
-    onSetOpenIntoSearch: (Boolean) -> Unit,
+    onSetLaunchDestination: (LaunchDestination) -> Unit,
     onSetKeepOnlyChosenPages: (Boolean) -> Unit,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
     onSetForceDark: (Boolean) -> Unit,
@@ -182,7 +184,6 @@ fun SettingsSheet(
                         onSetSearchEngine = onSetSearchEngine,
                         onDeleteSearchEngine = onDeleteSearchEngine,
                         onOpenAddSearchEngine = { page = SettingsPage.ADD_ENGINE },
-                        onSetOpenIntoSearch = onSetOpenIntoSearch,
                     )
                 }
                 return@ZenSheet
@@ -255,6 +256,12 @@ fun SettingsSheet(
                     onSetSaveKind = onSetSaveKind,
                 )
             }
+
+            SettingsLaunchDestinationCard(
+                launchDestination = preferences.launchDestination,
+                signedIn = signedIn,
+                onSetLaunchDestination = onSetLaunchDestination,
+            )
 
             SettingsBrowserSection(
                 onOpenSearch = { page = SettingsPage.SEARCH },
@@ -477,6 +484,86 @@ private fun SettingsSaveKindCard(
     }
 }
 
+/**
+ * What the app opens on a cold start: a new search tab, the tab switcher, the
+ * page that was on screen last, or the spaces. Below the save kind choice, in
+ * the same shape: both answer what the app does without a tap.
+ */
+@Composable
+private fun SettingsLaunchDestinationCard(
+    launchDestination: LaunchDestination,
+    signedIn: Boolean,
+    onSetLaunchDestination: (LaunchDestination) -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    // Spaces need an account: signed out the choice is the tab switcher.
+    val displayed = if (!signedIn && launchDestination == LaunchDestination.SPACES) {
+        LaunchDestination.TABS
+    } else {
+        launchDestination
+    }
+    val options = LaunchDestination.entries.filter { signedIn || it != LaunchDestination.SPACES }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ZenListGroup {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                ZenListItem(
+                    headline = stringResource(R.string.settings_launch_destination),
+                    onClick = { menuExpanded = true },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Home,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ZenListValue(stringResource(displayed.labelRes()))
+                            Icon(
+                                imageVector = Icons.Outlined.ArrowDropDown,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    },
+                )
+
+                // The value and its arrow sit at the row's end: the menu opens there.
+                Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+                    ZenMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        ZenMenuGroup(index = 0, count = 1) {
+                            options.forEachIndexed { index, destination ->
+                                ZenSelectableMenuItem(
+                                    selected = destination == displayed,
+                                    onClick = {
+                                        onSetLaunchDestination(destination)
+                                        menuExpanded = false
+                                    },
+                                    text = { Text(stringResource(destination.labelRes())) },
+                                    index = index,
+                                    count = options.size,
+                                    selectedLeadingIcon = { ZenMenuCheck() },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = stringResource(R.string.settings_launch_destination_hint),
+            style = MaterialTheme.typography.labelSmall,
+            color = LocalZenColors.current.ink.copy(alpha = 0.45f),
+            modifier = Modifier.padding(start = 4.dp),
+        )
+    }
+}
+
 /** Which screen the sheet shows; [parent] is where Back leads. */
 private enum class SettingsPage {
     MAIN, SEARCH, PAGES, PRIVACY, ADD_ENGINE;
@@ -551,4 +638,11 @@ private fun SettingsSubpage(
 private fun SaveKind.labelRes(): Int = when (this) {
     SaveKind.PINNED -> R.string.settings_save_kind_pinned
     SaveKind.NORMAL -> R.string.settings_save_kind_normal
+}
+
+private fun LaunchDestination.labelRes(): Int = when (this) {
+    LaunchDestination.SEARCH -> R.string.settings_launch_destination_search
+    LaunchDestination.TABS -> R.string.settings_launch_destination_tabs
+    LaunchDestination.LAST_TAB -> R.string.settings_launch_destination_last_tab
+    LaunchDestination.SPACES -> R.string.settings_launch_destination_spaces
 }

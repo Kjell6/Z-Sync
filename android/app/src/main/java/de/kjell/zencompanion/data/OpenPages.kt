@@ -116,6 +116,12 @@ class OpenPagesStore(
 
     fun page(id: String): OpenPage? = _pages.value.firstOrNull { it.id == id }
 
+    /**
+     * The page that was on screen last, or null with no saved pages. The page
+     * in use is marked as the newest as the app goes to the background.
+     */
+    fun lastUsedPage(): OpenPage? = _pages.value.maxByOrNull { it.lastUsedAt }
+
     private val _switchingOrder = MutableStateFlow<List<String>?>(null)
 
     /** Page ids in the order the address bar swipes through, while switching. */

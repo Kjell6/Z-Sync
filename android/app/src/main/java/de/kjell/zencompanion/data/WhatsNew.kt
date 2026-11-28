@@ -149,7 +149,7 @@ class AndroidWhatsNewRepository(private val context: Context) : WhatsNewReposito
             "essentials_columns",
             "save_tab_kind",
             "toolbar_placement",
-            "open_into_search",
+            "launch_destination",
             "zen_companion_search_engine",
             "selected_search_engine",
             "zen_companion_custom_search_engines",

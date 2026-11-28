@@ -23,7 +23,6 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
@@ -114,7 +113,7 @@ internal fun SettingsBrowserSection(
 
 /**
  * The Search sub-screen: every engine in one list (custom ones with a delete
- * button), adding a new one, and whether the app opens into a search tab.
+ * button) and adding a new one.
  */
 @Composable
 internal fun SettingsSearchBody(
@@ -122,7 +121,6 @@ internal fun SettingsSearchBody(
     onSetSearchEngine: (SearchEngine) -> Unit,
     onDeleteSearchEngine: (String) -> Unit,
     onOpenAddSearchEngine: () -> Unit,
-    onSetOpenIntoSearch: (Boolean) -> Unit,
 ) {
     val customIds = preferences.customSearchEngines.map { it.id }.toSet()
     val engines = SearchEngines.builtIn + preferences.customSearchEngines
@@ -182,16 +180,6 @@ internal fun SettingsSearchBody(
                 },
             )
         }
-    }
-
-    ZenListGroup {
-        ZenSwitchListItem(
-            headline = stringResource(R.string.settings_open_into_search),
-            supportingText = stringResource(R.string.settings_open_into_search_subtitle),
-            icon = Icons.Outlined.Keyboard,
-            checked = preferences.openIntoSearch,
-            onCheckedChange = onSetOpenIntoSearch,
-        )
     }
 }
 

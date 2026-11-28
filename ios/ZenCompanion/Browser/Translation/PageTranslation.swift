@@ -8,6 +8,17 @@ struct PageTextUnit: Equatable, Sendable {
     let text: String
 }
 
+/// A translation for one unit and the text it was made from. The page script
+/// skips a result whose `source` no longer matches the text it holds, so a
+/// translation of words the page has since changed never lands there.
+struct PageTextResult: Equatable, Sendable {
+    let id: Int
+    /// The target text to write into the page.
+    let text: String
+    /// The unit's text the translation was made from.
+    let source: String
+}
+
 /// What the page script answers when translation starts: everything it wants
 /// translated, in document order, and a sample to recognise the language from.
 struct PageTextSnapshot: Equatable, Sendable {
@@ -45,7 +56,7 @@ protocol PageTextTranslating: AnyObject {
 @MainActor
 protocol PageTranslationScripting: AnyObject {
     func start() async throws -> PageTextSnapshot
-    func apply(_ results: [PageTextUnit]) async throws
+    func apply(_ results: [PageTextResult]) async throws
     func restore() async throws
 }
 
@@ -68,8 +79,8 @@ struct PageTranslationRequest: Equatable {
     let target: String
 }
 
-/// The language a page is translated into. Today the phone's own language;
-/// a setting takes its place later.
+/// The language a page is translated into: the one chosen in Settings, or the
+/// phone's own language while the setting is empty.
 struct PageTranslationTarget: Equatable, Sendable {
     let languageCode: String
 
@@ -82,6 +93,17 @@ struct PageTranslationTarget: Equatable, Sendable {
             ?? Locale.current.language.languageCode?.identifier
             ?? "en"
         return PageTranslationTarget(languageCode: PageLanguage.baseCode(of: raw) ?? "en")
+    }
+
+    /// The setting's language, the phone's own when it was left on "Phone
+    /// language" (the empty string).
+    @MainActor
+    static func current(_ preferences: PreferencesStoring) -> PageTranslationTarget {
+        let stored = preferences.string(PreferenceKeys.translationTargetLanguage, scope: .standard) ?? ""
+        if let code = PageLanguage.baseCode(of: stored) {
+            return PageTranslationTarget(languageCode: code)
+        }
+        return .device
     }
 }
 

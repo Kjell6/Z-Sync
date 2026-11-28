@@ -1,5 +1,7 @@
 package de.kjell.zencompanion.ui.browser.translation
 
+import de.kjell.zencompanion.data.AppContextHolder
+import de.kjell.zencompanion.data.TranslationSettings
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,6 +17,14 @@ import org.json.JSONObject
 
 /** One piece of page text: the page script's id for it, and what it says. */
 data class PageTextUnit(val id: Int, val text: String)
+
+/**
+ * One translation on its way back to the page: [text] is the translation, and
+ * [source] the text it was made from. The page script skips a result whose
+ * source is no longer what the unit says, so a reply that arrives after the
+ * paragraph changed is not written over it.
+ */
+data class PageTextResult(val id: Int, val text: String, val source: String)
 
 /** What the page holds when translation starts. [lang] is its declared language. */
 data class PageTextSnapshot(val lang: String?, val sample: String, val units: List<PageTextUnit>)
@@ -58,10 +68,20 @@ enum class PageTranslationFailure {
 }
 
 /**
- * The language a page is translated into: the phone's own, for now. A setting
- * follows, and swaps the answer here rather than in [PageTranslator].
+ * The language a page is translated into: the one chosen in Settings, or the
+ * phone's own when none was. Read on every run, so a new choice applies to the
+ * next page without rebuilding a page's translator.
  */
-fun pageTranslationTarget(): String = Locale.getDefault().language
+fun pageTranslationTarget(): String {
+    val chosen = if (AppContextHolder.isInitialized) {
+        TranslationSettings.targetLanguage(AppContextHolder.appContext)
+    } else {
+        // A JVM test without an Android Context keeps the phone's language.
+        ""
+    }
+    val code = translationLanguageCode(chosen)
+    return if (code.isEmpty()) Locale.getDefault().language else code
+}
 
 /** "de-AT" and "DE_at" are the same language for everything translation asks. */
 internal fun translationLanguageCode(tag: String): String =
@@ -70,11 +90,23 @@ internal fun translationLanguageCode(tag: String): String =
 /** The most units one message from the page may carry. */
 const val PageTranslationMaxUnits = 200
 
+/**
+ * The most units the page's own `start()` answer may carry. A snapshot is the
+ * whole page in one answer, not a message, so it gets a far larger bound.
+ */
+const val PageTranslationMaxSnapshotUnits = 20000
+
 /** The most characters one unit may hold. */
 const val PageTranslationMaxText = 5000
 
 /** Units per engine call: ML Kit has no batch API, these are looped. */
 const val PageTranslationChunk = 50
+
+/**
+ * The most units kept from before a run knew its languages: a page that keeps
+ * growing while the first snapshot is read must not grow this without end.
+ */
+const val PageTranslationMaxQueued = 2000
 
 /** Translations kept per page, so a second run costs nothing. Cleared when full. */
 const val PageTranslationMemoLimit = 5000
@@ -100,7 +132,7 @@ internal fun parsePageTextSnapshot(json: String): PageTextSnapshot? = runCatchin
     PageTextSnapshot(
         lang = if (snapshot.isNull("lang")) null else snapshot.opt("lang") as? String,
         sample = snapshot.opt("sample") as? String ?: "",
-        units = parsePageTranslationUnits(snapshot.optJSONArray("units")) ?: emptyList(),
+        units = parsePageSnapshotUnits(snapshot.optJSONArray("units")) ?: emptyList(),
     )
 }.getOrNull()
 
@@ -118,6 +150,27 @@ internal fun parsePageTranslationUnits(units: JSONArray?): List<PageTextUnit>? {
         val id = unit.opt("id") as? Int ?: return null
         val text = unit.opt("text") as? String ?: return null
         if (text.length > PageTranslationMaxText) return null
+        if (text.isBlank()) continue
+        parsed += PageTextUnit(id, text)
+    }
+    return parsed
+}
+
+/**
+ * Checks the `units` array of a snapshot. A page holds far more text than one
+ * message may carry, and one odd unit at the end of it says nothing about the
+ * rest, so a unit that is malformed or too long is left out instead of the
+ * whole page. Null only when the array itself is not an array.
+ */
+internal fun parsePageSnapshotUnits(units: JSONArray?): List<PageTextUnit>? {
+    units ?: return null
+    val count = minOf(units.length(), PageTranslationMaxSnapshotUnits)
+    val parsed = ArrayList<PageTextUnit>(minOf(count, 1024))
+    for (index in 0 until count) {
+        val unit = units.optJSONObject(index) ?: continue
+        val id = unit.opt("id") as? Int ?: continue
+        val text = unit.opt("text") as? String ?: continue
+        if (text.length > PageTranslationMaxText) continue
         if (text.isBlank()) continue
         parsed += PageTextUnit(id, text)
     }

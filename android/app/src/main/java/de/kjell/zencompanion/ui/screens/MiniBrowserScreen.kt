@@ -156,14 +156,18 @@ import de.kjell.zencompanion.ui.browser.downloadPercent
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.downloadSummary
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
+import de.kjell.zencompanion.ui.browser.translation.SiteRuleAction
 import de.kjell.zencompanion.ui.browser.translation.parsePageTranslationMessage
 import de.kjell.zencompanion.ui.browser.translation.showTranslationFailure
+import de.kjell.zencompanion.ui.browser.translation.siteRuleAction
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.data.BrowserVisit
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
+import de.kjell.zencompanion.data.TranslationSettings
+import de.kjell.zencompanion.data.shouldAutoTranslate
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.components.openURLExternally
@@ -1617,6 +1621,7 @@ private fun BrowserPageScreen(
                         },
                         onTogglePrivate = { pages.setPrivate(session, !session.isPrivate) },
                         permissions = session.permissions,
+                        translationRules = session.translationRules,
                         onPickSuggestion = { suggestion ->
                             openAddressTarget(viewModel.selectSuggestion(suggestion))
                             finishAddressEdit()
@@ -1704,6 +1709,15 @@ private fun BrowserPageScreen(
                                 session.translation.showOriginal()
                             } else {
                                 session.translation.translate()
+                            }
+                        },
+                        onTranslationRuleChange = { rule ->
+                            // A rule the reader picked acts on the open page at
+                            // once, the same calls the translate row makes.
+                            when (siteRuleAction(rule, translation)) {
+                                SiteRuleAction.TRANSLATE -> session.translation.translate()
+                                SiteRuleAction.SHOW_ORIGINAL -> session.translation.showOriginal()
+                                SiteRuleAction.NONE -> Unit
                             }
                         },
                         barColor = barColor,
@@ -1846,6 +1860,7 @@ private fun PageStack(
     onHitLongPress: (BrowserHitMenu) -> Unit,
     onPullRefresh: () -> Unit,
 ) {
+    val context = LocalContext.current
     val openPages by pages.store.pages.collectAsState()
     val switchingOrder by pages.store.switchingOrder.collectAsState()
     val (previous, next) = remember(openPages, switchingOrder, active.id) { pages.store.neighbours() }
@@ -1929,8 +1944,19 @@ private fun PageStack(
                         pageThemeColor = state.siteThemeColor,
                         savedHistory = { pages.takeHistory(session) },
                         takePopup = { session.pendingPopup.also { session.pendingPopup = null } },
-                        onWebViewCreated = { session.webView = it },
-                        onWebViewReleased = { pages.webViewReleased(session, it) },
+                        onWebViewCreated = { view ->
+                            session.webView = view
+                            // A title the page script writes after the load
+                            // reaches the bar the same way a load-time one does.
+                            session.onLateTitle = { title ->
+                                viewModel.onCurrentTitleChange(title)
+                                pages.pageTitleChanged(session)
+                            }
+                        },
+                        onWebViewReleased = { view ->
+                            session.onLateTitle = null
+                            pages.webViewReleased(session, view)
+                        },
                         onOpenPopup = { message ->
                             pages.capture(session)
                             pages.open(null, openerId = session.id, popup = message)
@@ -2005,6 +2031,16 @@ private fun PageStack(
                         onTranslationMessage = { message ->
                             parsePageTranslationMessage(message)?.let(session.translation::receive)
                         },
+                        // A finished document may be translated on its own; a
+                        // route inside it may tell the translator to look again.
+                        onDocumentLoaded = { url ->
+                            if (autoTranslationApplies(context, session, url)) {
+                                session.translation.autoTranslate()
+                            }
+                        },
+                        onRouteChange = { url ->
+                            session.translation.routeChanged(autoTranslationApplies(context, session, url))
+                        },
                     )
                 }
             }
@@ -2013,6 +2049,22 @@ private fun PageStack(
 }
 
 // MARK: - Page keyboard
+
+/**
+ * Whether the page now at [url] is translated without the reader asking: a web
+ * page, the site's own rule ("Always" or "Never translate") and the switch in
+ * Settings. Without the message listener the page script cannot report back,
+ * so nothing is translated at all.
+ */
+private fun autoTranslationApplies(context: Context, session: PageSession, url: String): Boolean {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
+    val host = pageHost(url) ?: return false
+    return shouldAutoTranslate(
+        rule = session.translationRules.rule(host),
+        autoEnabled = TranslationSettings.autoEnabled(context),
+        url = url,
+    )
+}
 
 /** Above the keys while a page's own field is focused: the way out of the
  *  page keyboard, since Android has no input accessory of its own. */

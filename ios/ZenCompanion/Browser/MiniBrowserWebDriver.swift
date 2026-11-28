@@ -84,6 +84,12 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var scrollDownRun: CGFloat = 0
     /// The document the chrome last started over for, so one page resets once.
     private var currentDocumentURL: URL?
+    /// A load that will replace the document is on its way: the URL it changes
+    /// to belongs to that load, not to the page's own route.
+    private var navigationInFlight = false
+    /// The last address taken as a same-document route, so one change is
+    /// handled once.
+    private var lastRouteURL: URL?
     /// Counts the documents the page colour was asked of, so an answer about an
     /// older page cannot paint the one on screen.
     private var pageGeneration = 0
@@ -459,11 +465,17 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
 
         urlObservation = webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
+            let url = wv.url
+            // Read now: a page that gives itself a new address (pushState, a
+            // SPA route) changes its URL with no load on the way, while every
+            // new document's address arrives with one.
+            let sameDocument = !wv.isLoading && self?.navigationInFlight != true
             DispatchQueue.main.async {
                 // A step back or forward, or a fresh load, is a new document
                 // for the chrome even when WebKit answers it from its cache.
-                self?.startOver(for: wv.url)
-                self?.model?.updateCurrentURL(wv.url)
+                self?.startOver(for: url)
+                self?.model?.updateCurrentURL(url)
+                if sameDocument { self?.routeDidChange(url) }
             }
         }
 
@@ -640,6 +652,15 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         startOver(for: webView?.url)
     }
 
+    /// The page gave itself a new address without loading a new document: a
+    /// SPA route. Its content is new, so the translation rules are asked again.
+    private func routeDidChange(_ url: URL?) {
+        // A fragment-only move shows the same text; the rest is a new route.
+        guard !PageTitle.sameDocument(url, lastRouteURL) else { return }
+        lastRouteURL = url
+        model?.pageRouteDidChange(url)
+    }
+
     /// The colour at the top of the page may change as it scrolls, when a
     /// header scrolls away or a sticky one takes its place.
     private func scheduleScrollColorRead() {
@@ -728,6 +749,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     """
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        navigationInFlight = true
         DispatchQueue.main.async {
             self.model?.isLoading = true
         }
@@ -748,6 +770,9 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         // as a new document for the colour, so a reload of the same address
         // cannot take the previous document's late answer.
         pageGeneration += 1
+        // The address arrives with the document; whatever the page asked of
+        // itself before this belongs to the document that is gone.
+        lastRouteURL = webView.url
         startOver(for: webView.url)
         DispatchQueue.main.async {
             self.model?.pageDidCommit()
@@ -758,6 +783,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        navigationInFlight = false
         // The reloaded document is laid out, but WebKit may still settle the
         // offset against the chrome's clearance; put the reader back after it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
@@ -774,6 +800,8 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             if let model = self.model { model.host?.pageDidFinishLoading(model) }
             self.model?.adoptPageTitle(webView.title ?? "")
             self.model?.recordVisit()
+            // The document is settled: the reader's own rules may translate it.
+            self.model?.translatePageIfNeeded()
             // A page whose own scripts rewrote the root style gets the
             // zoom back once it has settled.
             self.model?.applyPageZoom(force: true)
@@ -781,6 +809,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        navigationInFlight = false
         DispatchQueue.main.async {
             self.model?.isLoading = false
             self.finishRefresh()
@@ -790,6 +819,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        navigationInFlight = false
         DispatchQueue.main.async {
             self.model?.isLoading = false
             self.finishRefresh()

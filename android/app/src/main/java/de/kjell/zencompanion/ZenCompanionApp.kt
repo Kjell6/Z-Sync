@@ -6,6 +6,7 @@ import de.kjell.zencompanion.data.AppContextHolder
 import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.SitePermissions
+import de.kjell.zencompanion.data.SiteTranslationRulesStore
 import de.kjell.zencompanion.favicon.FaviconLoader
 
 class ZenCompanionApp : Application() {
@@ -18,6 +19,7 @@ class ZenCompanionApp : Application() {
         FaviconLoader.initialize(this)
         ContentBlocking.start(this)
         SitePermissions.start(this)
+        SiteTranslationRulesStore.start(this)
         BrowserHistory.start(this)
     }
 }

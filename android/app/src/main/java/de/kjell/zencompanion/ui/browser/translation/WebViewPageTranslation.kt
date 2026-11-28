@@ -41,7 +41,17 @@ object PageTranslationScript {
 class WebViewPageTranslationScripting(
     private val webView: () -> WebView?,
     private val source: () -> String?,
+    /**
+     * The page's title as it stands after a write or an undo. The page script
+     * sets `document.title`, and `WebChromeClient` only reports a title while
+     * the document loads, so the bar would otherwise keep the title the page
+     * had before it was translated. Nil when nothing changed.
+     */
+    private val onPageTitle: (String) -> Unit = {},
 ) : PageTranslationScripting {
+
+    /** The title last handed to [onPageTitle], so no read repeats it. */
+    private var reportedTitle: String? = null
 
     override suspend fun start(): PageTextSnapshot {
         val view = webView() ?: throw IllegalStateException("No page to translate.")
@@ -56,20 +66,40 @@ class WebViewPageTranslationScripting(
             ?: throw IllegalStateException("The page answered a shape it never promised.")
     }
 
-    override suspend fun apply(results: List<PageTextUnit>) {
+    override suspend fun apply(results: List<PageTextResult>) {
         if (results.isEmpty()) return
         val view = webView() ?: return
         val payload = JSONArray().apply {
-            results.forEach { unit ->
-                put(JSONObject().put("id", unit.id).put("text", unit.text))
+            results.forEach { result ->
+                put(
+                    JSONObject()
+                        .put("id", result.id)
+                        .put("text", result.text)
+                        .put("source", result.source),
+                )
             }
         }.toString()
         view.evaluate("window.__zTranslate.apply(JSON.parse(${JSONObject.quote(payload)}))")
+        reportTitle(view)
     }
 
     override suspend fun restore() {
         val view = webView() ?: return
         view.evaluate("if (window.__zTranslate) window.__zTranslate.restore()")
+        reportTitle(view)
+    }
+
+    /**
+     * Reads the title the script just wrote. `document.title` answers in the
+     * same round trip that wrote it, where the WebView's own title callback
+     * never comes once the document has finished loading.
+     */
+    private suspend fun reportTitle(view: WebView) {
+        val raw = view.evaluate("document.title") ?: return
+        val title = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull() ?: return
+        if (title == reportedTitle) return
+        reportedTitle = title
+        onPageTitle(title)
     }
 
     /** Runs [script] in the page and returns its answer, or null when it never came. */
@@ -92,13 +122,21 @@ class WebViewPageTranslationScripting(
 class PageTranslationFactory(private val context: Context) {
     private val mlKit = MlKitPageTranslation()
 
-    fun translator(scope: CoroutineScope, webView: () -> WebView?): PageTranslator =
+    /** One for every page, so a pair of packs is asked about once per run. */
+    private val automaticDownloads = TranslationDownloadPrompts()
+
+    fun translator(
+        scope: CoroutineScope,
+        webView: () -> WebView?,
+        onPageTitle: (String) -> Unit = {},
+    ): PageTranslator =
         PageTranslator(
             scope = scope,
-            scripting = WebViewPageTranslationScripting(webView) { PageTranslationScript.load(context) },
+            scripting = WebViewPageTranslationScripting(webView, { PageTranslationScript.load(context) }, onPageTitle),
             translatorFor = mlKit::translator,
             packs = mlKit.packs,
             detecting = mlKit.detecting,
             supportsLanguage = mlKit::supports,
+            automaticDownloads = automaticDownloads,
         )
 }

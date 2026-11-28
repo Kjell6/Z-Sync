@@ -3066,6 +3066,96 @@
           }
         }
       }
+    },
+    "settings.translation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translation"
+          }
+        }
+      }
+    },
+    "settings.translation.target": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate into"
+          }
+        }
+      }
+    },
+    "settings.translation.phone_language": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phone language (%@)"
+          }
+        }
+      }
+    },
+    "settings.translation.auto": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate pages automatically"
+          }
+        }
+      }
+    },
+    "settings.translation.footer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pages are translated on this device. Page text never leaves your phone. Apple may ask to download a language once."
+          }
+        }
+      }
+    },
+    "browser.translate.site": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate this site"
+          }
+        }
+      }
+    },
+    "browser.translate.site.default": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        }
+      }
+    },
+    "browser.translate.site.always": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always translate"
+          }
+        }
+      }
+    },
+    "browser.translate.site.never": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never translate"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -560,6 +560,12 @@ final class MiniBrowserModel {
     /// The phone's answers, or this private page's own.
     private(set) var sitePermissions: SitePermissionStore
     @ObservationIgnored private let savedSitePermissions: SitePermissionStore
+    /// The site's own answer for translation, in memory on a private page.
+    private(set) var siteTranslationRules: SiteTranslationRules
+    @ObservationIgnored private let savedSiteTranslationRules: SiteTranslationRules
+    /// This document was already looked at for automatic translation: once is
+    /// enough, a new commit asks again.
+    @ObservationIgnored private var checkedAutoTranslation = false
     private let history: BrowserHistoryStore
     /// The address last put in the history.
     @ObservationIgnored private var lastRecordedVisit: String?
@@ -577,12 +583,15 @@ final class MiniBrowserModel {
         suggestionDebounce: Duration = SearchSuggestions.debounce,
         blocker: ContentBlocker = .shared,
         sitePermissions: SitePermissionStore = .shared,
+        siteTranslationRules: SiteTranslationRules = SiteTranslationRuleStore.shared,
         history: BrowserHistoryStore = .shared
     ) {
         self.history = history
         self.initialURL = initialURL
         self.sitePermissions = sitePermissions
         savedSitePermissions = sitePermissions
+        self.siteTranslationRules = siteTranslationRules
+        savedSiteTranslationRules = siteTranslationRules
         self.blocker = blocker
         self.pinWriter = pinWriter
         self.urlOpener = urlOpener
@@ -701,6 +710,7 @@ final class MiniBrowserModel {
     func makePrivate(_ id: UUID?) {
         privateDataID = id
         sitePermissions = id == nil ? savedSitePermissions : SitePermissionStore.inMemory()
+        siteTranslationRules = id == nil ? savedSiteTranslationRules : SiteTranslationRuleStore.inMemory()
     }
 
     /// Gives the page a web view again: from [history] when there is one, at
@@ -919,6 +929,47 @@ final class MiniBrowserModel {
     var canTranslatePage: Bool {
         guard PageTranslator.isAvailable, let url = effectiveURL else { return false }
         return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+    }
+
+    /// The switch in Settings: pages are translated without a tap.
+    private var translationAutoEnabled: Bool {
+        preferences.bool(PreferenceKeys.translationAuto, scope: .standard)
+    }
+
+    /// The reader's rules for this address: the switch in Settings and the
+    /// site's own answer.
+    private func translationApplies(to url: URL?) -> Bool {
+        guard PageTranslator.isAvailable else { return false }
+        let rule = url?.host.map { siteTranslationRules.rule(for: $0) } ?? .default
+        return PageTranslator.shouldAutoTranslate(rule: rule, autoEnabled: translationAutoEnabled, url: url)
+    }
+
+    /// The document has settled: the reader's rules decide whether it is
+    /// translated without a tap. Asked once per document.
+    func translatePageIfNeeded() {
+        guard !checkedAutoTranslation else { return }
+        checkedAutoTranslation = true
+        guard translationApplies(to: effectiveURL) else { return }
+        Task { await translation.autoTranslate() }
+    }
+
+    /// The page moved to another address within its own document (a SPA
+    /// route). The same rules as a fresh document apply.
+    func pageRouteDidChange(_ url: URL?) {
+        guard translationApplies(to: url) else { return }
+        Task { await translation.routeChanged(autoApplies: true) }
+    }
+
+    /// The reader picked this site's rule in the menu. The rule is already
+    /// saved; the page on screen follows it at once, so "Always translate"
+    /// starts the same job a tap on "Translate page" does and "Never
+    /// translate" puts the original back. "Default" leaves the page alone.
+    func siteTranslationRuleChanged(_ rule: SiteTranslationRule) {
+        switch PageTranslator.pageAction(for: rule, state: translation.state) {
+        case .translate: Task { await translation.translate() }
+        case .showOriginal: Task { await translation.showOriginal() }
+        case .none: break
+        }
     }
 
     /// Says why the page stayed as it is, in the same bottom toast as the
@@ -1263,6 +1314,8 @@ final class MiniBrowserModel {
         blockedCount = 0
         // Whatever was translated belongs to the document this one replaced.
         translation.reset()
+        // The new document gets its own look at the automatic rules.
+        checkedAutoTranslation = false
     }
 
     // MARK: - Content blocking

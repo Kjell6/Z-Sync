@@ -374,7 +374,14 @@ struct MiniBrowserChrome<NavBar: View>: View {
     private func siteSettingsPage(host: String) -> some View {
         VStack(spacing: 8) {
             siteSettingsHeader(host: host)
-            SiteSettingsControls(host: host, permissions: model.sitePermissions, scheme: scheme) {
+            SiteSettingsControls(
+                host: host,
+                permissions: model.sitePermissions,
+                rules: model.siteTranslationRules,
+                canTranslate: model.canTranslatePage,
+                scheme: scheme,
+                onTranslationRuleChange: { model.siteTranslationRuleChanged($0) }
+            ) {
                 model.blockingSettingsDidChange()
             }
         }

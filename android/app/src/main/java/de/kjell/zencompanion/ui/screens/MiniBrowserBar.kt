@@ -161,6 +161,9 @@ import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.data.SitePermissionChoice
 import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.data.SitePermissions
+import de.kjell.zencompanion.data.SiteTranslationRule
+import de.kjell.zencompanion.data.SiteTranslationRules
+import de.kjell.zencompanion.data.SiteTranslationRulesStore
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.SaveKind
@@ -298,6 +301,8 @@ internal fun MiniBrowserBar(
     onTogglePrivate: () -> Unit = {},
     /** The page's answers: a private page's never reach the phone's. */
     permissions: SitePermissionStore = SitePermissions,
+    /** The page's translation rules: a private page's never reach the phone's. */
+    translationRules: SiteTranslationRules = SiteTranslationRulesStore,
     /** False while a page error covers the page: there is nothing to pin. */
     canPin: Boolean = true,
     /** False while no page is showing, or the reader covers it. */
@@ -326,6 +331,8 @@ internal fun MiniBrowserBar(
     /** False when this WebView can't talk to the page script at all. */
     canTranslatePage: Boolean,
     onTranslateRow: () -> Unit,
+    /** The site's new translation rule, for the page that is open. */
+    onTranslationRuleChange: (SiteTranslationRule) -> Unit = {},
     barColor: Color,
     /** The page's own color this frame: it follows a swipe between pages. */
     liveBarColor: () -> Color = { barColor },
@@ -383,6 +390,9 @@ internal fun MiniBrowserBar(
                                     onBack = viewModel::closeSiteSettings,
                                     onChange = onSiteBlockingChange,
                                     permissions = permissions,
+                                    translationRules = translationRules,
+                                    showsTranslation = canTranslatePage,
+                                    onTranslationRuleChange = onTranslationRuleChange,
                                 )
                             } else {
                                 ExpandedMenu(
@@ -1663,11 +1673,16 @@ private fun SiteSettingsMenuPage(
     onBack: () -> Unit,
     onChange: (BlockCategory, Boolean) -> Unit,
     permissions: SitePermissionStore,
+    translationRules: SiteTranslationRules,
+    /** The WebView can translate this page at all. */
+    showsTranslation: Boolean,
+    onTranslationRuleChange: (SiteTranslationRule) -> Unit,
 ) {
     val zen = LocalZenColors.current
     val site = blockingSiteKey(host)
-    // Header, the site's switches, the site's permissions.
-    val groupCount = 3
+    // Header, the site's switches, the site's permissions, its translation.
+    val translationGroup = 3
+    val groupCount = if (showsTranslation) translationGroup + 1 else translationGroup
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1707,6 +1722,14 @@ private fun SiteSettingsMenuPage(
 
         ZenMenuGroup(index = 2, count = groupCount) {
             SitePermissionRows(host, permissions)
+        }
+
+        if (showsTranslation) {
+            ZenMenuGroupGap()
+
+            ZenMenuGroup(index = translationGroup, count = groupCount) {
+                SiteTranslationRow(host, translationRules, onTranslationRuleChange)
+            }
         }
 
         Text(
@@ -1774,6 +1797,66 @@ private fun choiceTitle(choice: SitePermissionChoice?): Int = when (choice) {
     SitePermissionChoice.BLOCK -> R.string.site_permission_block
     null -> R.string.site_permission_ask
 }
+
+/** What this site says about being translated on its own. */
+@Composable
+private fun SiteTranslationRow(
+    host: String,
+    store: SiteTranslationRules,
+    /** The page that is open follows the new rule; the menu only saves it. */
+    onRuleChange: (SiteTranslationRule) -> Unit,
+) {
+    // The answer is read once per site: the menu is short-lived, and the
+    // choice made on it is the one drawn until it closes.
+    var rule by remember(host) { mutableStateOf(store.rule(host)) }
+    var expanded by remember { mutableStateOf(false) }
+    ZenMenuItem(
+        text = { Text(stringResource(R.string.browser_translate_site)) },
+        onClick = { expanded = true },
+        index = 0,
+        count = 1,
+        leadingIcon = { Icon(Icons.Outlined.Translate, contentDescription = null) },
+        trailingContent = {
+            Box {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(rule.title))
+                    Icon(
+                        imageVector = Icons.Outlined.ArrowDropDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                ZenMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    val options = SiteTranslationRule.entries
+                    ZenMenuGroup(index = 0, count = 1) {
+                        options.forEachIndexed { index, option ->
+                            ZenSelectableMenuItem(
+                                selected = option == rule,
+                                onClick = {
+                                    expanded = false
+                                    rule = option
+                                    store.set(host, option)
+                                    onRuleChange(option)
+                                },
+                                text = { Text(stringResource(option.title)) },
+                                index = index,
+                                count = options.size,
+                                selectedLeadingIcon = { ZenMenuCheck() },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+private val SiteTranslationRule.title: Int
+    get() = when (this) {
+        SiteTranslationRule.DEFAULT -> R.string.browser_translate_site_default
+        SiteTranslationRule.ALWAYS -> R.string.browser_translate_site_always
+        SiteTranslationRule.NEVER -> R.string.browser_translate_site_never
+    }
 
 private val SitePermission.title: Int
     get() = when (this) {

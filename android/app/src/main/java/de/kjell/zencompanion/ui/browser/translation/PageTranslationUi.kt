@@ -13,6 +13,16 @@ fun translationLanguageName(tag: String): String {
 }
 
 /**
+ * The same name in English, so every language in the picker is named the same
+ * way on every phone.
+ */
+fun translationLanguageEnglishName(tag: String): String {
+    val code = translationLanguageCode(tag)
+    if (code.isEmpty()) return tag
+    return Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH).ifEmpty { tag }
+}
+
+/**
  * One short line for a translation that did not happen. The browser's notice
  * banner carries no arguments, and these say which language is in the way, so
  * a toast says it instead.

@@ -19,11 +19,14 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.BrowserSettings
+import de.kjell.zencompanion.data.InMemorySiteTranslationRules
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.OpenPagesStore
 import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.data.SitePermissions
+import de.kjell.zencompanion.data.SiteTranslationRules
+import de.kjell.zencompanion.data.SiteTranslationRulesStore
 import de.kjell.zencompanion.data.historyAddress
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserRepository
@@ -75,10 +78,20 @@ class PageSession(
 
     var webView by mutableStateOf<WebView?>(null)
     /**
+     * A title the page changed after it loaded. WebChromeClient reports a
+     * title only while the document loads, so the page script's translated
+     * title reaches the bar through here instead. The WebView sets it.
+     */
+    var onLateTitle: ((String) -> Unit)? = null
+    /**
      * This page's translation. Alive as long as the page, so a rotation or a
      * sleeping page keeps what it was translated into.
      */
-    val translation: PageTranslator = translationFactory.translator(translationScope) { webView }
+    val translation: PageTranslator = translationFactory.translator(
+        translationScope,
+        { webView },
+        onPageTitle = { title -> onLateTitle?.invoke(title) },
+    )
     /** The page as it last looked, for the overview. */
     var shot by mutableStateOf<ImageBitmap?>(null)
     /** Bumped when [shot] is let go, so a load still under way does not bring it back. */
@@ -112,15 +125,29 @@ class PageSession(
     val isPrivate: Boolean get() = privateProfile != null
     /** A private page's answers: its own, in memory only. */
     private var privateAnswers: SitePermissionStore? = null
+    /** The same for the page's translation rules. */
+    private var privateTranslationRules: SiteTranslationRules? = null
 
     fun makePrivate(profile: String?) {
         privateProfile = profile
         privateAnswers = null
+        privateTranslationRules = null
     }
 
     /** The phone's answers, or this private page's own. */
     val permissions: SitePermissionStore
         get() = if (isPrivate) privateAnswers ?: SitePermissionStore().also { privateAnswers = it } else SitePermissions
+    /**
+     * The phone's translation rules, or this private page's own: a private page
+     * reads nothing from the saved ones and writes nothing back. The global
+     * settings (target language, automatic) still apply to it.
+     */
+    val translationRules: SiteTranslationRules
+        get() = if (isPrivate) {
+            privateTranslationRules ?: InMemorySiteTranslationRules().also { privateTranslationRules = it }
+        } else {
+            SiteTranslationRulesStore
+        }
     /** The address last put in the history, so a reload or a wake is no new visit. */
     var lastVisit: String? = null
     /** The page's open questions, oldest first. Shown while it is on screen. */

@@ -30,11 +30,11 @@ final class PageTranslationScriptRunner: PageTranslationScripting {
         return snapshot
     }
 
-    func apply(_ results: [PageTextUnit]) async throws {
+    func apply(_ results: [PageTextResult]) async throws {
         guard let webView, !results.isEmpty else { return }
         _ = try await webView.callAsyncJavaScript(
             "return window.__zTranslate.apply(results);",
-            arguments: ["results": results.map { ["id": $0.id, "text": $0.text] }],
+            arguments: ["results": results.map { ["id": $0.id, "text": $0.text, "source": $0.source] }],
             in: nil,
             contentWorld: Self.world
         )

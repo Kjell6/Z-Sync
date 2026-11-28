@@ -106,6 +106,10 @@ internal fun MiniBrowserWebView(
     onLoadingChange: (Boolean) -> Unit,
     /** The document finished loading. */
     onPageLoaded: () -> Unit,
+    /** The main frame finished loading, once per document (automatic translation). */
+    onDocumentLoaded: (String) -> Unit = {},
+    /** The address changed inside the same document, as a single-page app does. */
+    onRouteChange: (String) -> Unit = {},
     /** The WebView drew the new page for the first time. */
     onPageDrawn: () -> Unit = {},
     /** The reader pulled the page down: reload it as the bar's button does. */
@@ -157,6 +161,8 @@ internal fun MiniBrowserWebView(
     val pullRefresh by rememberUpdatedState(onPullRefresh)
     val webViewReleased by rememberUpdatedState(onWebViewReleased)
     val translationMessage by rememberUpdatedState(onTranslationMessage)
+    val documentLoaded by rememberUpdatedState(onDocumentLoaded)
+    val routeChange by rememberUpdatedState(onRouteChange)
     val consent = remember { ConsentScriptSlot(handledReload = blockingReload) }
     val pageZoomSlot = remember { PageZoomSlot() }
     val desktopViewport = remember { DesktopViewportSlot() }
@@ -169,6 +175,9 @@ internal fun MiniBrowserWebView(
             // The page a tapped link is loading. A certificate error reports only
             // its own address, and the WebView may still show the previous page.
             var mainFrameRequest: String? = null
+            // Whether this document has finished: a same-document address change
+            // only comes after that, so a load's own history update is no route.
+            var documentFinished = false
             val page = BrowserPullRefresh(ctx)
             // Sites with a dark look show it in private pages, like the chrome,
             // whatever the system's mode: the WebView reads it from its theme.
@@ -240,6 +249,8 @@ internal fun MiniBrowserWebView(
                 webViewClient = object : WebViewClient() {
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         super.onPageStarted(view, url, favicon)
+                        // A new document has not finished, and cannot be a route.
+                        documentFinished = false
                         // A new document cannot still be reading the old one's file.
                         requests.closePageFiles()
                         // Back and forward can skip the main-frame request.
@@ -276,6 +287,14 @@ internal fun MiniBrowserWebView(
                         onCanGoBackChange(view?.canGoBack() == true)
                         onCanGoForwardChange(view?.canGoForward() == true)
                         onPageLoaded()
+                        // Automatic translation runs once per document, however
+                        // often this callback fires for the same load.
+                        url?.let {
+                            if (!documentFinished) {
+                                documentFinished = true
+                                documentLoaded(it)
+                            }
+                        }
 
                         // The previous page's color stays until this one has its
                         // own: resetting at the start would flash the default
@@ -375,6 +394,9 @@ internal fun MiniBrowserWebView(
                         }
                         onCanGoBackChange(view?.canGoBack() == true)
                         onCanGoForwardChange(view?.canGoForward() == true)
+                        // A new view inside the same document: the document
+                        // already finished, so this is a route, not a load.
+                        if (documentFinished) routeChange(url)
                     }
 
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -584,6 +606,9 @@ internal fun MiniBrowserWebView(
                                 replyProxy: JavaScriptReplyProxy,
                             ) {
                                 if (!isMainFrame) return
+                                // Only text: an ArrayBuffer reply has no data
+                                // string, and reading it would throw.
+                                if (message.type != WebMessageCompat.TYPE_STRING) return
                                 message.data?.let(translationMessage)
                             }
                         },

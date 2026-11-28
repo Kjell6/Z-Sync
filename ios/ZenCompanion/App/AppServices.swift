@@ -19,6 +19,10 @@ enum PreferenceKeys {
     static let keepOnlyChosenPages = "keep_only_chosen_pages"
     static let keptPageLifetime = "kept_page_lifetime"
     static let essentialsColumns = "essentials_columns"
+    /// The language pages are translated into; empty is the phone's own.
+    static let translationTargetLanguage = "translation_target_language"
+    /// Pages are translated as they load, without a tap.
+    static let translationAuto = "translation_auto"
     /// Marketing version whose What's New sheet was already presented.
     static let whatsNewShownVersion = "whatsNewShownVersion"
     /// Marketing version of the first launch that recorded it, or

@@ -214,6 +214,35 @@ struct MiniBrowserView: View {
     /// the failed load leaves the previous page's color behind.
     private var sheetBackground: Color { pageColor(of: model) }
 
+    /// Nothing has loaded in the page on screen yet: a new tab. It wears the
+    /// tab switcher's fog instead of a blank white sheet. A private page keeps
+    /// its own dark look.
+    private var showsEmptyPage: Bool {
+        pages.active != nil && model.opensWithSearch && !model.isPrivate
+    }
+
+    /// The screen behind the page and the status bar's strip: the deck's fog
+    /// while a new tab has nothing in it yet.
+    @ViewBuilder
+    private var baseBackdrop: some View {
+        if showsEmptyPage {
+            NebelwaldBackground()
+        } else {
+            sheetBackground
+        }
+    }
+
+    /// Behind the page's clear web view. A new tab lets the fog below show
+    /// through; a loaded page paints its own colour up to its edges.
+    @ViewBuilder
+    private var pageBackdrop: some View {
+        if revealingNewPage || pageFloats || showsEmptyPage {
+            Color.clear
+        } else {
+            sheetBackground
+        }
+    }
+
     private func pageColor(of page: MiniBrowserModel) -> Color {
         if page.pageError != nil { return Palette.background(pageScheme(page)) }
         return page.themeColor ?? Palette.background(pageScheme(page))
@@ -324,8 +353,17 @@ struct MiniBrowserView: View {
                             ZStack {
                                 RoundedRectangle(cornerRadius: pagePose.corner, style: .continuous)
                                     .fill(defaultBackground)
-                                RoundedRectangle(cornerRadius: pagePose.corner, style: .continuous)
-                                    .fill(Palette.lift(scheme))
+                                if model.isPrivate {
+                                    RoundedRectangle(cornerRadius: pagePose.corner, style: .continuous)
+                                        .fill(Palette.lift(scheme))
+                                } else {
+                                    // The fog the page shows once it is there,
+                                    // so the flight does not start white.
+                                    NebelwaldBackground()
+                                        .clipShape(RoundedRectangle(
+                                            cornerRadius: pagePose.corner, style: .continuous
+                                        ))
+                                }
                             }
                             .glassRim(cornerRadius: pagePose.corner)
                         }
@@ -363,7 +401,7 @@ struct MiniBrowserView: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                    .background(revealingNewPage || pageFloats ? Color.clear : sheetBackground)
+                    .background(pageBackdrop)
                     .background { floatingPageShadow }
                     .overlay {
                         // A tap on the page while it lands takes it back.
@@ -461,7 +499,7 @@ struct MiniBrowserView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .background {
                 ZStack {
-                    sheetBackground
+                    baseBackdrop
                     // Shows around the page while it steps back.
                     recededBackdrop
                         .opacity(pageRecedes ? 1 : 0)
@@ -735,8 +773,10 @@ struct MiniBrowserView: View {
         return ZStack {
             Palette.background(scheme)
                 .ignoresSafeArea()
-            RoundedRectangle(cornerRadius: DisplayCorners.radius, style: .continuous)
-                .fill(defaultBackground)
+            // The new tab shows the deck's fog, not a white sheet, so pulling
+            // in one is no colour change.
+            NebelwaldBackground()
+                .clipShape(RoundedRectangle(cornerRadius: DisplayCorners.radius, style: .continuous))
                 .ignoresSafeArea()
                 .scaleEffect(0.9 + 0.1 * progress)
                 .offset(x: (1 - progress) * paneWidth * 0.3)

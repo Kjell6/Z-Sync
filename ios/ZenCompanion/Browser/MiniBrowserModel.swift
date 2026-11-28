@@ -717,6 +717,9 @@ final class MiniBrowserModel {
             // A page put to sleep again in the meantime has its own web view
             // by now, and this one must not start loading after it.
             guard let self, self.webView === view else { return }
+            // An address the reader submitted while waiting has already
+            // started; the old page must not replace it.
+            guard view.url == nil, !view.isLoading else { return }
             self.startLoading(view, history: history)
         }
     }

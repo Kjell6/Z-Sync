@@ -1,6 +1,7 @@
 import Foundation
 import os
 import Security
+import UIKit
 import WebKit
 
 /// Where the browser keeps session cookies while the app is not running. A
@@ -158,7 +159,19 @@ final class BrowserSessionCookies: NSObject, WKHTTPCookieStoreObserver {
     /// for this, so an app that never browsed writes nothing.
     static func checkpointOnBackground() {
         guard let existing else { return }
-        Task { @MainActor in await existing.checkpointNow() }
+        // Without the extra time iOS may suspend the app halfway through the
+        // write, and a sign-in or sign-out made just before would be lost.
+        var assertion = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            guard assertion != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(assertion)
+            assertion = .invalid
+        }
+        assertion = UIApplication.shared.beginBackgroundTask(withName: "Browser session cookies") { end() }
+        Task { @MainActor in
+            await existing.checkpointNow()
+            end()
+        }
     }
 
     let store: WKWebsiteDataStore
@@ -250,15 +263,18 @@ final class BrowserSessionCookies: NSObject, WKHTTPCookieStoreObserver {
         guard restored, !isClearing else { return }
         checkpointRun += 1
         let run = checkpointRun
-        let task = Task { @MainActor [self] in await writeSnapshot() }
+        let task = Task { @MainActor [self] in await writeSnapshot(run: run) }
         checkpointTask = task
         await task.value
         if run == checkpointRun { checkpointTask = nil }
     }
 
-    private func writeSnapshot() async {
+    private func writeSnapshot(run: Int) async {
         let requested = revision
         let cookies = await store.httpCookieStore.allCookies()
+        // Two waiters can start runs side by side; only the newest may save,
+        // so an older read finishing late cannot undo a newer sign-out.
+        guard run == checkpointRun else { return }
         // Cleared while the cookies were being read: an emptied store is not a
         // sign-out to save over the fresh start that follows it.
         guard requested == revision, !isClearing else { return }

@@ -45,10 +45,10 @@ struct PagePullEnd {
 
 /// Bottom browser chrome: two rows of floating Liquid Glass, bottom to top.
 ///
-///   [pages] [+] [close]  the dock: the open pages, a new page, the way out
+///   [pages] [+] [⋯]    the dock: the open pages, a new page, the page menu
 ///   [history] [+] [spaces]  the same dock over the overview: history, a new
 ///                           page and the way to the spaces
-///   [navigation bar]   the full-width address bar with the menu, handed in as `navBar`
+///   [navigation bar]   the full-width address bar, handed in as `navBar`
 ///   [menu panel]       only while the page menu is open: it grows above the bar
 ///
 /// Nothing spans the screen edge to edge and nothing has a hard edge: the page
@@ -83,6 +83,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// Opens the list of downloads from the page menu.
     var onOpenDownloads: () -> Void = {}
     var onCloseAll: () -> Void = {}
+    /// Opens or closes the page menu from the dock's ellipsis.
+    var onToggleMenu: () -> Void = {}
     /// The navigation bar. It stays in place while the menu grows above it.
     @ViewBuilder var navBar: () -> NavBar
     /// The browser's full width, so the suggestion sheet can reach both edges.
@@ -432,13 +434,17 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
     }
 
-    /// The trailing control: the way out on a page, the way to the spaces
+    /// The trailing control: the page's menu on a page, the way to the spaces
     /// over the overview. One piece of glass, balanced with the leading one,
     /// so the plus stays centred in the row.
     @ViewBuilder
     private var trailingControl: some View {
         pageOrOverview {
-            closeButton
+            if spacesDrawer != nil {
+                pageMenuButton
+            } else {
+                closeButton
+            }
         } overview: {
             if spacesDrawer != nil {
                 spacesButton
@@ -462,6 +468,22 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
         .buttonStyle(GlassPressStyle())
         .accessibilityLabel(Text("Show spaces"))
+    }
+
+    /// The page's own menu, the ellipsis.
+    private var pageMenuButton: some View {
+        Button {
+            withAnimation(motion) { onToggleMenu() }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: glyphSize, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(width: controlSide, height: controlSide)
+                .contentShape(Capsule())
+                .floatingGlassCapsule()
+        }
+        .buttonStyle(GlassPressStyle())
+        .accessibilityLabel(Text(menuOpen ? "browser.close_menu" : "browser.more"))
     }
 
     /// Closes the mini-browser. As big as the other side button.
@@ -1330,7 +1352,6 @@ struct MiniBrowserTopBar: View {
                 peekGlyph("chevron.forward")
             }
             Spacer(minLength: 0)
-            peekGlyph("ellipsis", upright: true)
             peekGlyph("arrow.clockwise")
         }
         .padding(.horizontal, Self.barPadding)
@@ -1446,8 +1467,8 @@ struct MiniBrowserTopBar: View {
     static func leadingInset(back: Bool, forward: Bool) -> CGFloat {
         barPadding + CGFloat((back ? 1 : 0) + (forward ? 1 : 0)) * (glyphSlot + glyphSpacing)
     }
-    /// The menu and the reload.
-    static let trailingInset: CGFloat = barPadding + 2 * (glyphSlot + glyphSpacing)
+    /// The reload; the menu lives in the dock.
+    static let trailingInset: CGFloat = barPadding + glyphSlot + glyphSpacing
 
     private var navigationRow: some View {
         HStack(spacing: Self.glyphSpacing) {
@@ -1482,18 +1503,6 @@ struct MiniBrowserTopBar: View {
             // The page's own title for VoiceOver, so the bar does not hide
             // where the reader is, while the eye gets the domain.
             .accessibilityLabel(Text(accessibilityTitle))
-
-            iconButton(
-                systemName: "ellipsis",
-                label: menuOpen ? "browser.close_menu" : "browser.more",
-                enabled: true,
-                // Upright, so it does not read as the domain trailing off.
-                upright: true
-            ) {
-                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.24, dampingFraction: 0.82)) {
-                    onToggleMenu()
-                }
-            }
 
             iconButton(
                 systemName: model.isLoading ? "xmark" : "arrow.clockwise",

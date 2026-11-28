@@ -289,6 +289,7 @@ struct MiniBrowserView: View {
                 onOpenHistory: openHistory,
                 onOpenDownloads: openDownloads,
                 onCloseAll: { confirmCloseAll = true },
+                onToggleMenu: { model.toggleMenu() },
                 navBar: {
                     MiniBrowserTopBar(
                         model: model,

@@ -27,6 +27,8 @@ import de.kjell.zencompanion.data.SitePermissions
 import de.kjell.zencompanion.data.historyAddress
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserRepository
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationFactory
+import de.kjell.zencompanion.ui.browser.translation.PageTranslator
 import de.kjell.zencompanion.util.PageTitle
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -58,6 +60,9 @@ class PageSession(
     val viewModel: MiniBrowserViewModel,
     /** The address a page without history loads when it first gets a WebView. */
     var startUrl: String,
+    translationFactory: PageTranslationFactory,
+    /** The pages' scope: a translation outlives a rotation, like the page. */
+    translationScope: CoroutineScope,
 ) {
     private val main = Handler(Looper.getMainLooper())
     val blocker: PageBlocker = run {
@@ -69,6 +74,11 @@ class PageSession(
     }
 
     var webView by mutableStateOf<WebView?>(null)
+    /**
+     * This page's translation. Alive as long as the page, so a rotation or a
+     * sleeping page keeps what it was translated into.
+     */
+    val translation: PageTranslator = translationFactory.translator(translationScope) { webView }
     /** The page as it last looked, for the overview. */
     var shot by mutableStateOf<ImageBitmap?>(null)
     /** Bumped when [shot] is let go, so a load still under way does not bring it back. */
@@ -177,6 +187,12 @@ class BrowserPages(
     private val sessions = HashMap<String, PageSession>()
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** One translation per page, built here so its engine loads once. */
+    private val translationFactory = PageTranslationFactory(context)
+
+    /** Translation runs with the pages, not the screen: a rotation does not stop it. */
+    private val translationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     /** One write at a time, so two can't share a temp file or outrun a delete. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val writes = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
@@ -255,7 +271,7 @@ class BrowserPages(
             store.pinned(id, url, PageTitle::sameDocument)
             sessions[id]?.let(::holdReleasedShot)
         }
-        val session = PageSession(id, viewModel, page.url)
+        val session = PageSession(id, viewModel, page.url, translationFactory, translationScope)
         session.makePrivate(page.privateProfile)
         if (page.isKept) {
             // The history file is read once a WebView asks for it ([takeHistory]).

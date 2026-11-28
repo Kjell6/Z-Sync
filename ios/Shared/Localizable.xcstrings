@@ -2715,6 +2715,66 @@
         }
       }
     },
+    "browser.translate.page": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate page"
+          }
+        }
+      }
+    },
+    "browser.translate.original": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show original"
+          }
+        }
+      }
+    },
+    "browser.translate.working": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translating…"
+          }
+        }
+      }
+    },
+    "browser.translate.same_language": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page is already in %@."
+          }
+        }
+      }
+    },
+    "browser.translate.unknown_language": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't detect the page language."
+          }
+        }
+      }
+    },
+    "browser.translate.unsupported": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This language can't be translated on this device."
+          }
+        }
+      }
+    },
     "browser.save_short": {
       "localizations": {
         "en": {

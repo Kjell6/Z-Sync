@@ -125,6 +125,13 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             name: BrowserGeolocation.handlerName
         )
         BrowserGeolocation.addScript(to: configuration.userContentController)
+        // Page translation reports back from its own world. The script itself
+        // is injected on demand, when the reader asks for a translation.
+        configuration.userContentController.add(
+            PageTranslationHandler(translator: model.translation),
+            contentWorld: PageTranslationScriptRunner.world,
+            name: PageTranslationMessage.handlerName
+        )
         // The blocked count's reports. The lists and scripts themselves go on
         // per page, in `decidePolicyFor`.
         configuration.userContentController.add(

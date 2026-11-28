@@ -137,6 +137,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.webkit.WebViewFeature
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.util.FriendlyError
 import de.kjell.zencompanion.sync.ZenSpaces
@@ -154,6 +155,10 @@ import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.downloadPercent
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.downloadSummary
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
+import de.kjell.zencompanion.ui.browser.translation.parsePageTranslationMessage
+import de.kjell.zencompanion.ui.browser.translation.showTranslationFailure
+import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.data.BrowserVisit
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
@@ -1024,6 +1029,13 @@ private fun BrowserPageScreen(
     // Keyed: a collector carried over to another page reads the old page's
     // state for its first frames, and the bar would show that page's colors.
     val state by key(session.id) { viewModel.state.collectAsState() }
+    // This page's translation, as the menu and the download question show it.
+    val translation by key(session.id) { session.translation.state.collectAsState() }
+    // Without the message listener no page script can report back, so the row
+    // would only ever sit at "Translating…".
+    val canTranslatePage = remember {
+        WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+    }
     // The browser's downloads, not this page's: a popup that started a file
     // may be gone while the capsule still reports it here.
     val downloadTasks by BrowserDownloadCentre.tasks.collectAsState()
@@ -1078,6 +1090,14 @@ private fun BrowserPageScreen(
             session.opensWithSearch = false
             viewModel.beginAddressEdit()
         }
+    }
+
+    // A translation that could not happen says why once, then the menu goes
+    // back to its plain label so the next tap can try again.
+    LaunchedEffect(translation) {
+        val failed = translation as? PageTranslationState.Failed ?: return@LaunchedEffect
+        showTranslationFailure(context, failed.reason)
+        session.translation.clearFailure()
     }
 
     // The composer is only composed while the address is being edited, so the
@@ -1219,6 +1239,41 @@ private fun BrowserPageScreen(
                 bars.isAppearanceLightNavigationBars = lightNavigationBars
             }
         }
+    }
+
+    // Asking for a language pack: one clear question before about 30 MB comes
+    // down. Nothing of the page leaves the phone. Outside the bar's layout, so
+    // tucking the bar away does not take the question with it.
+    (translation as? PageTranslationState.NeedsDownload)?.let { download ->
+        AlertDialog(
+            onDismissRequest = { session.translation.cancelDownload() },
+            title = { Text(stringResource(R.string.browser_translate_download_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.browser_translate_download_text,
+                        translationLanguageName(download.sourceLang),
+                        translationLanguageName(download.targetLang),
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { session.translation.confirmDownload() },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(stringResource(R.string.browser_translate_download_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { session.translation.cancelDownload() },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
     }
 
     val navigationBarInset = dockNavigationInset()
@@ -1640,6 +1695,17 @@ private fun BrowserPageScreen(
                                 session.blockingReload++
                             }
                         },
+                        translation = translation,
+                        canTranslatePage = canTranslatePage,
+                        onTranslateRow = {
+                            // The menu closes like the reader row's does.
+                            viewModel.collapseMenu()
+                            if (translation.isBusy || translation is PageTranslationState.Translated) {
+                                session.translation.showOriginal()
+                            } else {
+                                session.translation.translate()
+                            }
+                        },
                         barColor = barColor,
                         liveBarColor = livePageColor,
                     )
@@ -1907,6 +1973,8 @@ private fun PageStack(
                         },
                         onProgressChange = viewModel::onProgressChange,
                         onPageStarted = {
+                            // A new document: the old translation went with it.
+                            session.translation.reset()
                             viewModel.onShowingOriginalChange(session.blocker.showingOriginal)
                             viewModel.clearPageError()
                             if (session === currentActive) onActivePageStarted()
@@ -1932,6 +2000,11 @@ private fun PageStack(
                         consentBundle = consentBundle,
                         blockingSettings = blockingSettings,
                         blockingReload = session.blockingReload,
+                        // The page script's new text: only a live translation
+                        // takes it, and only once its payload checks out.
+                        onTranslationMessage = { message ->
+                            parsePageTranslationMessage(message)?.let(session.translation::receive)
+                        },
                     )
                 }
             }

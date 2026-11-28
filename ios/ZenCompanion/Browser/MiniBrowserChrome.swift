@@ -442,6 +442,10 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 rowDivider
                 readerRow
                 rowDivider
+                if model.canTranslatePage {
+                    translateRow
+                    rowDivider
+                }
                 desktopRow
                 rowDivider
                 zoomRow
@@ -695,6 +699,54 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
         .buttonStyle(CardPressStyle())
         .disabled(model.effectiveURL == nil || model.readerLoading)
+    }
+
+    /// Translates the page on the device, and back. Same shape as the others.
+    /// A second tap while it works takes the page back as it was written.
+    private var translateRow: some View {
+        Button {
+            Task { @MainActor in
+                switch model.translation.state {
+                case .preparing, .translating, .translated:
+                    await model.translation.showOriginal()
+                case .idle, .failed:
+                    await model.translation.translate()
+                }
+            }
+            withAnimation(motion) {
+                model.collapseMenu()
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "translate")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 24)
+                    .foregroundStyle(Color.primary)
+                Text(translateLabel)
+                    .zenFont(16, weight: .medium, design: .rounded)
+                    .foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
+                if model.translation.isWorking {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if model.translation.state == .translated {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(ink)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardPressStyle())
+    }
+
+    private var translateLabel: LocalizedStringKey {
+        switch model.translation.state {
+        case .preparing, .translating: "browser.translate.working"
+        case .translated: "browser.translate.original"
+        case .idle, .failed: "browser.translate.page"
+        }
     }
 
     private var desktopRow: some View {

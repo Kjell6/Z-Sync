@@ -82,6 +82,7 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
@@ -168,6 +169,7 @@ import de.kjell.zencompanion.ui.browser.AddressSuggestion
 import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sheets.icon
 import de.kjell.zencompanion.ui.sheets.title
@@ -319,6 +321,11 @@ internal fun MiniBrowserBar(
     blockingSettings: ContentBlockingSettings,
     blockingHost: String?,
     onSiteBlockingChange: (BlockCategory, Boolean) -> Unit,
+    /** The page's translation, as the menu shows it. */
+    translation: PageTranslationState,
+    /** False when this WebView can't talk to the page script at all. */
+    canTranslatePage: Boolean,
+    onTranslateRow: () -> Unit,
     barColor: Color,
     /** The page's own color this frame: it follows a swipe between pages. */
     liveBarColor: () -> Color = { barColor },
@@ -396,6 +403,9 @@ internal fun MiniBrowserBar(
                                     onPin = onPin,
                                     blockingCard = blockingCard,
                                     onBlockingCard = onBlockingCard,
+                                    translation = translation,
+                                    canTranslatePage = canTranslatePage,
+                                    onTranslateRow = onTranslateRow,
                                 )
                             }
                         }
@@ -1394,6 +1404,9 @@ private fun ExpandedMenu(
     onPin: () -> Unit,
     blockingCard: BlockingCard,
     onBlockingCard: () -> Unit,
+    translation: PageTranslationState,
+    canTranslatePage: Boolean,
+    onTranslateRow: () -> Unit,
 ) {
     val zen = LocalZenColors.current
     val showsBlocking = blockingCard != BlockingCard.Hidden
@@ -1417,13 +1430,15 @@ private fun ExpandedMenu(
 
         // The page tools: one menu group, so the rows round off together and
         // morph under the finger like every other menu in the app.
-        val toolCount = (if (showsKeep) 1 else 0) + 5
+        val showsTranslate = canTranslatePage
         val keepIndex = if (showsKeep) 0 else -1
         val copyIndex = if (showsKeep) 1 else 0
         val readerIndex = copyIndex + 1
-        val printIndex = readerIndex + 1
+        val translateIndex = readerIndex + 1
+        val printIndex = translateIndex + (if (showsTranslate) 1 else 0)
         val desktopIndex = printIndex + 1
         val zoomIndex = desktopIndex + 1
+        val toolCount = zoomIndex + 1
         ZenMenuGroup(index = toolsGroup, count = groupCount) {
             if (showsKeep) {
                 ZenMenuItem(
@@ -1482,6 +1497,39 @@ private fun ExpandedMenu(
                     }
                 },
             )
+            if (showsTranslate) {
+                ZenMenuItem(
+                    text = {
+                        Text(
+                            stringResource(
+                                when {
+                                    translation is PageTranslationState.Translated ->
+                                        R.string.browser_translate_original
+                                    translation.isBusy -> R.string.browser_translate_working
+                                    else -> R.string.browser_translate_page
+                                },
+                            ),
+                        )
+                    },
+                    onClick = onTranslateRow,
+                    index = translateIndex,
+                    count = toolCount,
+                    leadingIcon = { Icon(Icons.Outlined.Translate, contentDescription = null) },
+                    trailingContent = {
+                        when {
+                            translation.isBusy -> ZenLoadingIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            translation is PageTranslationState.Translated -> Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                            )
+                        }
+                    },
+                )
+            }
             ZenMenuItem(
                 text = { Text(stringResource(R.string.browser_print)) },
                 onClick = onPrint,

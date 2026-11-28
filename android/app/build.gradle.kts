@@ -140,6 +140,10 @@ dependencies {
     implementation("androidx.webkit:webkit:1.18.0")
     // The page's pull-to-refresh indicator.
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    // On-device page translation: page text never leaves the phone, no key.
+    implementation("com.google.mlkit:translate:17.0.3")
+    // The page's language id; unbundled, so the model is not in the APK.
+    implementation("com.google.android.gms:play-services-mlkit-language-id:17.0.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260814")

@@ -43,7 +43,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ScriptHandler
+import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -130,6 +132,8 @@ internal fun MiniBrowserWebView(
     onFindResult: (active: Int, total: Int) -> Unit,
     /** Decides which requests get an empty answer, and counts them. */
     blocker: PageBlocker,
+    /** One message from the page translation script, as it posted it. */
+    onTranslationMessage: (String) -> Unit = {},
     /** The autoconsent bundle; the script around it follows the switches. */
     consentBundle: String?,
     /** Passed so a change recomposes; the current value is read from [ContentBlocking]. */
@@ -152,6 +156,7 @@ internal fun MiniBrowserWebView(
     val hitLongPress by rememberUpdatedState(onHitLongPress)
     val pullRefresh by rememberUpdatedState(onPullRefresh)
     val webViewReleased by rememberUpdatedState(onWebViewReleased)
+    val translationMessage by rememberUpdatedState(onTranslationMessage)
     val consent = remember { ConsentScriptSlot(handledReload = blockingReload) }
     val pageZoomSlot = remember { PageZoomSlot() }
     val desktopViewport = remember { DesktopViewportSlot() }
@@ -562,6 +567,29 @@ internal fun MiniBrowserWebView(
                     SCROLL_BRIDGE_NAME,
                 )
 
+                // The page translation script reports new page text here. Only
+                // the main frame speaks for the page, and only while it is
+                // being translated: the translator drops anything else.
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                    WebViewCompat.addWebMessageListener(
+                        this,
+                        TRANSLATION_BRIDGE_NAME,
+                        setOf("*"),
+                        object : WebViewCompat.WebMessageListener {
+                            override fun onPostMessage(
+                                view: WebView,
+                                message: WebMessageCompat,
+                                sourceOrigin: Uri,
+                                isMainFrame: Boolean,
+                                replyProxy: JavaScriptReplyProxy,
+                            ) {
+                                if (!isMainFrame) return
+                                message.data?.let(translationMessage)
+                            }
+                        },
+                    )
+                }
+
                 // Before the first load, which happens ahead of `update`.
                 consent.sync(this, blocker, consentBundle, runNow = false)
                 val loadTarget = formatBrowserInput(initialUrl ?: "")
@@ -863,6 +891,9 @@ internal fun pullRefreshTint(pageColor: Color?): Color = when {
 }
 
 private const val SCROLL_BRIDGE_NAME = "ZenScroll"
+
+/** The page translation script's `window.zTranslate`, and the listener's name. */
+private const val TRANSLATION_BRIDGE_NAME = "zTranslate"
 
 /**
  * Binds the page's scroll offset and its pull permission to the bridge once

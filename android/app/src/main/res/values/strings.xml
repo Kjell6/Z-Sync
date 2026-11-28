@@ -243,6 +243,16 @@
     <string name="browser_find_next">Next</string>
     <string name="browser_find_previous">Previous</string>
     <string name="browser_print">Print</string>
+    <string name="browser_translate_page">Translate page</string>
+    <string name="browser_translate_original">Show original</string>
+    <string name="browser_translate_working">Translating…</string>
+    <string name="browser_translate_same_language">This page is already in %1$s</string>
+    <string name="browser_translate_unknown_language">Couldn\'t detect the page language</string>
+    <string name="browser_translate_unsupported">This language can\'t be translated on this device</string>
+    <string name="browser_translate_failed">Couldn\'t translate this page</string>
+    <string name="browser_translate_download_title">Download language pack?</string>
+    <string name="browser_translate_download_text">To translate on this device, Z-Sync downloads a language pack for %1$s and %2$s (about 30 MB). Page text never leaves your phone.</string>
+    <string name="browser_translate_download_confirm">Download</string>
     <string name="browser_share">Share</string>
     <string name="browser_open_short">Open</string>
     <string name="browser_pin_short">Pin</string>

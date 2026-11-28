@@ -507,6 +507,13 @@ final class MiniBrowserModel {
     /// SF Symbol shown with `pinNotice`.
     private(set) var pinNoticeSymbol = "pin.slash.fill"
 
+    // MARK: Page translation
+    /// This page's translation, on the device. Nothing it keeps leaves memory:
+    /// a private page translates like any other and writes nothing down.
+    let translation: PageTranslator
+    /// The page side of the translation, fed the live web view.
+    @ObservationIgnored private let translationScript = PageTranslationScriptRunner()
+
     // MARK: Content blocking
     /// Ads and trackers blocked on the current page (close, not exact, on iOS).
     private(set) var blockedCount = 0
@@ -585,6 +592,11 @@ final class MiniBrowserModel {
         self.allowsNormalTabs = allowsNormalTabs
         self.suggestionClient = suggestionClient
         self.suggestionDebounce = suggestionDebounce
+        translation = PageTranslator(script: translationScript)
+        // A page that stays in its own language says why, in the browser's toast.
+        translation.onFailure = { [weak self] failure, language in
+            self?.showTranslationFailure(failure, language: language)
+        }
     }
 
     /// The persisted "save shared tabs as" choice. AppGroup first, standard
@@ -657,6 +669,7 @@ final class MiniBrowserModel {
     func adopt(_ webView: WKWebView, driver: MiniBrowserWebDriver) {
         self.webView = webView
         self.driver = driver
+        translationScript.webView = webView
         applyWebpagePreferences()
         // A woken page brings its colour along: the new control starts on it.
         updateRefreshTint()
@@ -717,6 +730,8 @@ final class MiniBrowserModel {
         webView.removeFromSuperview()
         self.webView = nil
         driver = nil
+        translationScript.webView = nil
+        translation.reset()
         // The next web view starts without the lists and without the zoom.
         appliedBlocking = nil
         zoomedWebView = nil
@@ -895,6 +910,30 @@ final class MiniBrowserModel {
         guard abs(next - pageZoom) > 0.001 else { return }
         pageZoom = next
         applyPageZoom()
+    }
+
+    // MARK: - Page translation
+
+    /// Apple's translation runs on the device and needs iOS 18. It is offered
+    /// for web pages only: a local file or a blank page has no language.
+    var canTranslatePage: Bool {
+        guard PageTranslator.isAvailable, let url = effectiveURL else { return false }
+        return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+    }
+
+    /// Says why the page stayed as it is, in the same bottom toast as the
+    /// reader's "no article".
+    private func showTranslationFailure(_ failure: PageTranslationFailure, language: String?) {
+        let text: String
+        switch failure {
+        case .sameLanguage:
+            text = String(format: String(localized: "browser.translate.same_language"), language ?? "")
+        case .unknownLanguage:
+            text = String(localized: "browser.translate.unknown_language")
+        case .unsupportedPair, .engine:
+            text = String(localized: "browser.translate.unsupported")
+        }
+        showNotice(text, symbol: "translate")
     }
 
     /// Back to 100%, the way a browser resets its zoom.
@@ -1222,6 +1261,8 @@ final class MiniBrowserModel {
         countedResources.removeAll()
         checkedResources = 0
         blockedCount = 0
+        // Whatever was translated belongs to the document this one replaced.
+        translation.reset()
     }
 
     // MARK: - Content blocking

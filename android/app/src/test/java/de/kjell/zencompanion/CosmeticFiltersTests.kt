@@ -1,0 +1,209 @@
+package de.kjell.zencompanion
+
+import de.kjell.zencompanion.data.CosmeticFilters
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class CosmeticFiltersTests {
+    private val sample = """
+        [Adblock Plus 2.0]
+        ! Title: Test
+        ##.ad-banner
+        ##.ad-banner
+        ##.ad-slot
+        #@#.ad-slot
+        example.com##.site-wide
+        news.example##.promo
+        a.example.com##.banner
+        shop.example,News.Example##.promo
+        ~skip.example##.negated
+        example.com#@#.site-wide
+        shop.example#@#.promo
+        ##div[data-ad="x"]
+        ##.good:not(.bad)
+        ##.quote[title='x]y']
+        ##[data-placement="rail:style"]
+        ##.x:style(color:red)
+        ##.filter:has-text(Ad)
+        ##.ext:has(.inner)
+        ##.xpath:-abp-contains(Ad)
+        example.com#?#.procedural
+        example.com#${'$'}#.styled
+        example.com#%#//scriptlet()
+        example.com#@?#.procedural-exception
+        ##+js(set-constant, foo, 0)
+        ##^script
+        ##^script:has-text(ad)
+        ##.braces{color:red}
+        ##div[unbalanced
+        ##.back\slash
+    """.trimIndent()
+
+    private val filters = CosmeticFilters.parse(listOf(sample))
+
+    @Test
+    fun keepsPlainSelectorsInOrder() {
+        assertEquals(
+            listOf(
+                ".ad-banner",
+                """div[data-ad="x"]""",
+                ".good:not(.bad)",
+                ".quote[title='x]y']",
+                """[data-placement="rail:style"]""",
+            ),
+            filters.generic,
+        )
+    }
+
+    /** A quoted value is text, not a token: only the selector around it counts. */
+    @Test
+    fun aQuotedValueNeverLooksProcedural() {
+        assertTrue("""[data-placement="rail:style"]""" in filters.generic)
+        assertFalse(".x:style(color:red)" in filters.generic)
+        assertFalse(filters.byDomain.values.any { ".x:style(color:red)" in it })
+    }
+
+    @Test
+    fun skipsProceduralExtendedAndUnbalancedRules() {
+        for (selector in listOf(
+            ".filter:has-text(Ad)", ".ext:has(.inner)", ".xpath:-abp-contains(Ad)",
+            ".procedural", ".styled", "//scriptlet()", ".procedural-exception",
+            "script:has-text(ad)", "^script", ".braces", "div[unbalanced", ".back\\slash",
+            ".x:style(color:red)",
+        )) {
+            assertFalse(selector, filters.generic.contains(selector))
+            assertFalse(selector, filters.byDomain.values.any { it.contains(selector) })
+        }
+        // The rejections are selective: plain rules from the same sample stay.
+        assertTrue(filters.generic.isNotEmpty())
+        assertTrue(filters.byDomain.isNotEmpty())
+    }
+
+    @Test
+    fun negatedDomainSkipsTheWholeRule() {
+        assertFalse("skip.example", filters.byDomain.containsKey("skip.example"))
+        assertFalse(filters.byDomain.values.any { it.contains(".negated") })
+        // Other domain rules in the sample are kept.
+        assertTrue(filters.byDomain.isNotEmpty())
+    }
+
+    @Test
+    fun domainRulesAreLowercasedAndDeduplicated() {
+        // The exception cancelled `example.com`'s own rule.
+        assertNull(filters.byDomain["example.com"])
+        assertEquals(listOf(".promo"), filters.byDomain["news.example"])
+        assertEquals(listOf(".banner"), filters.byDomain["a.example.com"])
+        // `news.example` and `News.Example` name the same rule, which is
+        // cancelled on `shop.example` only.
+        assertEquals(listOf(".promo"), filters.byDomain["news.example"])
+        assertNull(filters.byDomain["shop.example"])
+    }
+
+    @Test
+    fun lookupIncludesParentDomains() {
+        assertEquals(listOf(".promo"), filters.selectors("deals.news.example"))
+        assertEquals(listOf(".banner"), filters.selectors("x.a.example.com"))
+        assertEquals(listOf(".promo"), filters.selectors("news.example"))
+        assertEquals(emptyList<String>(), filters.selectors("other.example"))
+    }
+
+    @Test
+    fun domainExceptionCancelsTheDomainRule() {
+        assertEquals(emptyList<String>(), filters.selectors("example.com"))
+        assertEquals(emptyList<String>(), filters.selectors("shop.example"))
+        assertEquals(listOf(".promo"), filters.selectors("NEWS.Example."))
+    }
+
+    @Test
+    fun genericExceptionHidesASelectorOnOneSiteAndItsSubdomains() {
+        val filters = CosmeticFilters.parse(listOf("##.ad-banner\n##.ad-slot\nx.com#@#.ad-banner\n"))
+        assertEquals(listOf(".ad-banner", ".ad-slot"), filters.generic)
+        assertEquals(mapOf("x.com" to setOf(".ad-banner")), filters.exceptions)
+        assertEquals(setOf(".ad-banner"), filters.excludedGeneric("www.x.com"))
+        assertEquals(setOf(".ad-banner"), filters.excludedGeneric("sub.www.x.com"))
+        assertEquals(emptySet<String>(), filters.excludedGeneric("y.com"))
+    }
+
+    @Test
+    fun genericExceptionDoesNotRemoveTheSelectorEverywhere() {
+        val filters = CosmeticFilters.parse(listOf("##.ad\nx.com#@#.ad\n"))
+        assertTrue(filters.generic.contains(".ad"))
+        assertTrue(filters.excludedGeneric("x.com").contains(".ad"))
+        assertFalse(filters.excludedGeneric("y.com").contains(".ad"))
+    }
+
+    @Test
+    fun aDomainlessExceptionAlsoRemovesTheDomainRules() {
+        val filters = CosmeticFilters.parse(listOf("news.example##.x\nother.example##.x\nnews.example##.keep\n#@#.x\n"))
+        assertEquals(listOf(".keep"), filters.selectors("news.example"))
+        assertEquals(emptyList<String>(), filters.selectors("other.example"))
+        assertEquals(listOf(".keep"), filters.byDomain["news.example"])
+        assertFalse(filters.byDomain.keys.contains("other.example"))
+    }
+
+    @Test
+    fun aDomainExceptionCancelsAnInheritedRuleOnlyForItsOwnSite() {
+        val filters = CosmeticFilters.parse(
+            listOf("example.com##.x\nexample.com##.keep\nnews.example.com#@#.x\n"),
+        )
+        // The parent domain and its other subdomains keep the rule.
+        assertEquals(listOf(".x", ".keep"), filters.selectors("example.com"))
+        assertEquals(listOf(".x", ".keep"), filters.selectors("shop.example.com"))
+        // The excepting site and its subdomains lose only that selector.
+        assertEquals(listOf(".keep"), filters.selectors("news.example.com"))
+        assertEquals(listOf(".keep"), filters.selectors("a.news.example.com"))
+    }
+
+    @Test
+    fun selectorsEndingInACombinatorOrCommaAreSkipped() {
+        val filters = CosmeticFilters.parse(
+            listOf("##.a >\n##.b +\n##.c ~\n##.d,\n##.ok > .child\n"),
+        )
+        assertTrue(filters.generic.contains(".ok > .child"))
+        for (selector in listOf(".a >", ".b +", ".c ~", ".d,")) {
+            assertFalse(selector, filters.generic.contains(selector))
+        }
+    }
+
+    @Test
+    fun onlyAsciiPaddingIsTrimmed() {
+        // A no-break space is part of the selector, not padding the list added.
+        val filters = CosmeticFilters.parse(listOf("##.ad\u00A0\n##\u00A0.keep\n"))
+        assertTrue(filters.generic.contains(".ad\u00A0"))
+        assertTrue(filters.generic.contains("\u00A0.keep"))
+    }
+
+    @Test
+    fun cssChunksLongSelectorLists() {
+        assertEquals("", CosmeticFilters.css(emptyList()))
+        assertEquals(".a,\n.b{display:none!important}", CosmeticFilters.css(listOf(".a", ".b")))
+
+        val selectors = (0 until 1200).map { ".s$it" }
+        val css = CosmeticFilters.css(selectors)
+        val rules = css.split("{display:none!important}")
+        assertEquals(4, rules.size) // three rules plus the empty tail
+        assertEquals(500, rules[0].split(",\n").size)
+        assertEquals(500, rules[1].split(",\n").size)
+        assertEquals(200, rules[2].split(",\n").size)
+    }
+
+    @Test
+    fun bundledEasyListHasGenericRules() {
+        val text = File("src/main/assets/content-blocking/easylist.txt").readText()
+
+        val started = System.nanoTime()
+        val filters = CosmeticFilters.parse(listOf(text))
+        val milliseconds = (System.nanoTime() - started) / 1_000_000
+        val cssBytes = CosmeticFilters.css(filters.generic).toByteArray().size
+        println(
+            "easylist cosmetic rules: ${filters.generic.size} generic, " +
+                "${filters.byDomain.size} domains, $cssBytes bytes of CSS, parsed in $milliseconds ms",
+        )
+
+        assertTrue("generic selectors", filters.generic.size > 1_000)
+    }
+}

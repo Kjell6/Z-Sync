@@ -282,6 +282,8 @@
     <string name="blocking_trackers">Block trackers</string>
     <string name="blocking_cookie_banners">Block cookie banners</string>
     <string name="blocking_cookie_banners_detail">Answers \"Reject all\" for you</string>
+    <string name="blocking_cosmetic">Hide ad spaces</string>
+    <string name="blocking_cosmetic_detail">Hides the empty boxes left where ads were blocked.</string>
     <string name="blocking_off_in_settings">Off in Settings</string>
     <string name="site_settings_footer">Only for %s. To change blocking everywhere, open Settings.</string>
     <string name="settings_content_blocking_caption">Ad and tracker lists by EasyList, Peter Lowe and HaGeZi, checked daily. Last update: %s. Cookie banners are handled by DuckDuckGo\'s autoconsent.</string>

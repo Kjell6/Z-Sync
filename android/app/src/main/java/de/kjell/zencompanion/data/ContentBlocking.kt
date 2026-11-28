@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -38,6 +39,11 @@ data class ContentBlockingSettings(
     val ads: Boolean = true,
     val trackers: Boolean = true,
     val cookieBanners: Boolean = true,
+    /**
+     * Hides the page elements EasyList names, not just the requests: the empty
+     * boxes ads leave behind. Follows the ads switch.
+     */
+    val cosmetic: Boolean = true,
     val offForSites: Map<BlockCategory, Set<String>> = emptyMap(),
 ) {
     fun isOn(category: BlockCategory): Boolean = when (category) {
@@ -81,6 +87,7 @@ internal class ContentBlockingStore(context: Context) {
         ads = prefs.getBoolean(key(BlockCategory.ADS), true),
         trackers = prefs.getBoolean(key(BlockCategory.TRACKERS), true),
         cookieBanners = prefs.getBoolean(key(BlockCategory.COOKIE_BANNERS), true),
+        cosmetic = prefs.getBoolean(KEY_COSMETIC, true),
         offForSites = BlockCategory.entries.associateWith { category ->
             prefs.getStringSet(siteKey(category), emptySet()).orEmpty().toSet()
         },
@@ -88,6 +95,7 @@ internal class ContentBlockingStore(context: Context) {
 
     fun save(settings: ContentBlockingSettings) {
         prefs.edit().apply {
+            putBoolean(KEY_COSMETIC, settings.cosmetic)
             BlockCategory.entries.forEach { category ->
                 putBoolean(key(category), settings.isOn(category))
                 putStringSet(siteKey(category), settings.offForSites[category].orEmpty())
@@ -124,6 +132,7 @@ internal class ContentBlockingStore(context: Context) {
     private companion object {
         const val PREFS = "content_blocking"
         const val KEY_ASKED = "setup_asked"
+        const val KEY_COSMETIC = "cosmetic"
     }
 }
 
@@ -345,6 +354,23 @@ object ContentBlocking {
     @Volatile
     private var lists: Map<String, BlockList> = emptyMap()
 
+    /**
+     * The ad list's element rules, parsed off the main thread whenever the
+     * lists load, with the generic chunks ready to hand to a page.
+     */
+    @Volatile
+    private var cosmeticRules: CosmeticPayload? = null
+
+    /** Counts started loads: only the newest one publishes its results. */
+    private val loadGeneration = AtomicInteger()
+
+    /**
+     * Guards the generation check and the publication of a load's results:
+     * a newer load that starts between the two must not have its fields
+     * overwritten by the older one's.
+     */
+    private val publishLock = Any()
+
     @Volatile
     private var consentScript: String? = null
 
@@ -375,6 +401,15 @@ object ContentBlocking {
     /** The category that blocks [requestHost] on a page from [pageHost], if any. */
     fun blockedCategory(requestHost: String, pageHost: String?, settings: ContentBlockingSettings): BlockCategory? =
         blockingCategory(lists, requestHost, pageHost, settings)
+
+    /**
+     * The element rules for a document as the cosmetic script reads them: a
+     * JSON array of CSS chunks, or "[]" when nothing applies. [frameHost] picks
+     * the site's own selectors; [pageHost] is the top page that the ads switch
+     * and its own off switch are decided on.
+     */
+    fun cosmeticCSS(frameHost: String?, pageHost: String?, settings: ContentBlockingSettings): String =
+        cosmeticCSS(cosmeticRules, frameHost, pageHost, settings)
 
     /** The bundled autoconsent script, read once. */
     fun consentScript(context: Context): String? {
@@ -461,23 +496,43 @@ object ContentBlocking {
     }
 
     private fun loadLists(context: Context) {
-        val loaded = FilterList.all.mapNotNull { list ->
-            val bundled = list.assetName?.let { asset ->
+        val generation = loadGeneration.incrementAndGet()
+        val loaded = HashMap<String, BlockList>()
+        var cosmetic: CosmeticPayload? = null
+        for (list in FilterList.all) {
+            val bundledText = list.assetName?.let { asset ->
                 runCatching {
-                    context.assets.open("$ASSET_DIR/$asset").bufferedReader().use { BlockList.parse(it.readText()) }
+                    context.assets.open("$ASSET_DIR/$asset").bufferedReader().use { it.readText() }
                 }.getOrNull()
             }
-            val downloaded = downloadedFile(context, list).takeIf { it.exists() }
-                ?.let { runCatching { FilterListUpdates.accept(it.readText()) }.getOrNull() }
-            FilterListUpdates.chooseList(bundled, downloaded)?.let { list.id to it }
-        }.toMap()
-        // A list that can't be read keeps the one in memory, so blocking never
-        // lapses while a new copy is prepared.
-        lists = lists + loaded
-        _lastModified.value = FilterList.all
-            .filter { it.category == BlockCategory.ADS }
-            .firstNotNullOfOrNull { loaded[it.id]?.lastModified }
-            ?: _lastModified.value
+            val downloadedText = downloadedFile(context, list).takeIf { it.exists() }
+                ?.let { runCatching { it.readText() }.getOrNull() }
+            val bundled = bundledText?.let { BlockList.parse(it) }
+            val downloaded = downloadedText?.let { FilterListUpdates.accept(it) }
+            val chosen = FilterListUpdates.chooseList(bundled, downloaded) ?: continue
+            loaded[list.id] = chosen
+            // The element rules come from the ad list's own chosen copy only.
+            if (list.id == FilterList.EASYLIST.id) {
+                val text = if (chosen === downloaded) downloadedText else bundledText
+                if (text != null) cosmetic = CosmeticPayload(CosmeticFilters.parse(listOf(text)))
+            }
+        }
+        // A newer load started meanwhile: its results are the ones to keep.
+        // The check and the writes share one lock, so a load that starts in
+        // between can't be half-overwritten by this one.
+        synchronized(publishLock) {
+            if (generation != loadGeneration.get()) return
+            // A list that can't be read keeps the one in memory, so blocking
+            // never lapses while a new copy is prepared.
+            lists = lists + loaded
+            // The element rules are swapped only once the new ones are parsed,
+            // so a failed read leaves the previous ones in use.
+            cosmetic?.let { cosmeticRules = it }
+            // Every loaded list counts, so the caption names the newest copy.
+            _lastModified.value = FilterListUpdates.newestLastModified(
+                lists.values.mapNotNull { it.lastModified },
+            ) ?: _lastModified.value
+        }
     }
 
     /** Writes next to the list and renames over the old copy, atomically. */
@@ -551,3 +606,49 @@ internal fun blockingCategory(
     }
     return null
 }
+
+/**
+ * The ad list's element rules, with the generic chunks built once. Hiding
+ * follows the ads switch and the cosmetic switch, never the trackers one.
+ */
+internal class CosmeticPayload(val filters: CosmeticFilters) {
+    private val genericChunks: List<String> = CosmeticFilters.cssChunks(filters.generic)
+
+    /**
+     * The chunks for [host]: the generic rules, minus the ones the site
+     * excepts, then the rules listed for the site and its parent domains. The
+     * common case (no exceptions) reuses the cached generic chunks.
+     */
+    fun chunksFor(host: String?): List<String> {
+        val chunks = ArrayList<String>()
+        val excluded = if (host.isNullOrEmpty()) emptySet() else filters.excludedGeneric(host)
+        if (excluded.isEmpty()) {
+            chunks.addAll(genericChunks)
+        } else {
+            chunks.addAll(CosmeticFilters.cssChunks(filters.generic.filter { it !in excluded }))
+        }
+        if (!host.isNullOrEmpty()) chunks.addAll(CosmeticFilters.cssChunks(filters.selectors(host)))
+        return chunks
+    }
+}
+
+/**
+ * The CSS for one document, as the JSON array of chunks the script parses.
+ * Before the lists are read at startup the answer is [COSMETIC_LOADING]; the
+ * script then asks again instead of treating the page as finished.
+ */
+internal fun cosmeticCSS(
+    rules: CosmeticPayload?,
+    frameHost: String?,
+    pageHost: String?,
+    settings: ContentBlockingSettings,
+): String {
+    if (!settings.cosmetic) return "[]"
+    if (!settings.isOn(BlockCategory.ADS, pageHost)) return "[]"
+    val payload = rules ?: return COSMETIC_LOADING
+    val host = frameHost?.takeIf { it.isNotEmpty() } ?: pageHost
+    return JSONArray(payload.chunksFor(host)).toString()
+}
+
+/** The answer while the lists are still loading: not JSON, so the script retries. */
+internal const val COSMETIC_LOADING = "loading"

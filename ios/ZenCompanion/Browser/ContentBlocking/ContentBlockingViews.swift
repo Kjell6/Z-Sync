@@ -25,6 +25,11 @@ private struct BlockingSwitches: View {
     let onChange: (BlockCategory, Bool) -> Void
     var isEnabled: (BlockCategory) -> Bool = { _ in true }
     var showsDetail = true
+    /// The "Hide ad spaces" switch, shown under the three in Settings only.
+    var showsCosmetic = false
+    var cosmeticOn = true
+    var cosmeticEnabled = true
+    var onCosmeticChange: (Bool) -> Void = { _ in }
     /// Row ink. Inside the browser menu the rows sit on the panel's glass and
     /// follow the menu's own `Color.primary`; every other surface uses the
     /// app's cream ink.
@@ -35,16 +40,22 @@ private struct BlockingSwitches: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(BlockCategory.allCases.enumerated()), id: \.element) { index, category in
-                if index > 0 {
-                    Rectangle()
-                        .fill(rowInk.opacity(0.15))
-                        .frame(height: 0.5)
-                        .padding(.leading, 44)
-                }
+                if index > 0 { divider }
                 row(category)
+            }
+            if showsCosmetic {
+                divider
+                cosmeticRow
             }
         }
         .liftCard(scheme)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(rowInk.opacity(0.15))
+            .frame(height: 0.5)
+            .padding(.leading, 44)
     }
 
     private func row(_ category: BlockCategory) -> some View {
@@ -76,6 +87,35 @@ private struct BlockingSwitches: View {
         .padding(.horizontal, 16)
         .frame(minHeight: 54)
     }
+
+    private var cosmeticRow: some View {
+        Toggle(isOn: Binding(get: { cosmeticOn }, set: onCosmeticChange)) {
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("blocking.cosmetic")
+                        .zenFont(16, weight: .medium, design: .rounded)
+                    if cosmeticEnabled {
+                        Text("blocking.cosmetic_detail")
+                            .zenFont(13, design: .rounded)
+                            .foregroundStyle(rowInk.opacity(0.6))
+                    } else {
+                        Text("blocking.off_in_settings")
+                            .zenFont(13, design: .rounded)
+                            .foregroundStyle(rowInk.opacity(0.6))
+                    }
+                }
+            } icon: {
+                Image(systemName: "rectangle.slash")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(rowInk.opacity(0.6))
+            }
+            .foregroundStyle(rowInk)
+        }
+        .tint(Palette.coral(scheme))
+        .disabled(!cosmeticEnabled)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 54)
+    }
 }
 
 /// The body of the "Content blocking" settings page: the switches for every
@@ -89,7 +129,11 @@ struct ContentBlockingSettingsView: View {
             BlockingSwitches(
                 scheme: scheme,
                 isOn: { blocker.settings.isOn($0) },
-                onChange: { category, on in blocker.update(blocker.settings.with(category, on: on)) }
+                onChange: { category, on in blocker.update(blocker.settings.with(category, on: on)) },
+                showsCosmetic: true,
+                cosmeticOn: blocker.settings.cosmetic,
+                cosmeticEnabled: blocker.settings.ads,
+                onCosmeticChange: { blocker.update(blocker.settings.withCosmetic(on: $0)) }
             )
 
             caption

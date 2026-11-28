@@ -1491,13 +1491,22 @@ private fun BrowserPageScreen(
                     state.showPinBanner || downloadTasks.isNotEmpty() -> 64.dp
                     else -> 0.dp
                 }
+                // With the bar tucked away the page runs to the screen's edge,
+                // so nothing else keeps the pill off the gesture bar: it takes
+                // the navigation inset itself. With the bar shown, the bar's own
+                // height already covers it.
+                val actionNoticeInset = if (barVisible) 0.dp else navigationBarInset
                 androidx.compose.animation.AnimatedVisibility(
                     visible = state.actionNotice != null,
                     enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                     exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 16.dp + actionNoticeLift, start = 20.dp, end = 20.dp)
+                        .padding(
+                            bottom = 16.dp + actionNoticeLift + actionNoticeInset,
+                            start = 20.dp,
+                            end = 20.dp,
+                        )
                         .widthIn(max = ZenLayout.MaxContentWidth),
                 ) {
                     BrowserActionNoticeBanner(

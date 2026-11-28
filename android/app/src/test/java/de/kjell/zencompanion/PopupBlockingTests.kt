@@ -1,5 +1,6 @@
 package de.kjell.zencompanion
 
+import de.kjell.zencompanion.ui.browser.POPUP_WINDOW_SCRIPT
 import de.kjell.zencompanion.ui.browser.PopupBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -218,6 +219,20 @@ class PopupBlockingTests {
         assertFalse(PopupBlocking.sizedFeatures(null))
         // A window that only positions itself is not a sized popup.
         assertFalse(PopupBlocking.sizedFeatures("left=10,top=20,scrollbars=yes"))
+    }
+
+    // MARK: - Injected script
+
+    @Test
+    fun thePopupScriptWrapsWindowOpenOncePerDocument() {
+        // A popup window's first document gets this both at document start and
+        // by hand once it commits; the guard is what makes the second run a
+        // no-op instead of a second wrapper around `window.open`.
+        val guard = POPUP_WINDOW_SCRIPT.indexOf("if (window.__zenPopupGuarded) return;")
+        val wrapper = POPUP_WINDOW_SCRIPT.indexOf("window.open = function")
+        assertTrue("the guard is in the script", guard >= 0)
+        assertTrue("the wrapper is in the script", wrapper >= 0)
+        assertTrue("the guard runs before the wrapper", guard < wrapper)
     }
 
     // MARK: - Notices

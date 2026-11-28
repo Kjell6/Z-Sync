@@ -3,15 +3,22 @@ package de.kjell.zencompanion
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.BlockList
 import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.CosmeticFilters
+import de.kjell.zencompanion.data.CosmeticPayload
+import de.kjell.zencompanion.data.COSMETIC_LOADING
 import de.kjell.zencompanion.data.FilterList
 import de.kjell.zencompanion.data.FilterListUpdates
 import de.kjell.zencompanion.data.blockingCategory
 import de.kjell.zencompanion.data.blockingSiteKey
+import de.kjell.zencompanion.data.cosmeticCSS
 import de.kjell.zencompanion.ui.browser.BlockingCard
+import de.kjell.zencompanion.ui.browser.COSMETIC_SCRIPT
 import de.kjell.zencompanion.ui.browser.consentScriptSource
 import de.kjell.zencompanion.ui.sheets.listDate
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -23,6 +30,8 @@ class ContentBlockingTests {
     fun everythingStartsOn() {
         val settings = ContentBlockingSettings()
         BlockCategory.entries.forEach { assertTrue(settings.isOn(it, "news.example")) }
+        // The element-hiding switch is a fourth one, and starts on too.
+        assertTrue(settings.cosmetic)
     }
 
     @Test
@@ -177,6 +186,132 @@ class ContentBlockingTests {
         // Peter Lowe's header puts the weekday before the day.
         assertEquals("26 Nov 2026", listDate("Thu, 26 Nov 2026 22:00:47 GMT"))
         assertNull(listDate("soon"))
+    }
+
+    @Test
+    fun peterLowesHeaderNeedsNoSpaceAfterTheBang() {
+        // Peter Lowe's file writes `!Last modified:` and `!Version:` without
+        // the space EasyList has after the `!`.
+        val list = BlockList.parse(
+            buildString {
+                append("[Adblock Plus 1.1]\n")
+                append("!Version: 202611260001\n")
+                append("!Last modified: Thu, 26 Nov 2026 22:00:47 GMT\n")
+                append("||ads.example^\n")
+            },
+        )
+        assertEquals("202611260001", list.version)
+        assertEquals("Thu, 26 Nov 2026 22:00:47 GMT", list.lastModified)
+        // The header reaches the caption as the newest list date.
+        assertEquals(
+            "26 Nov 2026",
+            FilterListUpdates.newestLastModified(listOfNotNull(list.lastModified))?.let(::listDate),
+        )
+    }
+
+    @Test
+    fun captionUsesTheNewestListDate() {
+        assertEquals(
+            "26 Nov 2026",
+            listDate(
+                FilterListUpdates.newestLastModified(
+                    listOf("24 Oct 2026 21:50 UTC", "Thu, 26 Nov 2026 22:00:47 GMT"),
+                )!!,
+            ),
+        )
+        assertEquals(
+            "1 Dec 2026",
+            listDate(
+                FilterListUpdates.newestLastModified(
+                    listOf("Thu, 26 Nov 2026 22:00:47 GMT", "1 Dec 2026 03:00 UTC"),
+                )!!,
+            ),
+        )
+        // Undated lines never win, and a list with none leaves the caption alone.
+        assertEquals("24 Oct 2026 21:50 UTC", FilterListUpdates.newestLastModified(listOf("soon", "24 Oct 2026 21:50 UTC")))
+        assertNull(FilterListUpdates.newestLastModified(listOf("soon", "")))
+    }
+
+    @Test
+    fun theCosmeticScriptHidesOncePerDocument() {
+        // Injected at document start, and again by hand for a popup window's
+        // first document: the guard keeps the rules from being added twice.
+        val guard = COSMETIC_SCRIPT.indexOf("if (window.__zenCosmeticApplied) return;")
+        val assigned = COSMETIC_SCRIPT.indexOf("window.__zenCosmeticApplied = true;")
+        assertTrue("the guard is in the script", guard >= 0)
+        assertTrue("the flag is set after the guard, never before", assigned > guard)
+        // A page that opens while the lists are still read keeps asking.
+        assertTrue(COSMETIC_SCRIPT.contains("raw === 'loading'"))
+        // A blocked sheet (a strict page policy) still gets the rules as a
+        // text block of complete rules, never a page left marked as applied
+        // with nothing in it.
+        assertTrue(COSMETIC_SCRIPT.contains("style.textContent = chunks.join('\\n')"))
+        assertTrue(COSMETIC_SCRIPT.contains("if (!style.sheet && style.parentNode)"))
+    }
+
+    @Test
+    fun cosmeticChunksAreGenericMinusExceptionsPlusTheSitesOwnRules() {
+        val filters = CosmeticFilters.parse(
+            listOf("##.ad-banner\n##.ad-slot\nnews.example##.promo\nx.com#@#.ad-banner\n"),
+        )
+        val payload = CosmeticPayload(filters)
+
+        // The common case: the cached generic chunk, then the site's own rule.
+        assertEquals(
+            listOf(
+                ".ad-banner,\n.ad-slot{display:none!important}",
+                ".promo{display:none!important}",
+            ),
+            payload.chunksFor("www.news.example"),
+        )
+        // An exception removes just that selector from the generic rule.
+        assertEquals(listOf(".ad-slot{display:none!important}"), payload.chunksFor("x.com"))
+        // A site with no rules of its own gets the generic rules only.
+        assertEquals(listOf(".ad-banner,\n.ad-slot{display:none!important}"), payload.chunksFor("other.example"))
+        assertEquals(emptyList<String>(), CosmeticPayload(CosmeticFilters.parse(listOf(""))).chunksFor("other.example"))
+    }
+
+    @Test
+    fun cosmeticCSSIsEmptyWhenASwitchOrTheSiteTurnsItOff() {
+        val filters = CosmeticFilters.parse(listOf("##.ad-banner\nnews.example##.promo\n"))
+        val payload = CosmeticPayload(filters)
+        val on = ContentBlockingSettings()
+
+        val chunks = JSONArray(cosmeticCSS(payload, "news.example", "news.example", on))
+        assertEquals(2, chunks.length())
+        assertEquals(".ad-banner{display:none!important}", chunks.getString(0))
+        assertEquals(".promo{display:none!important}", chunks.getString(1))
+
+        // A frame without a host of its own uses the top page's rules.
+        val frame = JSONArray(cosmeticCSS(payload, "", "news.example", on))
+        assertEquals(".promo{display:none!important}", frame.getString(1))
+
+        assertEquals("[]", cosmeticCSS(payload, "news.example", "news.example", on.copy(cosmetic = false)))
+        assertEquals("[]", cosmeticCSS(payload, "news.example", "news.example", on.copy(ads = false)))
+        assertEquals(
+            "[]",
+            cosmeticCSS(
+                payload,
+                "news.example",
+                "news.example",
+                on.withSite(BlockCategory.ADS, "news.example", on = false),
+            ),
+        )
+    }
+
+    @Test
+    fun cosmeticCSSWaitsWhileTheListsLoad() {
+        val on = ContentBlockingSettings()
+        // Not loaded yet: a distinct answer, so the script asks again.
+        assertEquals(COSMETIC_LOADING, cosmeticCSS(null, "news.example", "news.example", on))
+        assertNotEquals("[]", cosmeticCSS(null, "news.example", "news.example", on))
+        // A switch or the site still turns it off, even while loading.
+        assertEquals("[]", cosmeticCSS(null, "news.example", "news.example", on.copy(cosmetic = false)))
+        assertEquals("[]", cosmeticCSS(null, "news.example", "news.example", on.copy(ads = false)))
+        assertEquals(
+            "[]",
+            cosmeticCSS(null, "news.example", "news.example", on.withSite(BlockCategory.ADS, "news.example", on = false)),
+        )
     }
 
     /** A minimal list that parses, so the choice tests need no bundled files. */

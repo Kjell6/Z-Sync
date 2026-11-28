@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Refreshes the ad and tracker lists that ship inside both apps. The apps fetch
-# fresh copies from easylist.to once a week; these copies cover the first launch
-# and devices that stay offline. Only domain rules are kept, because the apps
-# ignore everything else.
+# fresh copies from easylist.to once a day; these copies cover the first launch
+# and devices that stay offline. The network rules (`||domain^`) and the page
+# element rules (plain `##` / `#@#` selectors) are kept; the apps skip whatever
+# they cannot apply, such as procedural selectors, scriptlets and paths.
 #   scripts/content-blocking/update-blocklists.sh
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -12,8 +13,12 @@ trap 'rm -rf "$work"' EXIT
 for list in easylist easyprivacy; do
     curl -fsS --max-time 60 -o "$work/$list.txt" "https://easylist.to/easylist/$list.txt"
     head -1 "$work/$list.txt" | grep -q '^\[Adblock Plus' || { echo "$list: not a filter list" >&2; exit 1; }
-    # The header comments (version, date, licence) and the domain rules.
-    awk 'NR == 1 || /^!/ && NR < 40 || /^(@@)?\|\|[A-Za-z0-9._-]+\^/' "$work/$list.txt" > "$work/$list.min.txt"
+    # The header comments (version, date, licence), the domain rules, and the
+    # page element rules: `##selector` / `#@#selector`, plain ones only. The
+    # apps drop procedural forms (`#?#`, `#$#`, `#%#`, `##+js(`, `##^`) and
+    # invalid selectors themselves, so the copy keeps them and stays honest
+    # about what the list says.
+    awk 'NR == 1 || /^!/ && NR < 40 || /^(@@)?\|\|[A-Za-z0-9._-]+\^/ || /^[^!\[]*#@?#[^?$%+^]/' "$work/$list.txt" > "$work/$list.min.txt"
     # A short answer that still starts like a list must not replace what ships;
     # this is the same floor the apps apply to a downloaded list. Only rules the
     # apps keep count: block rules (no `@@`) of the form `||domain^` with a

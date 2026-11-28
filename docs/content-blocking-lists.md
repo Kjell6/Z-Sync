@@ -1,9 +1,11 @@
 # Content-blocking lists
 
 The mini-browser's ad and tracker blocking is built from four EasyList-format
-filter lists. Only the domain rules (`||domain^`, with the exceptions that undo
-them) are used; everything else in a list is skipped. Which lists the app knows
-about is the table at the top of `ContentBlocking.swift` (iOS) and
+filter lists. Request blocking uses the domain rules (`||domain^`, with the
+exceptions that undo them). "Hide ad spaces" additionally uses EasyList's plain
+`##` element-hiding selectors and `#@#` exceptions; procedural rules and
+scriptlets stay skipped. Everything else in a list is skipped. Which lists the
+app knows about is the table at the top of `ContentBlocking.swift` (iOS) and
 `ContentBlocking.kt` (Android) — one line per list.
 
 A list is either **bundled** (shipped inside the app and refreshed daily) or

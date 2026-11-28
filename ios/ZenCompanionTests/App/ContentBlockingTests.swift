@@ -175,6 +175,9 @@ final class ContentBlockingTests: XCTestCase {
         for category in BlockCategory.allCases {
             XCTAssertTrue(settings.isOn(category, host: "news.example"))
         }
+        // The element-hiding switch is a fourth one, and starts on too.
+        XCTAssertTrue(settings.cosmetic)
+        XCTAssertFalse(settings.withCosmetic(on: false).cosmetic)
     }
 
     func testSiteSwitchesTurnOffOneCategoryForOneSite() {
@@ -319,6 +322,29 @@ final class ContentBlockingTests: XCTestCase {
             "24 Oct 2026 21:50 UTC"
         )
         XCTAssertNil(FilterListUpdates.newestLastModified(["soon", ""]))
+    }
+
+    /// The element rules must come from the copy whose request rules are in
+    /// use: a download the rule floor rejected never supplies their text.
+    func testARejectedDownloadNeverSuppliesTheText() {
+        let bundled = "[Adblock Plus 2.0]\n! Version: 202611010000\n||bundled.example^\n"
+        XCTAssertEqual(ContentBlocker.chosenText(bundled: bundled, downloaded: "<html>oops</html>"), bundled)
+        XCTAssertNil(ContentBlocker.chosenText(bundled: nil, downloaded: "<html>oops</html>"))
+        XCTAssertEqual(
+            ContentBlocker.chosenText(bundled: bundled, downloaded: "[Adblock Plus 2.0]\n||tiny.example^\n"),
+            bundled
+        )
+        XCTAssertNil(ContentBlocker.chosenText(bundled: nil, downloaded: "[Adblock Plus 2.0]\n||tiny.example^\n"))
+    }
+
+    func testTheChosenTextIsTheCopyItsRulesComeFrom() {
+        let bundled = "[Adblock Plus 2.0]\n! Version: 202610242150\n||bundled.example^\n"
+        var newer = "[Adblock Plus 2.0]\n! Version: 202612010000\n"
+        for index in 0..<FilterListUpdates.minRules { newer += "||ads\(index).example^\n" }
+        XCTAssertEqual(ContentBlocker.chosenText(bundled: bundled, downloaded: newer), newer)
+        XCTAssertEqual(ContentBlocker.chosenText(bundled: nil, downloaded: newer), newer)
+        let older = newer.replacingOccurrences(of: "202612010000", with: "202601010000")
+        XCTAssertEqual(ContentBlocker.chosenText(bundled: bundled, downloaded: older), bundled)
     }
 
     /// The list in use is never deleted before the new copy is in place: a

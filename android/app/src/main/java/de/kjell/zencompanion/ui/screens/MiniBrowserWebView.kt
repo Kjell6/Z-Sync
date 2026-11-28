@@ -52,6 +52,8 @@ import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.BrowserPrompt
+import de.kjell.zencompanion.ui.browser.COSMETIC_SCRIPT
+import de.kjell.zencompanion.ui.browser.CosmeticBridge
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.POPUP_WINDOW_SCRIPT
 import de.kjell.zencompanion.ui.browser.PageBlocker
@@ -171,6 +173,9 @@ internal fun MiniBrowserWebView(
     val consent = remember { ConsentScriptSlot(handledReload = blockingReload) }
     val pageZoomSlot = remember { PageZoomSlot() }
     val desktopViewport = remember { DesktopViewportSlot() }
+    // Element hiding runs in every frame when the WebView can; otherwise once
+    // the main document starts, which is all an older WebView offers.
+    val cosmeticAtDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
     // The indicator sits on the page, so it takes the app's own ink and paper.
     val zen = LocalZenColors.current
 
@@ -187,6 +192,14 @@ internal fun MiniBrowserWebView(
             var pageFinishedAt = 0L
             var lastTouchAt = 0L
             val popupWindows = PopupWindowBridge()
+            // The window this WebView was made to show, if any. Read before the
+            // WebView exists: its window starts loading the moment it is handed over.
+            val popup = takePopup()
+            val history = savedHistory()
+            // A popup's window is the opener's WebContents, which arrives after
+            // the WebView and its scripts do: see `installPageScripts` and the
+            // hand injection in the WebView client.
+            val popupWindow = popup != null
             val page = BrowserPullRefresh(ctx)
             page.onPageTouch = { lastTouchAt = SystemClock.uptimeMillis() }
             // Sites with a dark look show it in private pages, like the chrome,
@@ -209,6 +222,50 @@ internal fun MiniBrowserWebView(
                 ),
             )
             page.webView = webView
+            // What a document of this WebView needs before its first line runs:
+            // the bridges the page scripts call, and the two scripts that must
+            // start with the document. A window opened by `window.open` gets
+            // the opener's own WebContents in `sendToTarget`, and a script
+            // registered here stays with the WebContents it was registered on:
+            // so this runs again for a popup window, once its contents are in.
+            var colorReadPending = false
+            // The colour at the page's top changes as a header scrolls away;
+            // one read per pause in the scrolling is enough.
+            val readColorAfterScroll = Runnable {
+                colorReadPending = false
+                webView.evaluateJavascript(PAGE_COLOR_SCRIPT) { result ->
+                    onSiteThemeColorChange(parseCssColor(result))
+                }
+            }
+            // A WebView scrolls its content internally, so its own
+            // `setOnScrollChangeListener` never fires. The page reports its
+            // scroll offset instead; only that int crosses the bridge. It also
+            // says whether this touch may pull the page down.
+            val scrollBridge = ScrollBridge(
+                onScroll = { scrollY, userDriven ->
+                    webView.post {
+                        onScrollChange(scrollY, userDriven)
+                        if (!colorReadPending) {
+                            colorReadPending = true
+                            webView.postDelayed(readColorAfterScroll, 250)
+                        }
+                    }
+                },
+                onPull = { allowed -> webView.post { page.pageAllowsPull = allowed } },
+            )
+            fun installPageScripts(view: WebView) {
+                requests.installPageFileBridge(view)
+                // A popup's address and features, reported just before it opens.
+                view.addJavascriptInterface(popupWindows, POPUP_BRIDGE_NAME)
+                // The element rules are asked per document, so a site's own
+                // rules and the switches are current without swapping a script.
+                view.addJavascriptInterface(CosmeticBridge(blocker), COSMETIC_BRIDGE_NAME)
+                view.addJavascriptInterface(scrollBridge, SCROLL_BRIDGE_NAME)
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    WebViewCompat.addDocumentStartJavaScript(view, POPUP_WINDOW_SCRIPT, setOf("*"))
+                    WebViewCompat.addDocumentStartJavaScript(view, COSMETIC_SCRIPT, setOf("*"))
+                }
+            }
             // A link to another app, chosen by a tap. Mail, dialer and messages
             // go at once; every other scheme is named and confirmed first.
             fun openAppNow(uri: Uri) {
@@ -228,12 +285,7 @@ internal fun MiniBrowserWebView(
                 jar.setAcceptThirdPartyCookies(this, true)
                 // Password managers fill the page through the system's autofill.
                 importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-                requests.installPageFileBridge(this)
-                // A popup's address and features, reported just before it opens.
-                addJavascriptInterface(popupWindows, POPUP_BRIDGE_NAME)
-                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                    WebViewCompat.addDocumentStartJavaScript(this, POPUP_WINDOW_SCRIPT, setOf("*"))
-                }
+                installPageScripts(this)
                 // The page is answering this touch for a few seconds after it.
                 setOnTouchListener { _, event ->
                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -289,6 +341,20 @@ internal fun MiniBrowserWebView(
                         // started with the script that skipped it, so run the
                         // current one now as well.
                         view?.let { consent.sync(it, blocker, consentBundle, runNow = true) }
+                        // Older WebViews have no document-start script: hide
+                        // the spaces on the document that just started.
+                        if (!cosmeticAtDocumentStart) {
+                            view?.evaluateJavascript(COSMETIC_SCRIPT, null)
+                        }
+                        // A popup window's first document began before its
+                        // WebContents reached this WebView, so the scripts it
+                        // registered then never saw it: run them here and at
+                        // first paint too, for every document it opens. Each
+                        // one runs once per document, so this is harmless.
+                        if (popupWindow && view != null) {
+                            view.evaluateJavascript(POPUP_WINDOW_SCRIPT, null)
+                            view.evaluateJavascript(COSMETIC_SCRIPT, null)
+                        }
                         // A failed load reports its error after this, so the
                         // new page always starts without the old panel.
                         onPageStart()
@@ -350,6 +416,12 @@ internal fun MiniBrowserWebView(
                         if (!consent.atDocumentStart) consent.current?.let { view?.evaluateJavascript(it, null) }
                         if (!pageZoomSlot.atDocumentStart) view?.let(pageZoomSlot::applyNow)
                         if (!desktopViewport.atDocumentStart) view?.let(desktopViewport::applyNow)
+                        // The popup window's document is really here now: its
+                        // document-start injection could not reach it.
+                        if (popupWindow && view != null) {
+                            view.evaluateJavascript(POPUP_WINDOW_SCRIPT, null)
+                            view.evaluateJavascript(COSMETIC_SCRIPT, null)
+                        }
                     }
 
                     override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -655,45 +727,20 @@ internal fun MiniBrowserWebView(
                 }
 
                 setFindListener { active, total, _ -> onFindResult(active, total) }
-                // A WebView scrolls its content internally, so its own
-                // `setOnScrollChangeListener` never fires. The page reports its
-                // scroll offset instead; only that int crosses the bridge. It
-                // also says whether this touch may pull the page down.
-                // The colour at the page's top changes as a header scrolls
-                // away; one read per pause in the scrolling is enough.
-                var colorReadPending = false
-                val readColorAfterScroll = Runnable {
-                    colorReadPending = false
-                    evaluateJavascript(PAGE_COLOR_SCRIPT) { result ->
-                        onSiteThemeColorChange(parseCssColor(result))
-                    }
-                }
-                addJavascriptInterface(
-                    ScrollBridge(
-                        onScroll = { scrollY, userDriven ->
-                            post {
-                                onScrollChange(scrollY, userDriven)
-                                if (!colorReadPending) {
-                                    colorReadPending = true
-                                    postDelayed(readColorAfterScroll, 250)
-                                }
-                            }
-                        },
-                        onPull = { allowed -> post { page.pageAllowsPull = allowed } },
-                    ),
-                    SCROLL_BRIDGE_NAME,
-                )
 
                 // Before the first load, which happens ahead of `update`.
                 consent.sync(this, blocker, consentBundle, runNow = false)
                 val loadTarget = formatBrowserInput(initialUrl ?: "")
-                val popup = takePopup()
-                val history = savedHistory()
                 if (!canLoad) {
                     // Nothing: see above.
                 } else if (popup != null) {
                     (popup.obj as? WebView.WebViewTransport)?.webView = this
                     popup.sendToTarget()
+                    // The window's own contents are in now, and its first
+                    // document may already have started: bind the scripts to
+                    // them too, and the client injects both by hand as each of
+                    // its documents starts (the scripts run once per document).
+                    installPageScripts(this)
                 } else if (history != null && restoreState(history) != null) {
                     // Back on its own page, with its Back and Forward.
                 } else if (loadTarget.isNotEmpty()) {
@@ -1005,6 +1052,7 @@ internal fun pullRefreshTint(pageColor: Color?): Color = when {
 
 private const val SCROLL_BRIDGE_NAME = "ZenScroll"
 private const val POPUP_BRIDGE_NAME = "ZenPopup"
+private const val COSMETIC_BRIDGE_NAME = "ZenCosmetic"
 
 /**
  * Binds the page's scroll offset and its pull permission to the bridge once

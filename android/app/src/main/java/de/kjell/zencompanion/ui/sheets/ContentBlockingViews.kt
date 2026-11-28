@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cookie
+import androidx.compose.material.icons.outlined.HideImage
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -66,6 +67,11 @@ private fun BlockingSwitches(
     onChange: (BlockCategory, Boolean) -> Unit,
     isEnabled: (BlockCategory) -> Boolean = { true },
     showDetail: Boolean = true,
+    /** The "Hide ad spaces" switch, in Settings only, under the three. */
+    showCosmetic: Boolean = false,
+    cosmeticOn: Boolean = true,
+    cosmeticEnabled: Boolean = true,
+    onCosmeticChange: (Boolean) -> Unit = {},
 ) {
     ZenListGroup {
         for (category in BlockCategory.entries) {
@@ -85,6 +91,20 @@ private fun BlockingSwitches(
                 enabled = enabled,
             )
         }
+        if (showCosmetic) {
+            ZenSwitchListItem(
+                headline = stringResource(R.string.blocking_cosmetic),
+                supportingText = if (cosmeticEnabled) {
+                    stringResource(R.string.blocking_cosmetic_detail)
+                } else {
+                    stringResource(R.string.blocking_off_in_settings)
+                },
+                icon = Icons.Outlined.HideImage,
+                checked = cosmeticOn,
+                onCheckedChange = onCosmeticChange,
+                enabled = cosmeticEnabled,
+            )
+        }
     }
 }
 
@@ -97,6 +117,10 @@ internal fun SettingsContentBlockingBody() {
         BlockingSwitches(
             isOn = settings::isOn,
             onChange = { category, on -> ContentBlocking.update(settings.with(category, on)) },
+            showCosmetic = true,
+            cosmeticOn = settings.cosmetic,
+            cosmeticEnabled = settings.ads,
+            onCosmeticChange = { ContentBlocking.update(settings.copy(cosmetic = it)) },
         )
         val date = lastModified?.let(::listDate)
         Text(

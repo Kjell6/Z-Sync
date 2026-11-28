@@ -24,6 +24,9 @@ struct ContentBlockingSettings: Equatable, Sendable {
     var ads = true
     var trackers = true
     var cookieBanners = true
+    /// Hides the page elements EasyList names, not just the requests: the
+    /// empty boxes ads leave behind. Follows the ads switch.
+    var cosmetic = true
     var offForSites: [BlockCategory: Set<String>] = [:]
 
     func isOn(_ category: BlockCategory) -> Bool {
@@ -48,6 +51,12 @@ struct ContentBlockingSettings: Equatable, Sendable {
         case .trackers: copy.trackers = on
         case .cookieBanners: copy.cookieBanners = on
         }
+        return copy
+    }
+
+    func withCosmetic(on: Bool) -> ContentBlockingSettings {
+        var copy = self
+        copy.cosmetic = on
         return copy
     }
 
@@ -300,6 +309,9 @@ final class ContentBlocker {
     /// One compiled rule list per filter list, by list id: a category can have
     /// several lists, and each is applied on its own.
     @ObservationIgnored private var ruleLists: [String: WKContentRuleList] = [:]
+    /// The element-hiding rules compiled from the ad list, separate from the
+    /// request rules so a failure in it never costs network blocking.
+    @ObservationIgnored private var cosmeticRuleList: WKContentRuleList?
     @ObservationIgnored private var consentBundle: String?
     @ObservationIgnored private let preferences: PreferencesStoring
     @ObservationIgnored private var started = false
@@ -381,6 +393,11 @@ final class ContentBlocker {
         }
         // `loadLists` may have finished first; its lists are newer.
         if ruleLists.isEmpty { ruleLists = restored }
+        if cosmeticRuleList == nil,
+           let identifier = preferences.string(Keys.compiledCosmetic, scope: .standard),
+           let ruleList = await store.lookUp(identifier) {
+            cosmeticRuleList = ruleList
+        }
     }
 
     func update(_ settings: ContentBlockingSettings) {
@@ -408,11 +425,16 @@ final class ContentBlocker {
     /// What a web view needs for a page on `host`; `original` turns blocking off.
     func configuration(host: String?, original: Bool) -> BlockingConfiguration {
         if original { return BlockingConfiguration(ruleLists: [], consentSkip: nil) }
-        let wanted = Self.wantedLists(
+        var wanted = Self.wantedLists(
             host: host,
             settings: settings,
             compiled: ruleLists.mapValues(\.identifier)
         )
+        // WebKit applies these in every frame and builds the stylesheet itself.
+        // The element rules follow the ads switch and the site's own off switch.
+        if settings.cosmetic, settings.isOn(.ads, host: host), let cosmetic = cosmeticRuleList {
+            wanted.append(cosmetic.identifier)
+        }
         let skip = settings.isOn(.cookieBanners) && consentBundle != nil ? settings.cookieBannerSitesOff : nil
         return BlockingConfiguration(ruleLists: wanted, consentSkip: skip)
     }
@@ -433,8 +455,8 @@ final class ContentBlocker {
     /// adds its own scripts afterwards, because this clears them.
     func apply(_ configuration: BlockingConfiguration, to controller: WKUserContentController) {
         controller.removeAllContentRuleLists()
-        for list in ruleLists.values where configuration.ruleLists.contains(list.identifier) {
-            controller.add(list)
+        for identifier in configuration.ruleLists {
+            if let list = ruleList(identifier: identifier) { controller.add(list) }
         }
         controller.removeAllUserScripts()
         if let skip = configuration.consentSkip, let consentBundle {
@@ -447,6 +469,13 @@ final class ContentBlocker {
         }
     }
 
+    /// A compiled list by its identifier: one of the filter lists, or the
+    /// element-hiding list.
+    private func ruleList(identifier: String) -> WKContentRuleList? {
+        if let match = ruleLists.values.first(where: { $0.identifier == identifier }) { return match }
+        return cosmeticRuleList?.identifier == identifier ? cosmeticRuleList : nil
+    }
+
     // MARK: - Lists
 
     private func loadLists() async {
@@ -456,36 +485,81 @@ final class ContentBlocker {
         // step: a load that started earlier must not overwrite what a later
         // one already published, nor remove the newer compiled lists.
         var loaded = lists
+        var compiled: [String: WKContentRuleList] = [:]
+        var cosmeticFilters: CosmeticFilters?
+        var compiledCosmetic: WKContentRuleList?
+        var compileFailed = false
         for list in FilterList.all {
-            guard let parsed = await Task.detached(priority: .utility, operation: { Self.readList(list) }).value else { continue }
+            let read = await Task.detached(priority: .utility, operation: { Self.readList(list) }).value
+            guard let parsed = read.list else { continue }
             loaded[list.id] = parsed
-            // Swapped in per list, and only when it is ready: a list whose
-            // compile failed keeps the rules it had.
-            guard let ruleList = await Self.ruleList(for: list, parsed) else { continue }
-            ruleLists[list.id] = ruleList
-            preferences.setString(ruleList.identifier, Keys.compiled(list.id), scope: .standard)
+            // The element rules come from the ad list only.
+            if list.id == FilterList.easylist.id, let text = read.text {
+                cosmeticFilters = await Task.detached(priority: .utility) {
+                    CosmeticFilters.parse([text])
+                }.value
+            }
+            // A list whose compile failed keeps the rules it had; the next
+            // daily check compiles it again.
+            guard let ruleList = await Self.ruleList(for: list, parsed) else {
+                compileFailed = true
+                continue
+            }
+            compiled[list.id] = ruleList
         }
+        // Compiled after the request rules, so a rejected selector here can
+        // only leave element hiding off. A failure keeps the previous rules.
+        if let cosmeticFilters {
+            if let ruleList = await Self.cosmeticRuleList(for: cosmeticFilters) {
+                compiledCosmetic = ruleList
+            } else if !cosmeticFilters.generic.isEmpty || !cosmeticFilters.byDomain.isEmpty {
+                // There was something to compile, so the next check retries.
+                compileFailed = true
+            }
+        }
+        // A newer load started meanwhile: its results are the ones to publish.
+        guard generation == loadGeneration else { return }
         lists = loaded
-        lastModified = FilterList.all
-            .filter { $0.category == .ads }
-            .compactMap { loaded[$0.id]?.lastModified }
-            .first
+        for (id, ruleList) in compiled {
+            ruleLists[id] = ruleList
+            preferences.setString(ruleList.identifier, Keys.compiled(id), scope: .standard)
+        }
+        if let compiledCosmetic {
+            cosmeticRuleList = compiledCosmetic
+            preferences.setString(compiledCosmetic.identifier, Keys.compiledCosmetic, scope: .standard)
+        }
+        needsCompile = compileFailed
+        lastModified = FilterListUpdates.newestLastModified(loaded.values.compactMap(\.lastModified))
         // Old versions go only once the new ones are in use, so a failed
         // compile leaves the previous rules active and on disk.
-        await Self.removeStaleRuleLists(keeping: Set(ruleLists.values.compactMap(\.identifier)))
+        var keeping = Set(ruleLists.values.compactMap(\.identifier))
+        if let identifier = cosmeticRuleList?.identifier { keeping.insert(identifier) }
+        guard generation == loadGeneration else { return }
+        await Self.removeStaleRuleLists(keeping: keeping)
     }
 
     /// The list to use: the downloaded copy when it is accepted and at least as
     /// new as the bundled one, otherwise the copy in the app. A list with no
-    /// bundled copy is simply absent until its first download arrives.
-    private nonisolated static func readList(_ list: FilterList) -> BlockList? {
-        let bundled = list.assetName
+    /// bundled copy is simply absent until its first download arrives. The text
+    /// comes back too, so the element rules of that same copy can be read.
+    private nonisolated static func readList(_ list: FilterList) -> (list: BlockList?, text: String?) {
+        let bundledText = list.assetName
             .flatMap { Bundle.main.url(forResource: $0, withExtension: "txt") }
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-            .map { BlockList.parse($0) }
         let downloadedText = try? String(contentsOf: downloadedFile(list), encoding: .utf8)
-        let downloaded = downloadedText.flatMap { FilterListUpdates.accept($0) }
-        return FilterListUpdates.chooseList(bundled: bundled, downloaded: downloaded)
+        guard let text = chosenText(bundled: bundledText, downloaded: downloadedText) else { return (nil, nil) }
+        return (BlockList.parse(text), text)
+    }
+
+    /// The text of the copy `FilterListUpdates.chooseList` picks, by the same
+    /// rule: the download only when it parsed and both copies have a version
+    /// and it is at least as new. A rejected download never supplies the text,
+    /// so the element rules always come from the copy whose request rules are
+    /// in use.
+    nonisolated static func chosenText(bundled: String?, downloaded: String?) -> String? {
+        let bundledList = bundled.map { BlockList.parse($0) }
+        let downloadedList = downloaded.flatMap { FilterListUpdates.accept($0) }
+        return FilterListUpdates.usesDownload(bundled: bundledList, downloaded: downloadedList) ? downloaded : bundled
     }
 
     /// Looks up the compiled list for this version, compiling it when needed.
@@ -501,6 +575,66 @@ final class ContentBlocker {
         return await store.compile(identifier, json)
     }
 
+    /// Compiles the element rules as their own list, named by a hash of their
+    /// JSON so a changed list compiles again. If WebKit rejects a selector, the
+    /// chunk the error names is dropped and one more compile is tried; if that
+    /// fails too, element hiding stays off and request blocking is untouched.
+    private static func cosmeticRuleList(for filters: CosmeticFilters) async -> WKContentRuleList? {
+        guard let store = WKContentRuleListStore.default() else { return nil }
+        let json = await Task.detached(priority: .utility) { filters.contentRuleListJSON() }.value
+        guard json != "[]" else { return nil }
+        return await compiledCosmetic(json, store: store)
+    }
+
+    private static func compiledCosmetic(
+        _ json: String,
+        store: WKContentRuleListStore,
+        retries: Int = 5
+    ) async -> WKContentRuleList? {
+        let identifier = "zsync-cosmetic-" + filterListHash(json)
+        if let existing = await store.lookUp(identifier) { return existing }
+        let (list, error) = await store.compileResult(identifier, json)
+        if let list { return list }
+        // Each retry drops only the selector the error names, so a list with a
+        // handful of bad selectors still compiles; the budget keeps a list the
+        // error reports badly from costing unlimited compiles.
+        guard retries > 0,
+              let error,
+              let reduced = droppingNamedSelectors(from: json, error: error),
+              reduced != json else { return nil }
+        return await compiledCosmetic(reduced, store: store, retries: retries - 1)
+    }
+
+    /// `json` without the selectors the compile error names. A rule carries up
+    /// to 250 selectors in one string, so one bad selector used to cost its
+    /// whole chunk; the rule is split and only the named selectors are dropped.
+    private nonisolated static func droppingNamedSelectors(from json: String, error: Error) -> String? {
+        let message = error.localizedDescription
+        guard let data = json.data(using: .utf8),
+              let rules = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
+        var changed = false
+        let reduced: [[String: Any]] = rules.compactMap { rule in
+            guard let action = rule["action"] as? [String: Any],
+                  let selectorText = action["selector"] as? String else { return rule }
+            // Selectors are joined with ",\n", which no one-line selector can
+            // contain, so splitting cannot break a selector apart.
+            let selectors = selectorText.components(separatedBy: ",\n")
+            let kept = selectors.filter { !message.contains($0) }
+            guard kept.count < selectors.count else { return rule }
+            changed = true
+            guard !kept.isEmpty else { return nil }
+            var updatedAction = action
+            updatedAction["selector"] = kept.joined(separator: ",\n")
+            var updatedRule = rule
+            updatedRule["action"] = updatedAction
+            return updatedRule
+        }
+        guard changed, !reduced.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: reduced),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        return text
+    }
+
     private static func firstList(in category: BlockCategory) -> FilterList? {
         FilterList.all.first { $0.category == category }
     }
@@ -509,7 +643,7 @@ final class ContentBlocker {
     /// the store doesn't grow. Identifiers of a list still in use stay.
     private nonisolated static func removeStaleRuleLists(keeping active: Set<String>) async {
         guard let store = WKContentRuleListStore.default() else { return }
-        let prefixes = FilterList.all.map { "zsync-\($0.id)-" }
+        let prefixes = FilterList.all.map { "zsync-\($0.id)-" } + ["zsync-cosmetic-"]
         for identifier in await store.availableIdentifiers()
         where prefixes.contains(where: identifier.hasPrefix) && !active.contains(identifier) {
             await store.remove(identifier)
@@ -630,10 +764,15 @@ final class ContentBlocker {
         static func legacyCompiled(_ category: BlockCategory) -> String { "content_blocking_compiled_\(category.rawValue)" }
         static func on(_ category: BlockCategory) -> String { "content_blocking_\(category.rawValue)" }
         static func sites(_ category: BlockCategory) -> String { "content_blocking_off_for_sites_\(category.rawValue)" }
+        static let cosmetic = "content_blocking_cosmetic"
+        static let compiledCosmetic = "content_blocking_compiled_cosmetic"
     }
 
     private func loadSettings() -> ContentBlockingSettings {
         var loaded = ContentBlockingSettings()
+        loaded.cosmetic = preferences.hasObject(Keys.cosmetic, scope: .standard)
+            ? preferences.bool(Keys.cosmetic, scope: .standard)
+            : true
         for category in BlockCategory.allCases {
             let key = Keys.on(category)
             let on = preferences.hasObject(key, scope: .standard) ? preferences.bool(key, scope: .standard) : true
@@ -646,6 +785,7 @@ final class ContentBlocker {
     }
 
     private func saveSettings(_ settings: ContentBlockingSettings) {
+        preferences.setBool(settings.cosmetic, Keys.cosmetic, scope: .standard)
         for category in BlockCategory.allCases {
             preferences.setBool(settings.isOn(category), Keys.on(category), scope: .standard)
             let sites = (settings.offForSites[category] ?? []).sorted().joined(separator: "\n")
@@ -663,10 +803,14 @@ private extension WKContentRuleListStore {
     }
 
     func compile(_ identifier: String, _ json: String) async -> WKContentRuleList? {
-        await withCheckedContinuation { continuation in
+        await compileResult(identifier, json).0
+    }
+
+    func compileResult(_ identifier: String, _ json: String) async -> (WKContentRuleList?, Error?) {
+        await withCheckedContinuation { (continuation: CheckedContinuation<(WKContentRuleList?, Error?), Never>) in
             compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, error in
                 if let error { NSLog("Content rule list %@ failed to compile: %@", identifier, error.localizedDescription) }
-                continuation.resume(returning: list)
+                continuation.resume(returning: (list, error))
             }
         }
     }

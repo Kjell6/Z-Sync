@@ -177,6 +177,26 @@
         }
       }
     },
+    "blocking.cosmetic": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide ad spaces"
+          }
+        }
+      }
+    },
+    "blocking.cosmetic_detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hides the empty boxes left where ads were blocked."
+          }
+        }
+      }
+    },
     "blocking.off_in_settings": {
       "localizations": {
         "en": {

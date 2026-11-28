@@ -2826,6 +2826,17 @@
         }
       }
     },
+    "browser.new_tab_menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New tab"
+          }
+        }
+      }
+    },
     "browser.open_short": {
       "localizations": {
         "en": {

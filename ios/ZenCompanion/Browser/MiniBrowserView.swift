@@ -28,6 +28,9 @@ struct MiniBrowserView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.spacesDrawer) private var spacesDrawer
+    /// A phone on its side. Only then does the chrome become a rail on the
+    /// right edge; portrait and every iPad keep the floating bar and dock.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     /// Stands in for the frame between the last page going and the cover closing.
     @State private var placeholder = MiniBrowserModel(initialURL: nil)
     /// The native address field owns the real first responder; this mirrors it
@@ -261,6 +264,154 @@ struct MiniBrowserView: View {
         return page.themeColor ?? Palette.background(pageScheme(page))
     }
 
+    // MARK: - Landscape rail
+
+    /// iPhone landscape: one vertical rail on the right instead of the bar and
+    /// the dock. Keyed on the size class alone, so an iPad keeps the dock.
+    private var railShown: Bool { verticalSizeClass == .compact }
+
+    /// How much of the width the rail takes from the page and the deck.
+    private var railInset: CGFloat { railShown ? MiniBrowserRailMetrics.width : 0 }
+
+    /// The page's menu in landscape, beside the rail and level with its
+    /// ellipsis. Only while it is open: nothing else of the chrome is here.
+    private var railMenu: some View {
+        MiniBrowserChrome(
+            model: model,
+            pages: pages,
+            space: space,
+            allSpaces: allSpaces,
+            canSave: canSave,
+            onClose: { leaveBrowser() },
+            addressEditing: addressEditing,
+            onPickSuggestion: pickSuggestion,
+            onPickVisit: pickVisit,
+            onOpenPages: openOverview,
+            overviewShown: overviewControls,
+            onNewPage: { overviewControls ? openNewPage() : openNewPageFromBar() },
+            onOpenHistory: openHistory,
+            onOpenDownloads: openDownloads,
+            onCloseAll: { confirmCloseAll = true },
+            onToggleMenu: { model.toggleMenu() },
+            navBar: { EmptyView() },
+            screenWidth: paneWidth,
+            railLayout: true
+        )
+        // Wide enough for the tools card, and no taller than the room above
+        // the rail's menu button: the panel scrolls inside that band.
+        .frame(maxWidth: 380)
+        .frame(maxHeight: menuRoom)
+        .padding(.trailing, railInset + 8)
+        .padding(.bottom, MiniBrowserRailMetrics.menuLift(safeBottom: safeBottom))
+        .padding(.top, 12)
+        .padding(.leading, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .environment(\.colorScheme, privateChrome ? .dark : scheme)
+        .environment(\.browserInk, privateChrome ? .white : nil)
+        .allowsHitTesting(!committingPull)
+        .accessibilityHidden(spacesDrawer?.isOpen == true)
+    }
+
+    /// The room an open page menu has in landscape: from the top of the page
+    /// down to the rail's menu button.
+    private var menuRoom: CGFloat {
+        max(140, pageFrame.maxY - MiniBrowserRailMetrics.menuLift(safeBottom: safeBottom) - 20)
+    }
+
+    /// The rail: the page's controls, or the overview's, never both.
+    private var rail: some View {
+        Group {
+            if overviewControls {
+                MiniBrowserOverviewRail(
+                    pages: pages,
+                    safeBottom: safeBottom,
+                    onOpenHistory: openHistory,
+                    onNewPage: openNewPage,
+                    onCloseAll: { confirmCloseAll = true }
+                )
+            } else {
+                MiniBrowserPageRail(
+                    model: model,
+                    page: pages.active,
+                    pages: pages,
+                    safeBottom: safeBottom,
+                    onBeginAddressEdit: beginAddressEditing,
+                    onReturnToOpener: returnToOpener,
+                    onOpenPages: openOverview,
+                    onNewPage: openNewPageFromBar,
+                    onToggleMenu: { model.toggleMenu() }
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        .environment(\.colorScheme, privateChrome ? .dark : scheme)
+        .environment(\.browserInk, privateChrome ? .white : nil)
+        .accessibilityHidden(spacesDrawer?.isOpen == true)
+    }
+
+    /// The address edit in landscape: the field floats at the top of the page
+    /// area, the suggestions sit right under it. The page behind recedes the
+    /// same way it does in portrait.
+    private var railComposer: some View {
+        VStack(spacing: 8) {
+            MiniBrowserTopBar(
+                model: model,
+                page: pages.active,
+                pages: pages,
+                addressEditing: true,
+                menuOpen: false,
+                revealsNewPage: false,
+                onToggleMenu: {},
+                isAddressFocused: $isAddressFocused,
+                swipeOffset: .constant(0),
+                pageSpan: 0,
+                onBeginAddressEdit: beginAddressEditing,
+                onCancel: cancelAddressEditing,
+                onSubmit: submitAddress,
+                onReturnToOpener: returnToOpener,
+                onSwipeStart: {},
+                onSwipeEnd: { _ in }
+            )
+
+            if !model.suggestionRows.isEmpty {
+                ScrollView {
+                    AddressSuggestionList(
+                        rows: model.suggestionRows,
+                        text: Binding(get: { model.addressText }, set: { model.addressText = $0 }),
+                        ink: privateChrome ? .white : Palette.ink(scheme),
+                        onPickSuggestion: pickSuggestion,
+                        onPickVisit: pickVisit
+                    )
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+                // Below the keys nothing can be read or tapped: the list ends
+                // where the keyboard starts.
+                .frame(maxHeight: suggestionRoom)
+                .floatingGlassPanel(cornerRadius: 22)
+            }
+        }
+        .frame(maxWidth: 520)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.trailing, railInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.colorScheme, privateChrome ? .dark : scheme)
+        .environment(\.browserInk, privateChrome ? .white : nil)
+        // The dock carries these in portrait; in landscape the field stands
+        // alone, so it asks for its own rows.
+        .onChange(of: model.addressText) { _, _ in
+            model.refreshSuggestions(isEditing: addressEditing)
+        }
+        .onChange(of: addressEditing) { _, editing in
+            model.refreshSuggestions(isEditing: editing)
+        }
+    }
+
+    /// How tall the suggestion list may get before the keyboard covers it.
+    private var suggestionRoom: CGFloat {
+        max(44, pageFrame.maxY - keyboardOverlap - MiniBrowserChromeMetrics.navBarHeight - 32)
+    }
+
     /// A private page is dark, whatever the system says.
     private func pageScheme(_ page: MiniBrowserModel) -> ColorScheme {
         page.isPrivate ? .dark : scheme
@@ -462,6 +613,10 @@ struct MiniBrowserView: View {
                     pageFrame = $0
                     paneWidth = $0.width
                 }
+                // Landscape: the page ends at the rail's left edge, so no web
+                // content ever runs under it. The measured frame above is the
+                // page's own, which the deck and every flight are built on.
+                .padding(.trailing, railInset)
                 .zIndex(pageFloats ? 2 : 0)
 
                 if showOverview {
@@ -472,12 +627,13 @@ struct MiniBrowserView: View {
                 }
 
                 // The page runs out into a soft blur at the bottom instead of
-                // stopping against the controls.
+                // stopping against the controls. Landscape's rail leaves the
+                // bottom free, so nothing fades there.
                 PageBottomFade()
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     // Back before the card has finished growing, so the page
                     // does not change at the bottom when the card goes.
-                    .opacity(chromeHidden || (showOverview && expandingCardID == nil) ? 0 : 1)
+                    .opacity(railShown || chromeHidden || (showOverview && expandingCardID == nil) ? 0 : 1)
                     .animation(barMotion, value: barCollapsed)
                     .animation(.easeOut(duration: 0.12), value: showOverview)
                     .animation(.easeOut(duration: 0.3), value: expandingCardID)
@@ -503,12 +659,30 @@ struct MiniBrowserView: View {
                         .zIndex(5)
                 }
 
-                chrome
-                    // Private pages wear the dark chrome, with the system's
-                    // own white for its glyphs; the overview keeps the app's look.
-                    .environment(\.colorScheme, privateChrome ? .dark : scheme)
-                    .environment(\.browserInk, privateChrome ? .white : nil)
-                    .zIndex(6)
+                if !railShown {
+                    chrome
+                        // Private pages wear the dark chrome, with the system's
+                        // own white for its glyphs; the overview keeps the app's look.
+                        .environment(\.colorScheme, privateChrome ? .dark : scheme)
+                        .environment(\.browserInk, privateChrome ? .white : nil)
+                        .zIndex(6)
+                }
+
+                if railShown {
+                    rail
+                        .zIndex(6)
+
+                    if model.menuExpanded {
+                        railMenu
+                            .transition(.opacity)
+                            .zIndex(6)
+                    }
+
+                    if addressEditing {
+                        railComposer
+                            .zIndex(7)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .background {
@@ -523,6 +697,14 @@ struct MiniBrowserView: View {
                     }
                 }
                 .ignoresSafeArea()
+            }
+            .onChange(of: railShown) { _, _ in
+                // The home indicator's inset changes with the orientation, and
+                // the rail and the bar both hang from it.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    safeBottom = Self.windowSafeBottom()
+                }
             }
             .onChange(of: pageFloats) { _, floats in
                 guard !floats, !privateCoverHolds else { return }
@@ -672,8 +854,11 @@ struct MiniBrowserView: View {
             reveal: overviewReveal,
             aheadReveal: aheadReveal,
             topInset: pageFrame.minY,
-            bottomClearance: MiniBrowserChromeMetrics.overviewDockHeight + MiniBrowserChromeMetrics.overviewDockLift
-                + chromeBottomPadding + 10,
+            bottomClearance: railShown
+                ? 24
+                : MiniBrowserChromeMetrics.overviewDockHeight + MiniBrowserChromeMetrics.overviewDockLift
+                    + chromeBottomPadding + 10,
+            trailingInset: railInset,
             onOpenSettings: onOpenSettings,
             onOpen: closeOverview(to:)
         )
@@ -775,6 +960,8 @@ struct MiniBrowserView: View {
     /// glass; only its layout viewport ends above the bar, so cookie banners
     /// and sticky CTAs lay out in the visible strip instead of under it.
     private var pageBottomClearance: CGFloat {
+        // Landscape keeps the bottom free: the rail owns the vertical edge.
+        guard !railShown else { return 0 }
         // Nothing to keep clear of while the chrome is away, the find bar's
         // turn included.
         guard !chromeHidden else { return 0 }

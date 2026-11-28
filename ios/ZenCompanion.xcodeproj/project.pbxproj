@@ -153,6 +153,7 @@
 		8C2955721BB4ED37977DAF5C /* hawk-authorization-resource.json in Resources */ = {isa = PBXBuildFile; fileRef = 0C681ADF244151364CE1BABE /* hawk-authorization-resource.json */; };
 		8C97612A8497B30C7DC28ACC /* wire-deleted-string.json in Resources */ = {isa = PBXBuildFile; fileRef = B80B0ECE9DCD189D0E129E3F /* wire-deleted-string.json */; };
 		8D112825F916F445D3715445 /* crypto-unbundle-account-keys.json in Resources */ = {isa = PBXBuildFile; fileRef = A13AC75BB1EE3A6AD9DC163E /* crypto-unbundle-account-keys.json */; };
+		8D4962541FF4C2BBA53FFE4C /* MiniBrowserRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = B34628F26F54C7ED678A8ABE /* MiniBrowserRail.swift */; };
 		8DEFFE49DADD0DD6973A6AFD /* SettingsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 281D2EC999256353D723B96D /* SettingsModelTests.swift */; };
 		8DF4C4FD1FEB032A624A80C6 /* BrowserModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63D3F179AA4CFC003509DDEB /* BrowserModelTests.swift */; };
 		8E47A3B8E44CD4147E764DBA /* PageTitle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 827188806D099B9F7AF2BEDB /* PageTitle.swift */; };
@@ -424,6 +425,7 @@
 		B222AF8E8E75B84E51DA3C99 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B2AC0312CAFC56B7E8D88890 /* ForceDarkScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForceDarkScript.swift; sourceTree = "<group>"; };
 		B30D9B7403CDA1EE82D8705C /* bso-ids-percent-encoding.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "bso-ids-percent-encoding.json"; sourceTree = "<group>"; };
+		B34628F26F54C7ED678A8ABE /* MiniBrowserRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniBrowserRail.swift; sourceTree = "<group>"; };
 		B3EE1F1C68EC0EBC19D94349 /* FaviconView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaviconView.swift; sourceTree = "<group>"; };
 		B4D1CA0FC99EA94F707927FC /* WhatsNewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsNewTests.swift; sourceTree = "<group>"; };
 		B62B4E79CB03C6DEA0D5D160 /* crypto-sync-key-bundle-kb-zero.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "crypto-sync-key-bundle-kb-zero.json"; sourceTree = "<group>"; };
@@ -599,6 +601,7 @@
 				29BDECE22C281907CD422AF2 /* MiniBrowserChrome.swift */,
 				3AE92CB1C958DA9581C29AB6 /* MiniBrowserGlass.swift */,
 				2058D8CE3FB57598C1EFB484 /* MiniBrowserModel.swift */,
+				B34628F26F54C7ED678A8ABE /* MiniBrowserRail.swift */,
 				97D3637F7C3D1A54FA941E1A /* MiniBrowserRepresentable.swift */,
 				9B9C27DE87E0085284EC33C1 /* MiniBrowserView.swift */,
 				DD4445F6C1EB63279A6E748E /* MiniBrowserWebDriver.swift */,
@@ -1126,6 +1129,7 @@
 				D8C2CF74BC6906019D918CBC /* MiniBrowserChrome.swift in Sources */,
 				AFE54951016753BB6ECE0D7F /* MiniBrowserGlass.swift in Sources */,
 				FAF161B20F38FB133E565A64 /* MiniBrowserModel.swift in Sources */,
+				8D4962541FF4C2BBA53FFE4C /* MiniBrowserRail.swift in Sources */,
 				994D5D037AFA4659819A717A /* MiniBrowserRepresentable.swift in Sources */,
 				4C2B4D57E6249A59DA7DEE93 /* MiniBrowserView.swift in Sources */,
 				D5C5AA05D09CD793A31D1E61 /* MiniBrowserWebDriver.swift in Sources */,

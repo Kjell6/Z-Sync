@@ -111,6 +111,15 @@ enum LeaveAction: Equatable {
     case discard
 }
 
+/// How ending the address edit of a page that never got an address goes. Such
+/// a page is a tab the user did not want: it closes instead of staying empty.
+enum EmptyAddressEnding: Equatable {
+    /// The page before it comes back on screen.
+    case back(previousID: String)
+    /// Nothing came before it: the open pages' overview takes its place.
+    case overview
+}
+
 enum KeptPagesPolicy {
     /// A kept page stays and takes its latest address. Any other page stays too,
     /// unless "Keep only chosen pages" is on. Even then a page is not kept
@@ -383,6 +392,32 @@ final class OpenPagesStore: MiniBrowserPageHost {
         persist()
     }
 
+    // MARK: - A new page left without an address
+
+    /// A page still waiting for its first address, whose address edit is
+    /// ending: that tab was never wanted, so it closes. Nil for a page that
+    /// loaded something, which stays as it is.
+    func emptyAddressEnding(of id: String) -> EmptyAddressEnding? {
+        guard let page = page(id), page.model.opensWithSearch else { return nil }
+        if let previous = neighbours.previous, previous.id != id {
+            return .back(previousID: previous.id)
+        }
+        return .overview
+    }
+
+    /// Ends a page nothing was ever loaded in: the page before it comes back,
+    /// or the overview does when none came before. Returns the page left on
+    /// screen, nil when no page is left.
+    @discardableResult
+    func endEmptyAddress(_ id: String) -> OpenPage? {
+        guard let ending = emptyAddressEnding(of: id) else { return page(id) }
+        if case .back(let previousID) = ending {
+            activate(previousID)
+        }
+        close(id)
+        return active
+    }
+
     // MARK: - Closing
 
     /// Ends a page. Back on screen comes the page that opened it, otherwise
@@ -413,8 +448,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
     }
 
     /// Ends every page. The browser, if it was open, closes with them.
-    func closeAll() {
-        for page in pages {
+    func closeAll() {        for page in pages {
             page.model.commitPendingPinSave()
             page.model.sleep()
         }
@@ -759,7 +793,8 @@ final class OpenPagesStore: MiniBrowserPageHost {
 
     private struct SavedPage: Codable {
         let id: String
-        let url: URL
+        /// A page without one was never a real page; it is not restored.
+        let url: URL?
         let title: String
         let keptAt: Date
         let lastUsedAt: Date
@@ -773,8 +808,11 @@ final class OpenPagesStore: MiniBrowserPageHost {
 
     private static func read(from directory: URL) -> [SavedPage] {
         guard let data = try? Data(contentsOf: directory.appendingPathComponent(fileName)) else { return [] }
-        // A damaged file loses the list, not the app.
-        return (try? JSONDecoder().decode([SavedPage].self, from: data)) ?? []
+        // A damaged file loses the list, not the app. A page written without
+        // an address — by an older build, or a kept page that never loaded —
+        // has nothing to reopen and goes.
+        let saved = (try? JSONDecoder().decode([SavedPage].self, from: data)) ?? []
+        return saved.filter { $0.url != nil }
     }
 
     private static func isWebAddress(_ url: URL?) -> Bool {

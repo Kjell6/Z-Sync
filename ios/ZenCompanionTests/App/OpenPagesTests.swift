@@ -358,6 +358,72 @@ final class OpenPagesTests: XCTestCase {
         XCTAssertTrue(page.isKept)
     }
 
+    // MARK: - A new page left without an address
+
+    func testCancellingANewPagesAddressPutsThePageBeforeBack() {
+        let pages = store()
+        let first = pages.open(url: a)
+        let blank = pages.open(url: nil)
+
+        XCTAssertEqual(pages.emptyAddressEnding(of: blank.id), .back(previousID: first.id))
+
+        pages.endEmptyAddress(blank.id)
+
+        XCTAssertNil(pages.page(blank.id), "The empty tab goes")
+        XCTAssertEqual(pages.activeID, first.id, "The page that was there comes back")
+    }
+
+    func testANewPageAloneEndsItsEditAtTheOverview() {
+        let pages = store()
+        let blank = pages.open(url: nil)
+
+        XCTAssertEqual(pages.emptyAddressEnding(of: blank.id), .overview)
+
+        let left = pages.endEmptyAddress(blank.id)
+
+        XCTAssertNil(left, "The overview takes its place")
+        XCTAssertNil(pages.activeID)
+        XCTAssertTrue(pages.pages.isEmpty)
+    }
+
+    func testCancellingALoadedPagesAddressKeepsThePage() {
+        let pages = store()
+        _ = pages.open(url: a)
+        let loaded = pages.open(url: b)
+
+        XCTAssertNil(pages.emptyAddressEnding(of: loaded.id))
+
+        let left = pages.endEmptyAddress(loaded.id)
+
+        XCTAssertEqual(left?.id, loaded.id)
+        XCTAssertEqual(pages.activeID, loaded.id)
+        XCTAssertEqual(pages.pages.count, 2)
+    }
+
+    func testAPageWrittenWithoutAnAddressIsNotWrittenOrRestored() throws {
+        let directory = tempDirectory()
+        let pages = store(directory: directory)
+        let blank = pages.open(url: nil)
+        // Even marked to stay, it has nothing to reopen.
+        blank.keptAt = Date()
+        pages.writeKeptPages()
+
+        XCTAssertTrue(store(directory: directory).pages.isEmpty)
+
+        // A file from an older build may hold one anyway.
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = Date().timeIntervalSinceReferenceDate
+        let written = """
+        [{"id":"gone","url":null,"title":"","keptAt":\(now),"lastUsedAt":\(now)},
+         {"id":"kept","url":"https://a.example/","title":"A","keptAt":\(now),"lastUsedAt":\(now)}]
+        """
+        try Data(written.utf8).write(to: directory.appendingPathComponent("pages.json"), options: .atomic)
+
+        let reopened = store(directory: directory)
+        XCTAssertEqual(reopened.pages.map(\.url), [a])
+        XCTAssertEqual(reopened.pages.map(\.id), ["kept"])
+    }
+
     // MARK: - Closing by themselves
 
     func testKeptPagesCloseAfterTheChosenPeriod() {

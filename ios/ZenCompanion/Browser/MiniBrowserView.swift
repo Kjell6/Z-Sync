@@ -39,6 +39,10 @@ struct MiniBrowserView: View {
     /// First-frame search chrome when opened from the search pill, so the
     /// sheet never animates unfocused → focused (X button, toolbar, alignment).
     @State private var startsInSearch: Bool
+    /// Why the address edit is ending, while it is: a field that resigned for
+    /// a submitted address leaves the page alone, a field that went by itself
+    /// (a tap off it, the keyboard swiped down) cancels the edit.
+    @State private var addressEnding: AddressEnding?
     /// Chrome springs stay off while the sheet presents, so the address bar
     /// rides the sheet instead of running a second animation.
     @State private var animateAddressChrome = false
@@ -103,6 +107,15 @@ struct MiniBrowserView: View {
     /// How far the address bar swipe has moved the page.
     @State private var pageSwipe: CGFloat = 0
     @State private var paneWidth: CGFloat = 0
+
+    /// Why the address edit is ending, while it is. See `addressEnding`.
+    private enum AddressEnding {
+        /// An address was submitted or picked: the page keeps it.
+        case submitted
+        /// The edit was dismissed, by its button or by the keyboard leaving:
+        /// a page that never loaded an address goes with it.
+        case cancelled
+    }
 
     init(
         pages: OpenPagesStore,
@@ -632,12 +645,15 @@ struct MiniBrowserView: View {
                     // hit a live editor.
                     DispatchQueue.main.async {
                         guard !isAddressFocused else { return }
-                        editingAddress = false
-                        startsInSearch = false
-                        DispatchQueue.main.async {
-                            guard !isAddressFocused else { return }
-                            model.restoreAddressDisplay()
+                        let ending = addressEnding
+                        addressEnding = nil
+                        guard ending != nil else {
+                            // The keyboard left without a submit: the edit was
+                            // cancelled, and a new page with nothing in it goes.
+                            cancelAddressEditing()
+                            return
                         }
+                        finishAddressEditing()
                     }
                 }
             }
@@ -857,6 +873,9 @@ private extension MiniBrowserView {
     /// step. A new page goes straight into the address field, the same way a
     /// tap on the bar does: the bar opens up while the keyboard comes.
     private func activePageChanged() {
+        // No cancel: a page change is not the user dismissing the address, and
+        // the page being left keeps its own ending.
+        addressEnding = .cancelled
         if isAddressFocused { isAddressFocused = false }
         keyboardOverlap = 0
         guard model.opensWithSearch else {
@@ -871,6 +890,7 @@ private extension MiniBrowserView {
     }
 
     private func startNewPageSearch() {
+        addressEnding = nil
         startsInSearch = true
         editingAddress = true
         DispatchQueue.main.async { isAddressFocused = true }
@@ -1450,46 +1470,60 @@ private extension MiniBrowserView {
     private func beginAddressEditing() {
         // The full URL is written while the collapsed bar is still a label.
         // The text field is created afterwards, already holding that string.
+        addressEnding = nil
         model.prepareAddressForEditing()
         model.collapseMenu()
         editingAddress = true
     }
 
+    /// The edit ended and the field let go: the composer goes, and the short
+    /// label comes back once the editor is gone.
+    private func finishAddressEditing() {
+        editingAddress = false
+        startsInSearch = false
+        DispatchQueue.main.async {
+            guard !isAddressFocused else { return }
+            model.restoreAddressDisplay()
+        }
+    }
+
+    /// The edit ends without an address. A page that never loaded one is a tab
+    /// the user did not want: it goes, and the page before it comes back, or
+    /// the open pages when nothing came before. A loaded page stays as it is.
     private func cancelAddressEditing() {
-        if model.pageURL != nil {
-            if isAddressFocused {
-                isAddressFocused = false
-            } else {
-                editingAddress = false
-                startsInSearch = false
-                model.restoreAddressDisplay()
-            }
-        } else if let page = pages.active {
-            // A new page nothing was typed into: it ends, and the page before
-            // it comes back. The last one closes the browser.
-            if let previous = pages.neighbours.previous {
-                slideBack(from: page, to: previous)
-            } else if pages.pages.count > 1 {
-                pages.close(page.id)
-            } else {
-                leaveBrowser()
-            }
+        // Either way an ending: the unfocus that follows is this one, not the
+        // keyboard leaving on its own.
+        addressEnding = .cancelled
+        // The browser is closing: the page goes with the session, not back to
+        // another one.
+        guard !leaving else {
+            finishAddressEditing()
+            return
+        }
+        guard let page = pages.active, let ending = pages.emptyAddressEnding(of: page.id) else {
+            endAddressEditing()
+            return
+        }
+        endAddressEditing()
+        switch ending {
+        case .back:
+            slideBack(from: page)
+        case .overview:
+            // The empty page goes and the deck takes its place, the way the
+            // drawer's close fades it in: no cut to an empty screen.
+            fadeOverviewIn()
+            pages.endEmptyAddress(page.id)
         }
     }
 
     /// The way back from a new page runs the way it came: the keyboard goes
     /// down while the page before slides in from the side, live.
-    private func slideBack(from page: OpenPage, to previous: OpenPage) {
+    private func slideBack(from page: OpenPage) {
         pages.prepareNeighbours()
         peeking = true
         // Resign first: the field goes once it has let go, so the keyboard
         // leaves with the page instead of waiting for it.
-        if isAddressFocused {
-            isAddressFocused = false
-        } else {
-            editingAddress = false
-            startsInSearch = false
-        }
+        endAddressEditing()
         withAnimation(
             .spring(duration: 0.34, bounce: 0),
             completionCriteria: .logicallyComplete
@@ -1500,8 +1534,7 @@ private extension MiniBrowserView {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 // The page that slid in stays; closing alone would pick by list.
-                pages.activate(previous.id)
-                pages.close(page.id)
+                pages.endEmptyAddress(page.id)
                 peeking = false
                 pageSwipe = 0
             }
@@ -1531,25 +1564,29 @@ private extension MiniBrowserView {
         // Resolve first. Closing the field clears the "just submitted" latch,
         // and a text change in between must not start a suggest request.
         model.submitAddress()
-        endAddressEditing()
+        endAddressEditing(afterSubmit: true)
     }
 
     private func pickSuggestion(_ suggestion: String) {
         model.selectSuggestion(suggestion)
-        endAddressEditing()
+        endAddressEditing(afterSubmit: true)
     }
 
     private func pickVisit(_ visit: BrowserVisit) {
         model.openVisit(visit)
-        endAddressEditing()
+        endAddressEditing(afterSubmit: true)
     }
 
-    private func endAddressEditing() {
+    /// Ends the edit. The field lets go first; the composer and the short
+    /// label follow once it has. A submitted address marks the ending, so the
+    /// page is not taken for a new one that was cancelled: the URL reaches
+    /// the page only once the load starts.
+    private func endAddressEditing(afterSubmit: Bool = false) {
+        if afterSubmit { addressEnding = .submitted }
         if isAddressFocused {
             isAddressFocused = false
         } else {
-            editingAddress = false
-            startsInSearch = false
+            finishAddressEditing()
         }
     }
 

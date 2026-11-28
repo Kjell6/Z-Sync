@@ -53,6 +53,7 @@ import de.kjell.zencompanion.data.SearchEngineValidation
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.PreferencesState
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.ZenListCardCorner
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenListValue
@@ -373,7 +374,8 @@ private fun SettingsAccountCard(
 
         FilledTonalIconButton(
             onClick = onSignOut,
-            shapes = IconButtonDefaults.shapes(shape = RoundedCornerShape(16.dp)),
+            // Same corner as the account card beside it.
+            shapes = IconButtonDefaults.shapes(shape = RoundedCornerShape(ZenListCardCorner)),
             colors = IconButtonDefaults.filledTonalIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
                 contentColor = MaterialTheme.colorScheme.error,

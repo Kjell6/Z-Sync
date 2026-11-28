@@ -162,14 +162,15 @@ struct SettingsSheet: View {
                 .font(.system(size: 16.5, weight: .semibold))
                 .foregroundStyle(Color.red)
                 .offset(x: 2.5) // balances the asymmetric glyph
-                .frame(width: 44)
+                .frame(width: 54)
                 // As tall as the account card beside it, however many lines
                 // the card shows.
                 .frame(minHeight: 54, maxHeight: .infinity)
-                .modifier(DomedFill(shape: RoundedRectangle(cornerRadius: Palette.liftCornerRadius, style: .continuous), scheme: scheme, fill: Color.red.opacity(scheme == .dark ? 0.15 : 0.08)))
-                .glassRim(cornerRadius: Palette.liftCornerRadius)
+                // Same flat squircle as the account card beside it; only the red tint
+                // sets it apart.
+                .groupedCard(scheme, fill: Color.red.opacity(scheme == .dark ? 0.15 : 0.08))
         }
-        .buttonStyle(LiquidPressButtonStyle())
+        .buttonStyle(PressedButtonStyle())
         .accessibilityLabel(Text(account.isDemo ? "demo.exit" : "home.sign_out"))
     }
 

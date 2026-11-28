@@ -2,7 +2,7 @@
 
 **Controller:** Kjell Behrends, Germany  
 **Contact:** [Support@Kjell.cc](mailto:Support@Kjell.cc)  
-**Last updated:** 14 November 2026
+**Last updated:** 28 November 2026
 
 Z-Sync ("the app") is an independent mobile app. It lets you view the spaces and tabs of your own Mozilla account Sync and send links into them. This policy explains which data the app processes, where it goes, and what rights you have.
 

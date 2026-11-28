@@ -16,6 +16,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +33,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -58,10 +62,14 @@ import de.kjell.zencompanion.ui.sheets.ContentBlockingSetupScreen
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.OnboardingStore
 import de.kjell.zencompanion.ui.screens.OnboardingScreen
+import de.kjell.zencompanion.ui.sendtab.SendTabHintBanner
+import de.kjell.zencompanion.ui.sendtab.SendTabHints
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.ZenTheme
+import de.kjell.zencompanion.ui.theme.ZenLayout
 import java.util.UUID
 import kotlinx.coroutines.delay
 
@@ -223,6 +231,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     }
     val pages = remember { BrowserPages.shared(context, viewModel.browserRepository) }
     val openPages by pages.store.pages.collectAsState()
+    /** The short line after tabs arrived from another device. */
+    var sendHint by remember { mutableStateOf<de.kjell.zencompanion.ui.sendtab.SendTabHint?>(null) }
 
     // The browser's pin path follows the account, including a sign-out that
     // happened while a page stayed open.
@@ -342,6 +352,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                     viewModel.appCameToForeground()
                     pages.closeExpired()
                 }
+                // Start and every return to the foreground: collect tabs other
+                // devices sent while the app was away (or just now).
+                Lifecycle.Event.ON_RESUME -> viewModel.receiveSentTabs()
                 Lifecycle.Event.ON_STOP ->
                     if ((context as? Activity)?.isChangingConfigurations != true) {
                         viewModel.appWentToBackground()
@@ -376,6 +389,28 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         showSettings = false
         showActivity = false
         openBrowser(url, null, fromAnotherApp = true)
+    }
+
+    // Tabs another device sent: every one becomes an open page, the newest
+    // last and therefore on screen. Without a browser up, the newest opens.
+    LaunchedEffect(Unit) {
+        viewModel.receivedTabs.collect { tabs ->
+            tabs.forEach { tab -> pages.open(tab.url, tab.title) }
+            sendHint = SendTabHints.forTabs(tabs)
+            if (activeBrowserLaunch == null && tabs.isNotEmpty()) {
+                finishLeaving()
+                showSettings = false
+                showActivity = false
+                val newest = tabs.last()
+                activeBrowserLaunch = BrowserLaunch(newest.url, newest.title, overview = false)
+            }
+        }
+    }
+
+    LaunchedEffect(sendHint) {
+        if (sendHint == null) return@LaunchedEffect
+        delay(3_000)
+        sendHint = null
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -440,6 +475,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                         currentSpace = currentSpace,
                         allSpaces = spaces,
                         browserRepository = viewModel.browserRepository,
+                        sendTabProvider = viewModel.sendTabProvider,
                         onDismiss = { activeBrowserLaunch = null },
                         onLeave = {
                             // Shot now, while the page still shows; the pages
@@ -464,6 +500,18 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                     )
                 }
             }
+        }
+
+        // Above the page and the overview, never in the way of a touch.
+        sendHint?.let { hint ->
+            SendTabHintBanner(
+                hint = hint,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 16.dp, start = 20.dp, end = 20.dp)
+                    .widthIn(max = ZenLayout.MaxContentWidth),
+            )
         }
     }
 

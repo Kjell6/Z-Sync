@@ -10,8 +10,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import de.kjell.zencompanion.sync.SendTabProviders
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.util.Haptics
 
@@ -41,6 +43,7 @@ class ShareActivity : ComponentActivity() {
                     ),
                 )
                 val state by viewModel.state.collectAsState()
+                val sendTabProvider = remember { SendTabProviders.create(applicationContext) }
 
                 LaunchedEffect(viewModel) {
                     viewModel.events.collect { event ->
@@ -72,6 +75,7 @@ class ShareActivity : ComponentActivity() {
                     onSelectSaveKind = viewModel::selectSaveKind,
                     onSave = viewModel::save,
                     onCancel = viewModel::cancel,
+                    sendTabProvider = sendTabProvider,
                 )
             }
         }

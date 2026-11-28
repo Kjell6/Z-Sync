@@ -10,6 +10,9 @@ struct ShareSheetView: View {
 
     @Environment(\.colorScheme) private var scheme
     @State private var model: ShareModel
+    /// The page is being sent to another device: the list takes the picker's
+    /// place, and a successful send finishes the whole share.
+    @State private var deviceModel: SendToDeviceModel?
 
     init(
         itemProviders: [NSItemProvider],
@@ -68,7 +71,11 @@ struct ShareSheetView: View {
                     run: {}
                 )
             case .pick, .saving:
-                picker
+                if let deviceModel {
+                    sendToDevice(deviceModel)
+                } else {
+                    picker
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -207,6 +214,10 @@ struct ShareSheetView: View {
                 .buttonStyle(LiquidPressButtonStyle())
                 .disabled(!model.canSave)
 
+                if model.url != nil {
+                    sendToDeviceButton
+                }
+
                 Button(action: cancel) {
                     Text("common.cancel")
                         .zenFont(16, weight: .medium, design: .rounded)
@@ -220,6 +231,91 @@ struct ShareSheetView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 28)
         }
+    }
+
+    /// The second way out of the sheet, under the primary Pin: another of the
+    /// account's devices takes the page. Outlined and calm, so Pin stays the
+    /// obvious first choice.
+    private var sendToDeviceButton: some View {
+        Button {
+            guard let url = model.url else { return }
+            deviceModel = SendToDeviceModel(
+                provider: SendTabProviders.current(),
+                url: url,
+                title: model.pageTitle
+            )
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "laptopcomputer.and.iphone")
+                    .font(.system(size: 16, weight: .semibold))
+                Text("send_tab.title")
+                    .zenFont(16, weight: .semibold, design: .rounded)
+            }
+            .foregroundStyle(Palette.ink(effectiveScheme))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(
+                Capsule(style: .continuous)
+                    .strokeBorder(Palette.ink(effectiveScheme).opacity(0.28), lineWidth: 1)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressedButtonStyle())
+        .disabled(model.phase == .saving)
+    }
+
+    /// The device list with the share sheet's own chrome: back to Pin, the
+    /// page being sent, and Cancel. A successful send finishes the share the
+    /// way a successful pin does.
+    private func sendToDevice(_ deviceModel: SendToDeviceModel) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                Button {
+                    self.deviceModel = nil
+                } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Palette.ink(effectiveScheme))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressedButtonStyle())
+                .accessibilityLabel(Text("browser.back"))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("send_tab.title")
+                        .zenFont(20, weight: .bold, design: .rounded)
+                        .foregroundStyle(Palette.ink(effectiveScheme))
+                    Text(verbatim: deviceModel.headline)
+                        .zenFont(14, design: .rounded)
+                        .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 10)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 20)
+            .padding(.top, 20)
+
+            SendToDeviceContent(model: deviceModel, inkScheme: effectiveScheme)
+
+            Spacer(minLength: 16)
+
+            Button(action: cancel) {
+                Text("common.cancel")
+                    .zenFont(16, weight: .medium, design: .rounded)
+                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressedButtonStyle())
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+        .onAppear { deviceModel.onFinished = finish }
     }
 
     private func status(title: String, detail: String, systemImage: String? = nil, action: String?, run: @escaping () -> Void) -> some View {

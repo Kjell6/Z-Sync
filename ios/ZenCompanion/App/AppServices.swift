@@ -247,6 +247,9 @@ struct LiveSessionSigningOut: SessionSigningOut {
     }
 
     func signOut() {
+        // Send Tab belongs to the account: its keys, index and inbox go too.
+        // The device record itself goes away with the session destroy below.
+        Task { await SendTabService.shared.reset() }
         endAccount()
         // The browser's pages and history stay; they are written down now so
         // nothing of them waits on a save that may not come.

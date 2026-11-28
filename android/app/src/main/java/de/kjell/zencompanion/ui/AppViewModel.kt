@@ -26,6 +26,9 @@ import de.kjell.zencompanion.data.WhatsNewRepository
 import de.kjell.zencompanion.favicon.FaviconLoader
 import de.kjell.zencompanion.sync.FxAClient
 import de.kjell.zencompanion.sync.FxACrypto
+import de.kjell.zencompanion.sync.ReceivedTab
+import de.kjell.zencompanion.sync.SendTabProvider
+import de.kjell.zencompanion.sync.SendTabProviders
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.SyncError
 import de.kjell.zencompanion.sync.SyncedActivityService
@@ -33,9 +36,13 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.screens.FxAWeb
 import de.kjell.zencompanion.ui.screens.FxAWebLogin
 import de.kjell.zencompanion.ui.screens.sameTabUrl
+import de.kjell.zencompanion.ui.sendtab.SendTabReceiver
 import de.kjell.zencompanion.util.FriendlyError
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -330,6 +337,8 @@ class AppViewModel(
     private val appVersion: String = BuildConfig.VERSION_NAME,
     /** Wall clock for the repeated review prompt; replaceable in tests. */
     private val now: () -> Long = System::currentTimeMillis,
+    /** Send Tab (real, or the demo stand-in); replaceable in tests. */
+    internal val sendTabProvider: SendTabProvider = SendTabProviders.create(appContext),
 ) : ViewModel() {
     // Loaded synchronously at creation so the first composed frame already
     // shows the right screen — no sign-in flash on cold start.
@@ -374,6 +383,15 @@ class AppViewModel(
     private var reloadQueued = false
     private var activityJob: Job? = null
     private var reviewJob: Job? = null
+    private var sendTabJob: Job? = null
+    private val sendTabReceiver = SendTabReceiver(sendTabProvider)
+
+    /** Tabs another device sent, handed to the browser once per arrival. */
+    // A channel, not a SharedFlow: the inbox is already drained, so tabs that
+    // arrive before the browser screen collects must wait here, not vanish.
+    private val _receivedTabs = Channel<List<ReceivedTab>>(Channel.UNLIMITED)
+    val receivedTabs: Flow<List<ReceivedTab>> = _receivedTabs.receiveAsFlow()
+
     private var reloading = false
     private var bootstrapped = false
     private var reviewArmedThisProcess = false
@@ -441,6 +459,12 @@ class AppViewModel(
         _session.value = snapshot
         _sessionNotice.value = null
         initialLoad()
+        // Best effort: publishing this device now means Zen lists it at once.
+        if (!snapshot.isDemo) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { sendTabProvider.registerIfNeeded() }
+            }
+        }
     }
 
     /**
@@ -478,7 +502,12 @@ class AppViewModel(
         // signed-out app (AccountStore's generation check backs this up).
         reloadJob?.cancel()
         activityJob?.cancel()
+        sendTabJob?.cancel()
         val account = AccountStore.load(appContext)?.takeUnless { it.isDemo }
+        // Send Tab's local state belongs to the account that is leaving.
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { sendTabProvider.reset() }
+        }
         AccountStore.clear(appContext)
         SnapshotCache.deleteCachedSnapshot(appContext)
         SnapshotCache.invalidateMemory()
@@ -921,6 +950,21 @@ class AppViewModel(
         val hasWhereToOpen = _session.value == null || _browser.value.snapshot.spaces.isNotEmpty()
         if (_preferences.value.openIntoSearch && hasWhereToOpen) {
             _searchOnOpenPending.value = true
+        }
+    }
+
+    /**
+     * Collects the tabs other devices sent, once per start or return to the
+     * foreground. Failures are silent; demo accounts have no network Send Tab.
+     * Arrivals go to [receivedTabs] for the browser to open.
+     */
+    fun receiveSentTabs() {
+        val session = _session.value ?: return
+        if (session.isDemo) return
+        if (sendTabJob?.isActive == true) return
+        sendTabJob = viewModelScope.launch(Dispatchers.IO) {
+            val tabs = sendTabReceiver.poll()
+            if (tabs.isNotEmpty()) _receivedTabs.send(tabs)
         }
     }
 

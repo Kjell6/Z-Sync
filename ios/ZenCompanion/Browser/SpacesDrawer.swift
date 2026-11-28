@@ -184,10 +184,15 @@ final class SpacesDrawer {
     func close() { settle(open: false) }
 
     /// A page opened from the spaces: the browser shows it, and the drawer
-    /// closes over the change.
-    func showRequestedPage() {
+    /// closes over the change. The cold start closes without the glide and
+    /// without the tick: its page is simply there from the first frame.
+    func showRequestedPage(animated: Bool = true) {
         pageRequests += 1
-        close()
+        if animated {
+            close()
+        } else {
+            settle(open: false, animated: false)
+        }
     }
 
     /// Goes to rest, frame by frame. Not a SwiftUI animation on purpose:
@@ -195,8 +200,9 @@ final class SpacesDrawer {
     /// web views), and an animation interrupted on them could leave the card
     /// drawn where the animation stopped while the drawer already rested
     /// elsewhere. Set on every frame, what is drawn is always the model.
-    private func settle(open: Bool, velocity: CGFloat = 0) {
-        if open != isOpen { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+    /// Without `animated` the drawer is simply put where it ends up.
+    private func settle(open: Bool, velocity: CGFloat = 0, animated: Bool = true) {
+        if animated, open != isOpen { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
         let target: CGFloat = open ? 1 : 0
         isOpen = open
         isTracking = false
@@ -204,6 +210,11 @@ final class SpacesDrawer {
         let start = progress
         guard start != target else {
             ticker.stop()
+            return
+        }
+        guard animated else {
+            ticker.stop()
+            progress = target
             return
         }
         let startVelocity = DrawerMotion.startVelocity(velocity: velocity, travel: travel, towardOpen: open)

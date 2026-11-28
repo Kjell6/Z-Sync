@@ -62,7 +62,7 @@ struct SpacesBrowserView: View {
     @State private var pageWaitingForBlocker: PendingPage?
     /// The spaces behind the browser. With no page open the app starts on
     /// them; otherwise on the open pages' overview.
-    @State private var drawer = SpacesDrawer(isOpen: OpenPagesStore.shared.pages.isEmpty)
+    @State private var drawer: SpacesDrawer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// A page to open once the content-blocking question is answered.
@@ -70,6 +70,8 @@ struct SpacesBrowserView: View {
         let url: URL?
         let title: String?
         let openedFromSpace: Bool
+        /// The launch opens without a move, even through the question.
+        var animated = true
     }
 
     init(
@@ -90,6 +92,13 @@ struct SpacesBrowserView: View {
         self.onDemoTap = onDemoTap
         _model = State(initialValue: BrowserModel(account: account))
         _whatsNew = State(initialValue: WhatsNewStore())
+        // "Open app to: Spaces" is there on the first frame: the drawer must
+        // not slide open under the reader's eyes after the start.
+        let opensOnSpaces = account != nil
+            && LaunchDestination.stored(in: AppServices.preferences) == .spaces
+        _drawer = State(initialValue: SpacesDrawer(
+            isOpen: OpenPagesStore.shared.pages.isEmpty || opensOnSpaces
+        ))
     }
 
     private var isSignedIn: Bool { account != nil }
@@ -410,7 +419,12 @@ struct SpacesBrowserView: View {
             guard let page = pageWaitingForBlocker else { return }
             pageWaitingForBlocker = nil
             if ContentBlocker.shared.asked {
-                openPage(url: page.url, title: page.title, openedFromSpace: page.openedFromSpace)
+                openPage(
+                    url: page.url,
+                    title: page.title,
+                    openedFromSpace: page.openedFromSpace,
+                    animated: page.animated
+                )
             }
         }) {
             ContentBlockingSetupView(scheme: effectiveScheme)
@@ -512,8 +526,8 @@ struct SpacesBrowserView: View {
         presentBrowser(url: url, title: tab.displayTitle, openedFromSpace: true)
     }
 
-    private func openNewTab() {
-        presentBrowser(url: nil, title: nil)
+    private func openNewTab(animated: Bool = true) {
+        presentBrowser(url: nil, title: nil, animated: animated)
     }
 
     /// The cold start's choice. The tab switcher needs nothing: it is what the
@@ -521,13 +535,18 @@ struct SpacesBrowserView: View {
     private func applyLaunchDestination(_ destination: LaunchDestination) {
         switch destination {
         case .search:
-            openNewTab()
+            // The launch page is simply there: no card growing into it.
+            openNewTab(animated: false)
         case .lastTab:
             // No page stayed: the tab switcher, as with the default.
             guard openPages.activeID == nil else { return }
             prepareOpenPages()
-            if openPages.reopenLastUsed() { drawer.showRequestedPage() }
+            if openPages.reopenLastUsed() {
+                drawer.showRequestedPage(animated: false)
+            }
         case .spaces:
+            // The spaces are open from the first frame (see `init`); this is
+            // then nothing at all: no glide and no tick.
             drawer.open()
         case .tabs:
             break
@@ -545,11 +564,17 @@ struct SpacesBrowserView: View {
     /// Opens a page in the browser and brings the browser back over the
     /// spaces. A sheet that is up goes first. The very first page waits for
     /// the content-blocking question, so it loads with the reader's answer.
-    private func presentBrowser(url: URL?, title: String?, openedFromSpace: Bool = false) {
+    /// The launch alone passes `animated: false`: nothing moves, the page is
+    /// there.
+    private func presentBrowser(
+        url: URL?, title: String?, openedFromSpace: Bool = false, animated: Bool = true
+    ) {
         let sheetWasUp = activeSheet != nil
         if sheetWasUp { activeSheet = nil }
         guard ContentBlocker.shared.asked else {
-            pageWaitingForBlocker = PendingPage(url: url, title: title, openedFromSpace: openedFromSpace)
+            pageWaitingForBlocker = PendingPage(
+                url: url, title: title, openedFromSpace: openedFromSpace, animated: animated
+            )
             guard sheetWasUp else {
                 isAskingBlocker = true
                 return
@@ -561,13 +586,13 @@ struct SpacesBrowserView: View {
             }
             return
         }
-        openPage(url: url, title: title, openedFromSpace: openedFromSpace)
+        openPage(url: url, title: title, openedFromSpace: openedFromSpace, animated: animated)
     }
 
-    private func openPage(url: URL?, title: String?, openedFromSpace: Bool) {
+    private func openPage(url: URL?, title: String?, openedFromSpace: Bool, animated: Bool = true) {
         prepareOpenPages()
         openPages.open(url: url, title: title, openedFromSpace: openedFromSpace)
-        drawer.showRequestedPage()
+        drawer.showRequestedPage(animated: animated)
     }
 
     private var miniBrowser: some View {

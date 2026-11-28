@@ -162,4 +162,17 @@ final class DrawerMotionTests: XCTestCase {
         XCTAssertGreaterThan(time, 0.5)
         XCTAssertLessThan(time, 1.2)
     }
+
+    // MARK: - The launch
+
+    /// "Open app to: New search" closes the spaces over the page without the
+    /// glide: the drawer is simply where it ends up.
+    @MainActor
+    func testTheLaunchClosesTheDrawerWithoutAGlide() {
+        let drawer = SpacesDrawer(isOpen: true)
+        drawer.showRequestedPage(animated: false)
+        XCTAssertFalse(drawer.isOpen)
+        XCTAssertEqual(drawer.progress, 0)
+        XCTAssertEqual(drawer.pageRequests, 1)
+    }
 }

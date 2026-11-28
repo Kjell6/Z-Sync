@@ -502,121 +502,149 @@ struct MiniBrowserView: View {
     /// Bottom to top: the page, the overview, the picture flying between them,
     /// and the chrome. The dock stays on top of it all, so a page zooming into
     /// its card passes under the buttons, never over them.
-    var body: some View {
-        NavigationStack {
+    /// The page, its card while it moves, and the menu scrim: the browser's
+    /// own layer under the controls.
+    private var pageLayer: some View {
+        ZStack {
+            if revealingNewPage {
+                newPagePeek
+            }
+
             ZStack {
-                ZStack {
-                    if revealingNewPage {
-                        newPagePeek
-                    }
-
+                // A new page is still blank while it flies in. Its own
+                // surface fills the card, so the deck behind it does
+                // not show through the empty web view.
+                if holdsNewPageSearch {
                     ZStack {
-                        // A new page is still blank while it flies in. Its own
-                        // surface fills the card, so the deck behind it does
-                        // not show through the empty web view.
-                        if holdsNewPageSearch {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: pagePose.corner, style: .continuous)
-                                    .fill(defaultBackground)
-                                if model.isPrivate {
-                                    RoundedRectangle(cornerRadius: pagePose.corner, style: .continuous)
-                                        .fill(Palette.lift(scheme))
-                                } else {
-                                    // The fog the page shows once it is there,
-                                    // so the flight does not start white.
-                                    NebelwaldBackground()
-                                        .clipShape(RoundedRectangle(
-                                            cornerRadius: pagePose.corner, style: .continuous
-                                        ))
-                                }
-                            }
-                            .glassRim(cornerRadius: pagePose.corner)
+                        RoundedRectangle(cornerRadius: pagePose.corner, style: .continuous)
+                            .fill(defaultBackground)
+                        if model.isPrivate {
+                            RoundedRectangle(cornerRadius: pagePose.corner, style: .continuous)
+                                .fill(Palette.lift(scheme))
+                        } else {
+                            // The fog the page shows once it is there,
+                            // so the flight does not start white.
+                            NebelwaldBackground()
+                                .clipShape(RoundedRectangle(
+                                    cornerRadius: pagePose.corner, style: .continuous
+                                ))
                         }
+                    }
+                    .glassRim(cornerRadius: pagePose.corner)
+                }
 
-                        webPane
-                            .overlay {
-                                if let error = model.pageError {
-                                    errorPanel(error)
-                                } else if model.isPrivate, model.opensWithSearch, !holdsNewPageSearch {
-                                    incognitoNote
-                                }
-                            }
+                webPane
+                    .overlay {
+                        if let error = model.pageError {
+                            errorPanel(error)
+                        } else if model.isPrivate, model.opensWithSearch, !holdsNewPageSearch {
+                            incognitoNote
+                        }
+                    }
 
-                        if let article = model.readerArticle {
-                            ReaderView(
-                                article: article,
-                                scheme: scheme,
-                                bottomClearance: pageBottomClearance
-                            ) {
-                                model.closeReader()
-                            }
-                            .transition(.opacity)
-                        }
+                if let article = model.readerArticle {
+                    ReaderView(
+                        article: article,
+                        scheme: scheme,
+                        bottomClearance: pageBottomClearance
+                    ) {
+                        model.closeReader()
                     }
-                    .overlay {
-                        // On its way to its card the page already is the
-                        // card: the site never shows in the move, nor does
-                        // an article open in the reader over it.
-                        if model.isPrivate, pageFloats || privateCoverHolds {
-                            PrivatePageCover()
-                                // The page's own outline, corner for corner,
-                                // so nothing shows past it.
-                                .clipShape(floatingPageShape)
-                                .opacity(privateCoverFade)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .background(pageBackdrop)
-                    .background { floatingPageShadow }
-                    .overlay {
-                        // A tap on the page while it lands takes it back.
-                        if committingPull {
-                            Color.clear
-                                .contentShape(Rectangle())
-                                .onTapGesture { returnPage() }
-                        }
-                    }
-                    .offset(x: pageSwipe)
-                    .scaleEffect(pagePose.scale, anchor: .bottom)
-                    .offset(x: pagePose.x, y: pagePose.y)
-                    // While the address is edited the page steps back: a
-                    // dimmed card with round corners, the sheet in front.
-                    .overlay {
-                        Color.black
-                            .opacity(pageRecedes ? 0.18 : 0)
-                            .allowsHitTesting(false)
-                        if pageRecedes {
-                            PageDismissScrim { cancelAddressEditing() }
-                                .accessibilityLabel(Text("common.cancel"))
-                        }
-                    }
-                    .clipShape(RecedingPageClip(radius: pageRecedes ? Self.recededCorner / recededScale : 0))
-                    .scaleEffect(pageRecedes ? recededScale : 1, anchor: .top)
-                    .offset(y: pageRecedes ? 6 : 0)
+                    .transition(.opacity)
+                }
+            }
+            .overlay {
+                // On its way to its card the page already is the
+                // card: the site never shows in the move, nor does
+                // an article open in the reader over it.
+                if model.isPrivate, pageFloats || privateCoverHolds {
+                    PrivatePageCover()
+                        // The page's own outline, corner for corner,
+                        // so nothing shows past it.
+                        .clipShape(floatingPageShape)
+                        .opacity(privateCoverFade)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background(pageBackdrop)
+            .background { floatingPageShadow }
+            .overlay {
+                // A tap on the page while it lands takes it back.
+                if committingPull {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { returnPage() }
+                }
+            }
+            .offset(x: pageSwipe)
+            .scaleEffect(pagePose.scale, anchor: .bottom)
+            .offset(x: pagePose.x, y: pagePose.y)
+            // While the address is edited the page steps back: a
+            // dimmed card with round corners, the sheet in front.
+            .overlay {
+                Color.black
+                    .opacity(pageRecedes ? 0.18 : 0)
+                    .allowsHitTesting(false)
+                if pageRecedes {
+                    PageDismissScrim { cancelAddressEditing() }
+                        .accessibilityLabel(Text("common.cancel"))
+                }
+            }
+            .clipShape(RecedingPageClip(radius: pageRecedes ? Self.recededCorner / recededScale : 0))
+            .scaleEffect(pageRecedes ? recededScale : 1, anchor: .top)
+            .offset(y: pageRecedes ? 6 : 0)
 
-                    if model.menuExpanded {
-                        // UIKit scrim, not a SwiftUI tap gesture. A SwiftUI
-                        // gesture left on top of the web view kept eating
-                        // touches after the menu closed.
-                        PageDismissScrim {
-                            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                                model.collapseMenu()
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityLabel(Text("browser.close_menu"))
-                        .accessibilityAddTraits(.isButton)
+            if model.menuExpanded {
+                // UIKit scrim, not a SwiftUI tap gesture. A SwiftUI
+                // gesture left on top of the web view kept eating
+                // touches after the menu closed.
+                PageDismissScrim {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                        model.collapseMenu()
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                    pageFrame = $0
-                    paneWidth = $0.width
-                }
-                // Landscape: the page ends at the rail's left edge, so no web
-                // content ever runs under it. The measured frame above is the
-                // page's own, which the deck and every flight are built on.
-                .padding(.trailing, railInset)
+                .accessibilityLabel(Text("browser.close_menu"))
+                .accessibilityAddTraits(.isButton)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            pageFrame = $0
+            paneWidth = $0.width
+        }
+        // Landscape: the page ends at the rail's left edge, so no web
+        // content ever runs under it. The measured frame above is the
+        // page's own, which the deck and every flight are built on.
+        .padding(.trailing, railInset)
+    }
+
+    /// Landscape on a phone: the rail, its menu and the address composer.
+    private var landscapeLayer: some View {
+        ZStack {
+            rail
+                .zIndex(6)
+
+            if model.menuExpanded {
+                railMenu
+                    .transition(.opacity)
+                    .zIndex(6)
+            }
+
+            if addressEditing {
+                railComposer
+                    .zIndex(7)
+            }
+        }
+    }
+
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                // Type-erased: the full view type grew deep enough to
+                // overflow the main thread's stack at launch.
+                AnyView(pageLayer)
                 .zIndex(pageFloats ? 2 : 0)
 
                 if showOverview {
@@ -669,19 +697,8 @@ struct MiniBrowserView: View {
                 }
 
                 if railShown {
-                    rail
+                    AnyView(landscapeLayer)
                         .zIndex(6)
-
-                    if model.menuExpanded {
-                        railMenu
-                            .transition(.opacity)
-                            .zIndex(6)
-                    }
-
-                    if addressEditing {
-                        railComposer
-                            .zIndex(7)
-                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

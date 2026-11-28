@@ -162,7 +162,6 @@
     <string name="settings_launch_destination_tabs">Tab switcher</string>
     <string name="settings_launch_destination_last_tab">Last tab</string>
     <string name="settings_launch_destination_spaces">Spaces</string>
-    <string name="settings_launch_destination_hint">Applies when the app starts, not when you switch back to it.</string>
     <string name="settings_about_section">About</string>
     <string name="settings_browser_section">Browser</string>
     <string name="settings_search">Search</string>

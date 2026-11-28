@@ -1792,16 +1792,6 @@
         }
       }
     },
-    "settings.launch_destination.footer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Applies when the app starts, not when you switch back to it."
-          }
-        }
-      }
-    },
     "settings.launch_destination.last_tab": {
       "localizations": {
         "en": {

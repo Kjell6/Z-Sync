@@ -486,8 +486,8 @@ private fun SettingsSaveKindCard(
 
 /**
  * What the app opens on a cold start: a new search tab, the tab switcher, the
- * page that was on screen last, or the spaces. Below the save kind choice, in
- * the same shape: both answer what the app does without a tap.
+ * page that was on screen last, or the spaces. Its own card below the save
+ * kind choice.
  */
 @Composable
 private fun SettingsLaunchDestinationCard(
@@ -554,13 +554,6 @@ private fun SettingsLaunchDestinationCard(
                 }
             }
         }
-
-        Text(
-            text = stringResource(R.string.settings_launch_destination_hint),
-            style = MaterialTheme.typography.labelSmall,
-            color = LocalZenColors.current.ink.copy(alpha = 0.45f),
-            modifier = Modifier.padding(start = 4.dp),
-        )
     }
 }
 

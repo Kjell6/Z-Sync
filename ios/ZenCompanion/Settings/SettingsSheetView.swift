@@ -222,29 +222,25 @@ struct SettingsSheet: View {
     // MARK: Start choices
 
     /// What a shared link is saved as, and what the app opens to on a cold
-    /// start. Both are start-page choices, so they share one card.
+    /// start: two choices, each on its own card.
     private var startCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(spacing: 0) {
-                if access.showsSaveKind, normalTabsCapability != .absent {
+        VStack(spacing: 20) {
+            if access.showsSaveKind, normalTabsCapability != .absent {
+                VStack(alignment: .leading, spacing: 8) {
                     saveKindRow
-                    SettingsHairline(scheme: scheme)
+                        .groupedCard(scheme)
+
+                    if normalTabsCapability == .disabled {
+                        Text("settings.save_kind.normal_disabled_caption")
+                            .zenFont(12, design: .rounded)
+                            .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+                            .padding(.horizontal, 4)
+                    }
                 }
-                launchDestinationRow
-            }
-            .groupedCard(scheme)
-
-            if access.showsSaveKind, normalTabsCapability == .disabled {
-                Text("settings.save_kind.normal_disabled_caption")
-                    .zenFont(12, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.45))
-                    .padding(.horizontal, 4)
             }
 
-            Text("settings.launch_destination.footer")
-                .zenFont(12, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.45))
-                .padding(.horizontal, 4)
+            launchDestinationRow
+                .groupedCard(scheme)
         }
     }
 

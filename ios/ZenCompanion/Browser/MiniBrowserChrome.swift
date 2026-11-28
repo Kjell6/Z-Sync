@@ -85,6 +85,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
     var onCloseAll: () -> Void = {}
     /// The navigation bar. It stays in place while the menu grows above it.
     @ViewBuilder var navBar: () -> NavBar
+    /// The browser's full width, so the suggestion sheet can reach both edges.
+    var screenWidth: CGFloat = 0
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.browserInk) private var inkOverride
@@ -96,6 +98,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// The spaces are open over the browser. An explicit `accessibilityHidden`
     /// overrides one from further out, so each one here folds this in.
     private var coveredByDrawer: Bool { spacesDrawer?.isOpen == true }
+    /// Where the suggestions and the bar sit on screen.
+    @State private var sheetFrame: CGRect = .zero
     @State private var copyGeneration = 0
 
     private var controlSide: CGFloat {
@@ -118,6 +122,44 @@ struct MiniBrowserChrome<NavBar: View>: View {
     }
 
     private var menuOpen: Bool { model.menuExpanded }
+
+    /// The sheet is up for as long as the address is edited. Without
+    /// suggestions it folds down to the bar.
+    private var showsSuggestions: Bool { addressEditing }
+    /// Air above the first suggestion, inside the sheet.
+    static var suggestionTopInset: CGFloat { 14 }
+    /// How far the sheet runs on below the bar: past the keyboard and off the
+    /// screen, so it never shows a bottom edge.
+    static var sheetRunout: CGFloat { 700 }
+    /// A sheet's round top, well past the keyboard's own corners. Folded
+    /// down to the bar it rounds less (concentric with the bar: its 22pt end
+    /// plus the 14pt inset), and opens to the full curve in the same move as
+    /// the list.
+    private var sheetCornerRadius: CGFloat { model.suggestionRows.isEmpty ? 36 : 44 }
+
+    /// The glass the suggestions and the bar sit on. The bar keeps its own
+    /// glass on top.
+    private var suggestionGlass: some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: sheetCornerRadius,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0,
+            topTrailingRadius: sheetCornerRadius,
+            style: .continuous
+        )
+        return Group {
+            if #available(iOS 26.0, *) {
+                Color.clear
+                    .glassEffect(.regular, in: shape)
+                    .shadow(color: .black.opacity(0.16), radius: 18, y: -2)
+            } else {
+                shape.fill(.ultraThinMaterial)
+                    .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+                    .shadow(color: .black.opacity(0.14), radius: 16, y: -2)
+            }
+        }
+    }
+
 
     /// The kind the next save will use: the setting, unless this account cannot
     /// write normal tabs.
@@ -142,25 +184,37 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     )
             }
 
-            // Only while the address field is open. The list grows out of the
-            // bar the same way the page menu does, and shares its glass.
-            if addressEditing, !model.suggestionRows.isEmpty {
-                suggestionList
-                    .frame(maxWidth: .infinity)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .floatingGlassPanel(cornerRadius: 26)
-                    .transition(reduceMotion ? AnyTransition.opacity : .asymmetric(
-                        insertion: .scale(scale: 0.88, anchor: .bottom)
-                            .combined(with: .opacity),
-                        removal: .opacity
-                            .combined(with: .scale(scale: 0.95, anchor: .bottom))
-                    ))
-            }
+            // Only while the address field is open. The suggestions and the
+            // bar sit on one sheet of glass that runs from edge to edge and on
+            // under the keyboard. The bar keeps its place in the tree, so the
+            // field never loses the keyboard.
+            VStack(spacing: 4) {
+                if addressEditing, !model.suggestionRows.isEmpty {
+                    suggestionList
+                        .frame(maxWidth: .infinity)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
 
-            navBar()
-                .opacity(overviewShown ? 0 : 1)
-                .allowsHitTesting(!overviewShown)
-                .accessibilityHidden(overviewShown || coveredByDrawer)
+                navBar()
+                    .opacity(overviewShown ? 0 : 1)
+                    .allowsHitTesting(!overviewShown)
+                    .accessibilityHidden(overviewShown || coveredByDrawer)
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sheetFrame = $0 }
+            .background {
+                if showsSuggestions {
+                    // A sheet from edge to edge that runs on under the
+                    // keyboard, so the keyboard sits in it like in a system
+                    // sheet instead of the list floating above the keys.
+                    suggestionGlass
+                        .padding(.top, -Self.suggestionTopInset)
+                        .padding(.leading, -max(0, sheetFrame.minX))
+                        .padding(.trailing, -max(0, screenWidth - sheetFrame.maxX))
+                        .padding(.bottom, -Self.sheetRunout)
+                        .transition(.opacity)
+                }
+            }
 
             if !addressEditing {
                 HStack(spacing: 10) {
@@ -202,11 +256,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
+
     // MARK: - Suggestions
 
-    /// Part of the address editing state, not a new layer: the rows use the
-    /// same ink and row height as the menu, and the panel sits in the space
-    /// above the bar that only exists while typing.
+    /// Part of the address editing state, not a new layer: the rows sit on the
+    /// same glass as the bar and use the menu's ink and row height.
     ///
     /// One list, keyed by what each row says. The model merges the history and
     /// the answer, so the answer arriving can only add a row: a page from the
@@ -215,56 +269,87 @@ struct MiniBrowserChrome<NavBar: View>: View {
     private var suggestionList: some View {
         VStack(spacing: 0) {
             ForEach(Array(model.suggestionRows.enumerated()), id: \.element.id) { index, row in
-                Button {
-                    if let visit = row.visit {
-                        onPickVisit(visit)
-                    } else {
-                        onPickSuggestion(row.text)
-                    }
-                } label: {
-                    suggestionRow(row, last: index == model.suggestionRows.count - 1)
-                }
-                .buttonStyle(SuggestionPressStyle())
-                // Only the rows that come or go fade; the rest stay still.
-                .transition(.opacity)
+                suggestionRow(row, last: index == model.suggestionRows.count - 1)
+                    // Only the rows that come or go fade; the rest stay still.
+                    .transition(.opacity)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.top, 4)
         .accessibilityElement(children: .contain)
     }
 
-    /// A page prints its name over its address, a search phrase prints alone.
+    /// One line per row: a page prints only its name, a search its phrase.
+    /// The arrow on the right puts the row into the field without opening it,
+    /// as in most browsers.
     private func suggestionRow(_ row: AddressSuggestion, last: Bool) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: row.visit == nil ? "magnifyingglass" : "clock")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(ink.opacity(0.45))
+        Button {
+            if let visit = row.visit {
+                onPickVisit(visit)
+            } else {
+                onPickSuggestion(row.text)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Group {
+                    if let visit = row.visit {
+                        Favicon(urlString: visit.url, size: 18)
+                    } else {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(ink.opacity(0.45))
+                    }
+                }
                 .frame(width: 22, height: 22)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: row.text)
-                    .zenFont(16, weight: .medium, design: .rounded)
+                suggestionText(row.text)
+                    .zenFont(16, design: .rounded)
                     .foregroundStyle(ink)
                     .lineLimit(1)
-                if let visit = row.visit {
-                    Text(verbatim: visit.displayAddress)
-                        .zenFont(13, design: .rounded)
-                        .foregroundStyle(ink.opacity(0.6))
-                        .lineLimit(1)
-                }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                // The arrow's slot.
+                Color.clear.frame(width: 44)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 20)
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
+        .buttonStyle(SuggestionPressStyle())
+        // On top of the row, so its own tap wins.
+        .overlay(alignment: .trailing) {
+            Button {
+                model.addressText = row.visit?.displayAddress ?? row.text
+            } label: {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(ink.opacity(0.5))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(SuggestionPressStyle())
+            .accessibilityLabel(Text("browser.complete_suggestion"))
+        }
         .overlay(alignment: .bottom) {
             if !last {
                 Rectangle()
                     .fill(Color.primary.opacity(0.08))
                     .frame(height: 0.5)
-                    .padding(.leading, 52)
+                    .padding(.leading, 46)
+                    .padding(.trailing, 14)
             }
         }
+    }
+
+    /// What is already typed stays regular; the rest of the suggestion is
+    /// bold, so the new part is what the eye lands on.
+    private func suggestionText(_ text: String) -> Text {
+        let typed = model.addressText.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty,
+              let range = text.range(of: typed, options: [.caseInsensitive, .anchored]),
+              range.upperBound < text.endIndex
+        else {
+            return Text(verbatim: text).fontWeight(.medium)
+        }
+        return Text(verbatim: String(text[..<range.upperBound])).fontWeight(.regular)
+            + Text(verbatim: String(text[range.upperBound...])).fontWeight(.bold)
     }
 
     /// The open pages, or the history once the overview is up. One piece of
@@ -987,14 +1072,11 @@ private struct CardPressStyle: ButtonStyle {
     }
 }
 
-/// Highlight on touch-down. The row stays full width, so it does not scale.
+/// No pressed look at all: a tapped suggestion or arrow looks the same until
+/// it acts.
 private struct SuggestionPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed ? Color.primary.opacity(0.08) : Color.clear)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 

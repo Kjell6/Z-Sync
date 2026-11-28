@@ -131,6 +131,24 @@ struct MiniBrowserView: View {
     /// The page on screen.
     private var model: MiniBrowserModel { pages.active?.model ?? placeholder }
 
+    /// A loaded page steps back behind the address sheet while it is edited.
+    /// A new page has nothing to step back.
+    private var pageRecedes: Bool {
+        addressEditing && model.pageURL != nil && !showOverview && !pageFloats && !revealingNewPage
+    }
+
+    /// The receded page keeps a 12pt margin on each side.
+    private var recededScale: CGFloat {
+        guard paneWidth > 0 else { return 1 }
+        return (paneWidth - 24) / paneWidth
+    }
+
+    /// The receded card's corner on screen.
+    private static let recededCorner: CGFloat = 40
+
+    /// Behind the receded page: the app's own background.
+    private var recededBackdrop: Color { Palette.background(scheme) }
+
     /// Keyboard focus, the tap that opens the composer, or the search-open first paint.
     private var addressEditing: Bool { editingAddress || isAddressFocused || startsInSearch }
 
@@ -264,7 +282,8 @@ struct MiniBrowserView: View {
                         onPullChange: updatePagePull,
                         onPullEnd: endPagePull
                     )
-                }
+                },
+                screenWidth: paneWidth
             )
             // On a wide display (iPad, the open iPhone Duo) the bar and the
             // overview's buttons keep a width the thumbs can span, centred,
@@ -357,6 +376,20 @@ struct MiniBrowserView: View {
                     .offset(x: pageSwipe)
                     .scaleEffect(pagePose.scale, anchor: .bottom)
                     .offset(x: pagePose.x, y: pagePose.y)
+                    // While the address is edited the page steps back: a
+                    // dimmed card with round corners, the sheet in front.
+                    .overlay {
+                        Color.black
+                            .opacity(pageRecedes ? 0.18 : 0)
+                            .allowsHitTesting(false)
+                        if pageRecedes {
+                            PageDismissScrim { cancelAddressEditing() }
+                                .accessibilityLabel(Text("common.cancel"))
+                        }
+                    }
+                    .clipShape(RecedingPageClip(radius: pageRecedes ? Self.recededCorner / recededScale : 0))
+                    .scaleEffect(pageRecedes ? recededScale : 1, anchor: .top)
+                    .offset(y: pageRecedes ? 6 : 0)
 
                     if model.menuExpanded {
                         // UIKit scrim, not a SwiftUI tap gesture. A SwiftUI
@@ -429,6 +462,9 @@ struct MiniBrowserView: View {
             .background {
                 ZStack {
                     sheetBackground
+                    // Shows around the page while it steps back.
+                    recededBackdrop
+                        .opacity(pageRecedes ? 1 : 0)
                     // The status bar goes dark with the private page's cover.
                     if model.isPrivate, pageFloats || privateCoverHolds {
                         Palette.background(.dark).opacity(privateCoverFade)
@@ -1787,5 +1823,22 @@ private struct BrowserDownloadsPresenter: ViewModifier {
             BrowserDownloadsView(onOpen: onOpen)
                 .presentationDragIndicator(.visible)
         }
+    }
+}
+
+/// Clips the page to a rounded card while it steps back. At radius 0 it does
+/// not clip at all: the page paints its color up into the status bar, past
+/// its own frame, and that must stay.
+private struct RecedingPageClip: Shape {
+    var radius: CGFloat
+
+    var animatableData: CGFloat {
+        get { radius }
+        set { radius = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        guard radius > 0.5 else { return Path(rect.insetBy(dx: -2000, dy: -2000)) }
+        return Path(roundedRect: rect, cornerRadius: radius, style: .continuous)
     }
 }

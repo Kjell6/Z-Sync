@@ -2723,6 +2723,17 @@
         }
       }
     },
+    "browser.complete_suggestion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use in address field"
+          }
+        }
+      }
+    },
     "browser.close": {
       "extractionState": "manual",
       "localizations": {

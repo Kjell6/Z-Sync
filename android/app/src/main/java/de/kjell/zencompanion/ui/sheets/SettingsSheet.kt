@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PushPin
@@ -63,6 +64,7 @@ import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuCheck
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
+import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
 
 /**
  * Settings rows that only make sense with a Mozilla account. Signed out they
@@ -74,6 +76,9 @@ internal object AccountOnlySettings {
 
     /** Essentials per row shapes the grid only an account fills. */
     fun showsEssentialsColumns(signedIn: Boolean): Boolean = signedIn
+
+    /** The spaces open full screen: there are none signed out. */
+    fun showsSpacesFullScreen(signedIn: Boolean): Boolean = signedIn
 }
 
 /**
@@ -104,6 +109,7 @@ fun SettingsSheet(
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
     onSetLaunchDestination: (LaunchDestination) -> Unit,
+    onSetSpacesFullScreen: (Boolean) -> Unit,
     onSetKeepOnlyChosenPages: (Boolean) -> Unit,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
     onSetForceDark: (Boolean) -> Unit,
@@ -262,6 +268,17 @@ fun SettingsSheet(
                 signedIn = signedIn,
                 onSetLaunchDestination = onSetLaunchDestination,
             )
+
+            if (AccountOnlySettings.showsSpacesFullScreen(signedIn)) {
+                ZenListGroup(modifier = Modifier.fillMaxWidth()) {
+                    ZenSwitchListItem(
+                        headline = stringResource(R.string.settings_spaces_full_screen),
+                        icon = Icons.Outlined.Fullscreen,
+                        checked = preferences.spacesFullScreen,
+                        onCheckedChange = onSetSpacesFullScreen,
+                    )
+                }
+            }
 
             SettingsBrowserSection(
                 onOpenSearch = { page = SettingsPage.SEARCH },

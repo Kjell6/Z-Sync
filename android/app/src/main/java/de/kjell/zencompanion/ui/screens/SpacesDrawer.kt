@@ -11,7 +11,11 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
@@ -42,6 +46,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -67,6 +72,9 @@ import kotlin.math.abs
 // right edge, or by swiping on past its last card. They close with a tap or a
 // drag on the strip of browser that stays, by swiping right on the first
 // space, or with the system back gesture.
+//
+// With "Show spaces full screen" on, the card leaves the screen whole and a
+// grip on the spaces' start edge takes the strip's place as the way back.
 
 /**
  * The drawer's motion as plain numbers, so it can be tested without a view.
@@ -98,8 +106,13 @@ object DrawerMotion {
     val OverscrollClose: Dp = 60.dp
 
     /** How far the browser moves aside on a screen this wide. */
-    fun travel(widthPx: Float, maxTravelPx: Float): Float =
-        minOf(widthPx * WidthShare, maxTravelPx).coerceAtLeast(0f)
+    fun travel(widthPx: Float, maxTravelPx: Float, fullScreen: Boolean = false): Float =
+        if (fullScreen) {
+            // Full screen: the card leaves the screen whole, cap or not.
+            widthPx.coerceAtLeast(0f)
+        } else {
+            minOf(widthPx * WidthShare, maxTravelPx).coerceAtLeast(0f)
+        }
 
     /**
      * Whether a drag that starts [startXPx] from the screen's leading edge
@@ -374,6 +387,62 @@ fun DrawerReturnStrip(
                     role = Role.Button
                     onClick { drawer.close(); true }
                 },
+        )
+    }
+}
+
+/**
+ * The grip on the start edge of the spaces when they fill the screen: the
+ * browser card is out of sight there, so this is the way back. A tap closes
+ * it, and a drag to the right brings the browser in with the drawer's own
+ * motion. The mirror of [DrawerGrip], which lies on the overview's right edge.
+ *
+ * The grip itself never moves, so the finger is read in local coordinates.
+ * A system bar or a cutout at the start edge keeps it clear.
+ */
+@Composable
+fun DrawerBackHandle(drawer: SpacesDrawerState, modifier: Modifier = Modifier) {
+    if (!drawer.isOpen) return
+    val layoutDirection = LocalLayoutDirection.current
+    val startInset = WindowInsets.safeDrawing.asPaddingValues().calculateStartPadding(layoutDirection)
+    Box(
+        modifier
+            .padding(start = startInset)
+            .size(width = 32.dp, height = 120.dp)
+            // It shows with the spaces, under the last stretch of the finger.
+            .graphicsLayer { alpha = ((drawer.progress - 0.5f) * 2f).coerceIn(0f, 1f) }
+            .pointerInput(drawer) { detectTapGestures { drawer.close() } }
+            .pointerInput(drawer) {
+                val tracker = VelocityTracker()
+                var dragged = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        tracker.resetTracking()
+                        dragged = 0f
+                    },
+                    onDragEnd = { drawer.endTracking(-tracker.calculateVelocity().x) },
+                    onDragCancel = { drawer.endTracking(0f) },
+                ) { change, amount ->
+                    // To the right is back toward the browser.
+                    dragged = (dragged + amount).coerceAtLeast(0f)
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    drawer.track(-dragged)
+                }
+            }
+            .semantics {
+                contentDescription = "Back to browser"
+                role = Role.Button
+                onClick { drawer.close(); true }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            Modifier
+                .padding(start = 5.dp)
+                .size(width = 6.dp, height = 56.dp)
+                .shadow(2.dp, CircleShape)
+                .background(Color.Black.copy(alpha = 0.38f), CircleShape)
+                .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape),
         )
     }
 }

@@ -177,6 +177,8 @@ data class PreferencesState(
     val saveKind: SaveKind = SaveKind.PINNED,
     /** What a cold start opens: the tab switcher (default), search, last tab or spaces. */
     val launchDestination: LaunchDestination = LaunchDestination.TABS,
+    /** The spaces open over the whole width, with a handle at the start edge to go back. */
+    val spacesFullScreen: Boolean = false,
     /** Only the pages the user keeps stay open. */
     val keepOnlyChosenPages: Boolean = false,
     /** How long an open page stays once it was last used. */
@@ -199,6 +201,7 @@ interface PreferencesRepository {
     fun setEssentialsColumns(columns: EssentialsColumns)
     fun setSaveKind(kind: SaveKind)
     fun setLaunchDestination(destination: LaunchDestination)
+    fun setSpacesFullScreen(enabled: Boolean)
     fun setKeepOnlyChosenPages(enabled: Boolean)
     fun setKeptPageLifetime(lifetime: KeptPageLifetime)
     fun setForceDark(enabled: Boolean)
@@ -224,6 +227,7 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         essentialsColumns = BrowserSettings.getEssentialsColumns(context),
         saveKind = BrowserSettings.getSaveKind(context),
         launchDestination = BrowserSettings.getLaunchDestination(context),
+        spacesFullScreen = BrowserSettings.getSpacesFullScreen(context),
         keepOnlyChosenPages = BrowserSettings.getKeepOnlyChosenPages(context),
         keptPageLifetime = BrowserSettings.getKeptPageLifetime(context),
         forceDark = BrowserSettings.getForceDark(context),
@@ -244,6 +248,9 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
 
     override fun setLaunchDestination(destination: LaunchDestination) =
         BrowserSettings.setLaunchDestination(context, destination)
+
+    override fun setSpacesFullScreen(enabled: Boolean) =
+        BrowserSettings.setSpacesFullScreen(context, enabled)
 
     override fun setKeepOnlyChosenPages(enabled: Boolean) =
         BrowserSettings.setKeepOnlyChosenPages(context, enabled)
@@ -899,6 +906,11 @@ class AppViewModel(
     fun setLaunchDestination(destination: LaunchDestination) {
         preferencesRepository.setLaunchDestination(destination)
         _preferences.value = _preferences.value.copy(launchDestination = destination)
+    }
+
+    fun setSpacesFullScreen(enabled: Boolean) {
+        preferencesRepository.setSpacesFullScreen(enabled)
+        _preferences.value = _preferences.value.copy(spacesFullScreen = enabled)
     }
 
     fun setKeepOnlyChosenPages(enabled: Boolean) {

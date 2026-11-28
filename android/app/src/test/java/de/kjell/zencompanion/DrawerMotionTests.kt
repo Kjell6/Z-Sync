@@ -35,6 +35,24 @@ class DrawerMotionTests {
         assertEquals(0f, DrawerMotion.travel(0f, 1540f), 0f)
     }
 
+    @Test
+    fun fullScreenTravelIsTheWholeWidth() {
+        // 1080px wide: the card leaves the screen instead of keeping a strip.
+        assertEquals(1080f, DrawerMotion.travel(1080f, 1540f, fullScreen = true), eps)
+    }
+
+    @Test
+    fun fullScreenTravelIgnoresTheCapOnAWideScreen() {
+        // 2000px wide, cap 1540px: the card still leaves the whole screen.
+        assertEquals(2000f, DrawerMotion.travel(2000f, 1540f, fullScreen = true), eps)
+    }
+
+    @Test
+    fun offScreenKeepsTodaysTravel() {
+        assertEquals(950.4f, DrawerMotion.travel(1080f, 1540f, fullScreen = false), 0.01f)
+        assertEquals(1540f, DrawerMotion.travel(2000f, 1540f, fullScreen = false), eps)
+    }
+
     // MARK: - progress
 
     @Test

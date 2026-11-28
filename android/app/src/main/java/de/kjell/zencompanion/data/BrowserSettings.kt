@@ -101,6 +101,7 @@ object BrowserSettings {
     const val KEY_ESSENTIALS_COLUMNS = "essentials_columns"
     const val KEY_SAVE_KIND = "save_tab_kind"
     const val KEY_LAUNCH_DESTINATION = "launch_destination"
+    const val KEY_SPACES_FULL_SCREEN = "spaces_full_screen"
 
     /** Where the earlier "open into search" switch left its answer; read, never written. */
     private const val KEY_LEGACY_OPEN_INTO_SEARCH = "open_into_search"
@@ -169,6 +170,21 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_LAUNCH_DESTINATION, destination.key)
+            .apply()
+    }
+
+    /**
+     * Whether the spaces open over the whole width, the browser card moved
+     * fully aside; off when never chosen, where a strip of it stays.
+     */
+    fun getSpacesFullScreen(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SPACES_FULL_SCREEN, false)
+
+    fun setSpacesFullScreen(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SPACES_FULL_SCREEN, enabled)
             .apply()
     }
 

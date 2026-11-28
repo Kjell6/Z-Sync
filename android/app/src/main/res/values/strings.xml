@@ -162,6 +162,7 @@
     <string name="settings_launch_destination_tabs">Tab switcher</string>
     <string name="settings_launch_destination_last_tab">Last tab</string>
     <string name="settings_launch_destination_spaces">Spaces</string>
+    <string name="settings_spaces_full_screen">Show spaces full screen</string>
     <string name="settings_about_section">About</string>
     <string name="settings_browser_section">Browser</string>
     <string name="settings_search">Search</string>

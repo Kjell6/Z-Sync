@@ -34,9 +34,17 @@ enum DrawerMotion {
     /// How far the browser moves aside on a screen this wide. Full screen the
     /// spaces take the whole width, with no share of it and no cap, so no
     /// strip of the browser stays at the leading edge.
-    static func travel(forWidth width: CGFloat, fullScreen: Bool = false) -> CGFloat {
+    ///
+    /// `sideInsets` are the safe area's leading and trailing insets, which the
+    /// host lays the drawer out inside: in landscape the sensor housing keeps
+    /// the drawer a strip short of the window. Full screen the card has to
+    /// travel that much further, or its edge stays in view beside the inset.
+    static func travel(
+        forWidth width: CGFloat, fullScreen: Bool = false, sideInsets: CGFloat = 0
+    ) -> CGFloat {
         guard width > 0 else { return 0 }
-        return fullScreen ? width : min(width * widthShare, maxTravel)
+        guard fullScreen else { return min(width * widthShare, maxTravel) }
+        return width + max(0, sideInsets)
     }
 
     /// Where the drawer stands with the finger this far from where it rested.

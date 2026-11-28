@@ -132,7 +132,15 @@ struct SpacesBrowserView: View {
         // (iPad split view, Slide Over). `travel` is read by gestures only,
         // never by a body, so keeping it current updates nothing.
         GeometryReader { proxy in
-            let travel = DrawerMotion.travel(forWidth: proxy.size.width, fullScreen: spacesFullScreen)
+            // Full screen the card travels the window's whole width, the side
+            // safe areas included: the spaces take every point of it, so no
+            // edge of the browser may stay in view beside the leading inset
+            // (landscape's sensor housing).
+            let travel = DrawerMotion.travel(
+                forWidth: proxy.size.width,
+                fullScreen: spacesFullScreen,
+                sideInsets: proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing
+            )
             stage(travel: travel, width: proxy.size.width, fullScreen: spacesFullScreen)
                 .onChange(of: travel, initial: true) { _, travel in drawer.travel = travel }
         }

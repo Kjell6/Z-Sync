@@ -40,6 +40,26 @@ final class DrawerMotionTests: XCTestCase {
         )
     }
 
+    /// Landscape keeps the sensor housing in the side insets, and the drawer is
+    /// laid out inside them. Full screen the card has to clear them too, or a
+    /// strip of the browser stays at the leading edge.
+    func testFullScreenTravelClearsTheSideInsets() {
+        // iPhone 17 in landscape: 874 points the window, 62 either side.
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 750, fullScreen: true, sideInsets: 124), 874)
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 402, fullScreen: true, sideInsets: 0), 402)
+        // Nothing adds an inset that is not there, nor a negative one.
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 750, fullScreen: true, sideInsets: -10), 750)
+    }
+
+    func testSideInsetsLeaveTheShareAlone() {
+        // With a strip of browser left on purpose, the insets change nothing.
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 750, fullScreen: false, sideInsets: 124), 560)
+        XCTAssertEqual(
+            DrawerMotion.travel(forWidth: 402, fullScreen: false, sideInsets: 124),
+            DrawerMotion.travel(forWidth: 402)
+        )
+    }
+
     // MARK: - Progress
 
     func testProgressFromClosedFollowsTheFinger() {

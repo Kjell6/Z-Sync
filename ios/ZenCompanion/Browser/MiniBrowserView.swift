@@ -394,11 +394,28 @@ struct MiniBrowserView: View {
                         .zIndex(5)
                 }
 
+                if let notice = model.actionNotice {
+                    BrowserActionNoticeView(
+                        notice: notice,
+                        scheme: barScheme,
+                        onAction: { model.runActionNotice() },
+                        onDismiss: { model.dismissActionNotice() }
+                    )
+                    .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, model.pinNotice == nil ? 132 : 196)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .environment(\.colorScheme, barScheme)
+                    .zIndex(5)
+                }
+
                 if let capsule = BrowserDownloadCapsule.content(for: downloads.tasks) {
                     downloadCapsule(capsule)
                         .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
                         .padding(.horizontal, 20)
-                        .padding(.bottom, model.pinNotice == nil ? 132 : 196)
+                        .padding(.bottom, 132
+                            + (model.pinNotice == nil ? 0 : 64)
+                            + (model.actionNotice == nil ? 0 : 64))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .environment(\.colorScheme, barScheme)
                         .zIndex(5)
@@ -482,6 +499,7 @@ struct MiniBrowserView: View {
             .animation(barMotion, value: barCollapsed)
             .animation(barMotion, value: model.findBarShown)
             .animation(.spring(response: 0.38, dampingFraction: 0.86), value: model.pinNotice != nil)
+            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: model.actionNotice?.id)
             .animation(.spring(response: 0.38, dampingFraction: 0.86), value: downloads.tasks.isEmpty)
             .animation(.easeInOut(duration: 0.25), value: model.themeColor)
             .navigationBarTitleDisplayMode(.inline)
@@ -507,6 +525,13 @@ struct MiniBrowserView: View {
             .onChange(of: model.pinNotice) { _, notice in
                 // The refusal toast sits above the collapsed bar. An open
                 // sheet would cover it, so a notice closes the menu.
+                guard notice != nil, model.menuExpanded else { return }
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                    model.collapseMenu()
+                }
+            }
+            .onChange(of: model.actionNotice?.id) { _, notice in
+                // Same as the refusal toast: an open sheet would cover it.
                 guard notice != nil, model.menuExpanded else { return }
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                     model.collapseMenu()
@@ -1601,6 +1626,56 @@ private struct ReaderView: View {
                 .lineSpacing(5)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// The browser's notice with one action, drawn above the bottom chrome: what
+/// the page tried on its own, and a way to go there after all. A small view of
+/// its own keeps the browser's body from nesting any deeper.
+private struct BrowserActionNoticeView: View {
+    let notice: BrowserActionNotice
+    let scheme: ColorScheme
+    let onAction: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(notice.message)
+                .zenFont(15, weight: .semibold, design: .rounded)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 4)
+
+            Button(action: onAction) {
+                Text(notice.actionTitle)
+                    .zenFont(14, weight: .bold, design: .rounded)
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.primary.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.primary.opacity(0.6))
+                    .padding(6)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Dismiss"))
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+        .liquidGlassCapsule(interactive: true)
+        .floatingGlassShadow(scheme: scheme)
+        .transition(.asymmetric(
+            insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.95)),
+            removal: .move(edge: .bottom).combined(with: .opacity)
+        ))
     }
 }
 

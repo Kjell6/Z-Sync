@@ -212,14 +212,29 @@ struct BlockList: Sendable {
     /// instead of reading the Public Suffix List. Both hosts of one site share
     /// their last two labels, so the rule never splits a site in two; two sites
     /// under a public suffix that isn't listed here count as one, which only
-    /// makes a rule not fire. Upgrade if that misses real trackers.
+    /// makes a rule not fire. A trailing root dot is ignored, and an IP
+    /// address is compared as a whole: it has no site labels to share.
     static func isSameSite(_ a: String, _ b: String) -> Bool {
         site(of: a) == site(of: b)
     }
 
+    /// IPv4 dotted quad: a whole address, never a site name.
+    private static func isIPv4(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.allSatisfy { part in
+            !part.isEmpty && part.count <= 3 && part.allSatisfy { $0.isNumber }
+        }
+    }
+
     private static func site(of host: String) -> String {
-        let labels = host.split(separator: ".")
-        guard labels.count > 2 else { return host }
+        // A trailing dot is the DNS root: `www.example.com.` is `www.example.com`.
+        let name = normalized(host)
+        // An address has no labels to share with another: `192.168.0.1` and
+        // `10.0.0.1` stay apart, as do two IPv6 addresses (whose host keeps
+        // its colons, with or without brackets).
+        if name.isEmpty || name.contains(":") || isIPv4(name) { return name }
+        let labels = name.split(separator: ".")
+        guard labels.count > 2 else { return name }
         let countryDomain = labels[labels.count - 1].count == 2
         let genericSecondLevel = genericSecondLevelLabels.contains(String(labels[labels.count - 2]))
         let completeSuffix = countrySecondLevelSuffixes.contains(labels.suffix(2).joined(separator: "."))

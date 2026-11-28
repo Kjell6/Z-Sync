@@ -393,6 +393,16 @@ struct AddressSuggestion: Identifiable, Equatable {
     }
 }
 
+/// A short notice with one action, drawn above the bottom chrome: the page
+/// did something on its own, and the reader can still go there after all.
+/// Generic on purpose: any feature can hand the browser model one of these.
+struct BrowserActionNotice: Identifiable {
+    let id = UUID()
+    let message: String
+    let actionTitle: String
+    let action: () -> Void
+}
+
 /// State owner for the mini-browser: web-view progress/URL state fed by KVO,
 /// the address field text, URL/search resolution and the pin-save banner state
 /// machine. Replaces the former `MiniBrowserState` + view state in
@@ -506,6 +516,8 @@ final class MiniBrowserModel {
     private(set) var dialogs: [BrowserDialog] = []
     /// SF Symbol shown with `pinNotice`.
     private(set) var pinNoticeSymbol = "pin.slash.fill"
+    /// A notice with a button, for something the page tried on its own.
+    var actionNotice: BrowserActionNotice?
 
     // MARK: Content blocking
     /// Ads and trackers blocked on the current page (close, not exact, on iOS).
@@ -527,6 +539,7 @@ final class MiniBrowserModel {
     @ObservationIgnored private var reloadScrollY: CGFloat?
     @ObservationIgnored private var pinBannerDismissTask: Task<Void, Never>?
     @ObservationIgnored private var pinNoticeDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var actionNoticeDismissTask: Task<Void, Never>?
     @ObservationIgnored private(set) var pinSaveTask: Task<Void, Never>?
 
     private(set) var initialURL: URL?
@@ -757,7 +770,57 @@ final class MiniBrowserModel {
             urlOpener.open(url)
             return
         }
+        appLoadAt = CACurrentMediaTime()
         webView?.load(URLRequest(url: url))
+    }
+
+    /// When the app itself last sent the page somewhere (the address bar, a
+    /// synced tab, an allowed redirect): never a redirect to block.
+    @ObservationIgnored var appLoadAt: CFTimeInterval = 0
+
+    /// A popup or redirect the page tried without a tap: a notice says so,
+    /// with a button to go there after all.
+    func showBlockedNavigation(to url: URL, popup: Bool) {
+        let site = url.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? url.absoluteString
+        let message = popup ? "Popup blocked · \(site)" : "Redirect blocked · \(site)"
+        showActionNotice(BrowserActionNotice(message: message, actionTitle: "Open anyway") { [weak self] in
+            guard let self else { return }
+            if popup {
+                self.host?.openInNewPage(url, from: self)
+            } else {
+                self.load(url: url)
+            }
+        })
+    }
+
+    /// Shows [notice] and takes it away again after a while, unless the reader
+    /// acts on it or closes it first.
+    func showActionNotice(_ notice: BrowserActionNotice, duration: TimeInterval = 6.0) {
+        actionNoticeDismissTask?.cancel()
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+            actionNotice = notice
+        }
+        actionNoticeDismissTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            dismissActionNotice()
+        }
+    }
+
+    /// The reader tapped the notice's button: run it, notice first.
+    func runActionNotice() {
+        guard let notice = actionNotice else { return }
+        dismissActionNotice()
+        notice.action()
+    }
+
+    func dismissActionNotice() {
+        actionNoticeDismissTask?.cancel()
+        actionNoticeDismissTask = nil
+        guard actionNotice != nil else { return }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            actionNotice = nil
+        }
     }
 
     func reload(fromTop: Bool = false) {

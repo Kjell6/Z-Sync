@@ -180,9 +180,15 @@ class BlockList(
          */
         internal fun isSameSite(a: String, b: String): Boolean = siteOf(a) == siteOf(b)
 
+        private val ipv4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
+
         private fun siteOf(host: String): String {
-            val labels = host.split('.')
-            if (labels.size <= 2) return host
+            // A trailing dot is the DNS root, and an address has no labels to
+            // share: the whole address is the site, as on iOS.
+            val name = host.trimEnd('.')
+            if (name.isEmpty() || ':' in name || ipv4.matches(name)) return name
+            val labels = name.split('.')
+            if (labels.size <= 2) return name
             val countryDomain = labels.last().length == 2
             val genericSecondLevel = labels[labels.size - 2] in genericSecondLevelLabels
             val completeSuffix = labels.takeLast(2).joinToString(".") in countrySecondLevelSuffixes

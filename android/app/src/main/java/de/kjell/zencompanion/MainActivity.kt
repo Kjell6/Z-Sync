@@ -359,6 +359,11 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                     if ((context as? Activity)?.isChangingConfigurations != true) {
                         viewModel.appWentToBackground()
                         pages.appWentToBackground()
+                        // The system may end the app while it is away. A
+                        // sign-in a page made after it finished loading (a
+                        // cookie set by script) would otherwise wait for the
+                        // web view's own write and could be lost.
+                        android.webkit.CookieManager.getInstance().flush()
                     }
                 else -> Unit
             }

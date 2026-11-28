@@ -173,6 +173,7 @@ import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.ZenType
+import de.kjell.zencompanion.ui.theme.nebelwaldBackground
 import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 import de.kjell.zencompanion.util.Haptics
@@ -1341,7 +1342,6 @@ private fun BrowserPageScreen(
         animationSpec = tween(if (rememberReducedMotion()) 0 else BarMorphMs),
         label = "pageRecede",
     )
-    val zen = LocalZenColors.current
 
     // The bar stays put while a sheet, a reader, the find bar or a banner is up.
     val barVisible = !barHidden ||
@@ -1501,14 +1501,15 @@ private fun BrowserPageScreen(
         }
     }
 
+    // Behind a page that steps back for the address: the tab switcher's fog,
+    // coming in with the card. A page that is there keeps its own color.
+    val recededBackdrop = Modifier.nebelwaldBackground(alpha = { recede })
+
     Surface(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind {
-                // A stepping-back page shows the app's own background around
-                // it instead of the site's color.
-                drawRect(lerp(livePageColor(), zen.background, recede))
-            },
+            .drawBehind { drawRect(livePageColor()) }
+            .then(recededBackdrop),
         color = Color.Transparent,
     ) {
         Box(

@@ -12,17 +12,45 @@ final class SettingsModelTests: XCTestCase {
         )
     }
 
-    // MARK: - Open into search
+    // MARK: - Launch destination
 
-    func testOpenIntoSearchIsOffByDefaultAndPersists() {
+    func testLaunchDestinationIsTheTabSwitcherByDefaultAndPersists() {
         let prefs = FakePreferences()
         let model = makeModel(prefs)
-        XCTAssertFalse(model.openIntoSearch)
+        XCTAssertEqual(model.launchDestination, .tabs)
 
-        model.openIntoSearch = true
+        model.launchDestination = .lastTab
 
-        XCTAssertTrue(prefs.bool(PreferenceKeys.openIntoSearch, scope: .standard))
-        XCTAssertTrue(makeModel(prefs).openIntoSearch)
+        XCTAssertEqual(prefs.string(PreferenceKeys.launchDestination, scope: .standard), "last_tab")
+        XCTAssertEqual(makeModel(prefs).launchDestination, .lastTab)
+    }
+
+    func testOldOpenIntoSearchChoiceReadsAsNewSearch() {
+        let on = FakePreferences()
+        on.setBool(true, PreferenceKeys.openIntoSearch, scope: .standard)
+        XCTAssertEqual(makeModel(on).launchDestination, .search)
+
+        let off = FakePreferences()
+        off.setBool(false, PreferenceKeys.openIntoSearch, scope: .standard)
+        XCTAssertEqual(makeModel(off).launchDestination, .tabs)
+    }
+
+    func testAStoredLaunchDestinationWinsOverTheOldKey() {
+        let prefs = FakePreferences()
+        prefs.setBool(true, PreferenceKeys.openIntoSearch, scope: .standard)
+        prefs.setString(LaunchDestination.spaces.rawValue, PreferenceKeys.launchDestination, scope: .standard)
+
+        XCTAssertEqual(makeModel(prefs).launchDestination, .spaces)
+    }
+
+    func testChoosingADestinationDropsTheOldKey() {
+        let prefs = FakePreferences()
+        prefs.setBool(true, PreferenceKeys.openIntoSearch, scope: .standard)
+        let model = makeModel(prefs)
+
+        model.launchDestination = .tabs
+
+        XCTAssertFalse(prefs.hasObject(PreferenceKeys.openIntoSearch, scope: .standard))
     }
 
     // MARK: - Signed-out access
@@ -34,6 +62,7 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertFalse(access.showsSignOut)
         XCTAssertFalse(access.showsSaveKind)
         XCTAssertFalse(access.showsEssentialsColumns)
+        XCTAssertFalse(access.showsLaunchDestinationSpaces)
     }
 
     func testSignedInShowsTheAccountRows() {
@@ -43,6 +72,7 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertTrue(access.showsSignOut)
         XCTAssertTrue(access.showsSaveKind)
         XCTAssertTrue(access.showsEssentialsColumns)
+        XCTAssertTrue(access.showsLaunchDestinationSpaces)
     }
 }
 

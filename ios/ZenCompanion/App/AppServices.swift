@@ -16,7 +16,11 @@ enum PreferenceKeys {
     static let saveKind = "save_kind"
     /// No longer a setting; kept so `WhatsNew` still recognises an older store.
     static let toolbarPlacement = "toolbar_placement"
+    /// Older launch choice; read once to migrate into `launchDestination`.
     static let openIntoSearch = "open_into_search"
+    /// What a cold start opens. Replaces `openIntoSearch`; the old key is read
+    /// once so an existing choice carries over.
+    static let launchDestination = "launch_destination"
     static let keepOnlyChosenPages = "keep_only_chosen_pages"
     static let keptPageLifetime = "kept_page_lifetime"
     static let forceDark = "force_dark"

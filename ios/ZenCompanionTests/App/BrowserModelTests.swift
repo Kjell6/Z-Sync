@@ -357,19 +357,6 @@ final class BrowserModelTests: XCTestCase {
         XCTAssertTrue(favicons.prefetchedSnapshots.isEmpty)
     }
 
-    func testSignedOutOpenIntoSearchStillAsksForANewTab() async {
-        let model = BrowserModel(
-            account: nil,
-            repository: FakeSpacesRepository(),
-            preferences: searchPreferences(),
-            favicons: FakeFaviconPrefetcher()
-        )
-
-        await model.initialLoad()
-
-        XCTAssertTrue(model.searchOnOpenPending, "Open into search applies without an account")
-    }
-
     func testSigningOutDropsTheSpacesOnScreen() async {
         let repo = FakeSpacesRepository()
         repo.cached = snapshot(["a"])
@@ -470,69 +457,121 @@ final class BrowserModelTests: XCTestCase {
     }
     // MARK: - Toolbar placement
 
-    // MARK: - Open into search
+    // MARK: - Launch destination
 
-    private func searchPreferences(enabled: Bool = true) -> FakePreferences {
+    private func launchPreferences(_ destination: LaunchDestination) -> FakePreferences {
         let prefs = FakePreferences()
-        prefs.setBool(enabled, PreferenceKeys.openIntoSearch, scope: .standard)
+        prefs.setString(destination.rawValue, PreferenceKeys.launchDestination, scope: .standard)
         return prefs
     }
 
-    func testLaunchWithCachedSpacesOpensSearchWhenEnabled() async {
+    func testLaunchOpensANewSearchWhenChosen() async {
         let repo = FakeSpacesRepository()
         repo.cached = snapshot(["a"])
         repo.refreshResult = .success(snapshot(["a"]))
-        let model = makeModel(repo, preferences: searchPreferences())
+        let model = makeModel(repo, preferences: launchPreferences(.search))
 
         await model.initialLoad()
 
-        XCTAssertTrue(model.searchOnOpenPending)
+        XCTAssertEqual(model.launchPending, .search)
     }
 
-    func testLaunchStaysOnSpacesWhenSettingIsOff() async {
+    func testLaunchOpensThePageUsedLastWhenChosen() async {
+        let model = makeModel(FakeSpacesRepository(), preferences: launchPreferences(.lastTab))
+
+        await model.initialLoad()
+
+        XCTAssertEqual(model.launchPending, .lastTab)
+    }
+
+    func testDefaultLaunchStaysOnTheTabSwitcher() async {
         let repo = FakeSpacesRepository()
         repo.cached = snapshot(["a"])
         repo.refreshResult = .success(snapshot(["a"]))
-        let model = makeModel(repo, preferences: searchPreferences(enabled: false))
+        let model = makeModel(repo)
 
         await model.initialLoad()
-        model.sceneEnteredBackground()
-        await model.sceneBecameActive()
 
-        XCTAssertFalse(model.searchOnOpenPending)
+        XCTAssertNil(model.launchPending)
     }
 
-    func testFirstLaunchWithoutCacheShowsSpacesThenSearchesOnNextOpen() async {
-        let repo = FakeSpacesRepository()
-        repo.refreshResult = .success(snapshot(["a"]))
-        let model = makeModel(repo, preferences: searchPreferences())
-
-        await model.initialLoad()
-        XCTAssertFalse(model.searchOnOpenPending)
-
-        // Control Center or a system alert: active again without backgrounding.
-        await model.sceneBecameActive()
-        XCTAssertFalse(model.searchOnOpenPending)
-
-        model.sceneEnteredBackground()
-        await model.sceneBecameActive()
-        XCTAssertTrue(model.searchOnOpenPending)
-    }
-
-    func testSearchOpensOncePerTripToTheForeground() async {
+    func testAnOlderOpenIntoSearchChoiceStillOpensANewSearch() async {
         let repo = FakeSpacesRepository()
         repo.cached = snapshot(["a"])
         repo.refreshResult = .success(snapshot(["a"]))
-        let model = makeModel(repo, preferences: searchPreferences())
+        let prefs = FakePreferences()
+        prefs.setBool(true, PreferenceKeys.openIntoSearch, scope: .standard)
+        let model = makeModel(repo, preferences: prefs)
 
-        // scenePhase can report active before the cached spaces load.
-        await model.sceneBecameActive()
         await model.initialLoad()
-        XCTAssertTrue(model.searchOnOpenPending)
-        model.consumeSearchOnOpen()
 
+        XCTAssertEqual(model.launchPending, .search)
+    }
+
+    func testLaunchWaitsForTheSpacesAndThenSearches() async {
+        let repo = FakeSpacesRepository()
+        repo.refreshResult = .success(snapshot(["a"]))
+        let model = makeModel(repo, preferences: launchPreferences(.search))
+
+        await model.initialLoad()
+
+        XCTAssertEqual(model.launchPending, .search, "the first look comes once the spaces are in")
+    }
+
+    func testLaunchOpensTheSpacesWhenChosen() async {
+        let repo = FakeSpacesRepository()
+        repo.cached = snapshot(["a"])
+        repo.refreshResult = .success(snapshot(["a"]))
+        let model = makeModel(repo, preferences: launchPreferences(.spaces))
+
+        await model.initialLoad()
+
+        XCTAssertEqual(model.launchPending, .spaces)
+    }
+
+    func testSignedOutLaunchFallsBackToTheTabSwitcherForSpaces() async {
+        let model = BrowserModel(
+            account: nil,
+            repository: FakeSpacesRepository(),
+            preferences: launchPreferences(.spaces),
+            favicons: FakeFaviconPrefetcher()
+        )
+
+        await model.initialLoad()
+
+        XCTAssertNil(model.launchPending, "signed out there are no spaces to open into")
+    }
+
+    func testSignedOutLaunchOpensASearchWithoutAnAccount() async {
+        let model = BrowserModel(
+            account: nil,
+            repository: FakeSpacesRepository(),
+            preferences: launchPreferences(.search),
+            favicons: FakeFaviconPrefetcher()
+        )
+
+        await model.initialLoad()
+
+        XCTAssertEqual(model.launchPending, .search, "a search needs no account")
+    }
+
+    func testTheLaunchChoiceIsSpentForTheProcess() async {
+        let repo = FakeSpacesRepository()
+        repo.cached = snapshot(["a"])
+        repo.refreshResult = .success(snapshot(["a"]))
+        let model = makeModel(repo, preferences: launchPreferences(.search))
+
+        await model.initialLoad()
+        XCTAssertEqual(model.launchPending, .search)
+        model.consumeLaunchDestination()
+
+        // Background and back is not a cold start.
         await model.sceneBecameActive()
-        XCTAssertFalse(model.searchOnOpenPending)
+        XCTAssertNil(model.launchPending)
+
+        await model.manualRefresh()
+        await model.sceneBecameActive()
+        XCTAssertNil(model.launchPending)
     }
 
     // MARK: - Rename

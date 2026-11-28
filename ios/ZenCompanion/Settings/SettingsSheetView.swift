@@ -5,8 +5,9 @@ import SwiftUI
 /// The settings screen. Rows are grouped and change in place, except the
 /// Browser group: its three rows (Search, Pages & tabs, Privacy & blocking)
 /// each lead to a subpage, so the browser's many options stay one tap away
-/// without crowding the main screen. The account and the "Save shared link
-/// as" choice sit on their own above the groups.
+/// without crowding the main screen. The account and the start choices (how a
+/// shared link is saved, what a cold start opens) sit on their own above the
+/// groups.
 struct SettingsSheet: View {
     let account: AccountSnapshot?
     let loadError: String?
@@ -47,7 +48,7 @@ struct SettingsSheet: View {
             ScrollView {
                 VStack(spacing: 20) {
                     accountCard
-                    saveKindCard
+                    startCard
                     browserSection
                     if access.showsEssentialsColumns {
                         layoutSection(model: model)
@@ -218,40 +219,86 @@ struct SettingsSheet: View {
         }
     }
 
-    // MARK: Save shared link
+    // MARK: Start choices
 
-    @ViewBuilder
-    private var saveKindCard: some View {
-        if access.showsSaveKind, normalTabsCapability != .absent {
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(spacing: 0) {
-                    SettingsRow(title: "settings.save_kind", systemImage: "pin", scheme: scheme) {
-                        Menu {
-                            ForEach(SaveKind.allCases) { kind in
-                                Button {
-                                    model.saveKind = kind
-                                } label: {
-                                    if displayedSaveKind == kind {
-                                        Label(kind.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(kind.title)
-                                    }
-                                }
-                                .disabled(kind == .normal && normalTabsCapability != .enabled)
-                            }
-                        } label: {
-                            SettingsMenuValue(text: displayedSaveKind.title, scheme: scheme)
+    /// What a shared link is saved as, and what the app opens to on a cold
+    /// start. Both are start-page choices, so they share one card.
+    private var startCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(spacing: 0) {
+                if access.showsSaveKind, normalTabsCapability != .absent {
+                    saveKindRow
+                    SettingsHairline(scheme: scheme)
+                }
+                launchDestinationRow
+            }
+            .groupedCard(scheme)
+
+            if access.showsSaveKind, normalTabsCapability == .disabled {
+                Text("settings.save_kind.normal_disabled_caption")
+                    .zenFont(12, design: .rounded)
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+                    .padding(.horizontal, 4)
+            }
+
+            Text("settings.launch_destination.footer")
+                .zenFont(12, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private var saveKindRow: some View {
+        SettingsRow(title: "settings.save_kind", systemImage: "pin", scheme: scheme) {
+            Menu {
+                ForEach(SaveKind.allCases) { kind in
+                    Button {
+                        model.saveKind = kind
+                    } label: {
+                        if displayedSaveKind == kind {
+                            Label(kind.title, systemImage: "checkmark")
+                        } else {
+                            Text(kind.title)
+                        }
+                    }
+                    .disabled(kind == .normal && normalTabsCapability != .enabled)
+                }
+            } label: {
+                SettingsMenuValue(text: displayedSaveKind.title, scheme: scheme)
+            }
+        }
+    }
+
+    /// Signed out there are no spaces to open into: that option goes, and a
+    /// stored choice reads as the tab switcher. The stored value stays, so
+    /// signing back in brings the spaces back.
+    private var displayedLaunchDestination: LaunchDestination {
+        if !access.showsLaunchDestinationSpaces, model.launchDestination == .spaces {
+            return .tabs
+        }
+        return model.launchDestination
+    }
+
+    private var launchDestinations: [LaunchDestination] {
+        LaunchDestination.allCases.filter { access.showsLaunchDestinationSpaces || $0 != .spaces }
+    }
+
+    private var launchDestinationRow: some View {
+        SettingsRow(title: "settings.launch_destination", systemImage: "arrow.up.forward.app", scheme: scheme) {
+            Menu {
+                ForEach(launchDestinations) { destination in
+                    Button {
+                        model.launchDestination = destination
+                    } label: {
+                        if displayedLaunchDestination == destination {
+                            Label(destination.title, systemImage: "checkmark")
+                        } else {
+                            Text(destination.title)
                         }
                     }
                 }
-                .groupedCard(scheme)
-
-                if normalTabsCapability == .disabled {
-                    Text("settings.save_kind.normal_disabled_caption")
-                        .zenFont(12, design: .rounded)
-                        .foregroundStyle(Palette.ink(scheme).opacity(0.45))
-                        .padding(.horizontal, 4)
-                }
+            } label: {
+                SettingsMenuValue(text: displayedLaunchDestination.title, scheme: scheme)
             }
         }
     }
@@ -442,8 +489,7 @@ private struct SettingsSubpage<Content: View>: View {
     }
 }
 
-/// Search: the engine list with the custom engines in it, adding a new one,
-/// and whether the app opens straight into a search tab.
+/// Search: the engine list with the custom engines in it, and adding a new one.
 private struct SearchSettingsPage: View {
     @Bindable var model: SettingsModel
     let scheme: ColorScheme
@@ -473,17 +519,6 @@ private struct SearchSettingsPage: View {
                 }
                 .groupedCard(scheme)
             }
-
-            VStack(spacing: 0) {
-                SettingsToggleRow(
-                    title: "settings.open_into_search",
-                    systemImage: "keyboard",
-                    scheme: scheme,
-                    subtitle: "settings.open_into_search.subtitle",
-                    isOn: $model.openIntoSearch
-                )
-            }
-            .groupedCard(scheme)
         }
     }
 

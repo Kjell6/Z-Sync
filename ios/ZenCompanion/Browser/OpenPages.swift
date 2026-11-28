@@ -226,6 +226,15 @@ final class OpenPagesStore: MiniBrowserPageHost {
         pages.first { $0.id == id }
     }
 
+    /// Puts the page used last back on screen: what "Last tab" does when the
+    /// app starts. False when no page stayed, so the overview shows instead.
+    @discardableResult
+    func reopenLastUsed() -> Bool {
+        guard let last = pages.max(by: { $0.lastUsedAt < $1.lastUsedAt }) else { return false }
+        activate(last.id)
+        return true
+    }
+
     /// Least recently used first, the page on screen last: the order of the
     /// deck, where further right is more recent, as with the running apps.
     var recencyOrder: [OpenPage] {

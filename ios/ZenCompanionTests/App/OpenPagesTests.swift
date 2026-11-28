@@ -420,6 +420,29 @@ final class OpenPagesTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
+    // MARK: - Last tab
+
+    func testReopenLastUsedBringsBackThePageOnScreenLast() {
+        let directory = tempDirectory()
+        let pages = store(directory: directory)
+        pages.open(url: a, title: "A")
+        pages.open(url: b, title: "B")
+        pages.endBrowserSession()
+        XCTAssertNil(pages.activeID)
+
+        let reopened = store(directory: directory)
+
+        XCTAssertTrue(reopened.reopenLastUsed())
+        XCTAssertEqual(reopened.active?.url, b, "the page used last is the one that comes back")
+    }
+
+    func testReopenLastUsedLeavesTheTabSwitcherWhenNoPageStayed() {
+        let pages = store()
+
+        XCTAssertFalse(pages.reopenLastUsed())
+        XCTAssertNil(pages.activeID)
+    }
+
     // MARK: - Private pages
 
     /// Each private page has its own store: a sign-in in one never shows in another.

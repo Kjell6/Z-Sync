@@ -1782,22 +1782,62 @@
         }
       }
     },
-    "settings.open_into_search": {
+    "settings.launch_destination": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open into search"
+            "value": "Open app to"
           }
         }
       }
     },
-    "settings.open_into_search.subtitle": {
+    "settings.launch_destination.footer": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opens a search tab when the app starts"
+            "value": "Applies when the app starts, not when you switch back to it."
+          }
+        }
+      }
+    },
+    "settings.launch_destination.last_tab": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last tab"
+          }
+        }
+      }
+    },
+    "settings.launch_destination.search": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New search"
+          }
+        }
+      }
+    },
+    "settings.launch_destination.spaces": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spaces"
+          }
+        }
+      }
+    },
+    "settings.launch_destination.tab_switcher": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tab switcher"
           }
         }
       }

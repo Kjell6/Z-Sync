@@ -58,9 +58,10 @@ final class BrowserModel {
     /// Flipped once when the in-app review dialog should appear. The view
     /// consumes this via StoreKit's `requestReview` environment action.
     var reviewPromptPending = false
-    /// Flipped when the app opens (launch, or back from the background) with
-    /// "Open into search" on. The view consumes it by opening a new tab.
-    var searchOnOpenPending = false
+    /// Flipped once per process when the app starts, with what that cold start
+    /// should open: a new tab, the page used last, or the spaces. The view
+    /// consumes it. The tab switcher and a missing space leave it nil.
+    var launchPending: LaunchDestination?
 
     private(set) var isDemo: Bool
     /// Whether an account is signed in. A signed-out browser never reads or
@@ -77,9 +78,9 @@ final class BrowserModel {
     /// True after the first-look / next-open wait finished. Share-tip dismiss can
     /// then ask without skipping the wait.
     private var reviewWaitElapsed = false
-    /// True from launch and after each trip to the background, until the next
-    /// open has been considered for "Open into search".
-    private var searchOnOpenArmed = true
+    /// True once this process has read the launch destination. Only a cold
+    /// start applies it; returning from the background changes nothing.
+    private var launchConsidered = false
 
     init(
         account: AccountSnapshot?,
@@ -274,9 +275,8 @@ final class BrowserModel {
         deleteError = nil
         showShareTip = false
         // A search should not pop over the home the moment the reader signs
-        // out; the next trip through the background arms it again.
-        searchOnOpenArmed = false
-        searchOnOpenPending = false
+        // out; the launch choice is for the next cold start.
+        launchPending = nil
         reviewPromptTask?.cancel()
         reviewPromptTask = nil
         reviewArmedThisProcess = false
@@ -285,7 +285,7 @@ final class BrowserModel {
     // MARK: - Loading
 
     func initialLoad() async {
-        considerSearchOnOpen()
+        considerLaunchDestination()
         // Signed out there is no account to read: no cached spaces and no
         // snapshot fetch. The home screen's skeleton is local decoration.
         guard isSignedIn else { return }
@@ -300,11 +300,11 @@ final class BrowserModel {
             favicons.prefetch(from: cached)
             considerReviewPrompt()
         }
-        considerSearchOnOpen()
+        considerLaunchDestination()
         await reload()
-        // A first launch without cached spaces shows the spaces once they
-        // arrive instead of covering them with a search sheet.
-        searchOnOpenArmed = false
+        // A first launch waits for its spaces (see `considerLaunchDestination`);
+        // this second look is the one that runs once they are in.
+        considerLaunchDestination()
     }
 
     /// Manual pull-to-refresh. Unlike a background reload this must always hit
@@ -447,7 +447,7 @@ final class BrowserModel {
     /// Returning to the foreground (e.g. after sharing via the share
     /// extension) refreshes what's on screen against the server.
     func sceneBecameActive() async {
-        considerSearchOnOpen()
+        considerLaunchDestination()
         guard isSignedIn else { return }
         if snapshot.spaces.isEmpty {
             await reload()
@@ -456,26 +456,36 @@ final class BrowserModel {
         }
     }
 
-    func sceneEnteredBackground() {
-        searchOnOpenArmed = true
+    // MARK: - Launch destination
+
+    /// Applies the cold start's destination once per process: a new tab, the
+    /// spaces, or the page used last (which needs no spaces). Waits while
+    /// signed in and the spaces are not in yet (scenePhase can fire before the
+    /// cache loads). Signed out there are no spaces, so that choice falls back
+    /// to the overview.
+    func considerLaunchDestination() {
+        guard !launchConsidered else { return }
+        let destination = LaunchDestination.stored(in: preferences)
+        guard destination != .tabs else {
+            launchConsidered = true
+            return
+        }
+        if isSignedIn, snapshot.spaces.isEmpty, destination != .lastTab { return }
+        launchConsidered = true
+        switch destination {
+        case .search:
+            launchPending = .search
+        case .lastTab:
+            launchPending = .lastTab
+        case .spaces:
+            if isSignedIn { launchPending = .spaces }
+        case .tabs:
+            break
+        }
     }
 
-    // MARK: - Open into search
-
-    /// Asks the view for a new tab once per open, when the setting is on and
-    /// there is a space to pin into. Without spaces yet (scenePhase can fire
-    /// before the cache loads) the open stays armed for the next call. Signed
-    /// out the browser has no pinning, so a search needs no space.
-    func considerSearchOnOpen() {
-        guard searchOnOpenArmed else { return }
-        if isSignedIn, snapshot.spaces.isEmpty { return }
-        searchOnOpenArmed = false
-        guard preferences.bool(PreferenceKeys.openIntoSearch, scope: .standard) else { return }
-        searchOnOpenPending = true
-    }
-
-    func consumeSearchOnOpen() {
-        searchOnOpenPending = false
+    func consumeLaunchDestination() {
+        launchPending = nil
     }
 
     // MARK: - Tips

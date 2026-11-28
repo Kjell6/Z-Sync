@@ -14,6 +14,8 @@ struct SettingsAccess: Equatable {
     var showsSaveKind: Bool { isSignedIn }
     /// Essentials per row shapes the synced start page.
     var showsEssentialsColumns: Bool { isSignedIn }
+    /// Without an account there are no spaces to open into.
+    var showsLaunchDestinationSpaces: Bool { isSignedIn }
 }
 
 /// When "Force dark mode" darkens pages: always, or only while the device
@@ -36,6 +38,41 @@ enum ForceDarkSchedule: String, CaseIterable, Identifiable, Equatable {
     static func stored(in preferences: PreferencesStoring) -> ForceDarkSchedule {
         preferences.string(PreferenceKeys.forceDarkSchedule, scope: .standard)
             .flatMap(ForceDarkSchedule.init(rawValue:)) ?? .always
+    }
+}
+
+/// What a cold start shows: a new search tab, the open pages' overview
+/// (default), the page used last, or the spaces. Read once per process by
+/// `BrowserModel`.
+enum LaunchDestination: String, CaseIterable, Identifiable, Equatable {
+    case search
+    case tabs
+    case lastTab = "last_tab"
+    case spaces
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .search: return String(localized: "settings.launch_destination.search")
+        case .tabs: return String(localized: "settings.launch_destination.tab_switcher")
+        case .lastTab: return String(localized: "settings.launch_destination.last_tab")
+        case .spaces: return String(localized: "settings.launch_destination.spaces")
+        }
+    }
+
+    /// Standard defaults; an older "Open into search" choice reads as
+    /// `.search`, and a missing or unknown value as `.tabs`.
+    @MainActor
+    static func stored(in preferences: PreferencesStoring) -> LaunchDestination {
+        if let raw = preferences.string(PreferenceKeys.launchDestination, scope: .standard),
+           let value = LaunchDestination(rawValue: raw) {
+            return value
+        }
+        if preferences.bool(PreferenceKeys.openIntoSearch, scope: .standard) {
+            return .search
+        }
+        return .tabs
     }
 }
 
@@ -72,10 +109,15 @@ final class SettingsModel {
         }
     }
 
-    /// Open the mini-browser with the search field focused whenever the app
-    /// comes to the foreground. Off by default; read by `BrowserModel`.
-    var openIntoSearch: Bool {
-        didSet { preferences.setBool(openIntoSearch, PreferenceKeys.openIntoSearch, scope: .standard) }
+    /// What a cold start shows. `.tabs` by default; read by `BrowserModel`
+    /// once per process launch. The old "Open into search" toggle is folded
+    /// into this on first read.
+    var launchDestination: LaunchDestination {
+        didSet {
+            guard launchDestination != oldValue else { return }
+            preferences.setString(launchDestination.rawValue, PreferenceKeys.launchDestination, scope: .standard)
+            preferences.remove(PreferenceKeys.openIntoSearch, scope: .standard)
+        }
     }
 
     /// Pages stay open like in any browser, unless this is on: then only the
@@ -134,7 +176,7 @@ final class SettingsModel {
             ? preferences.bool(key, scope: .appGroup)
             : preferences.bool(key, scope: .standard)
         self.saveKind = Self.loadSaveKind(preferences)
-        self.openIntoSearch = preferences.bool(PreferenceKeys.openIntoSearch, scope: .standard)
+        self.launchDestination = LaunchDestination.stored(in: preferences)
         self.keepOnlyChosenPages = preferences.bool(PreferenceKeys.keepOnlyChosenPages, scope: .standard)
         self.keptPageLifetime = KeptPageLifetime.stored(in: preferences)
         self.forceDark = preferences.bool(PreferenceKeys.forceDark, scope: .standard)

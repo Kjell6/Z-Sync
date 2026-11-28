@@ -467,24 +467,24 @@ struct SpacesBrowserView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
-                model.sceneEnteredBackground()
                 // The app may be ended in the background, with the browser up.
                 openPages.saveStayingPages()
             }
             // Returning to the foreground (e.g. after sharing via the share
-            // extension) refreshes what's on screen against the server.
+            // extension) refreshes what's on screen against the server. The
+            // launch choice is for a cold start only, so it stays spent.
             guard phase == .active else { return }
             openPages.closeExpired()
             Task { await model.sceneBecameActive() }
         }
-        .onChange(of: model.searchOnOpenPending) { _, pending in
-            guard pending else { return }
+        .onChange(of: model.launchPending) { _, pending in
+            guard let pending else { return }
             // Leave an open browser or settings sheet where the user left it.
             // A link from another app is the page this launch is for.
             if activeSheet == nil, incomingLink == nil {
-                openNewTab()
+                applyLaunchDestination(pending)
             }
-            model.consumeSearchOnOpen()
+            model.consumeLaunchDestination()
         }
         .onChange(of: model.reviewPromptPending) { _, pending in
             guard pending else { return }
@@ -514,6 +514,24 @@ struct SpacesBrowserView: View {
 
     private func openNewTab() {
         presentBrowser(url: nil, title: nil)
+    }
+
+    /// The cold start's choice. The tab switcher needs nothing: it is what the
+    /// app shows when no page opens.
+    private func applyLaunchDestination(_ destination: LaunchDestination) {
+        switch destination {
+        case .search:
+            openNewTab()
+        case .lastTab:
+            // No page stayed: the tab switcher, as with the default.
+            guard openPages.activeID == nil else { return }
+            prepareOpenPages()
+            if openPages.reopenLastUsed() { drawer.showRequestedPage() }
+        case .spaces:
+            drawer.open()
+        case .tabs:
+            break
+        }
     }
 
     /// Opens the link another app handed over, exactly once. The very first

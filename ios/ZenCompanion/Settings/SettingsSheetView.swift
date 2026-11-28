@@ -673,7 +673,7 @@ private struct SettingsSection<Content: View>: View {
             Text(title)
                 .zenFont(13.5, weight: .semibold, design: .rounded)
                 .tracking(0)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.4))
+                .foregroundStyle(Palette.ink(scheme).opacity(0.62))
                 .padding(.horizontal, 4)
 
             content

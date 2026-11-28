@@ -209,7 +209,7 @@ private fun SectionHeader(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
-        color = colors.ink.copy(alpha = 0.4f),
+        color = colors.ink.copy(alpha = 0.62f),
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
     )
 }

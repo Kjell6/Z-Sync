@@ -74,7 +74,7 @@ internal fun SettingsSectionLabel(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
-        color = LocalZenColors.current.ink.copy(alpha = 0.4f),
+        color = LocalZenColors.current.ink.copy(alpha = 0.62f),
         modifier = Modifier.padding(start = 4.dp),
     )
 }

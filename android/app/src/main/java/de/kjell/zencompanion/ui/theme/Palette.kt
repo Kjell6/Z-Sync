@@ -35,7 +35,7 @@ val BackgroundLight = Color(0xFFF8FAF9)
 val BackgroundDark = Color(0xFF1A1D1B)
 /** A grouped page — settings, history, downloads — behind its cards: a very
  *  light, faint green-white, so the white cards read as the only bright block. */
-val GroupedLight = Color(0xFFF1F5F2)
+val GroupedLight = Color(0xFFF2F4F3)
 val GroupedDark = Color(0xFF111412)
 /** An opaque plain sheet, with no cards of its own. */
 val SheetLight = Color(0xFFFFFFFF)

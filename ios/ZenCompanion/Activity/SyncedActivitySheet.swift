@@ -112,7 +112,7 @@ struct SyncedActivitySheet: View {
         Text(key)
             .zenFont(12, weight: .semibold, design: .rounded)
             .tracking(0.8)
-            .foregroundStyle(Palette.ink(scheme).opacity(0.4))
+            .foregroundStyle(Palette.ink(scheme).opacity(0.62))
             .padding(.horizontal, 4)
     }
 

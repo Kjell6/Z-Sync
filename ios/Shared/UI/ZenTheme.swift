@@ -37,12 +37,12 @@ enum Palette {
 
     /// The grouped ground behind settings, history and download cards. A step
     /// below `sheet`, so the white `cell` cards read as cards on it. Light is
-    /// a faint green-white of its own, not `paper`, so tuning the grouped pages
+    /// a near-neutral grey-white with only a trace of green, not `paper`, so tuning the grouped pages
     /// never moves a space's own ground.
     static func groupedBackground(_ scheme: ColorScheme) -> Color {
         scheme == .dark
             ? Color(red: 17 / 255, green: 20 / 255, blue: 18 / 255)
-            : Color(red: 241 / 255, green: 245 / 255, blue: 242 / 255)
+            : Color(red: 242 / 255, green: 244 / 255, blue: 243 / 255)
     }
 
     /// One card or row cell on a grouped list. Opaque, so the grouped tint

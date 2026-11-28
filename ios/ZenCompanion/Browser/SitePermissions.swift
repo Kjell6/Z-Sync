@@ -196,10 +196,9 @@ final class SitePermissionStore {
 enum BrowserWebsiteData {
     @MainActor
     static func clearAll() {
-        WKWebsiteDataStore.default().removeData(
-            ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
-            modifiedSince: Date.distantPast
-        ) {}
+        // The backup goes with the store's data, so no signed-in cookie is
+        // left behind for the next launch.
+        Task { @MainActor in await BrowserSessionCookies.shared.clear() }
         SitePermissionStore.shared.removeAll()
     }
 }

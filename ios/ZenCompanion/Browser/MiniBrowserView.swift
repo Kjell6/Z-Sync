@@ -484,8 +484,6 @@ struct MiniBrowserView: View {
                 ) {
                     sendTabTarget = nil
                 }
-                .presentationDetents([.medium, .large])
-                .presentationBackground(Palette.background(scheme))
             }
             .onChange(of: pageSwipe) { _, offset in
                 if offset < 0, pages.neighbours.next == nil, !revealingNewPage { revealingNewPage = true }

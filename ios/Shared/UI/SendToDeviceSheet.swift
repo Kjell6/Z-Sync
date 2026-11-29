@@ -121,11 +121,12 @@ final class SendToDeviceModel {
     }
 }
 
-/// The device list, in a sheet over the page menu. Tapping a device sends the
-/// page; its row shows the send, then a checkmark, and the sheet closes a
-/// moment later.
+/// The device list, in a system sheet over the page menu. The sheet is the
+/// system's own: a navigation bar with the action's name and a close button, a
+/// standard grouped list of devices, and the system's empty and error views.
+/// Tapping a device sends the page; its row shows the send, then a checkmark,
+/// and the sheet closes a moment later.
 struct SendToDeviceSheet: View {
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
     @State private var model: SendToDeviceModel
     private let onSent: () -> Void
@@ -141,55 +142,148 @@ struct SendToDeviceSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            SendToDeviceHeader(
-                scheme: scheme,
-                headline: model.headline,
-                onClose: { dismiss() }
-            )
-            SendToDeviceContent(model: model)
-            Spacer(minLength: 0)
+        NavigationStack {
+            content
+                .navigationTitle("send_tab.title")
+                .navigationBarTitleDisplayMode(.inline)
+                .modifier(SendToDeviceSubtitle(headline: model.headline))
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        closeButton
+                    }
+                }
         }
-        .padding(.top, 22)
-        .padding(.bottom, 12)
-        .background(Palette.background(scheme).ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
         .onAppear { model.onFinished = onSent }
+    }
+
+    /// The system's close button where it exists; a plain word otherwise.
+    @ViewBuilder
+    private var closeButton: some View {
+        if #available(iOS 26.0, *) {
+            Button(role: .close) { dismiss() }
+        } else {
+            Button { dismiss() } label: {
+                Text("common.cancel")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        Group {
+            switch model.phase {
+            case .loading:
+                List {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .listRowBackground(Color.clear)
+                }
+                .listStyle(.insetGrouped)
+            case .empty:
+                ContentUnavailableView {
+                    Label {
+                        Text("send_tab.empty")
+                    } icon: {
+                        Image(systemName: "laptopcomputer.and.iphone")
+                    }
+                } description: {
+                    Text("send_tab.empty_detail")
+                }
+            case .error:
+                ContentUnavailableView {
+                    Label("send_tab.error_title", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(verbatim: model.errorText ?? String(localized: "error.generic"))
+                } actions: {
+                    Button("send_tab.retry") {
+                        Task { await model.retry() }
+                    }
+                }
+            case .list, .sending, .sent:
+                list
+            }
+        }
+        .task { await model.start() }
+        .onChange(of: model.phase) { _, phase in
+            guard phase == .sent else { return }
+            let generator = UINotificationFeedbackGenerator()
+            generator.prepare()
+            generator.notificationOccurred(.success)
+        }
+    }
+
+    private var list: some View {
+        List {
+            Section {
+                ForEach(model.devices) { device in
+                    row(device)
+                }
+            } header: {
+                // The page's name sits under the title in the system's
+                // subtitle where there is one; older systems say it here.
+                if !SendToDeviceSubtitle.isAvailable {
+                    Text(verbatim: model.headline)
+                }
+            } footer: {
+                if let failure = model.failure {
+                    Text(verbatim: failure)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+
+    private func row(_ device: SendTabDevice) -> some View {
+        let sending = model.sendingDeviceID == device.id
+        let sent = model.sentDeviceID == device.id
+        return Button {
+            Task { await model.send(device) }
+        } label: {
+            HStack(spacing: 12) {
+                Label {
+                    Text(verbatim: device.name)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: SendToDeviceKind.symbol(for: device.type))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if sending {
+                    ProgressView()
+                } else if sent {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+        }
+        .disabled(model.phase != .list)
+        .accessibilityLabel(Text(sent ? "send_tab.sent" : device.name))
     }
 }
 
-/// The sheet's title row: what is being sent, under the name of the action.
-private struct SendToDeviceHeader: View {
-    let scheme: ColorScheme
+/// The page's title under the sheet's title, in the system's navigation
+/// subtitle where the system has one.
+private struct SendToDeviceSubtitle: ViewModifier {
+    static var isAvailable: Bool {
+        if #available(iOS 26.0, *) { return true }
+        return false
+    }
+
     let headline: String
-    let onClose: () -> Void
 
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("send_tab.title")
-                    .zenFont(20, weight: .bold, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme))
-                Text(verbatim: headline)
-                    .zenFont(14, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.6))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Palette.ink(scheme))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressedButtonStyle())
-            .accessibilityLabel(Text("common.done"))
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.navigationSubtitle(headline)
+        } else {
+            content
         }
-        .padding(.leading, 20)
-        .padding(.trailing, 8)
-        .padding(.bottom, 4)
     }
 }
 
@@ -376,6 +470,30 @@ private struct SendToDeviceStatus: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 28)
         .padding(.top, 24)
+    }
+}
+
+/// The way into the device list from a screen that already has one big action
+/// of its own: a small round chip in the lift fill, in that screen's own ink.
+/// The share sheet puts it in its top corner so Pin stays the only button.
+struct SendToDeviceIconButton: View {
+    let inkScheme: ColorScheme
+    var isEnabled = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "laptopcomputer.and.iphone")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Palette.ink(inkScheme))
+                .frame(width: 40, height: 40)
+                .modifier(DomedFill(shape: Circle(), scheme: inkScheme))
+                .glassRimCapsule()
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressedButtonStyle())
+        .disabled(!isEnabled)
+        .accessibilityLabel(Text("send_tab.title"))
     }
 }
 

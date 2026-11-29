@@ -20,10 +20,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.runtime.setValue
@@ -33,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -57,6 +57,7 @@ import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
 import de.kjell.zencompanion.ui.theme.ZenType
+import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
 import de.kjell.zencompanion.util.Haptics
 import de.kjell.zencompanion.util.PageTitle
@@ -287,6 +288,20 @@ private fun Picker(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxSize(),
     ) {
+        if (sendAvailable) {
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 16.dp),
+            ) {
+                SendToDeviceButton(
+                    onClick = onSendToDevice,
+                    enabled = !saving,
+                )
+            }
+        }
+
         Spacer(Modifier.height(20.dp).weight(0.6f))
 
         Favicon(urlString = url ?: "", size = 72.dp)
@@ -388,33 +403,6 @@ private fun Picker(
                 }
             }
 
-            if (sendAvailable) {
-                OutlinedButton(
-                    onClick = onSendToDevice,
-                    enabled = !saving,
-                    shapes = ButtonDefaults.shapes(shape = Capsule),
-                    border = BorderStroke(1.dp, colors.ink28),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink),
-                    contentPadding = PaddingValues(vertical = 14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Devices,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.send_tab_title),
-                            style = ZenType.rounded(16, FontWeight.SemiBold),
-                        )
-                    }
-                }
-            }
-
             TextButton(
                 onClick = onCancel,
                 shapes = ButtonDefaults.shapes(),
@@ -433,3 +421,35 @@ private fun Picker(
 /** Port of `headlineTitle`: real page title, otherwise the host. */
 internal fun headlineTitle(pageTitle: String, url: String?): String =
     PageTitle.headline(pageTitle, url)
+
+/**
+ * The way into the device list, beside the page and out of Pin's way: a small
+ * round chip in the sheet's corner, filled like the destination capsule.
+ */
+@Composable
+private fun SendToDeviceButton(
+    onClick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalZenColors.current
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = colors.lift,
+        border = liftBorder(),
+        modifier = modifier
+            .size(40.dp)
+            .alpha(if (enabled) 1f else 0.55f),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Outlined.Devices,
+                contentDescription = stringResource(R.string.send_tab_title),
+                tint = colors.ink,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}

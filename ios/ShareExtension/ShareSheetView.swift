@@ -122,6 +122,14 @@ struct ShareSheetView: View {
             pickerContent
             ScrollView { pickerContent }
         }
+        // The device list has its own corner, out of Pin's way.
+        .overlay(alignment: .topTrailing) {
+            if model.url != nil {
+                sendToDeviceIcon
+                    .padding(.top, 20)
+                    .padding(.trailing, 24)
+            }
+        }
     }
 
     private var pickerContent: some View {
@@ -214,10 +222,6 @@ struct ShareSheetView: View {
                 .buttonStyle(LiquidPressButtonStyle())
                 .disabled(!model.canSave)
 
-                if model.url != nil {
-                    sendToDeviceButton
-                }
-
                 Button(action: cancel) {
                     Text("common.cancel")
                         .zenFont(16, weight: .medium, design: .rounded)
@@ -233,35 +237,21 @@ struct ShareSheetView: View {
         }
     }
 
-    /// The second way out of the sheet, under the primary Pin: another of the
-    /// account's devices takes the page. Outlined and calm, so Pin stays the
-    /// obvious first choice.
-    private var sendToDeviceButton: some View {
-        Button {
+    /// The way into the device list, beside the page and out of Pin's way: a
+    /// small round chip in the sheet's corner, filled like the destination
+    /// pill. It opens the same list the page menu does, inside the extension.
+    private var sendToDeviceIcon: some View {
+        SendToDeviceIconButton(
+            inkScheme: effectiveScheme,
+            isEnabled: model.phase != .saving
+        ) {
             guard let url = model.url else { return }
             deviceModel = SendToDeviceModel(
                 provider: SendTabProviders.current(),
                 url: url,
                 title: model.pageTitle
             )
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "laptopcomputer.and.iphone")
-                    .font(.system(size: 16, weight: .semibold))
-                Text("send_tab.title")
-                    .zenFont(16, weight: .semibold, design: .rounded)
-            }
-            .foregroundStyle(Palette.ink(effectiveScheme))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .background(
-                Capsule(style: .continuous)
-                    .strokeBorder(Palette.ink(effectiveScheme).opacity(0.28), lineWidth: 1)
-            )
-            .contentShape(Capsule())
         }
-        .buttonStyle(PressedButtonStyle())
-        .disabled(model.phase == .saving)
     }
 
     /// The device list with the share sheet's own chrome: back to Pin, the

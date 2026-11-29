@@ -240,17 +240,20 @@ object AccountStore {
 
     fun load(context: Context): AccountSnapshot? {
         cachedSnapshot?.let { return it }
+        // A clear() that runs while this read is on disk wins: the read must
+        // not cache (or return) the account that was just signed out.
+        val started = synchronized(this) { generation }
 
         val store = securePrefs(context)
         if (store != null) {
             val raw = runCatching { store.read(KEY_ACCOUNT) }.getOrNull()
             if (raw != null) {
                 val snapshot = decode(raw) ?: return null
-                synchronized(this) { cachedSnapshot = snapshot }
+                if (!cacheIfCurrent(snapshot, started)) return null
                 runCatching { legacyStore(context).delete() }
                 return snapshot
             }
-            return migrateLegacy(context, store)
+            return migrateLegacy(context, store, started)
         }
 
         // Secure storage unavailable: keep the plaintext snapshot in memory for
@@ -259,15 +262,20 @@ object AccountStore {
         val raw = runCatching { legacy.read(KEY_ACCOUNT) }.getOrNull()
         runCatching { legacy.delete() }
         val snapshot = raw?.let(::decode) ?: return null
-        synchronized(this) { cachedSnapshot = snapshot }
+        if (!cacheIfCurrent(snapshot, started)) return null
         return snapshot
     }
+
+    private fun cacheIfCurrent(snapshot: AccountSnapshot, started: Int): Boolean =
+        synchronized(this) {
+            (generation == started).also { if (it) cachedSnapshot = snapshot }
+        }
 
     /**
      * One-time import of `zen_secure_prefs_plain.xml` into the encrypted
      * store. The plaintext file is deleted whether or not the write succeeds.
      */
-    private fun migrateLegacy(context: Context, store: AccountPrefsStore): AccountSnapshot? {
+    private fun migrateLegacy(context: Context, store: AccountPrefsStore, started: Int): AccountSnapshot? {
         val legacy = legacyStore(context)
         val raw = runCatching { legacy.read(KEY_ACCOUNT) }.getOrNull() ?: return null
         val snapshot = decode(raw) ?: run {
@@ -279,7 +287,7 @@ object AccountStore {
         }.getOrDefault(false)
         runCatching { legacy.delete() }
         if (!persisted) return null
-        synchronized(this) { cachedSnapshot = snapshot }
+        if (!cacheIfCurrent(snapshot, started)) return null
         return snapshot
     }
 

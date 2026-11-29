@@ -255,7 +255,9 @@ class BrowserPages(
         store.onPageRemoved = { id ->
             live.removeAll { it.id == id }
             recent.removeAll { it.id == id }
-            sessions.remove(id)
+            // A closed page's translation ends with it: no worker left waiting
+            // for text that can never come, and no ML Kit engine held open.
+            sessions.remove(id)?.translation?.reset()
             shotBitmaps.remove(id)
             // A private page takes its website data with it, however it went.
             PrivateBrowsing.releaseAllExcept(store.privateProfiles())
@@ -414,6 +416,9 @@ class BrowserPages(
     }
 
     fun closeAll() {
+        // Every page's translation ends before its session goes: closing all
+        // pages is not a reset, so nothing of the old tab stays on the scope.
+        sessions.values.forEach { it.translation.reset() }
         store.closeAll()
         live.clear()
         recent.clear()
@@ -448,6 +453,9 @@ class BrowserPages(
         if (session.webView === view) {
             session.dismissPrompts()
             saveHistory(session)
+            // The document goes with this view: no engine and no worker may
+            // stay waiting for messages a page without a view cannot send.
+            session.translation.reset()
             session.webView = null
             // A file the page was still reading has nowhere to land now.
             onPageLeft?.invoke(session.id)

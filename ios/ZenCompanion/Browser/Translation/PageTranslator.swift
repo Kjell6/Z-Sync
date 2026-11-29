@@ -33,11 +33,16 @@ final class PageTranslator {
     /// Only the tests hand an engine in; the app's comes from the session host.
     @ObservationIgnored private var engine: PageTextTranslating?
     @ObservationIgnored private let preferences: PreferencesStoring
+    /// Whether Apple can do this pair, asked before a session is requested.
+    @ObservationIgnored private let availability: PageTranslationAvailability
+    /// How long Apple may take to open a session before the job gives up.
+    @ObservationIgnored private let sessionTimeout: Duration
     @ObservationIgnored private var job: Job?
-    @ObservationIgnored private var pendingUnits: [PageTextUnit] = []
-    /// Page text that arrived while the first chunks were still being
-    /// translated, before the session was open for more. It goes in first.
-    @ObservationIgnored private var earlyUnits: [PageTextUnit] = []
+    /// Wakes the job's one worker when its queue gets work.
+    @ObservationIgnored private var wake: AsyncStream<Void>.Continuation?
+    @ObservationIgnored private var wakeStream: AsyncStream<Void>?
+    /// Ends the job when no session arrives in time.
+    @ObservationIgnored private var timeout: Task<Void, Never>?
     /// What was already translated for this pair of languages: the same source
     /// text gets the same target text without asking again.
     @ObservationIgnored private var memo: [String: String] = [:]
@@ -46,15 +51,22 @@ final class PageTranslator {
     /// The reader showed the original on this document: automatic translation
     /// stays off until the next one.
     @ObservationIgnored private var autoOptedOut = false
+    /// Counts documents, so an answer that arrives after a new one committed
+    /// leaves the new document's state alone.
+    @ObservationIgnored private var documentGeneration = 0
+    /// Ids the page withdrew while the job was still preparing. The drop can
+    /// arrive before the snapshot that holds the same unit is merged, so the
+    /// set keeps it out then; a later post of the id takes it out again.
+    @ObservationIgnored private var droppedWhilePreparing: Set<Int> = []
 
     /// Past this many texts the memo starts over, so a page that never stops
     /// adding text cannot grow it forever.
     static let memoLimit = 5000
-    /// Apple's session takes a batch; smaller chunks reach the page sooner.
-    static let chunkSize = 60
-    /// The most page text held while the session opens, so a page that never
-    /// stops adding text cannot grow it forever.
-    static let earlyLimit = 2000
+    /// Visible text goes in small chunks, so the top of the page changes while
+    /// the rest of the viewport is still being translated.
+    static let visibleChunk = 8
+    /// Text outside the viewport is less urgent, so bigger chunks waste less.
+    static let nearChunk = 24
 
     private struct Job {
         let id: UUID
@@ -63,21 +75,26 @@ final class PageTranslator {
         let target: String
         /// Automatic translation: a page that stays as it is says nothing.
         let quiet: Bool
-        /// Open while the page is translated: new page text goes through the
-        /// session the job already has.
-        var feed: AsyncStream<[PageTextUnit]>.Continuation?
+        /// What is left to translate for this page, visible first.
+        var queue = PageTranslationQueue()
     }
 
     init(
         script: PageTranslationScripting,
         target: PageTranslationTarget? = nil,
         engine: PageTextTranslating? = nil,
-        preferences: PreferencesStoring = AppServices.preferences
+        preferences: PreferencesStoring = AppServices.preferences,
+        availability: @escaping PageTranslationAvailability = { source, target in
+            await PageTranslationAvailabilityCheck.status(from: source, to: target)
+        },
+        sessionTimeout: Duration = .seconds(15)
     ) {
         self.script = script
         self.target = target
         self.engine = engine
         self.preferences = preferences
+        self.availability = availability
+        self.sessionTimeout = sessionTimeout
     }
 
     /// The language this job translates into: the one chosen in Settings.
@@ -114,8 +131,10 @@ final class PageTranslator {
             }
         case .never:
             switch state {
-            case .translating, .translated: return .showOriginal
-            case .idle, .preparing, .failed: return .none
+            // Preparing included: a job that has not written anything yet must
+            // not go on to translate a page the reader said no to.
+            case .preparing, .translating, .translated: return .showOriginal
+            case .idle, .failed: return .none
             }
         case .default:
             return .none
@@ -153,6 +172,9 @@ final class PageTranslator {
         pageLanguage = nil
         let id = UUID()
         let target = currentTarget
+        let (stream, wake) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        self.wake = wake
+        self.wakeStream = stream
         job = Job(id: id, language: "", target: target.languageCode, quiet: quiet)
 
         let snapshot: PageTextSnapshot
@@ -162,57 +184,106 @@ final class PageTranslator {
             await fail(.engine, job: id, quiet: quiet)
             return
         }
-        guard isCurrent(id) else { return }
+        guard isCurrent(id) else {
+            // Show original ran while the script was still being injected: the
+            // late start may have left the script active on the page. A newer
+            // job owns the page now and keeps it as it is.
+            if job == nil { try? await script.restore() }
+            return
+        }
 
         guard let language = PageLanguage.detect(sample: snapshot.sample, declared: snapshot.language) else {
             await fail(.unknownLanguage, job: id, quiet: quiet)
             return
         }
-        pageLanguage = PageLanguage.displayName(for: language.code)
+        pageLanguage = PageLanguage.displayName(for: language.identifier)
         // Same language: the page stays exactly as it is.
-        guard language.code != target.languageCode else {
+        guard !PageLanguage.isSame(language, as: target) else {
             await fail(.sameLanguage, job: id, quiet: quiet)
             return
         }
         guard var started = job, started.id == id else { return }
         started.language = language.identifier
+        // Into the queue before the session exists: what the page reports
+        // while it opens lands behind these and goes through the same worker.
+        // A unit already queued came from a live message after the snapshot
+        // was taken, so it holds the newer text; a unit the page dropped
+        // meanwhile is not translated at all.
+        let fresh = snapshot.units.filter {
+            !started.queue.contains($0.id) && !droppedWhilePreparing.contains($0.id)
+        }
+        started.queue.enqueue(fresh)
+        droppedWhilePreparing.removeAll()
         job = started
 
         if let engine {
-            await run(engine: engine, units: snapshot.units, job: started, keepSession: false)
-        } else {
-            pendingUnits = snapshot.units
-            request = PageTranslationRequest(id: id, source: language.identifier, target: target.languageCode)
+            // A test engine is there already: no session to wait for.
+            Task { @MainActor [weak self] in
+                await self?.runInjected(engine: engine, job: id)
+            }
+            return
         }
+
+        // Apple answers first: a pair it will never do fails here instead of
+        // leaving the spinner up until the reader gives up.
+        let status = await availability(
+            Locale.Language(identifier: language.identifier),
+            Locale.Language(identifier: target.languageCode)
+        )
+        guard isCurrent(id) else { return }
+        guard status != .unsupported else {
+            await fail(.unsupportedPair, job: id, quiet: quiet)
+            return
+        }
+        request = PageTranslationRequest(id: id, source: language.identifier, target: target.languageCode)
+        startTimeout(job: id, quiet: quiet)
     }
 
-    /// The session host hands Apple's session over. The first chunks go now;
-    /// the session stays open for the text the page adds afterwards.
+    /// The session host hands Apple's session over. The session is only valid
+    /// while the closure that called this runs, so the worker stays here for
+    /// the whole job and the session with it.
     @available(iOS 18.0, *)
     func resume(with engine: PageTextTranslating) async {
         guard state == .preparing, let job, let request, request.id == job.id else { return }
-        let units = pendingUnits
-        pendingUnits = []
+        timeout?.cancel()
+        timeout = nil
         self.request = nil
-        await run(engine: engine, units: units, job: job, keepSession: true)
+        await run(engine: engine, job: job.id)
     }
 
     /// Back to the page as it was written. On this document automatic
-    /// translation stays off: the reader said no once.
+    /// translation stays off: the reader said no once. A job still preparing
+    /// ends here too: nothing it started may reach the page afterwards.
     func showOriginal() async {
         endJob()
-        state = .idle
         autoOptedOut = true
-        try? await script.restore()
+        let document = documentGeneration
+        do {
+            try await script.restore()
+            // A new document while the page was restored has its own state.
+            guard document == documentGeneration else { return }
+            state = .idle
+        } catch {
+            guard document == documentGeneration else { return }
+            // The translated text is still on the page: say so, so the row
+            // keeps offering Show original for another try.
+            state = .translated
+        }
     }
 
     /// A new document: nothing on it is translated. No call into the page: the
     /// world holding the translation went with the old document.
     func reset() {
+        documentGeneration &+= 1
         endJob()
         state = .idle
         pageLanguage = nil
         autoOptedOut = false
+        // The next document may use the same words differently: what this one
+        // held has no place in memory once it is gone.
+        memo.removeAll(keepingCapacity: false)
+        memoLanguage = nil
+        memoTarget = nil
     }
 
     /// The page moved to another address within its own document, without a
@@ -229,85 +300,116 @@ final class PageTranslator {
         await autoTranslate()
     }
 
-    /// Text the page added or changed while it is translated, from the page
-    /// script. Goes through the session the job already has open.
-    func receive(units: [PageTextUnit]) async {
+    /// Text the page added or changed, from the page script. Lands in the job's
+    /// queue as the message arrives, so the worker sees page order, not task
+    /// order. The script starts observing inside `start()`, before a session
+    /// exists: holding that text would leave it in its own language.
+    func receive(units: [PageTextUnit]) {
         let valid = units.filter {
             !$0.text.isEmpty && $0.text.count <= PageTranslationMessage.maxTextLength
         }
-        guard !valid.isEmpty, let job else { return }
+        guard !valid.isEmpty, var job else { return }
         switch state {
-        case .translating, .translated:
-            break
-        case .preparing:
-            // The page script starts observing inside `start()`, and it never
-            // sends the same text twice: what it reports now would be lost if
-            // it were dropped. Held for this job and translated right after
-            // the first snapshot, whichever session that turns out to be.
-            if earlyUnits.count < Self.earlyLimit {
-                earlyUnits.append(contentsOf: valid)
-            }
-            return
+        case .preparing, .translating, .translated:
+            // Posted again after a drop: the page wants it after all.
+            droppedWhilePreparing.subtract(valid.map(\.id))
+            job.queue.enqueue(valid)
+            self.job = job
+            wake?.yield()
         case .idle, .failed:
             return
         }
-        if let feed = job.feed {
-            feed.yield(valid)
-        } else if let engine {
-            // One stray phrase failing must not take the rest of the page with
-            // it.
-            try? await translate(valid, engine: engine, job: job)
-        } else if earlyUnits.count < Self.earlyLimit {
-            earlyUnits.append(contentsOf: valid)
+    }
+
+    /// Queued units that left the near zone: until the engine had them they go
+    /// away, and the script posts them again when they come near.
+    func drop(ids: [Int]) {
+        guard !ids.isEmpty, var job else { return }
+        // Before the snapshot is merged there is nothing in the queue to drop:
+        // the id is remembered so the snapshot does not put it back.
+        if state == .preparing {
+            droppedWhilePreparing.formUnion(ids)
         }
+        job.queue.drop(ids: ids)
+        self.job = job
     }
 
     // MARK: - The job
 
-    private func run(engine: PageTextTranslating, units: [PageTextUnit], job: Job, keepSession: Bool) async {
-        state = .translating
-        do {
-            try await translate(units, engine: engine, job: job)
-        } catch {
-            await fail(failure(for: error), job: job.id, quiet: job.quiet)
-            return
-        }
-        guard isCurrent(job.id) else { return }
-        state = .translated
+    /// The test engine is already in hand: the worker runs beside the caller.
+    private func runInjected(engine: PageTextTranslating, job id: UUID) async {
+        await run(engine: engine, job: id)
+    }
 
-        // What the page reported while the session was opening: the script
-        // starts observing inside `start()` and never repeats itself, so this
-        // was held. It goes through now, after the first snapshot.
-        let early = earlyUnits
-        earlyUnits = []
-        guard keepSession else {
-            // This run is all there is here: no session stays open.
-            if !early.isEmpty { try? await translate(early, engine: engine, job: job) }
-            return
-        }
-
-        // The session stays open while the page is translated: what the page
-        // adds later (scrolling, a feed, a menu) is translated as it comes,
-        // instead of asking for a new session each time.
-        let (stream, feed) = AsyncStream.makeStream(of: [PageTextUnit].self)
-        self.job?.feed = feed
-        if !early.isEmpty { feed.yield(early) }
-        for await batch in stream {
-            guard isCurrent(job.id) else { break }
-            try? await translate(batch, engine: engine, job: job)
+    /// The job's one worker. Visible text goes in small chunks so the top of
+    /// the page changes first, near text in bigger ones, and when both lanes
+    /// are empty it waits for the page to report more. Returns when the job
+    /// ends, which is what lets Apple's session be handed back.
+    private func run(engine: PageTextTranslating, job id: UUID) async {
+        guard let stream = wakeStream, isCurrent(id) else { return }
+        var reader = stream.makeAsyncIterator()
+        var visibleDone = false
+        var attempts = 0
+        while isCurrent(id) {
+            guard var current = job, current.id == id else { return }
+            let limit = current.queue.hasVisible ? Self.visibleChunk : Self.nearChunk
+            let chunk = current.queue.next(limit: limit)
+            self.job = current
+            if chunk.isEmpty {
+                if !visibleDone {
+                    // Nothing visible is left: the reader sees a translated
+                    // page. Near work that follows must not bring the spinner
+                    // back.
+                    visibleDone = true
+                    state = .translated
+                }
+                guard await reader.next() != nil else { return }
+                continue
+            }
+            if !visibleDone { state = .translating }
+            let first = attempts == 0
+            attempts += 1
+            do {
+                try await translate(chunk, engine: engine, job: current)
+            } catch {
+                // The reader dismissed Apple's download: whichever chunk asked
+                // Apple first, the job ends quietly.
+                guard let failure = failure(for: error) else {
+                    await cancel(job: id)
+                    return
+                }
+                // The first chunk says whether the engine works at all. Later
+                // on, one chunk failing only leaves that text as it is.
+                if first {
+                    await fail(failure, job: id, quiet: current.quiet)
+                    return
+                }
+            }
+            guard isCurrent(id) else { return }
+            if !visibleDone, !(job?.queue.hasVisible ?? false) {
+                visibleDone = true
+                state = .translated
+            }
         }
     }
 
-    /// One batch: the same text twice is asked for once, the memo answers what
-    /// it can at once, and each chunk of 60 is written back as soon as it
-    /// returns, so the top of the page changes first.
-    private func translate(_ units: [PageTextUnit], engine: PageTextTranslating, job: Job) async throws {
+    /// One chunk: the same text twice is asked for once, the memo answers what
+    /// it can at once, and the engine's groups go to the page as they arrive.
+    private func translate(
+        _ units: [PageTextUnit],
+        engine: PageTextTranslating,
+        job: Job
+    ) async throws {
         if memoLanguage != job.language || memoTarget != job.target {
             memo.removeAll(keepingCapacity: true)
             memoLanguage = job.language
             memoTarget = job.target
         }
-        var waiting: [String: [Int]] = [:]
+        let id = job.id
+        // Keyed by text so the engine is asked once per distinct string, but
+        // each id keeps the spelling its own unit holds: Swift compares
+        // canonically equivalent strings as equal, the page script does not.
+        var waiting: [String: [PageTextUnit]] = [:]
         var order: [String] = []
         var known: [PageTextResult] = []
         for unit in units {
@@ -315,42 +417,70 @@ final class PageTranslator {
                 known.append(PageTextResult(id: unit.id, text: done, source: unit.text))
             } else {
                 if waiting[unit.text] == nil { order.append(unit.text) }
-                waiting[unit.text, default: []].append(unit.id)
+                waiting[unit.text, default: []].append(unit)
             }
         }
         if !known.isEmpty {
             try await script.apply(known)
         }
+        // The reader may have shown the original while the memo hits went in.
+        guard isCurrent(id) else { return }
+        guard !order.isEmpty else { return }
+        if memo.count > Self.memoLimit { memo.removeAll(keepingCapacity: true) }
 
-        for start in stride(from: 0, to: order.count, by: Self.chunkSize) {
-            guard isCurrent(job.id) else { return }
-            let chunk = Array(order[start..<min(start + Self.chunkSize, order.count)])
-            let translated = try await engine.translate(chunk)
+        try await engine.translate(order) { [weak self] answers in
             // A restore, a reset or a new page while the engine worked: the
             // late answer belongs to a page that is gone.
-            guard isCurrent(job.id) else { return }
-            guard translated.count == chunk.count else { throw PageTranslationScriptError.badAnswer }
-            if memo.count > Self.memoLimit { memo.removeAll(keepingCapacity: true) }
-
+            guard let self, self.isCurrent(id) else { return }
             var results: [PageTextResult] = []
-            for (offset, original) in chunk.enumerated() {
-                let text = translated[offset]
+            for answer in answers {
+                guard order.indices.contains(answer.index) else { continue }
+                let original = order[answer.index]
                 // No answer for this text: leave it as the page has it.
-                guard !text.isEmpty else { continue }
-                memo[original] = text
-                for id in waiting[original] ?? [] {
-                    results.append(PageTextResult(id: id, text: text, source: original))
+                guard !answer.text.isEmpty else { continue }
+                self.memo[original] = answer.text
+                for unit in waiting[original] ?? [] {
+                    results.append(PageTextResult(id: unit.id, text: answer.text, source: unit.text))
                 }
             }
             if !results.isEmpty {
-                try await script.apply(results)
+                // A write that fails is the chunk failing: the page never got
+                // this text, so on the first chunk the job gives up and puts
+                // the original back rather than looking translated.
+                try await self.script.apply(results)
             }
         }
     }
 
-    private func failure(for error: Error) -> PageTranslationFailure {
+    /// Apple shows its download sheet only after the session host ran its
+    /// closure. No session by now means none is coming, so the page stops
+    /// waiting instead of spinning until the reader gives up.
+    private func startTimeout(job id: UUID, quiet: Bool) {
+        timeout?.cancel()
+        timeout = Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: self.sessionTimeout)
+            guard !Task.isCancelled, self.isCurrent(id), self.request != nil else { return }
+            await self.fail(.engine, job: id, quiet: quiet)
+        }
+    }
+
+    /// Why the engine gave up, or nil when the reader dismissed Apple's own
+    /// download view: that is not a failure and is not reported.
+    private func failure(for error: Error) -> PageTranslationFailure? {
+        if error is PageTranslationCancelled || error is CancellationError { return nil }
         if error is PageTranslationUnsupportedPair { return .unsupportedPair }
         return .engine
+    }
+
+    /// The reader dismissed a download, so nothing went wrong: the job ends,
+    /// the page goes back to its own text, and no toast is shown. Apple may
+    /// still finish the download in the background.
+    private func cancel(job id: UUID) async {
+        guard isCurrent(id) else { return }
+        endJob()
+        state = .idle
+        try? await script.restore()
     }
 
     /// A page that stays in its own language ends here, whatever the reason:
@@ -367,13 +497,16 @@ final class PageTranslator {
         try? await script.restore()
     }
 
-    /// Stops whatever is running. Later answers from it find their id gone.
+    /// Stops whatever is running. Later answers from it find its id gone.
     private func endJob() {
-        job?.feed?.finish()
+        timeout?.cancel()
+        timeout = nil
+        wake?.finish()
+        wake = nil
+        wakeStream = nil
         job = nil
-        pendingUnits = []
-        earlyUnits = []
         request = nil
+        droppedWhilePreparing.removeAll()
     }
 
     private func isCurrent(_ id: UUID) -> Bool {

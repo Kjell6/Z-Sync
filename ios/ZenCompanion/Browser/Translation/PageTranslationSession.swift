@@ -8,32 +8,47 @@ import Translation
 final class ApplePageTextTranslator: PageTextTranslating {
     let session: TranslationSession
 
+    /// Apple answers one request at a time, so results go on in small groups:
+    /// the paragraph the reader looks at changes while the rest still comes.
+    static let flushSize = 6
+
     init(session: TranslationSession) {
         self.session = session
     }
 
-    func translate(_ texts: [String]) async throws -> [String] {
+    func translate(
+        _ texts: [String],
+        each: @escaping @MainActor ([(index: Int, text: String)]) async throws -> Void
+    ) async throws {
         let requests = texts.enumerated().map { offset, text in
             TranslationSession.Request(sourceText: text, clientIdentifier: String(offset))
         }
-        let responses: [TranslationSession.Response]
+        var group: [(index: Int, text: String)] = []
+        group.reserveCapacity(Self.flushSize)
         do {
-            responses = try await session.translations(from: requests)
+            for try await response in session.translate(batch: requests) {
+                guard let offset = response.clientIdentifier.flatMap(Int.init),
+                      texts.indices.contains(offset) else { continue }
+                group.append((index: offset, text: response.targetText))
+                if group.count >= Self.flushSize {
+                    try await each(group)
+                    group.removeAll(keepingCapacity: true)
+                }
+            }
         } catch {
             throw Self.mapped(error)
         }
-        var translated = [String?](repeating: nil, count: texts.count)
-        for response in responses {
-            guard let offset = response.clientIdentifier.flatMap(Int.init),
-                  translated.indices.contains(offset) else { continue }
-            translated[offset] = response.targetText
-        }
-        // A text Apple left out stays empty, and the page keeps its own words.
-        return translated.map { $0 ?? "" }
+        // A text Apple left out never arrives, and the page keeps its words.
+        if !group.isEmpty { try await each(group) }
     }
 
     /// The framework's errors, in the ones the browser tells the reader about.
     static func mapped(_ error: Error) -> Error {
+        // The reader dismissed the download view: the system throws a
+        // `userCancelled` Cocoa error, and the languages may still be
+        // downloading. That is not an unsupported pair.
+        if (error as? CocoaError)?.code == .userCancelled { return PageTranslationCancelled() }
+        if error is CancellationError { return PageTranslationCancelled() }
         if TranslationError.unsupportedSourceLanguage ~= error
             || TranslationError.unsupportedTargetLanguage ~= error
             || TranslationError.unsupportedLanguagePairing ~= error
@@ -41,6 +56,26 @@ final class ApplePageTextTranslator: PageTextTranslating {
             return PageTranslationUnsupportedPair()
         }
         return error
+    }
+}
+
+/// Apple's own answer for a language pair. Asked before a session is requested
+/// so a pair Apple will never translate fails at once, while a download it
+/// still needs goes ahead.
+enum PageTranslationAvailabilityCheck {
+    static func status(
+        from source: Locale.Language,
+        to target: Locale.Language
+    ) async -> PageTranslationAvailabilityStatus {
+        guard #available(iOS 18.0, *) else { return .supported }
+        switch await LanguageAvailability().status(from: source, to: target) {
+        case .installed: return .installed
+        case .supported: return .supported
+        case .unsupported: return .unsupported
+        // A status this build does not know: let the session try, its own
+        // error still reaches the reader.
+        @unknown default: return .supported
+        }
     }
 }
 

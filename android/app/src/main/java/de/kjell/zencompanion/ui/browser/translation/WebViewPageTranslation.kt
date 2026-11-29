@@ -31,6 +31,26 @@ object PageTranslationScript {
 }
 
 /**
+ * The title handed to the bar, at most once per value: a write that did not
+ * change it reports nothing. A new document starts over, so the same title on
+ * another page still reaches the bar.
+ */
+internal class PageTitleReports(private val onPageTitle: (String) -> Unit) {
+    private var reported: String? = null
+
+    fun report(title: String) {
+        if (title == reported) return
+        reported = title
+        onPageTitle(title)
+    }
+
+    /** A new document: the same title there is not a repeat of this one's. */
+    fun documentChanged() {
+        reported = null
+    }
+}
+
+/**
  * The page script, driven from Kotlin through `evaluateJavascript`.
  *
  * The script is installed on the first call and again on every `start`: it
@@ -47,11 +67,11 @@ class WebViewPageTranslationScripting(
      * the document loads, so the bar would otherwise keep the title the page
      * had before it was translated. Nil when nothing changed.
      */
-    private val onPageTitle: (String) -> Unit = {},
+    onPageTitle: (String) -> Unit = {},
 ) : PageTranslationScripting {
 
-    /** The title last handed to [onPageTitle], so no read repeats it. */
-    private var reportedTitle: String? = null
+    /** The title last handed to the bar, so no read repeats it. */
+    private val titles = PageTitleReports(onPageTitle)
 
     override suspend fun start(): PageTextSnapshot {
         val view = webView() ?: throw IllegalStateException("No page to translate.")
@@ -83,9 +103,18 @@ class WebViewPageTranslationScripting(
         reportTitle(view)
     }
 
+    /**
+     * Puts the page's own text back and says whether that happened. The script
+     * answers with a boolean, so an undo the page never ran — a posted call
+     * whose answer the timeout cut off — is a failure the coordinator can keep
+     * on offer rather than a page that looks undone.
+     */
     override suspend fun restore() {
-        val view = webView() ?: return
-        view.evaluate("if (window.__zTranslate) window.__zTranslate.restore()")
+        val view = webView() ?: throw IllegalStateException("No page to undo.")
+        val raw = view.evaluate(
+            "if (!window.__zTranslate) false; else { window.__zTranslate.restore(); true }",
+        ) ?: throw IllegalStateException("The page did not answer.")
+        if (raw.trim() != "true") throw IllegalStateException("The page did not undo the translation.")
         reportTitle(view)
     }
 
@@ -97,10 +126,10 @@ class WebViewPageTranslationScripting(
     private suspend fun reportTitle(view: WebView) {
         val raw = view.evaluate("document.title") ?: return
         val title = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull() ?: return
-        if (title == reportedTitle) return
-        reportedTitle = title
-        onPageTitle(title)
+        titles.report(title)
     }
+
+    override fun documentChanged() = titles.documentChanged()
 
     /** Runs [script] in the page and returns its answer, or null when it never came. */
     private suspend fun WebView.evaluate(script: String): String? =

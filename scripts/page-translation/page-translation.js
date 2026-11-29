@@ -41,14 +41,55 @@
  * Restore only undoes values that still equal this script's last write; page
  * edits and removed attributes are left alone.
  *
+ * Lazy units
+ * ----------
+ * Like Firefox's translations-document.sys.mjs, translation starts at the
+ * viewport instead of at the top of the page. A unit is "visible" when its
+ * anchor intersects the viewport, and "near" when the anchor lies within 1.5
+ * viewport heights above or below it (and 0.5 viewport widths left or right).
+ * An anchor whose rect is all zeros (display:none, detached) is neither
+ * visible nor near.
+ *
+ * The anchor of a run is the parent of its first text node, the anchor of an
+ * attr unit is its element, and the title unit always counts as visible.
+ * Several units can share one anchor (anchor -> Set of unit ids).
+ *
  * Interface
  * ---------
- * start() -> { lang, sample, units: [{ id, text }] }
+ * start(options) -> { lang, sample, units: [{ id, text, visible }], deferred }
+ *   options.lazy (default true) translates the viewport first. With it, units
+ *   holds only untranslated units near the viewport: all visible ones in
+ *   document order first, then near ones ordered by distance (closest first).
+ *   deferred is the number of untranslated units held back. sample still
+ *   covers every untranslated unit of the page, because language detection
+ *   needs it. With lazy: false, or when window.IntersectionObserver is
+ *   missing, every untranslated unit is returned with visible: true and
+ *   deferred is 0. Classification inside start() is synchronous and reads
+ *   getBoundingClientRect against window.innerHeight/innerWidth.
+ *
+ *   Held-back anchors are watched with one IntersectionObserver (root null,
+ *   rootMargin "150% 50% 150% 50%"). When an anchor enters the near zone, its
+ *   untranslated units that were not requested yet are posted as
+ *   { type: "units", units: [{ id, text, visible }] }, batched. When an anchor
+ *   of a requested but untranslated unit leaves the near zone, the unit goes
+ *   back to deferred and ids are posted as { type: "drop", ids: [...] }; it is
+ *   posted again when it comes near. A requested unit that scrolls into the
+ *   viewport is promoted: it is posted again as visible: true, which native
+ *   treats as "move to the front"; a second IntersectionObserver (root null,
+ *   rootMargin "0px") watches for that, and an id is promoted at most once
+ *   until it is dropped. Units the page adds or changes follow the same rule.
+ *   A unit apply() translates stops being observed.
+ *
+ * eager() -> number posted. Leaves lazy mode: every deferred untranslated unit
+ *   is posted with visible: false and the IntersectionObserver is stopped.
+ *   For a future find-in-page, and when the page is printed.
+ *
  * apply(results) -> number written. Each result is { id, text, source? }.
  *   source is the text the translation was made from. When it is a string and
  *   no longer matches the unit's current text, that result is stale and is
  *   skipped. Omitting source keeps the old behaviour: always write.
- * restore() -> number of units visited.
+ * restore() -> number of units visited. Disconnects both observers and clears
+ *   all deferred state.
  */
 (function () {
   "use strict";
@@ -62,6 +103,9 @@
   var DEBOUNCE_MS = 400;
   var SAMPLE_LIMIT = 6000;
   var LETTER = /\p{L}/u;
+  // Near zone margins, in viewport fractions (Firefox uses "150% 50%").
+  var NEAR_HEIGHT = 1.5;
+  var NEAR_WIDTH = 0.5;
 
   var INLINE = wordSet(
     "b strong i em u s small mark sub sup span abbr cite q font time data bdi bdo"
@@ -87,6 +131,16 @@
   var observer = null;
   var timer = null;
   var lastUrl = window.location.href;
+
+  var lazyMode = true;
+  var lazyObserver = null;
+  var deferred = new Set();
+  var requested = new Set();
+  var unitAnchor = new Map();
+  var anchorUnits = new Map();
+  var promoObserver = null;
+  var promoAnchors = new Set();
+  var visiblePosted = new Set();
 
   function wordSet(words) {
     var set = Object.create(null);
@@ -246,6 +300,7 @@
     if (!unit) {
       return;
     }
+    untrack(unit);
     registry.delete(unit.id);
     if (unit.kind === "run") {
       for (var i = 0; i < unit.nodes.length; i++) {
@@ -423,21 +478,66 @@
     }
 
     if (posting) {
-      sendUnits(changed);
+      publish(changed);
     }
     return ordered;
   }
 
-  function sendUnits(units) {
-    for (var start = 0; start < units.length; start += MESSAGE_BATCH) {
-      var batch = [];
-      for (var i = start; i < start + MESSAGE_BATCH && i < units.length; i++) {
-        batch.push({ id: units[i].id, text: units[i].text });
-      }
+  function postUnits(items) {
+    for (var start = 0; start < items.length; start += MESSAGE_BATCH) {
+      var batch = items.slice(start, start + MESSAGE_BATCH);
       if (batch.length) {
         post({ type: "units", units: batch });
       }
     }
+  }
+
+  function postDrops(ids) {
+    for (var start = 0; start < ids.length; start += MESSAGE_BATCH) {
+      var batch = ids.slice(start, start + MESSAGE_BATCH);
+      if (batch.length) {
+        post({ type: "drop", ids: batch });
+      }
+    }
+  }
+
+  function sendUnits(units) {
+    var items = [];
+    for (var i = 0; i < units.length; i++) {
+      items.push({ id: units[i].id, text: units[i].text });
+    }
+    postUnits(items);
+  }
+
+  // Report units the page added or changed. In lazy mode a unit is only sent
+  // once its anchor is near; otherwise it is held back and watched. A held-back
+  // unit native still had queued is dropped, so it can be requested again.
+  function publish(units) {
+    if (!lazyMode) {
+      sendUnits(units);
+      return;
+    }
+    var batch = [];
+    var drops = [];
+    for (var i = 0; i < units.length; i++) {
+      var unit = units[i];
+      if (unit.translated) {
+        continue;
+      }
+      var zone = zoneOfUnit(unit);
+      if (zone.near) {
+        mark(unit, zone);
+        batch.push({ id: unit.id, text: unit.text, visible: zone.visible });
+      } else {
+        var wasRequested = requested.has(unit.id);
+        mark(unit, zone);
+        if (wasRequested) {
+          drops.push(unit.id);
+        }
+      }
+    }
+    postUnits(batch);
+    postDrops(drops);
   }
 
   function post(message) {
@@ -466,6 +566,330 @@
       lastUrl = url;
       post({ type: "route", url: url });
     }
+  }
+
+  // ---- Near-viewport tracking -------------------------------------------
+  //
+  // Everything here is only used in lazy mode. deferred and requested hold ids
+  // of untranslated units; unitAnchor maps an id to the element that is
+  // watched for it, and anchorUnits maps that element back to the set of ids
+  // sharing it.
+
+  function anchorOf(unit) {
+    if (unit.kind === "run") {
+      return unit.nodes.length ? unit.nodes[0].parentElement : null;
+    }
+    if (unit.kind === "attr") {
+      return unit.element;
+    }
+    return null;
+  }
+
+  function viewportSize() {
+    var height = window.innerHeight;
+    var width = window.innerWidth;
+    if (!height && document.documentElement) {
+      height = document.documentElement.clientHeight;
+    }
+    if (!width && document.documentElement) {
+      width = document.documentElement.clientWidth;
+    }
+    return { height: height || 0, width: width || 0 };
+  }
+
+  var FAR = { visible: false, near: false, distance: Infinity };
+
+  function zoneOfRect(rect) {
+    if (
+      !rect ||
+      (rect.width === 0 && rect.height === 0 && rect.top === 0 && rect.left === 0)
+    ) {
+      return FAR;
+    }
+    var view = viewportSize();
+    var height = view.height;
+    var width = view.width;
+    var dx = 0;
+    var dy = 0;
+    if (rect.bottom < 0) {
+      dy = -rect.bottom;
+    } else if (rect.top > height) {
+      dy = rect.top - height;
+    }
+    if (rect.right < 0) {
+      dx = -rect.right;
+    } else if (rect.left > width) {
+      dx = rect.left - width;
+    }
+    var visible =
+      rect.bottom > 0 && rect.top < height && rect.right > 0 && rect.left < width;
+    var near =
+      rect.top <= height + height * NEAR_HEIGHT &&
+      rect.bottom >= -height * NEAR_HEIGHT &&
+      rect.left <= width + width * NEAR_WIDTH &&
+      rect.right >= -width * NEAR_WIDTH;
+    return { visible: visible, near: near, distance: Math.sqrt(dx * dx + dy * dy) };
+  }
+
+  function zoneOf(element) {
+    if (!element || typeof element.getBoundingClientRect !== "function") {
+      return FAR;
+    }
+    try {
+      return zoneOfRect(element.getBoundingClientRect());
+    } catch (error) {
+      return FAR;
+    }
+  }
+
+  function zoneOfUnit(unit) {
+    if (unit.kind === "title") {
+      return { visible: true, near: true, distance: 0 };
+    }
+    return zoneOf(anchorOf(unit));
+  }
+
+  function forgetAnchor(anchor, id) {
+    var ids = anchorUnits.get(anchor);
+    if (!ids) {
+      return;
+    }
+    ids.delete(id);
+    if (ids.size === 0) {
+      anchorUnits.delete(anchor);
+      if (lazyObserver) {
+        try {
+          lazyObserver.unobserve(anchor);
+        } catch (error) {
+          // Already detached; nothing to stop watching.
+        }
+      }
+    }
+  }
+
+  function track(unit, anchor) {
+    var previous = unitAnchor.get(unit.id);
+    if (previous === anchor) {
+      return;
+    }
+    if (previous !== undefined) {
+      forgetAnchor(previous, unit.id);
+    }
+    unitAnchor.set(unit.id, anchor);
+    var ids = anchorUnits.get(anchor);
+    if (!ids) {
+      ids = new Set();
+      anchorUnits.set(anchor, ids);
+    }
+    ids.add(unit.id);
+    if (lazyObserver) {
+      try {
+        lazyObserver.observe(anchor);
+      } catch (error) {
+        // Detached anchor; it can never come near.
+      }
+    }
+  }
+
+  function untrack(unit) {
+    deferred.delete(unit.id);
+    requested.delete(unit.id);
+    visiblePosted.delete(unit.id);
+    var anchor = unitAnchor.get(unit.id);
+    if (anchor !== undefined) {
+      unitAnchor.delete(unit.id);
+      forgetAnchor(anchor, unit.id);
+      refreshPromotion(anchor);
+    }
+  }
+
+  // Record where the unit stands now and start watching its anchor.
+  function mark(unit, zone) {
+    if (unit.kind === "title") {
+      requested.add(unit.id);
+      visiblePosted.add(unit.id);
+      return;
+    }
+    var anchor = anchorOf(unit);
+    if (!anchor) {
+      requested.delete(unit.id);
+      deferred.add(unit.id);
+      visiblePosted.delete(unit.id);
+      return;
+    }
+    track(unit, anchor);
+    if (zone.near) {
+      requested.add(unit.id);
+      deferred.delete(unit.id);
+      if (zone.visible) {
+        visiblePosted.add(unit.id);
+      } else {
+        visiblePosted.delete(unit.id);
+      }
+    } else {
+      requested.delete(unit.id);
+      deferred.add(unit.id);
+      visiblePosted.delete(unit.id);
+    }
+    refreshPromotion(anchor);
+  }
+
+  function ensureLazyObserver() {
+    if (lazyObserver || typeof window.IntersectionObserver !== "function") {
+      return;
+    }
+    lazyObserver = new window.IntersectionObserver(onIntersection, {
+      root: null,
+      rootMargin: "150% 50% 150% 50%"
+    });
+  }
+
+  // The exact viewport: tells us when a requested unit scrolled into view, so
+  // native can move it to the front of its queue.
+  function ensurePromotionObserver() {
+    if (promoObserver || typeof window.IntersectionObserver !== "function") {
+      return;
+    }
+    promoObserver = new window.IntersectionObserver(onViewport, {
+      root: null,
+      rootMargin: "0px"
+    });
+  }
+
+  // Watch an anchor with the viewport observer only while it carries a
+  // requested unit that was posted as near and is still untranslated.
+  function refreshPromotion(anchor) {
+    if (!promoObserver || !anchor) {
+      return;
+    }
+    var ids = anchorUnits.get(anchor);
+    var watch = false;
+    if (ids) {
+      ids.forEach(function (id) {
+        if (watch || !requested.has(id) || visiblePosted.has(id)) {
+          return;
+        }
+        var unit = registry.get(id);
+        watch = !!unit && !unit.translated;
+      });
+    }
+    if (watch) {
+      if (!promoAnchors.has(anchor)) {
+        promoAnchors.add(anchor);
+        try {
+          promoObserver.observe(anchor);
+        } catch (error) {
+          // Detached anchor; it cannot enter the viewport.
+        }
+      }
+    } else if (promoAnchors.has(anchor)) {
+      promoAnchors.delete(anchor);
+      try {
+        promoObserver.unobserve(anchor);
+      } catch (error) {
+        // Already detached; nothing to stop watching.
+      }
+    }
+  }
+
+  function onViewport(entries) {
+    if (!active || !lazyMode) {
+      return;
+    }
+    var batch = [];
+    for (var i = 0; i < entries.length; i++) {
+      var anchor = entries[i].target;
+      var ids = anchorUnits.get(anchor);
+      if (!ids) {
+        continue;
+      }
+      if (!zoneOf(anchor).visible) {
+        continue;
+      }
+      var unitIds = [];
+      ids.forEach(function (id) {
+        unitIds.push(id);
+      });
+      for (var k = 0; k < unitIds.length; k++) {
+        var id = unitIds[k];
+        var unit = registry.get(id);
+        if (!unit || unit.translated || !requested.has(id) || visiblePosted.has(id)) {
+          continue;
+        }
+        visiblePosted.add(id);
+        batch.push({ id: id, text: unit.text, visible: true });
+      }
+      refreshPromotion(anchor);
+    }
+    postUnits(batch);
+  }
+
+  function stopLazy() {
+    if (lazyObserver) {
+      lazyObserver.disconnect();
+      lazyObserver = null;
+    }
+    if (promoObserver) {
+      promoObserver.disconnect();
+      promoObserver = null;
+    }
+    deferred = new Set();
+    requested = new Set();
+    unitAnchor = new Map();
+    anchorUnits = new Map();
+    promoAnchors = new Set();
+    visiblePosted = new Set();
+  }
+
+  function onIntersection(entries) {
+    if (!active || !lazyMode) {
+      return;
+    }
+    var batch = [];
+    var drops = [];
+    for (var i = 0; i < entries.length; i++) {
+      var anchor = entries[i].target;
+      var ids = anchorUnits.get(anchor);
+      if (!ids) {
+        continue;
+      }
+      // Re-read the rect: the entry only says the anchor crossed into or out of
+      // the near zone, and the shadow of the viewport decides which units are
+      // visible right now.
+      var zone = zoneOf(anchor);
+      var unitIds = [];
+      ids.forEach(function (id) {
+        unitIds.push(id);
+      });
+      for (var k = 0; k < unitIds.length; k++) {
+        var id = unitIds[k];
+        var unit = registry.get(id);
+        if (!unit || unit.translated) {
+          continue;
+        }
+        if (zone.near) {
+          if (requested.has(id)) {
+            continue;
+          }
+          requested.add(id);
+          deferred.delete(id);
+          if (zone.visible) {
+            visiblePosted.add(id);
+          } else {
+            visiblePosted.delete(id);
+          }
+          batch.push({ id: id, text: unit.text, visible: zone.visible });
+        } else if (requested.has(id)) {
+          requested.delete(id);
+          visiblePosted.delete(id);
+          deferred.add(id);
+          drops.push(id);
+        }
+      }
+      refreshPromotion(anchor);
+    }
+    postUnits(batch);
+    postDrops(drops);
   }
 
   function prune() {
@@ -559,6 +983,7 @@
     window.removeEventListener("popstate", onRouteChange);
     window.removeEventListener("hashchange", onRouteChange);
     document.removeEventListener("visibilitychange", onVisibilityChange);
+    stopLazy();
     active = false;
   }
 
@@ -692,6 +1117,7 @@
         writeTitle(unit, text);
       }
       unit.translated = true;
+      untrack(unit);
       written++;
     }
     return written;
@@ -756,6 +1182,15 @@
     ) {
       cap = Math.floor(options.maxUnits);
     }
+    var wantsLazy = !(options && options.lazy === false);
+    lazyMode = wantsLazy && typeof window.IntersectionObserver === "function";
+    if (lazyMode) {
+      ensureLazyObserver();
+      ensurePromotionObserver();
+    } else {
+      // Leaving lazy mode: nothing is held back or watched any more.
+      stopLazy();
+    }
     if (!active) {
       active = true;
       installObserver();
@@ -765,10 +1200,59 @@
     var pending = [];
     for (var i = 0; i < ordered.length; i++) {
       if (!ordered[i].translated) {
-        pending.push({ id: ordered[i].id, text: ordered[i].text });
+        pending.push(ordered[i]);
       }
     }
-    return { lang: langOf(), sample: sampleOf(pending), units: pending };
+    var started = { lang: langOf(), sample: sampleOf(pending), units: [], deferred: 0 };
+    if (!lazyMode) {
+      for (i = 0; i < pending.length; i++) {
+        started.units.push({ id: pending[i].id, text: pending[i].text, visible: true });
+      }
+      return started;
+    }
+
+    var visible = [];
+    var near = [];
+    for (i = 0; i < pending.length; i++) {
+      var unit = pending[i];
+      var zone = zoneOfUnit(unit);
+      mark(unit, zone);
+      if (zone.near) {
+        if (zone.visible) {
+          visible.push({ unit: unit, index: i, distance: zone.distance });
+        } else {
+          near.push({ unit: unit, index: i, distance: zone.distance });
+        }
+      }
+    }
+    // Closest to the viewport first; ties keep document order.
+    near.sort(function (left, right) {
+      return left.distance - right.distance || left.index - right.index;
+    });
+    for (i = 0; i < visible.length; i++) {
+      started.units.push({ id: visible[i].unit.id, text: visible[i].unit.text, visible: true });
+    }
+    for (i = 0; i < near.length; i++) {
+      started.units.push({ id: near[i].unit.id, text: near[i].unit.text, visible: false });
+    }
+    started.deferred = pending.length - started.units.length;
+    return started;
+  }
+
+  // Leave lazy mode: everything held back is requested at once, and nothing is
+  // watched any more. Used for find-in-page and for printing the page.
+  function eager() {
+    lazyMode = false;
+    var items = [];
+    deferred.forEach(function (id) {
+      var unit = registry.get(id);
+      if (unit && !unit.translated) {
+        items.push({ id: unit.id, text: unit.text, visible: false });
+      }
+    });
+    stopLazy();
+    postUnits(items);
+    return items.length;
   }
 
   function isActive() {
@@ -778,6 +1262,7 @@
   Object.defineProperty(window, "__zTranslate", {
     value: {
       start: start,
+      eager: eager,
       apply: apply,
       restore: restore,
       isActive: isActive

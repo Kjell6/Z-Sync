@@ -155,6 +155,7 @@ import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.downloadPercent
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.downloadSummary
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationMessage
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
 import de.kjell.zencompanion.ui.browser.translation.SiteRuleAction
 import de.kjell.zencompanion.ui.browser.translation.parsePageTranslationMessage
@@ -2026,10 +2027,15 @@ private fun PageStack(
                         consentBundle = consentBundle,
                         blockingSettings = blockingSettings,
                         blockingReload = session.blockingReload,
-                        // The page script's new text: only a live translation
-                        // takes it, and only once its payload checks out.
+                        // The page script's new text, or queued units that
+                        // left the near zone: only a live translation takes
+                        // them, and only once the payload checks out.
                         onTranslationMessage = { message ->
-                            parsePageTranslationMessage(message)?.let(session.translation::receive)
+                            when (val parsed = parsePageTranslationMessage(message)) {
+                                is PageTranslationMessage.Units -> session.translation.receive(parsed.units)
+                                is PageTranslationMessage.Drop -> session.translation.drop(parsed.ids)
+                                null -> Unit
+                            }
                         },
                         // A finished document may be translated on its own; a
                         // route inside it may tell the translator to look again.

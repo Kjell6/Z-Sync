@@ -1,9 +1,10 @@
 // Adapted from Leo9481's Z-Sync fork (MIT).
 import WebKit
 
-/// Runs the shared page-translation script in a world of its own, so the page
-/// cannot see or change it, and the translations it writes never reach the
-/// page's own scripts.
+/// Runs the shared page-translation script with a JavaScript namespace of its
+/// own, so the page's scripts cannot see or change the script's globals. The
+/// DOM it writes is shared: the page's own scripts can still read translated
+/// text and attributes, exactly as a reader can.
 @MainActor
 final class PageTranslationScriptRunner: PageTranslationScripting {
     /// The world the script and its messages live in.
@@ -101,9 +102,15 @@ final class PageTranslationHandler: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let units = PageTranslationMessage.units(from: message.body) else { return }
-        Task { @MainActor [weak translator] in
-            await translator?.receive(units: units)
+        // WebKit calls this on the main thread, and the messages have to reach
+        // the queue in the order the script posted them: no task per message.
+        MainActor.assumeIsolated {
+            guard let translator else { return }
+            if let units = PageTranslationMessage.units(from: message.body) {
+                translator.receive(units: units)
+            } else if let ids = PageTranslationMessage.drops(from: message.body) {
+                translator.drop(ids: ids)
+            }
         }
     }
 }

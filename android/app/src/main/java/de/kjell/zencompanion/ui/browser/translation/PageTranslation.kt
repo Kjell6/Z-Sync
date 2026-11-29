@@ -15,8 +15,13 @@ import org.json.JSONObject
  * plain Kotlin, so the state machine can be tested on the JVM.
  */
 
-/** One piece of page text: the page script's id for it, and what it says. */
-data class PageTextUnit(val id: Int, val text: String)
+/**
+ * One piece of page text: the page script's id for it, and what it says.
+ * [visible] means it is in the reader's viewport, so it is translated first;
+ * an older script leaves the flag out of its answers, and then it counts as
+ * visible.
+ */
+data class PageTextUnit(val id: Int, val text: String, val visible: Boolean = true)
 
 /**
  * One translation on its way back to the page: [text] is the translation, and
@@ -26,8 +31,92 @@ data class PageTextUnit(val id: Int, val text: String)
  */
 data class PageTextResult(val id: Int, val text: String, val source: String)
 
-/** What the page holds when translation starts. [lang] is its declared language. */
-data class PageTextSnapshot(val lang: String?, val sample: String, val units: List<PageTextUnit>)
+/**
+ * What the page holds when translation starts. [lang] is its declared
+ * language; [deferred] how many units the script held back for the near zone,
+ * so only what is around the viewport comes at once.
+ */
+data class PageTextSnapshot(
+    val lang: String?,
+    val sample: String,
+    val units: List<PageTextUnit>,
+    val deferred: Int = 0,
+)
+
+/**
+ * The page's text still to translate for one job, in the order it should go:
+ * what the reader sees first, then what lies near the viewport.
+ *
+ * Units are known by id. A unit the page posted again (new text, or a
+ * promotion from near to visible) is taken out and added at the end of its
+ * lane, so the newest text is what the engine gets. Plain Kotlin, no
+ * coroutines, so the ordering rules can be tested on their own.
+ */
+class PageTranslationQueue {
+    private val visible = ArrayDeque<PageTextUnit>()
+    private val near = ArrayDeque<PageTextUnit>()
+
+    /** The ids in either lane, so a bulk enqueue does not scan the lanes. */
+    private val ids = HashSet<Int>()
+
+    /** Something the reader can see is waiting: it is the next thing to go. */
+    val hasVisible: Boolean get() = visible.isNotEmpty()
+    val isEmpty: Boolean get() = ids.isEmpty()
+    val size: Int get() = ids.size
+
+    /**
+     * Adds units at the end of their lane. A new near unit past the page limit
+     * is dropped; a unit that was already queued stays, with new text.
+     */
+    fun enqueue(units: List<PageTextUnit>) {
+        for (unit in units) {
+            if (unit.text.isBlank()) continue
+            val queued = ids.contains(unit.id)
+            if (queued) takeOut(unit.id)
+            if (unit.visible) {
+                visible.addLast(unit)
+                ids.add(unit.id)
+            } else if (queued || ids.size < PageTranslationMaxSnapshotUnits) {
+                near.addLast(unit)
+                ids.add(unit.id)
+            }
+        }
+    }
+
+    /** Units the script says left the near zone before the engine got to them. */
+    fun drop(dropping: List<Int>) {
+        if (dropping.isEmpty()) return
+        val dropped = dropping.toHashSet()
+        visible.removeAll { dropped.contains(it.id) }
+        near.removeAll { dropped.contains(it.id) }
+        ids.removeAll(dropped)
+    }
+
+    /** Up to [limit] units, the visible lane first. */
+    fun next(limit: Int): List<PageTextUnit> {
+        if (limit <= 0) return emptyList()
+        val taken = ArrayList<PageTextUnit>(limit)
+        while (taken.size < limit && visible.isNotEmpty()) {
+            val unit = visible.removeFirst()
+            ids.remove(unit.id)
+            taken += unit
+        }
+        while (taken.size < limit && near.isNotEmpty()) {
+            val unit = near.removeFirst()
+            ids.remove(unit.id)
+            taken += unit
+        }
+        return taken
+    }
+
+    fun contains(id: Int): Boolean = ids.contains(id)
+
+    private fun takeOut(id: Int) {
+        visible.removeAll { it.id == id }
+        near.removeAll { it.id == id }
+        ids.remove(id)
+    }
+}
 
 /** What one page's translation looks like to the menu. */
 sealed interface PageTranslationState {
@@ -99,32 +188,66 @@ const val PageTranslationMaxSnapshotUnits = 20000
 /** The most characters one unit may hold. */
 const val PageTranslationMaxText = 5000
 
-/** Units per engine call: ML Kit has no batch API, these are looped. */
-const val PageTranslationChunk = 50
+/** Units per engine call while visible text is left: small chunks change the top first. */
+const val PageTranslationVisibleChunk = 8
 
-/**
- * The most units kept from before a run knew its languages: a page that keeps
- * growing while the first snapshot is read must not grow this without end.
- */
-const val PageTranslationMaxQueued = 2000
+/** Text outside the viewport is less urgent, so bigger chunks waste less. */
+const val PageTranslationNearChunk = 24
 
 /** Translations kept per page, so a second run costs nothing. Cleared when full. */
 const val PageTranslationMemoLimit = 5000
 
 /**
- * The units a message from the page carries, or null for anything the browser
- * did not ask for: another message type, a malformed payload, a unit that is
- * not what the script promises. The page is untrusted input, so every field is
- * checked here and nothing is passed on half read.
+ * One message from the page script: text it added or changed, or ids of
+ * queued units that left the near zone.
  */
-fun parsePageTranslationMessage(raw: String): List<PageTextUnit>? = runCatching {
+sealed interface PageTranslationMessage {
+    /** New or changed text, or a near unit scrolled into view. */
+    data class Units(val units: List<PageTextUnit>) : PageTranslationMessage
+
+    /** Queued units that left the near zone before the engine had them. */
+    data class Drop(val ids: List<Int>) : PageTranslationMessage
+}
+
+/**
+ * The message from the page, or null for anything the browser did not ask for:
+ * another message type, a malformed payload, a unit that is not what the
+ * script promises. The page is untrusted input, so every field is checked here
+ * and nothing is passed on half read.
+ */
+fun parsePageTranslationMessage(raw: String): PageTranslationMessage? = runCatching {
     val message = JSONObject(raw)
     when (message.optString("type")) {
-        "units" -> parsePageTranslationUnits(message.optJSONArray("units"))
+        "units" -> {
+            val units = parsePageTranslationUnits(message.optJSONArray("units"))
+                ?: return@runCatching null
+            PageTranslationMessage.Units(units)
+        }
+        "drop" -> {
+            val ids = parsePageDropIds(message.optJSONArray("ids")) ?: return@runCatching null
+            PageTranslationMessage.Drop(ids)
+        }
         // A route change is the next slice's; nothing to do with it yet.
         else -> null
     }
 }.getOrNull()
+
+/**
+ * The ids of a `drop` message, or null when any of them is not what the script
+ * sends. A message is taken whole or not at all.
+ */
+internal fun parsePageDropIds(ids: JSONArray?): List<Int>? {
+    ids ?: return null
+    if (ids.length() < 1 || ids.length() > PageTranslationMaxUnits) return null
+    val parsed = ArrayList<Int>(ids.length())
+    for (index in 0 until ids.length()) {
+        // `optInt` would turn "12" into a number too; only a real int passes.
+        val id = ids.opt(index) as? Int ?: return null
+        if (id < 0) return null
+        parsed += id
+    }
+    return parsed
+}
 
 /** Reads the page script's `start()` answer. Null when it is not what it promises. */
 internal fun parsePageTextSnapshot(json: String): PageTextSnapshot? = runCatching {
@@ -133,6 +256,7 @@ internal fun parsePageTextSnapshot(json: String): PageTextSnapshot? = runCatchin
         lang = if (snapshot.isNull("lang")) null else snapshot.opt("lang") as? String,
         sample = snapshot.opt("sample") as? String ?: "",
         units = parsePageSnapshotUnits(snapshot.optJSONArray("units")) ?: emptyList(),
+        deferred = snapshot.opt("deferred") as? Int ?: 0,
     )
 }.getOrNull()
 
@@ -151,7 +275,7 @@ internal fun parsePageTranslationUnits(units: JSONArray?): List<PageTextUnit>? {
         val text = unit.opt("text") as? String ?: return null
         if (text.length > PageTranslationMaxText) return null
         if (text.isBlank()) continue
-        parsed += PageTextUnit(id, text)
+        parsed += PageTextUnit(id, text, visible = visibleOf(unit))
     }
     return parsed
 }
@@ -172,7 +296,14 @@ internal fun parsePageSnapshotUnits(units: JSONArray?): List<PageTextUnit>? {
         val text = unit.opt("text") as? String ?: continue
         if (text.length > PageTranslationMaxText) continue
         if (text.isBlank()) continue
-        parsed += PageTextUnit(id, text)
+        parsed += PageTextUnit(id, text, visible = visibleOf(unit))
     }
     return parsed
 }
+
+/**
+ * Whether a unit sits in the viewport. An older script did not say, and then
+ * the unit was on screen: it is translated first, as every unit used to be.
+ */
+private fun visibleOf(unit: JSONObject): Boolean =
+    unit.opt("visible") as? Boolean ?: true

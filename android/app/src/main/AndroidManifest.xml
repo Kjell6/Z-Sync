@@ -54,6 +54,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ZenCompanion">
 
+        <!-- The Language ID model comes from Play services, unbundled. Asking for
+             it here has it installed with the app, so a fresh install can read an
+             untagged page's language instead of failing until the model arrives. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="langid" />
+
         <!-- singleTask: a web link from another app must come back to the
              running app through onNewIntent instead of opening a second copy
              stacked inside the caller's task. The share activity keeps its own

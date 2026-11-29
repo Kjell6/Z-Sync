@@ -127,4 +127,16 @@ class BlockListTests {
             assertTrue("$name has a version", parsed.version != null)
         }
     }
+
+    @Test
+    fun headerVersionMatchesTheFullParse() {
+        assertEquals(list.version, BlockList.headerVersion(sample.reader()))
+        assertEquals("1", BlockList.headerVersion("!Version: 1\n||a.example^".reader()))
+        // A version line after the first rule isn't a header.
+        assertEquals(null, BlockList.headerVersion("[Adblock Plus]\n||a.example^\n! Version: 2".reader()))
+        for (name in listOf("easylist", "easyprivacy")) {
+            val file = File("src/main/assets/content-blocking/$name.txt")
+            assertEquals(name, BlockList.parse(file.readText()).version, file.bufferedReader().use { BlockList.headerVersion(it) })
+        }
+    }
 }

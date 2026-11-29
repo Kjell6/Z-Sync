@@ -19,6 +19,8 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /** What the quick browser can block. Each has its own switch. */
@@ -273,11 +275,12 @@ internal object FilterListUpdates {
     fun chooseList(bundled: BlockList?, downloaded: BlockList?): BlockList? {
         if (downloaded == null) return bundled
         if (bundled == null) return downloaded
-        val bundledVersion = bundled.version
-        val downloadedVersion = downloaded.version
-        if (bundledVersion == null || downloadedVersion == null) return downloaded
-        return if (downloadedVersion >= bundledVersion) downloaded else bundled
+        return if (prefersDownload(bundled.version, downloaded.version)) downloaded else bundled
     }
+
+    /** [chooseList]'s rule on the two versions alone, so the loser needn't be parsed. */
+    fun prefersDownload(bundledVersion: String?, downloadedVersion: String?): Boolean =
+        bundledVersion == null || downloadedVersion == null || downloadedVersion >= bundledVersion
 
     /**
      * The day in a list's "Last modified" line, as the caption shows it:
@@ -361,6 +364,13 @@ object ContentBlocking {
     @Volatile
     private var cosmeticRules: CosmeticPayload? = null
 
+    /**
+     * Open until the lists read at launch are in memory. A page restored at
+     * launch asks before they are: its requests wait for them, briefly,
+     * instead of all going through unblocked.
+     */
+    private val launchLoad = CountDownLatch(1)
+
     /** Counts started loads: only the newest one publishes its results. */
     private val loadGeneration = AtomicInteger()
 
@@ -380,7 +390,11 @@ object ContentBlocking {
         _settings.value = store.load()
         _asked.value = store.asked
         scope.launch {
-            loadLists(app)
+            try {
+                loadLists(app)
+            } finally {
+                launchLoad.countDown()
+            }
             updateIfDue(app, store)
         }
         observeForeground(app)
@@ -399,8 +413,13 @@ object ContentBlocking {
     }
 
     /** The category that blocks [requestHost] on a page from [pageHost], if any. */
-    fun blockedCategory(requestHost: String, pageHost: String?, settings: ContentBlockingSettings): BlockCategory? =
-        blockingCategory(lists, requestHost, pageHost, settings)
+    fun blockedCategory(requestHost: String, pageHost: String?, settings: ContentBlockingSettings): BlockCategory? {
+        // Asked on a WebView network thread, never the main one.
+        if (launchLoad.count > 0 && (settings.ads || settings.trackers)) {
+            launchLoad.await(LAUNCH_LOAD_WAIT_SECONDS, TimeUnit.SECONDS)
+        }
+        return blockingCategory(lists, requestHost, pageHost, settings)
+    }
 
     /**
      * The element rules for a document as the cosmetic script reads them: a
@@ -500,21 +519,36 @@ object ContentBlocking {
         val loaded = HashMap<String, BlockList>()
         var cosmetic: CosmeticPayload? = null
         for (list in FilterList.all) {
-            val bundledText = list.assetName?.let { asset ->
-                runCatching {
-                    context.assets.open("$ASSET_DIR/$asset").bufferedReader().use { it.readText() }
-                }.getOrNull()
-            }
             val downloadedText = downloadedFile(context, list).takeIf { it.exists() }
                 ?.let { runCatching { it.readText() }.getOrNull() }
-            val bundled = bundledText?.let { BlockList.parse(it) }
-            val downloaded = downloadedText?.let { FilterListUpdates.accept(it) }
-            val chosen = FilterListUpdates.chooseList(bundled, downloaded) ?: continue
+            // Only the header of the bundled copy is read to compare versions:
+            // parsing a list costs seconds on a phone, and at launch pages
+            // wait for these lists.
+            val bundledVersion = list.assetName?.let { asset ->
+                runCatching {
+                    context.assets.open("$ASSET_DIR/$asset").bufferedReader().use { BlockList.headerVersion(it) }
+                }.getOrNull()
+            }
+            val downloaded = downloadedText
+                ?.takeIf { FilterListUpdates.prefersDownload(bundledVersion, BlockList.headerVersion(it.reader())) }
+                ?.let { FilterListUpdates.accept(it) }
+            val chosenText: String
+            val chosen: BlockList
+            if (downloaded != null && downloadedText != null) {
+                chosen = downloaded
+                chosenText = downloadedText
+            } else {
+                chosenText = list.assetName?.let { asset ->
+                    runCatching {
+                        context.assets.open("$ASSET_DIR/$asset").bufferedReader().use { it.readText() }
+                    }.getOrNull()
+                } ?: continue
+                chosen = BlockList.parse(chosenText)
+            }
             loaded[list.id] = chosen
             // The element rules come from the ad list's own chosen copy only.
             if (list.id == FilterList.EASYLIST.id) {
-                val text = if (chosen === downloaded) downloadedText else bundledText
-                if (text != null) cosmetic = CosmeticPayload(CosmeticFilters.parse(listOf(text)))
+                cosmetic = CosmeticPayload(CosmeticFilters.parse(listOf(chosenText)))
             }
         }
         // A newer load started meanwhile: its results are the ones to keep.
@@ -586,6 +620,9 @@ object ContentBlocking {
         File(File(context.filesDir, ASSET_DIR), list.fileName)
 
     private const val ASSET_DIR = "content-blocking"
+
+    /** Long enough for the lists to load on a slow phone, short enough that a stuck read can't hang a page. */
+    private const val LAUNCH_LOAD_WAIT_SECONDS = 5L
     private const val TAG = "ContentBlocking"
 }
 

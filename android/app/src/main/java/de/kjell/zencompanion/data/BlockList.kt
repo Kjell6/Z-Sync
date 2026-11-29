@@ -132,6 +132,21 @@ class BlockList(
             )
         }
 
+        /**
+         * The list's version from its header alone, the same value [parse]
+         * finds, without reading the rules. Stops at the first rule line.
+         */
+        fun headerVersion(reader: java.io.Reader): String? {
+            val lines = (reader as? java.io.BufferedReader ?: reader.buffered()).lineSequence()
+            for (raw in lines) {
+                val line = raw.trim()
+                if (line.isEmpty() || line.startsWith("[")) continue
+                if (!line.startsWith("!")) return null
+                line.headerValue("! Version:")?.let { return it }
+            }
+            return null
+        }
+
         /** `! Version: 1` and Peter Lowe's `!Version: 1` both name a value. */
         private fun String.headerValue(prefix: String): String? {
             val name = prefix.trimStart('!').trim()

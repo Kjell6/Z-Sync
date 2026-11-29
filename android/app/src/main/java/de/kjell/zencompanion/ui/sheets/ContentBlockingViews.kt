@@ -41,7 +41,6 @@ import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
-import de.kjell.zencompanion.data.FilterListUpdates
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
@@ -112,7 +111,6 @@ private fun BlockingSwitches(
 @Composable
 internal fun SettingsContentBlockingBody() {
     val settings by ContentBlocking.settings.collectAsState()
-    val lastModified by ContentBlocking.lastModified.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         BlockingSwitches(
             isOn = settings::isOn,
@@ -122,25 +120,8 @@ internal fun SettingsContentBlockingBody() {
             cosmeticEnabled = settings.ads,
             onCosmeticChange = { ContentBlocking.update(settings.copy(cosmetic = it)) },
         )
-        val date = lastModified?.let(::listDate)
-        Text(
-            text = if (date != null) {
-                stringResource(R.string.settings_content_blocking_caption, date)
-            } else {
-                stringResource(R.string.settings_content_blocking_caption_undated)
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
     }
 }
-
-/**
- * `24 Oct 2026` from the list header's date, whether it reads
- * `24 Oct 2026 21:50 UTC` or `Thu, 26 Nov 2026 22:00:47 GMT`.
- */
-internal fun listDate(lastModified: String): String? = FilterListUpdates.displayDate(lastModified)
 
 /**
  * The setup question: asked once, in front of the first browser the reader

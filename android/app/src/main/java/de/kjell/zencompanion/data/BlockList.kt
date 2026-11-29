@@ -24,8 +24,6 @@ class BlockList(
     private val allowedPages: Set<String>,
     /** The list's own version line, e.g. `202610242150`. */
     val version: String?,
-    /** The list's "Last modified" line, e.g. `24 Oct 2026 21:50 UTC`. */
-    val lastModified: String?,
 ) {
     val ruleCount: Int get() = anywhere.size + thirdParty.size
 
@@ -71,13 +69,11 @@ class BlockList(
             val allowedOn = HashMap<String, MutableSet<String>>()
             val allowedPages = HashSet<String>()
             var version: String? = null
-            var lastModified: String? = null
 
             text.lineSequence().forEach { raw ->
                 val line = raw.trim()
                 if (line.startsWith("!")) {
                     if (version == null) version = line.headerValue("! Version:")
-                    if (lastModified == null) lastModified = line.headerValue("! Last modified:")
                     return@forEach
                 }
                 val match = domainRule.matchEntire(line.lowercase()) ?: return@forEach
@@ -128,7 +124,6 @@ class BlockList(
                 allowedOn = allowedOn,
                 allowedPages = allowedPages,
                 version = version,
-                lastModified = lastModified,
             )
         }
 

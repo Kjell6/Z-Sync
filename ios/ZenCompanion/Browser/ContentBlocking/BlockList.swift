@@ -22,8 +22,6 @@ struct BlockList: Sendable {
     let allowedPages: Set<String>
     /// The list's own version line, e.g. `202610242150`.
     let version: String?
-    /// The list's "Last modified" line, e.g. `24 Oct 2026 21:50 UTC`.
-    let lastModified: String?
 
     var ruleCount: Int { anywhere.count + thirdParty.count }
 
@@ -65,13 +63,11 @@ struct BlockList: Sendable {
         var allowedOn: [String: Set<String>] = [:]
         var allowedPages = Set<String>()
         var version: String?
-        var lastModified: String?
 
         text.enumerateLines { raw, _ in
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("!") {
                 if version == nil { version = headerValue(line, prefix: "! Version:") }
-                if lastModified == nil { lastModified = headerValue(line, prefix: "! Last modified:") }
                 return
             }
             guard let rule = DomainRule(line.lowercased()) else { return }
@@ -119,8 +115,7 @@ struct BlockList: Sendable {
             allowedFirstParty: allowedFirstParty,
             allowedOn: allowedOn,
             allowedPages: allowedPages,
-            version: version,
-            lastModified: lastModified
+            version: version
         )
     }
 

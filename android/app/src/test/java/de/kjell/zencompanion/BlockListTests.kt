@@ -38,7 +38,6 @@ class BlockListTests {
     @Test
     fun readsTheHeader() {
         assertEquals("202610242150", list.version)
-        assertEquals("24 Oct 2026 21:50 UTC", list.lastModified)
     }
 
     @Test

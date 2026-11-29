@@ -419,7 +419,7 @@ struct SettingsSheet: View {
 
     // MARK: Footer
 
-    /// Disclaimer and icon attribution. The disclaimer leads: it is the legal
+    /// Disclaimer and attributions (icons, bundled block lists). The disclaimer leads: it is the legal
     /// notice, so it sits above the attribution and reads one step larger.
     private var footer: some View {
         VStack(spacing: 6) {
@@ -428,6 +428,9 @@ struct SettingsSheet: View {
                 .foregroundStyle(Palette.ink(scheme).opacity(0.4))
 
             Text("home.license_attribution")
+                .zenFont(11, weight: .regular, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.35))
+            Text("home.blocking_attribution")
                 .zenFont(11, weight: .regular, design: .rounded)
                 .foregroundStyle(Palette.ink(scheme).opacity(0.35))
         }

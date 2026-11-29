@@ -198,54 +198,6 @@ enum FilterListUpdates {
         guard let bundledVersion = bundled.version, let downloadedVersion = downloaded.version else { return true }
         return downloadedVersion >= bundledVersion
     }
-
-    /// The day in a list's "Last modified" line, as the caption shows it:
-    /// `24 Oct 2026` from `24 Oct 2026 21:50 UTC` (EasyList) and from
-    /// `Thu, 26 Nov 2026 22:00:47 GMT` (Peter Lowe's) alike.
-    static func displayDate(_ lastModified: String) -> String? {
-        listDay(lastModified)?.text
-    }
-
-    /// The newest day among the lists' "Last modified" lines. A line without a
-    /// date is ignored, so a caption never shows an old list's day because a
-    /// newer, undated list happened to be first.
-    static func newestLastModified(_ values: [String]) -> String? {
-        values.compactMap { value in listDay(value).map { ($0.key, value) } }
-            .max { $0.0 < $1.0 }?.1
-    }
-
-    /// One list date, parsed from either header shape.
-    private struct ListDay {
-        let year: Int
-        let month: Int
-        let day: Int
-        let name: String
-
-        /// Orders day by day: `20261024`.
-        var key: Int { year * 10_000 + month * 100 + day }
-        var text: String { "\(day) \(name) \(year)" }
-    }
-
-    private static let monthNames = [
-        "jan", "feb", "mar", "apr", "may", "jun",
-        "jul", "aug", "sep", "oct", "nov", "dec",
-    ]
-
-    /// The first `day month year` in a header line. The weekday and time
-    /// around it are ignored.
-    private static func listDay(_ lastModified: String) -> ListDay? {
-        let parts = lastModified.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
-        guard parts.count >= 3 else { return nil }
-        for index in 0..<(parts.count - 2) {
-            guard let day = Int(parts[index]), (1...31).contains(day),
-                  let month = monthNames.firstIndex(of: parts[index + 1].lowercased()),
-                  let year = Int(parts[index + 2]), (1000...9999).contains(year)
-            else { continue }
-            let name = parts[index + 1].lowercased().capitalized
-            return ListDay(year: year, month: month + 1, day: day, name: name)
-        }
-        return nil
-    }
 }
 
 /// Wraps the autoconsent bundle so it does nothing on the sites in `skip`.
@@ -302,8 +254,6 @@ final class ContentBlocker {
     private(set) var settings = ContentBlockingSettings()
     /// False until the setup question was answered.
     private(set) var asked = true
-    /// The ad list's own date, for the caption in Settings.
-    private(set) var lastModified: String?
 
     @ObservationIgnored private var lists: [String: BlockList] = [:]
     /// One compiled rule list per filter list, by list id: a category can have
@@ -529,7 +479,6 @@ final class ContentBlocker {
             preferences.setString(compiledCosmetic.identifier, Keys.compiledCosmetic, scope: .standard)
         }
         needsCompile = compileFailed
-        lastModified = FilterListUpdates.newestLastModified(loaded.values.compactMap(\.lastModified))
         // Old versions go only once the new ones are in use, so a failed
         // compile leaves the previous rules active and on disk.
         var keeping = Set(ruleLists.values.compactMap(\.identifier))

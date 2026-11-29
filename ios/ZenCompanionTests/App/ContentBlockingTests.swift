@@ -33,7 +33,6 @@ final class BlockListTests: XCTestCase {
 
     func testReadsTheHeader() {
         XCTAssertEqual(list.version, "202610242150")
-        XCTAssertEqual(list.lastModified, "24 Oct 2026 21:50 UTC")
     }
 
     func testKeepsOnlyDomainRulesItCanApply() {
@@ -276,17 +275,8 @@ final class ContentBlockingTests: XCTestCase {
         XCTAssertTrue(script.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("})();"))
     }
 
-    func testCaptionUsesTheListDate() {
-        XCTAssertEqual(FilterListUpdates.displayDate("24 Oct 2026 21:50 UTC"), "24 Oct 2026")
-        // A header may double a space: empty fields are not fields.
-        XCTAssertEqual(FilterListUpdates.displayDate("24  Oct 2026 21:50 UTC"), "24 Oct 2026")
-        // Peter Lowe's header puts the weekday before the day.
-        XCTAssertEqual(FilterListUpdates.displayDate("Thu, 26 Nov 2026 22:00:47 GMT"), "26 Nov 2026")
-        XCTAssertNil(FilterListUpdates.displayDate("soon"))
-    }
-
-    /// Peter Lowe's file writes `!Last modified:` and `!Version:` without the
-    /// space EasyList has after the `!`.
+    /// Peter Lowe's file writes `!Version:` without the space EasyList has
+    /// after the `!`.
     func testPeterLowesHeaderNeedsNoSpaceAfterTheBang() {
         let list = BlockList.parse("""
         [Adblock Plus 1.1]
@@ -296,32 +286,6 @@ final class ContentBlockingTests: XCTestCase {
 
         """)
         XCTAssertEqual(list.version, "202611260001")
-        XCTAssertEqual(list.lastModified, "Thu, 26 Nov 2026 22:00:47 GMT")
-        // The header reaches the caption as the newest list date.
-        XCTAssertEqual(
-            FilterListUpdates.newestLastModified([list.lastModified].compactMap { $0 })
-                .flatMap(FilterListUpdates.displayDate),
-            "26 Nov 2026"
-        )
-    }
-
-    func testCaptionUsesTheNewestListDate() {
-        XCTAssertEqual(
-            FilterListUpdates.newestLastModified(["24 Oct 2026 21:50 UTC", "Thu, 26 Nov 2026 22:00:47 GMT"])
-                .flatMap(FilterListUpdates.displayDate),
-            "26 Nov 2026"
-        )
-        XCTAssertEqual(
-            FilterListUpdates.newestLastModified(["Thu, 26 Nov 2026 22:00:47 GMT", "1 Dec 2026 03:00 UTC"])
-                .flatMap(FilterListUpdates.displayDate),
-            "1 Dec 2026"
-        )
-        // Undated lines never win, and a list with none leaves the caption alone.
-        XCTAssertEqual(
-            FilterListUpdates.newestLastModified(["soon", "24 Oct 2026 21:50 UTC"]),
-            "24 Oct 2026 21:50 UTC"
-        )
-        XCTAssertNil(FilterListUpdates.newestLastModified(["soon", ""]))
     }
 
     /// The element rules must come from the copy whose request rules are in

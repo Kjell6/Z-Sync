@@ -135,19 +135,7 @@ struct ContentBlockingSettingsView: View {
                 cosmeticEnabled: blocker.settings.ads,
                 onCosmeticChange: { blocker.update(blocker.settings.withCosmetic(on: $0)) }
             )
-
-            caption
-                .zenFont(13, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.6))
-                .padding(.horizontal, 4)
         }
-    }
-
-    private var caption: Text {
-        if let date = blocker.lastModified.flatMap(FilterListUpdates.displayDate) {
-            return Text("settings.content_blocking.caption \(date)")
-        }
-        return Text("settings.content_blocking.caption_undated")
     }
 }
 

@@ -14,7 +14,6 @@ import de.kjell.zencompanion.data.cosmeticCSS
 import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.COSMETIC_SCRIPT
 import de.kjell.zencompanion.ui.browser.consentScriptSource
-import de.kjell.zencompanion.ui.sheets.listDate
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -179,19 +178,9 @@ class ContentBlockingTests {
     }
 
     @Test
-    fun captionUsesTheListDate() {
-        assertEquals("24 Oct 2026", listDate("24 Oct 2026 21:50 UTC"))
-        // A header may double a space: empty fields are not fields.
-        assertEquals("24 Oct 2026", listDate("24  Oct 2026 21:50 UTC"))
-        // Peter Lowe's header puts the weekday before the day.
-        assertEquals("26 Nov 2026", listDate("Thu, 26 Nov 2026 22:00:47 GMT"))
-        assertNull(listDate("soon"))
-    }
-
-    @Test
     fun peterLowesHeaderNeedsNoSpaceAfterTheBang() {
-        // Peter Lowe's file writes `!Last modified:` and `!Version:` without
-        // the space EasyList has after the `!`.
+        // Peter Lowe's file writes `!Version:` without the space EasyList
+        // has after the `!`.
         val list = BlockList.parse(
             buildString {
                 append("[Adblock Plus 1.1]\n")
@@ -201,35 +190,6 @@ class ContentBlockingTests {
             },
         )
         assertEquals("202611260001", list.version)
-        assertEquals("Thu, 26 Nov 2026 22:00:47 GMT", list.lastModified)
-        // The header reaches the caption as the newest list date.
-        assertEquals(
-            "26 Nov 2026",
-            FilterListUpdates.newestLastModified(listOfNotNull(list.lastModified))?.let(::listDate),
-        )
-    }
-
-    @Test
-    fun captionUsesTheNewestListDate() {
-        assertEquals(
-            "26 Nov 2026",
-            listDate(
-                FilterListUpdates.newestLastModified(
-                    listOf("24 Oct 2026 21:50 UTC", "Thu, 26 Nov 2026 22:00:47 GMT"),
-                )!!,
-            ),
-        )
-        assertEquals(
-            "1 Dec 2026",
-            listDate(
-                FilterListUpdates.newestLastModified(
-                    listOf("Thu, 26 Nov 2026 22:00:47 GMT", "1 Dec 2026 03:00 UTC"),
-                )!!,
-            ),
-        )
-        // Undated lines never win, and a list with none leaves the caption alone.
-        assertEquals("24 Oct 2026 21:50 UTC", FilterListUpdates.newestLastModified(listOf("soon", "24 Oct 2026 21:50 UTC")))
-        assertNull(FilterListUpdates.newestLastModified(listOf("soon", "")))
     }
 
     @Test

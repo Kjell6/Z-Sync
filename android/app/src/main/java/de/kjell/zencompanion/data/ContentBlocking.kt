@@ -281,54 +281,6 @@ internal object FilterListUpdates {
     /** [chooseList]'s rule on the two versions alone, so the loser needn't be parsed. */
     fun prefersDownload(bundledVersion: String?, downloadedVersion: String?): Boolean =
         bundledVersion == null || downloadedVersion == null || downloadedVersion >= bundledVersion
-
-    /**
-     * The day in a list's "Last modified" line, as the caption shows it:
-     * `24 Oct 2026` from `24 Oct 2026 21:50 UTC` (EasyList) and from
-     * `Thu, 26 Nov 2026 22:00:47 GMT` (Peter Lowe's) alike.
-     */
-    fun displayDate(lastModified: String): String? = listDay(lastModified)?.text
-
-    /**
-     * The newest day among the lists' "Last modified" lines. A line without a
-     * date is ignored, so a caption never shows an old list's day because a
-     * newer, undated list happened to come first.
-     */
-    fun newestLastModified(values: Iterable<String>): String? = values
-        .mapNotNull { value -> listDay(value)?.let { it.key to value } }
-        .maxByOrNull { it.first }
-        ?.second
-
-    /** One list date, parsed from either header shape. */
-    private data class ListDay(val year: Int, val month: Int, val day: Int, val name: String) {
-        /** Orders day by day: `20261024`. */
-        val key: Int get() = year * 10_000 + month * 100 + day
-        val text: String get() = "$day $name $year"
-    }
-
-    private val monthNames = listOf(
-        "jan", "feb", "mar", "apr", "may", "jun",
-        "jul", "aug", "sep", "oct", "nov", "dec",
-    )
-
-    /**
-     * The first `day month year` in a header line. The weekday and the time
-     * around it are ignored.
-     */
-    private fun listDay(lastModified: String): ListDay? {
-        // A header may double a space (`24  Oct 2026`): empty parts are not
-        // fields, and an undated one must not shift the day out of reach.
-        val parts = lastModified.split(' ', ',').filter { it.isNotEmpty() }
-        if (parts.size < 3) return null
-        for (index in 0..parts.size - 3) {
-            val day = parts[index].toIntOrNull()?.takeIf { it in 1..31 } ?: continue
-            val month = monthNames.indexOf(parts[index + 1].lowercase()).takeIf { it >= 0 } ?: continue
-            val year = parts[index + 2].toIntOrNull()?.takeIf { it in 1000..9999 } ?: continue
-            val name = parts[index + 1].lowercase().replaceFirstChar { it.uppercase() }
-            return ListDay(year, month + 1, day, name)
-        }
-        return null
-    }
 }
 
 /**
@@ -348,10 +300,6 @@ object ContentBlocking {
     private val _asked = MutableStateFlow(true)
     /** False until the setup question was answered. */
     val asked: StateFlow<Boolean> = _asked.asStateFlow()
-
-    private val _lastModified = MutableStateFlow<String?>(null)
-    /** The ad list's own date, for the caption in Settings. */
-    val lastModified: StateFlow<String?> = _lastModified.asStateFlow()
 
     /** One parsed list per filter list id: a category can hold several lists. */
     @Volatile
@@ -562,10 +510,6 @@ object ContentBlocking {
             // The element rules are swapped only once the new ones are parsed,
             // so a failed read leaves the previous ones in use.
             cosmetic?.let { cosmeticRules = it }
-            // Every loaded list counts, so the caption names the newest copy.
-            _lastModified.value = FilterListUpdates.newestLastModified(
-                lists.values.mapNotNull { it.lastModified },
-            ) ?: _lastModified.value
         }
     }
 

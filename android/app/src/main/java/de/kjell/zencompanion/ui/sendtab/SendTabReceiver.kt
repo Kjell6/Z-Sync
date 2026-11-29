@@ -12,6 +12,16 @@ import kotlinx.coroutines.CancellationException
  */
 class SendTabReceiver(private val provider: SendTabProvider) {
     suspend fun poll(): List<ReceivedTab> {
+        // The session this poll runs for, captured before it starts: the batch
+        // is only handed to the account that asked for it, so a sign-in that
+        // replaced this one in the meantime never opens tabs polled for it.
+        val session = try {
+            provider.currentSessionHash()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         try {
             provider.registerIfNeeded()
         } catch (cancelled: CancellationException) {
@@ -27,7 +37,7 @@ class SendTabReceiver(private val provider: SendTabProvider) {
             // Silent: offline or a rejected session; the next resume tries again.
         }
         return try {
-            provider.drainInbox()
+            provider.drainInbox(session)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

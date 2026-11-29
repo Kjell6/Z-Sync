@@ -30,8 +30,11 @@ interface SendTabProvider {
     /** Polls the command stream and appends anything received to the inbox. */
     suspend fun receive()
 
-    /** Returns the received tabs and clears them. */
-    suspend fun drainInbox(): List<ReceivedTab>
+    /** Returns the received tabs and clears them, for the poll that asked. */
+    suspend fun drainInbox(sessionHash: String?): List<ReceivedTab>
+
+    /** Hash of the session a poll would run for now; null when signed out. */
+    suspend fun currentSessionHash(): String?
 
     /** Forgets everything local, e.g. on sign-out. */
     suspend fun reset()
@@ -104,18 +107,30 @@ class SendTabService internal constructor(
 
     override suspend fun receive() = mutex.withLock {
         val account = requireAccount()
-        val session = sessionHash(account)
+        val session = hashOf(account)
         registerLocked(account)
         pollCommands(account, session)
     }
 
-    override suspend fun drainInbox(): List<ReceivedTab> = mutex.withLock {
+    override suspend fun drainInbox(sessionHash: String?): List<ReceivedTab> = mutex.withLock {
         val state = loadState() ?: return@withLock emptyList<ReceivedTab>()
-        // Tabs belong to the account that received them. With nobody signed
-        // in, or another account than the state was written for, the stale
-        // inbox is dropped instead of opened.
-        val live = account()?.let(::sessionHash)
-        if (live == null || state.sessionHash != live) {
+        val live = account()?.let(::hashOf)
+        // A batch belongs to the poll that started it. Signed out, no poll can
+        // claim it and the stale inbox is dropped as before; with a live
+        // account it stays for that account's own poll.
+        if (sessionHash == null) {
+            if (live == null && state.inbox.isNotEmpty()) {
+                state.inbox.clear()
+                saveState(state)
+            }
+            return@withLock emptyList<ReceivedTab>()
+        }
+        // The session that asked is gone: its tabs are not another session's
+        // to open, so the inbox is left exactly as it is.
+        if (live != sessionHash) return@withLock emptyList<ReceivedTab>()
+        // Tabs belong to the account that received them: an inbox written for
+        // a session that is gone is dropped instead of opened.
+        if (state.sessionHash != sessionHash) {
             if (state.inbox.isNotEmpty()) {
                 state.inbox.clear()
                 saveState(state)
@@ -129,6 +144,10 @@ class SendTabService internal constructor(
         drained
     }
 
+    override suspend fun currentSessionHash(): String? = mutex.withLock {
+        account()?.let(::hashOf)
+    }
+
     override suspend fun reset() = mutex.withLock {
         store.clear()
     }
@@ -138,7 +157,7 @@ class SendTabService internal constructor(
     private suspend fun registerLocked(account: SendTabAccount) {
         val kB = FxACrypto.unhex(account.kBHex)
         val kid = SendTabProtocol.kid(kB)
-        val sessionHash = sessionHash(account)
+        val sessionHash = hashOf(account)
 
         val stored = loadState()
         val state = stored ?: SendTabState()
@@ -180,19 +199,31 @@ class SendTabService internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: FxAClient.DeviceException) {
-            // errno 123: the record this app saved is gone from the account.
-            // The session may own one created elsewhere, or none at all.
-            if (e.errno != FxAClient.DeviceException.UNKNOWN_DEVICE) throw e
-            val current = currentDeviceId(account)
-            if (current != null) {
-                body.put("id", current)
-                client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
-            } else {
-                // A new device reads a new command stream, so the stored index
-                // no longer applies. The inbox is untouched.
-                body.remove("id")
-                createdWithoutId = true
-                client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
+            when (e.errno) {
+                // errno 123: the record this app saved is gone from the
+                // account. The session may own one created elsewhere, or none.
+                FxAClient.DeviceException.UNKNOWN_DEVICE -> {
+                    val current = currentDeviceId(account)
+                    if (current != null) {
+                        body.put("id", current)
+                        client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
+                    } else {
+                        // A new device reads a new command stream, so the
+                        // stored index no longer applies. The inbox is untouched.
+                        body.remove("id")
+                        createdWithoutId = true
+                        client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
+                    }
+                }
+                // errno 124: the session already owns a device record, e.g. a
+                // create whose response was lost, so we hold keys but no id.
+                // Adopt the record and publish the retained keys by updating it.
+                FxAClient.DeviceException.DEVICE_SESSION_CONFLICT -> {
+                    val current = currentDeviceId(account) ?: throw e
+                    body.put("id", current)
+                    client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
+                }
+                else -> throw e
             }
         }
         val id = (response as? JSONObject)?.optString("id")?.takeIf { it.isNotEmpty() }
@@ -202,7 +233,7 @@ class SendTabService internal constructor(
         // in flight, and sign-out may have cleared everything: merge into the
         // state stored now, and only while the same session is signed in.
         val live = account() ?: return
-        if (sessionHash(live) != sessionHash) return
+        if (hashOf(live) != sessionHash) return
         val merged = loadState() ?: state
         if (merged.sessionHash != sessionHash) {
             // The stored record belongs to a session that is gone.
@@ -219,13 +250,11 @@ class SendTabService internal constructor(
 
     /** The record the account keeps for this session, if any. */
     private suspend fun currentDeviceId(account: SendTabAccount): String? {
-        val list = try {
-            client.deviceApi("account/devices", "GET", null, account.sessionTokenHex) as? JSONArray
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        } ?: return null
+        // A lookup that fails is not "no device": the caller must keep what it
+        // saved instead of creating a second device, so errors propagate.
+        // Only a list that arrived without a current device answers null.
+        val list = client.deviceApi("account/devices", "GET", null, account.sessionTokenHex) as? JSONArray
+            ?: throw SendTabException.Server("The account's device list couldn't be read.")
         for (i in 0 until list.length()) {
             val device = list.optJSONObject(i) ?: continue
             if (device.optBoolean("isCurrentDevice", false)) {
@@ -283,7 +312,7 @@ class SendTabService internal constructor(
                 // lands once the account that asked is gone or replaced.
                 state = loadState() ?: return
                 if (state.sessionHash != sessionHash) return
-                if (account()?.let(::sessionHash) != sessionHash) return
+                if (account()?.let(::hashOf) != sessionHash) return
                 val privateKey = state.privateKey ?: return
                 val publicKey = state.publicKey ?: return
                 val authSecret = state.authSecret ?: return
@@ -331,7 +360,7 @@ class SendTabService internal constructor(
         account() ?: throw SendTabException.NotSignedIn
 
     /** Hash of the session token that would register this device. */
-    private fun sessionHash(account: SendTabAccount): String =
+    private fun hashOf(account: SendTabAccount): String =
         FxACrypto.hex(FxACrypto.sha256(account.sessionTokenHex.toByteArray(Charsets.UTF_8)))
 
     private fun loadState(): SendTabState? = store.load()?.let(SendTabState::fromJSON)

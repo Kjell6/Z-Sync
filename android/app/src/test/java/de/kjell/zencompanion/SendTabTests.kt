@@ -1,6 +1,7 @@
 package de.kjell.zencompanion
 
 import de.kjell.zencompanion.sync.CommandMessage
+import de.kjell.zencompanion.sync.FxAClient
 import de.kjell.zencompanion.sync.FxACrypto
 import de.kjell.zencompanion.sync.MemorySendTabStateStore
 import de.kjell.zencompanion.sync.ReceivedTab
@@ -299,6 +300,91 @@ class SendTabTests {
         assertEquals("existing-1", loadedState().deviceId)
     }
 
+    /**
+     * errno 124: the session already owns a device record — a create succeeded
+     * but its reply was lost, so we hold keys but no id. Registration adopts
+     * the record and publishes the keys we kept by updating it.
+     */
+    @Test
+    fun registrationAdoptsTheSessionsDeviceOnCreateConflict() {
+        val http = FakeHttpTransport()
+        http.enqueue(
+            SyncHttpResponse(400, emptyMap(), json("errno" to 124, "message" to "Device session conflict")),
+            ok(JSONArray().put(JSONObject().put("id", "existing-1").put("isCurrentDevice", true))),
+            ok(JSONObject().put("id", "existing-1")),
+        )
+        val service = service(http)
+
+        runBlocking { service.registerIfNeeded() }
+
+        assertEquals(3, http.requests.size)
+        assertFalse(JSONObject(String(http.requests[0].body!!, Charsets.UTF_8)).has("id"))
+        assertEquals("/v1/account/devices", http.requests[1].url.path)
+        val retried = JSONObject(String(http.requests[2].body!!, Charsets.UTF_8))
+        assertEquals("existing-1", retried.getString("id"))
+        val state = loadedState()
+        assertEquals("existing-1", state.deviceId)
+        val published = SendTabProtocol.parseKeysBlob(
+            retried.getJSONObject("availableCommands").getString(command),
+            kB,
+        )
+        assertArrayEquals(state.publicKey, published.publicKey)
+        assertArrayEquals(state.authSecret, published.authSecret)
+    }
+
+    /** With no record to adopt, a session conflict is rethrown, not retried. */
+    @Test
+    fun registrationRethrowsTheSessionConflictWithNoCurrentDevice() {
+        val http = FakeHttpTransport()
+        http.enqueue(
+            SyncHttpResponse(400, emptyMap(), json("errno" to 124, "message" to "Device session conflict")),
+            ok(JSONArray()),
+        )
+        val service = service(http)
+
+        val error = assertThrows(FxAClient.DeviceException::class.java) {
+            runBlocking { service.registerIfNeeded() }
+        }
+
+        assertEquals(FxAClient.DeviceException.DEVICE_SESSION_CONFLICT, error.errno)
+        assertEquals(2, http.requests.size)
+    }
+
+    /**
+     * A failed device lookup is not "no current device": the error propagates
+     * and the saved record (id, position) is left alone.
+     */
+    @Test
+    fun registrationRethrowsWhenTheDeviceLookupFails() {
+        seed(lastIndex = 2, registeredAt = 0)
+        var calls = 0
+        val transport = LambdaTransport {
+            calls++
+            if (calls == 1) {
+                SyncHttpResponse(400, emptyMap(), json("errno" to 123, "message" to "Unknown device"))
+            } else {
+                throw java.io.IOException("offline")
+            }
+        }
+        val service = SendTabService(
+            store = store,
+            account = { SendTabAccount(sessionTokenHex, FxACrypto.hex(kB)) },
+            transport = transport,
+            clock = { now },
+            random = SecureRandom(),
+        )
+
+        assertThrows(java.io.IOException::class.java) {
+            runBlocking { service.registerIfNeeded() }
+        }
+
+        assertEquals(2, transport.requests.size)
+        assertEquals("/v1/account/devices", transport.requests[1].url.path)
+        val state = loadedState()
+        assertEquals("dev-1", state.deviceId)
+        assertEquals(2L, state.lastIndex)
+    }
+
     /** Only errno 123 means the saved record is gone; a transient failure keeps it. */
     @Test
     fun registrationKeepsTheSavedDeviceOnTransientFailure() {
@@ -390,7 +476,7 @@ class SendTabTests {
         store.data = state.toJSON().toString()
         val service = service(FakeHttpTransport())
 
-        val drained = runBlocking { service.drainInbox() }
+        val drained = runBlocking { service.drainInbox(sessionHash()) }
 
         assertTrue(drained.isEmpty())
         assertTrue(loadedState().inbox.isEmpty())
@@ -406,10 +492,27 @@ class SendTabTests {
             clock = { now },
         )
 
-        val drained = runBlocking { service.drainInbox() }
+        val drained = runBlocking { service.drainInbox(null) }
 
         assertTrue(drained.isEmpty())
         assertTrue(loadedState().inbox.isEmpty())
+    }
+
+    /**
+     * A batch belongs to the poll that started it: once that session is gone,
+     * its tabs stay in the inbox for the session that owns it now, and are
+     * never handed to the caller that asked for the old one.
+     */
+    @Test
+    fun drainLeavesTheInboxWhenThePollingSessionIsGone() {
+        seed(inbox = listOf(ReceivedTab("https://example.com/waiting", null, null, 3)))
+        val service = service(FakeHttpTransport())
+        val goneSession = FxACrypto.hex(FxACrypto.sha256("previous-session".toByteArray(Charsets.UTF_8)))
+
+        val drained = runBlocking { service.drainInbox(goneSession) }
+
+        assertTrue(drained.isEmpty())
+        assertEquals(listOf(3L), loadedState().inbox.map { it.index })
     }
 
     /** A failed poll must not lose what an earlier one already stored. */
@@ -421,7 +524,7 @@ class SendTabTests {
 
         runCatching { runBlocking { service.receive() } }
 
-        val drained = runBlocking { service.drainInbox() }
+        val drained = runBlocking { service.drainInbox(sessionHash()) }
         assertEquals(listOf(3L), drained.map { it.index })
         assertTrue(loadedState().inbox.isEmpty())
     }
@@ -557,12 +660,12 @@ class SendTabTests {
         assertEquals(listOf("https://example.com/one", "https://example.com/three"), state.inbox.map { it.url })
         assertTrue(state.inbox.all { it.fromDeviceName == "Zen on MacBook" })
 
-        val drained = runBlocking { service.drainInbox() }
+        val drained = runBlocking { service.drainInbox(sessionHash()) }
         assertEquals(2, drained.size)
         // Draining clears the inbox but keeps the read position.
         assertEquals(3L, loadedState().lastIndex)
         assertTrue(loadedState().inbox.isEmpty())
-        assertTrue(runBlocking { service.drainInbox() }.isEmpty())
+        assertTrue(runBlocking { service.drainInbox(sessionHash()) }.isEmpty())
     }
 
     @Test
@@ -629,7 +732,7 @@ class SendTabTests {
         runBlocking { service.reset() }
 
         assertNull(store.data)
-        assertTrue(runBlocking { service.drainInbox() }.isEmpty())
+        assertTrue(runBlocking { service.drainInbox(sessionHash()) }.isEmpty())
     }
 
     // MARK: - Fixtures

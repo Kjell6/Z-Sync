@@ -115,6 +115,7 @@
 		75A2BA4D819996D165815FF7 /* SettingsSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3790E4F893F6F84606F5ACA6 /* SettingsSheetView.swift */; };
 		75C808195C37C8798564D24A /* AccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0ACBE9A3AC25E6E8B2DF0A /* AccountStore.swift */; };
 		771F0F39F0D7B62CCA421134 /* WebPushECE.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A0A1D1D9B1263A71B9242E /* WebPushECE.swift */; };
+		7848B7A9080B8D426D84FC51 /* SendTabStateLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8D58DFA4D6E6A94C138E63 /* SendTabStateLock.swift */; };
 		78BC447A832754F3CA88F280 /* wire-tab-normal-pinned-false.json in Resources */ = {isa = PBXBuildFile; fileRef = 4AA2D97332BDCB03812FD925 /* wire-tab-normal-pinned-false.json */; };
 		790389FF247A77362C289337 /* wire-folder-basic.json in Resources */ = {isa = PBXBuildFile; fileRef = CA0CB7876E715422C683D3BC /* wire-folder-basic.json */; };
 		7B3027AC20331B81C1E1C13E /* FxASocialAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDF1BEF432DF5CE8C0BA6155 /* FxASocialAuth.swift */; };
@@ -137,6 +138,7 @@
 		8949C12AADBA90C7AC3FC52C /* SyncCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 332AC724C935A1FE9C4BD018 /* SyncCrypto.swift */; };
 		89BA0B7BCCAC63E6AE8303C8 /* SignInModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7858A8DCADAB7F0C6206742E /* SignInModel.swift */; };
 		89BB65552219A14A3B267BC8 /* MozillaSignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86E5D792269B81E9DFDDF056 /* MozillaSignInView.swift */; };
+		8A207B8D40F4548E3D810C74 /* SendTabStateLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8D58DFA4D6E6A94C138E63 /* SendTabStateLock.swift */; };
 		8A6F81BFB6FBAC82B7494BD3 /* BrowserHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DCFA13246BFA6854DB87FFE /* BrowserHistory.swift */; };
 		8B8AB418253EEF8E9951520B /* FxAClientAuthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B7EB7F5DFB9EB6B5C63F378 /* FxAClientAuthTests.swift */; };
 		8BC4B0CB3A31AED7BDB568E4 /* SyncSetupViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD9272C2DC6DE3E00B6676AD /* SyncSetupViews.swift */; };
@@ -235,6 +237,7 @@
 		E3A95472FF789DEA518E3947 /* EssentialsGroupingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B5ED845C6FEB068E5855189 /* EssentialsGroupingTests.swift */; };
 		E6203C7F901AE02538C067FB /* wire-split-basic.json in Resources */ = {isa = PBXBuildFile; fileRef = 89DDABD305E6B6C33DB5D0E1 /* wire-split-basic.json */; };
 		E85653BB2F9DFC8A8EF771AB /* HawkAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87F67934C58A3E31F34DE9F1 /* HawkAuth.swift */; };
+		EABA9A2278FE2974F7BB19D6 /* SendTabStateLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8D58DFA4D6E6A94C138E63 /* SendTabStateLock.swift */; };
 		EB51A761073926726B96AD30 /* FriendlyError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2416B928630841280B065B18 /* FriendlyError.swift */; };
 		EC35424120FFBA276F3E3550 /* FaviconLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72542D5E48E7226A116200C6 /* FaviconLoader.swift */; };
 		ED43260B915C2C3E05B60EC3 /* FxAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F1C4B3602A1AFDB918B54C4 /* FxAClient.swift */; };
@@ -454,6 +457,7 @@
 		DA674B7079A37F4AB7EA1B01 /* BlockedResourceReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockedResourceReport.swift; sourceTree = "<group>"; };
 		DD4445F6C1EB63279A6E748E /* MiniBrowserWebDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniBrowserWebDriver.swift; sourceTree = "<group>"; };
 		DF41F4460A4B104133824554 /* ZenSpaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZenSpaces.swift; sourceTree = "<group>"; };
+		DF8D58DFA4D6E6A94C138E63 /* SendTabStateLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendTabStateLock.swift; sourceTree = "<group>"; };
 		E096BB210C22D06B97B09472 /* wire-tab-pinned-default.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "wire-tab-pinned-default.json"; sourceTree = "<group>"; };
 		E17B94AF59A7541120B284E3 /* ContractFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContractFixtures.swift; sourceTree = "<group>"; };
 		E57B1A6F693633277A260F1A /* SignInModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInModelTests.swift; sourceTree = "<group>"; };
@@ -719,6 +723,7 @@
 				FDF1BEF432DF5CE8C0BA6155 /* FxASocialAuth.swift */,
 				87F67934C58A3E31F34DE9F1 /* HawkAuth.swift */,
 				966735F61960026BF6A08201 /* SendTab.swift */,
+				DF8D58DFA4D6E6A94C138E63 /* SendTabStateLock.swift */,
 				AB4EBDF9AB517249F1B92769 /* SpacesSyncService.swift */,
 				55EC7A1C85AEE633291565D0 /* SyncClient.swift */,
 				332AC724C935A1FE9C4BD018 /* SyncCrypto.swift */,
@@ -1124,6 +1129,7 @@
 				A3EF1E29AA651CB21DFC02C8 /* SearchEngine.swift in Sources */,
 				854921EA1E7D73189D88CC97 /* SendTab.swift in Sources */,
 				9E3065E25C2F4EC5E5552F31 /* SendTabInbox.swift in Sources */,
+				7848B7A9080B8D426D84FC51 /* SendTabStateLock.swift in Sources */,
 				D3B9DB7836A771CDD311A89E /* SendToDeviceSheet.swift in Sources */,
 				7DDE33DC6B4365C8431A9AD3 /* SessionModel.swift in Sources */,
 				A36A182AA8A63732E0EDA603 /* SettingsModel.swift in Sources */,
@@ -1203,6 +1209,7 @@
 				BE3C8962E374CDE0AEAF857B /* SearchEngine.swift in Sources */,
 				B1D1F37BD33CFA8EA347F3AC /* SearchEngineTests.swift in Sources */,
 				61E482F63F7B24BE3C3E6A0A /* SendTab.swift in Sources */,
+				8A207B8D40F4548E3D810C74 /* SendTabStateLock.swift in Sources */,
 				A773D81A5DB58EA47F89F9B1 /* SendTabTests.swift in Sources */,
 				B0F6F9E8484040A1395CEA26 /* SendTabUITests.swift in Sources */,
 				7ED41C6BFBB5645190037D4D /* SendToDeviceSheet.swift in Sources */,
@@ -1255,6 +1262,7 @@
 				0B5E3A3E878989F87C3E02A0 /* SaveKindMenuButton.swift in Sources */,
 				43869723B2347073A67949F2 /* SearchEngine.swift in Sources */,
 				285D31F60685E9C52E04E07C /* SendTab.swift in Sources */,
+				EABA9A2278FE2974F7BB19D6 /* SendTabStateLock.swift in Sources */,
 				75376C8DF6AF5FD48E35F860 /* SendToDeviceSheet.swift in Sources */,
 				D09BC19A96D1036318FD3D8F /* ShareItemLoader.swift in Sources */,
 				64728547577A50B38843C39E /* ShareModel.swift in Sources */,

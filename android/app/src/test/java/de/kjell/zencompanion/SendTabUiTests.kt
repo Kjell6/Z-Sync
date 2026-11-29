@@ -96,6 +96,23 @@ class SendTabUiTests {
         assertEquals(listOf("https://kept.example/"), receiver.poll().map { it.url })
     }
 
+    /**
+     * The batch goes to the session the poll was started for, not to whoever
+     * is signed in when it finishes.
+     */
+    @Test
+    fun drainGetsTheSessionCapturedWhenThePollStarted() = runTest(mainDispatcherRule.testDispatcher) {
+        val provider = FakeSendTabProvider(
+            inbox = listOf(tab("https://a.example/", "Mac")),
+            sessionHash = "session-before-the-poll",
+        )
+        val receiver = SendTabReceiver(provider)
+
+        receiver.poll()
+
+        assertEquals(listOf("session-before-the-poll"), provider.drainedFor)
+    }
+
     @Test
     fun menuRowHidesSignedOutPrivateAndNonHttp() {
         assertTrue(SendToDeviceMenu.isVisible(signedIn = true, isPrivate = false, url = "https://example.com/"))
@@ -167,10 +184,12 @@ private class FakeSendTabProvider(
     var inbox: List<ReceivedTab> = emptyList(),
     var failReceive: Boolean = false,
     var sendFailure: Exception? = null,
+    var sessionHash: String? = "session-1",
 ) : SendTabProvider {
 
     val calls = mutableListOf<String>()
     val sent = mutableListOf<Pair<String, SendTabDevice>>()
+    val drainedFor = mutableListOf<String?>()
 
     override suspend fun registerIfNeeded() {
         calls += "register"
@@ -192,8 +211,11 @@ private class FakeSendTabProvider(
         if (failReceive) throw SendTabException.Server("offline")
     }
 
-    override suspend fun drainInbox(): List<ReceivedTab> {
+    override suspend fun currentSessionHash(): String? = sessionHash
+
+    override suspend fun drainInbox(sessionHash: String?): List<ReceivedTab> {
         calls += "drain"
+        drainedFor += sessionHash
         return inbox.also { inbox = emptyList() }
     }
 

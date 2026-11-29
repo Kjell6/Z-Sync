@@ -20,11 +20,14 @@ class FxAClient(
     /**
      * A device call refused with a protocol errno the caller acts on. errno
      * 123 means the device record this app saved no longer exists on the
-     * account; everything else keeps its usual [SyncError] mapping.
+     * account, errno 124 that the session already owns one (e.g. a create
+     * succeeded but its response was lost); everything else keeps its usual
+     * [SyncError] mapping.
      */
     class DeviceException(val errno: Int, message: String) : Exception(message) {
         companion object {
             const val UNKNOWN_DEVICE = 123
+            const val DEVICE_SESSION_CONFLICT = 124
         }
     }
 
@@ -325,11 +328,17 @@ class FxAClient(
         if (response.code !in 200..299) {
             val obj = parsed as? JSONObject
             // A device call can fail with a protocol errno the caller acts on:
-            // 123 (unknown device) means the saved device record is gone.
-            if (deviceContext && obj?.optInt("errno", -1) == DeviceException.UNKNOWN_DEVICE) {
+            // 123 (unknown device) means the saved device record is gone, 124
+            // (device session conflict) that the session already owns one.
+            val errno = obj?.optInt("errno", -1) ?: -1
+            if (deviceContext && (
+                    errno == DeviceException.UNKNOWN_DEVICE ||
+                        errno == DeviceException.DEVICE_SESSION_CONFLICT
+                    )
+            ) {
                 throw DeviceException(
-                    DeviceException.UNKNOWN_DEVICE,
-                    obj.optString("message").takeIf { it.isNotEmpty() } ?: "Unknown device",
+                    errno,
+                    obj?.optString("message")?.takeIf { it.isNotEmpty() } ?: "Device registration refused",
                 )
             }
             // errno 103 = two-step authentication enabled; the caller must

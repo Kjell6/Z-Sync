@@ -144,6 +144,9 @@ struct SendTabState: Codable, Equatable, Sendable {
 /// Keychain access group, so both processes see the same device.
 protocol SendTabStateStore: Sendable {
     func load() -> SendTabState?
+    /// Insert-only write: returns the state that is stored now, which is the
+    /// caller's own when the insert won and the existing one otherwise.
+    func insertIfAbsent(_ state: SendTabState) -> SendTabState
     func save(_ state: SendTabState)
     func clear()
 }
@@ -177,6 +180,20 @@ final class KeychainSendTabStateStore: SendTabStateStore, @unchecked Sendable {
         var entry = Self.keychainBase
         entry.merge(attributes) { $1 }
         SecItemAdd(entry as CFDictionary, nil)
+    }
+
+    /// Insert-only, so a registration can never replace a record another
+    /// process (the ShareExtension) wrote first: the loser publishes the keys
+    /// that are already stored.
+    func insertIfAbsent(_ state: SendTabState) -> SendTabState {
+        guard let data = try? JSONEncoder().encode(state) else { return state }
+        var entry = Self.keychainBase
+        entry[kSecValueData as String] = data
+        entry[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        if SecItemAdd(entry as CFDictionary, nil) == errSecDuplicateItem {
+            return load() ?? state
+        }
+        return state
     }
 
     func clear() {
@@ -418,7 +435,12 @@ actor SendTabService: SendTabProviding {
 
     private let client: FxAClient
     private let store: SendTabStateStore
+    private let lock: SendTabStateLocking
     private let accountProvider: @Sendable () -> AccountSnapshot?
+    /// The account read fresh from the Keychain, for the commit checks: the
+    /// app and the ShareExtension cache separately, so a sign-out in the other
+    /// process must still stop this one writing.
+    private let freshAccountProvider: @Sendable () -> AccountSnapshot?
     private let deviceName: @Sendable () -> String
     private let now: @Sendable () -> Date
     /// A second poll would race the first for the same index, so it is
@@ -431,15 +453,41 @@ actor SendTabService: SendTabProviding {
     init(
         transport: SyncHTTPTransport = URLSessionTransport.shared,
         store: SendTabStateStore = KeychainSendTabStateStore(),
+        lock: SendTabStateLocking = SendTabStateLock.shared,
         account: @escaping @Sendable () -> AccountSnapshot? = { AccountStore.load() },
+        freshAccount: @escaping @Sendable () -> AccountSnapshot? = { AccountStore.loadFromKeychain() },
         deviceName: @escaping @Sendable () -> String = { SendTabProtocol.defaultDeviceName() },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.client = FxAClient(transport: transport)
         self.store = store
+        self.lock = lock
         self.accountProvider = account
+        self.freshAccountProvider = freshAccount
         self.deviceName = deviceName
         self.now = now
+    }
+
+    /// Applies one change to the stored state as a single cross-process
+    /// critical section: inside the lock the state is re-read, the live
+    /// account re-checked fresh from the Keychain, the change applied and
+    /// saved. Never held across a network await. Returns false when nothing
+    /// was written.
+    private func commit(
+        startGeneration: Int,
+        session: String,
+        _ apply: (inout SendTabState) -> Bool
+    ) -> Bool {
+        lock.withLock {
+            guard generation == startGeneration,
+                  let live = freshAccountProvider(), !live.isDemo,
+                  SendTabProtocol.sessionHash(live.sessionTokenHex) == session,
+                  var state = store.load()
+            else { return false }
+            guard apply(&state) else { return false }
+            store.save(state)
+            return true
+        }
     }
 
     // MARK: - Registration
@@ -450,17 +498,16 @@ actor SendTabService: SendTabProviding {
         let startGeneration = generation
         let account = try signedInAccount()
         let session = SendTabProtocol.sessionHash(account.sessionTokenHex)
-        let stored = store.load()
-        var state: SendTabState
-        if let stored {
-            state = stored
-        } else {
-            state = try SendTabProtocol.freshState()
+        // The state this registration starts from: the stored one, or a fresh
+        // insert when there is none, so a second process registering the same
+        // session publishes the same keys.
+        guard var state = beginRegistration(startGeneration: startGeneration, session: session) else {
+            return
         }
+        let startingKeys = state.privateKey
         let kB = try FxACrypto.unhex(account.kBHex)
         let currentKid = SendTabProtocol.kid(kB: kB)
-        if stored != nil,
-           state.sessionHash == session,
+        if state.sessionHash == session,
            state.deviceID != nil,
            state.publishedKid == currentKid,
            let registeredAt = state.registeredAt,
@@ -473,11 +520,6 @@ actor SendTabService: SendTabProviding {
             state.deviceID = nil
             state.lastIndex = 0
             state.inbox = []
-        }
-        // The keys must have a home across the request: a second process
-        // registering for the same session has to publish the same ones.
-        if generation == startGeneration, stored == nil {
-            store.save(state)
         }
 
         let blob = try SendTabProtocol.keysBlob(
@@ -506,8 +548,11 @@ actor SendTabService: SendTabProviding {
         } catch let error as FxADeviceError where error.errno == FxADeviceError.unknownDevice {
             // errno 123: the record this app saved is gone from the account.
             // The session may own a record another process created (the
-            // ShareExtension registers on its own), or none at all.
-            if let current = try? await currentDeviceID(sessionTokenHex: account.sessionTokenHex) {
+            // ShareExtension registers on its own), or none at all. Only a
+            // list that actually arrived may say "none": a failed lookup is
+            // not a reason to reset what this device saved.
+            let current = try await currentDeviceID(sessionTokenHex: account.sessionTokenHex)
+            if let current {
                 body["id"] = current
                 response = try await client.deviceAPI(
                     path: "account/device",
@@ -527,36 +572,73 @@ actor SendTabService: SendTabProviding {
                     sessionTokenHex: account.sessionTokenHex
                 )
             }
+        } catch let error as FxADeviceError where error.errno == FxADeviceError.deviceSessionConflict {
+            // errno 124: the session already owns a device record, e.g. a
+            // create whose response was lost, so we hold keys but no id. Adopt
+            // the record and publish our retained keys by updating it.
+            guard let current = try await currentDeviceID(sessionTokenHex: account.sessionTokenHex) else {
+                throw error
+            }
+            body["id"] = current
+            response = try await client.deviceAPI(
+                path: "account/device",
+                method: "POST",
+                json: body,
+                sessionTokenHex: account.sessionTokenHex
+            )
         }
         guard let id = (response as? [String: Any])?["id"] as? String else {
             throw SendTabError.server("The account didn't accept this device.")
         }
         // Another process may have registered or polled while this request was
-        // in flight, and sign-out may have cleared everything: merge into the
-        // state that is stored now, and only while the same session is signed
-        // in. Without a stored state our fresh keys are what goes in.
-        guard generation == startGeneration,
-              let live = accountProvider(), !live.isDemo,
-              SendTabProtocol.sessionHash(live.sessionTokenHex) == session
-        else { return }
-        var merged = store.load() ?? state
-        if merged.sessionHash != session {
-            // The stored record belongs to a session that is gone.
-            merged.lastIndex = 0
-            merged.inbox = []
+        // in flight, and sign-out may have cleared everything: this response is
+        // merged into the state that is stored now, and only while the same
+        // session is signed in.
+        _ = commit(startGeneration: startGeneration, session: session) { merged in
+            // Another registration replaced the keys while this request was
+            // out. Its keys are the ones the server holds last, so this
+            // response is dropped: the stored state stays, and `registeredAt`
+            // nil makes the next registerIfNeeded republish those keys.
+            if merged.sessionHash == session,
+               merged.deviceID != nil,
+               merged.privateKey != startingKeys {
+                merged.registeredAt = nil
+                return true
+            }
+            if merged.sessionHash != session {
+                // The stored record belongs to a session that is gone.
+                merged.lastIndex = 0
+                merged.inbox = []
+            }
+            // The record now carries the keys this request published, so those
+            // are the ones that must decrypt what arrives for it.
+            merged.privateKey = state.privateKey
+            merged.authSecret = state.authSecret
+            merged.deviceID = id
+            merged.sessionHash = session
+            merged.publishedKid = currentKid
+            merged.registeredAt = now()
+            if createdWithoutID {
+                merged.lastIndex = 0
+            }
+            return true
         }
-        // The record now carries the keys this request published, so those
-        // are the ones that must decrypt what arrives for it.
-        merged.privateKey = state.privateKey
-        merged.authSecret = state.authSecret
-        merged.deviceID = id
-        merged.sessionHash = session
-        merged.publishedKid = currentKid
-        merged.registeredAt = now()
-        if createdWithoutID {
-            merged.lastIndex = 0
+    }
+
+    /// The state a registration starts from: the stored one, or a fresh
+    /// insert when there is none. Read, live check and insert are one locked
+    /// section, so two processes never publish different keys for a session.
+    private func beginRegistration(startGeneration: Int, session: String) -> SendTabState? {
+        if let stored = store.load() { return stored }
+        return lock.withLock {
+            guard generation == startGeneration,
+                  let live = freshAccountProvider(), !live.isDemo,
+                  SendTabProtocol.sessionHash(live.sessionTokenHex) == session,
+                  let fresh = try? SendTabProtocol.freshState()
+            else { return nil }
+            // Insert-only: a record another process wrote first is adopted.
+            return store.insertIfAbsent(fresh)
         }
-        store.save(merged)
     }
 
     private func currentDeviceID(sessionTokenHex: String) async throws -> String? {
@@ -681,13 +763,11 @@ actor SendTabService: SendTabProviding {
 
             // Nothing lands once the account that asked is gone or has been
             // replaced, whichever process wrote state in the meantime.
-            guard generation == startGeneration,
-                  let live = accountProvider(), !live.isDemo,
-                  SendTabProtocol.sessionHash(live.sessionTokenHex) == session,
-                  var merged = store.load(), merged.sessionHash == session
-            else { return }
-            SendTabProtocol.merge(polled, into: &merged)
-            store.save(merged)
+            guard commit(startGeneration: startGeneration, session: session, { merged in
+                guard merged.sessionHash == session else { return false }
+                SendTabProtocol.merge(polled, into: &merged)
+                return true
+            }) else { return }
 
             if (object["last"] as? Bool) != false { break }
         }
@@ -697,22 +777,25 @@ actor SendTabService: SendTabProviding {
     /// the account that received them: with no signed-in account, or another
     /// one than the state was written for, the stale inbox is dropped.
     func drainInbox() async -> [ReceivedTab] {
-        guard var state = store.load() else { return [] }
-        let live = accountProvider().flatMap { account in
-            account.isDemo ? nil : SendTabProtocol.sessionHash(account.sessionTokenHex)
-        }
-        guard let live, live == state.sessionHash else {
-            if !state.inbox.isEmpty {
-                state.inbox = []
-                store.save(state)
+        let startGeneration = generation
+        return lock.withLock {
+            guard generation == startGeneration, var state = store.load() else { return [] }
+            let live = freshAccountProvider().flatMap { account in
+                account.isDemo ? nil : SendTabProtocol.sessionHash(account.sessionTokenHex)
             }
-            return []
+            guard let live, live == state.sessionHash else {
+                if !state.inbox.isEmpty {
+                    state.inbox = []
+                    store.save(state)
+                }
+                return []
+            }
+            guard !state.inbox.isEmpty else { return [] }
+            let tabs = state.inbox
+            state.inbox = []
+            store.save(state)
+            return tabs
         }
-        guard !state.inbox.isEmpty else { return [] }
-        let tabs = state.inbox
-        state.inbox = []
-        store.save(state)
-        return tabs
     }
 
     // MARK: - Sign-out
@@ -721,9 +804,13 @@ actor SendTabService: SendTabProviding {
     /// itself goes away with the session `session/destroy` signs out, so this
     /// never calls `/account/device/destroy` (which would kill the session).
     func reset() async {
-        generation += 1
-        store.clear()
-        receiveInFlight = false
+        // The same cross-process lock, so a commit already inside its critical
+        // section finishes first and cannot write anything back afterwards.
+        lock.withLock {
+            generation += 1
+            store.clear()
+            receiveInFlight = false
+        }
     }
 
     private func signedInAccount() throws -> AccountSnapshot {

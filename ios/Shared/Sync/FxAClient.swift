@@ -2,9 +2,12 @@ import Foundation
 
 /// A device call the account refused with a protocol errno the caller acts on.
 /// errno 123 means the device record this app saved no longer exists on the
-/// account; everything else keeps its usual error mapping.
+/// account; errno 124 means the session already owns a device record (e.g. a
+/// create succeeded but its response was lost). Everything else keeps its
+/// usual error mapping.
 struct FxADeviceError: Error, Equatable {
     static let unknownDevice = 123
+    static let deviceSessionConflict = 124
 
     let errno: Int
     let message: String
@@ -207,11 +210,14 @@ actor FxAClient {
         let obj = parsed as? [String: Any] ?? [:]
         guard (200..<300).contains(response.statusCode) else {
             // A device call can fail with a protocol errno the caller acts on:
-            // 123 (unknown device) means the saved device record is gone.
-            if deviceContext, let errno = obj["errno"] as? Int, errno == FxADeviceError.unknownDevice {
+            // 123 (unknown device) means the saved device record is gone, 124
+            // (device session conflict) that the session already owns one.
+            if deviceContext,
+               let errno = obj["errno"] as? Int,
+               errno == FxADeviceError.unknownDevice || errno == FxADeviceError.deviceSessionConflict {
                 throw FxADeviceError(
                     errno: errno,
-                    message: (obj["message"] as? String) ?? "Unknown device"
+                    message: (obj["message"] as? String) ?? "Device registration refused"
                 )
             }
             // D3 parity: auth-server failures go through the same errno

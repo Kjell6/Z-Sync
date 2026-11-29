@@ -519,11 +519,14 @@ class AppViewModel(
         activityJob?.cancel()
         sendTabJob?.cancel()
         val account = AccountStore.load(appContext)?.takeUnless { it.isDemo }
+        // The account goes first: a registration that started before sign-out
+        // either finishes before `reset()` takes the service mutex (and reset
+        // clears its write) or fails its post-network account check.
+        AccountStore.clear(appContext)
         // Send Tab's local state belongs to the account that is leaving.
         CoroutineScope(Dispatchers.IO).launch {
             runCatching { sendTabProvider.reset() }
         }
-        AccountStore.clear(appContext)
         SnapshotCache.deleteCachedSnapshot(appContext)
         SnapshotCache.invalidateMemory()
         FaviconLoader.clear()

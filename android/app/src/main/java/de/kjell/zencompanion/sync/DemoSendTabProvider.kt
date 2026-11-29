@@ -22,7 +22,9 @@ class DemoSendTabProvider(
 
     override suspend fun receive() = Unit
 
-    override suspend fun drainInbox(): List<ReceivedTab> = emptyList()
+    override suspend fun drainInbox(sessionHash: String?): List<ReceivedTab> = emptyList()
+
+    override suspend fun currentSessionHash(): String? = null
 
     override suspend fun reset() = Unit
 
@@ -68,7 +70,9 @@ object SendTabProviders {
             override suspend fun send(url: String, title: String, to: SendTabDevice) =
                 current().send(url, title, to)
             override suspend fun receive() = current().receive()
-            override suspend fun drainInbox(): List<ReceivedTab> = current().drainInbox()
+            override suspend fun drainInbox(sessionHash: String?): List<ReceivedTab> =
+                current().drainInbox(sessionHash)
+            override suspend fun currentSessionHash(): String? = current().currentSessionHash()
             override suspend fun reset() = current().reset()
         }
     }

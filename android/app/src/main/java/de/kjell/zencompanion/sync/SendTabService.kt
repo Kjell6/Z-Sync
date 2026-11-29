@@ -259,6 +259,7 @@ class SendTabService internal constructor(
             val device = list.optJSONObject(i) ?: continue
             if (device.optBoolean("isCurrentDevice", false)) {
                 return device.optString("id").takeIf { it.isNotEmpty() }
+                    ?: throw SendTabException.Server("The account's device list couldn't be read.")
             }
         }
         return null

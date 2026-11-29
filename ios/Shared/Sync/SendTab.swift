@@ -355,9 +355,20 @@ enum SendTabProtocol {
             .map(\.device)
     }
 
-    static func currentDeviceID(in response: Any) -> String? {
-        guard let list = response as? [[String: Any]] else { return nil }
-        return list.first { ($0["isCurrentDevice"] as? Bool) == true }?["id"] as? String
+    /// The session's own record id. Nil only when a readable list has no
+    /// current device; an unreadable list or a current entry without an id
+    /// is an error, so recovery never creates a second device on a guess.
+    static func currentDeviceID(in response: Any) throws -> String? {
+        guard let list = response as? [[String: Any]] else {
+            throw SendTabError.server("The account's device list couldn't be read.")
+        }
+        guard let current = list.first(where: { ($0["isCurrentDevice"] as? Bool) == true }) else {
+            return nil
+        }
+        guard let id = current["id"] as? String, !id.isEmpty else {
+            throw SendTabError.server("The account's device list couldn't be read.")
+        }
+        return id
     }
 
     static func deviceNames(from response: Any) -> [String: String] {
@@ -648,7 +659,7 @@ actor SendTabService: SendTabProviding {
             json: nil,
             sessionTokenHex: sessionTokenHex
         )
-        return SendTabProtocol.currentDeviceID(in: response)
+        return try SendTabProtocol.currentDeviceID(in: response)
     }
 
     // MARK: - Sending

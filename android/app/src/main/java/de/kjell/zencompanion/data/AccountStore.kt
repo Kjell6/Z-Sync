@@ -295,15 +295,18 @@ object AccountStore {
         runCatching { AccountSnapshot.fromJSON(JSONObject(raw)) }.getOrNull()
 
     fun clear(context: Context) {
+        // One critical section with the removal: a load() that starts while
+        // this runs waits for it and then reads an empty store, and one that
+        // started earlier sees the new generation and caches nothing.
         synchronized(this) {
             generation++
             cachedSnapshot = null
             cachedCreds = null
+            // Always remove the persisted key, even when no instance was
+            // created in this process yet.
+            runCatching { securePrefs(context)?.remove(KEY_ACCOUNT) }
+            runCatching { legacyStore(context).delete() }
         }
-        // Always remove the persisted key, even when no instance was created
-        // in this process yet.
-        runCatching { securePrefs(context)?.remove(KEY_ACCOUNT) }
-        runCatching { legacyStore(context).delete() }
     }
 
     /** Persisted truth: reads the encrypted store, not just the memory cache. */

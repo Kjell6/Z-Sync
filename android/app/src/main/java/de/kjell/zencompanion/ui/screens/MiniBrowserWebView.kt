@@ -52,6 +52,7 @@ import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.BrowserPrompt
+import de.kjell.zencompanion.ui.browser.blockedResponse
 import de.kjell.zencompanion.ui.browser.COSMETIC_SCRIPT
 import de.kjell.zencompanion.ui.browser.CosmeticBridge
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
@@ -405,7 +406,7 @@ internal fun MiniBrowserWebView(
                         // asked before the cache or the network could answer.
                         if (!canLoad) return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                         if (!blocker.shouldBlock(request.url, request.isForMainFrame)) return null
-                        return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                        return blockedResponse()
                     }
 
                     // Older WebViews can't add a script at document start; the

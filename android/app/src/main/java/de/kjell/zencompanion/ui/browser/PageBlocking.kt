@@ -2,12 +2,30 @@ package de.kjell.zencompanion.ui.browser
 
 import android.net.Uri
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceResponse
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.blockingSiteKey
+import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * The answer for a blocked request: the WebView turns a body it can't read
+ * into a network error, so the page's `fetch` fails and its `onerror` runs,
+ * the same as Safari's content blocker on iOS. An empty 200 would look like a
+ * request that worked, and pages (and blocker tests) would count it as loaded.
+ */
+internal fun blockedResponse(): WebResourceResponse =
+    WebResourceResponse("text/plain", "utf-8", UnreadableBody)
+
+private object UnreadableBody : InputStream() {
+    override fun available(): Int = throw IOException("blocked")
+    override fun read(): Int = throw IOException("blocked")
+    override fun read(b: ByteArray, off: Int, len: Int): Int = throw IOException("blocked")
+}
 
 /** What the card at the top of the browser menu says. */
 sealed interface BlockingCard {

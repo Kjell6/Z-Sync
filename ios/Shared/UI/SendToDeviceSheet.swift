@@ -264,7 +264,7 @@ struct SendToDeviceSheet: View {
             }
         }
         .disabled(model.phase != .list)
-        .accessibilityLabel(Text(sent ? "send_tab.sent" : device.name))
+        .accessibilityLabel(Text(sent ? String(localized: "send_tab.sent") : device.name))
     }
 }
 
@@ -411,7 +411,7 @@ private struct SendToDeviceRow: View {
         }
         .buttonStyle(SendToDeviceRowStyle(reduceMotion: reduceMotion, ink: Palette.ink(scheme)))
         .disabled(!enabled)
-        .accessibilityLabel(Text(sent ? "send_tab.sent" : device.name))
+        .accessibilityLabel(Text(sent ? String(localized: "send_tab.sent") : device.name))
     }
 }
 

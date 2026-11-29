@@ -38,13 +38,19 @@ data class ReceivedTab(
     val fromDeviceName: String?,
     /** The command index the tab arrived under, used for de-duplication. */
     val index: Long,
+    /**
+     * Firefox can send a tab from one of its private windows. It is never
+     * kept: private browsing owns its own WebView profile, and an arrived page
+     * has none to open in, so such a tab is dropped before the inbox.
+     */
+    val isPrivate: Boolean = false,
 )
 
 /** This device's send-tab keys, recovered from a published blob. */
 internal data class SendTabKeys(val publicKey: ByteArray, val authSecret: ByteArray)
 
 /** The tab carried by one decrypted `open-uri` payload. */
-internal data class PayloadTab(val url: String, val title: String?)
+internal data class PayloadTab(val url: String, val title: String?, val isPrivate: Boolean = false)
 
 /** One entry of `GET /account/device/commands`. */
 internal data class CommandMessage(
@@ -91,7 +97,8 @@ internal class SendTabState(
                     .put("url", tab.url)
                     .put("title", tab.title ?: JSONObject.NULL)
                     .put("fromDeviceName", tab.fromDeviceName ?: JSONObject.NULL)
-                    .put("index", tab.index),
+                    .put("index", tab.index)
+                    .put("private", tab.isPrivate),
             )
         }
         obj.put("inbox", tabs)
@@ -112,6 +119,7 @@ internal class SendTabState(
                         title = if (tab.isNull("title")) null else tab.optString("title"),
                         fromDeviceName = if (tab.isNull("fromDeviceName")) null else tab.optString("fromDeviceName"),
                         index = tab.optLong("index", 0),
+                        isPrivate = tab.optBoolean("private", false),
                     ),
                 )
             }
@@ -229,7 +237,11 @@ object SendTabProtocol {
             null
         }
         if (scheme != "http" && scheme != "https") return null
-        return PayloadTab(url, entry.optString("title").takeIf { it.isNotEmpty() })
+        return PayloadTab(
+            url = url,
+            title = entry.optString("title").takeIf { it.isNotEmpty() },
+            isPrivate = entry.optBoolean("private", false),
+        )
     }
 
     /** 12 random alphanumerics, as Firefox's flowID/streamID. */
@@ -268,6 +280,9 @@ object SendTabProtocol {
      *   an empty page (or a page the server reports oddly) never moves it.
      * - Every `open-uri` message becomes its own tab: a sender may batch
      *   several, and collapsing them would lose all but one.
+     * - A tab a sender marked private is dropped here, before the inbox: this
+     *   app's private browsing has its own WebView profile, and an arrived page
+     *   has none to open in. The index still advances past it.
      * - Other commands and undecryptable ones advance the index but add
      *   nothing, which is what Firefox does too.
      */
@@ -286,6 +301,7 @@ object SendTabProtocol {
             val encrypted = message.encrypted?.let(::base64urlOrNull) ?: continue
             val plaintext = decrypt(encrypted) ?: continue
             val tab = parsePayload(plaintext) ?: continue
+            if (tab.isPrivate) continue
             tabs.add(ReceivedTab(tab.url, tab.title, senderName(message.sender), message.index))
         }
         return MergeOutcome(highest, tabs)

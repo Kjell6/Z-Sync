@@ -26,7 +26,6 @@ import de.kjell.zencompanion.data.WhatsNewRepository
 import de.kjell.zencompanion.favicon.FaviconLoader
 import de.kjell.zencompanion.sync.FxAClient
 import de.kjell.zencompanion.sync.FxACrypto
-import de.kjell.zencompanion.sync.ReceivedTab
 import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.sync.SendTabProviders
 import de.kjell.zencompanion.sync.SpacesSyncService
@@ -36,6 +35,7 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.screens.FxAWeb
 import de.kjell.zencompanion.ui.screens.FxAWebLogin
 import de.kjell.zencompanion.ui.screens.sameTabUrl
+import de.kjell.zencompanion.ui.sendtab.ReceivedTabs
 import de.kjell.zencompanion.ui.sendtab.SendTabReceiver
 import de.kjell.zencompanion.util.FriendlyError
 import java.util.UUID
@@ -389,8 +389,20 @@ class AppViewModel(
     /** Tabs another device sent, handed to the browser once per arrival. */
     // A channel, not a SharedFlow: the inbox is already drained, so tabs that
     // arrive before the browser screen collects must wait here, not vanish.
-    private val _receivedTabs = Channel<List<ReceivedTab>>(Channel.UNLIMITED)
-    val receivedTabs: Flow<List<ReceivedTab>> = _receivedTabs.receiveAsFlow()
+    private val _receivedTabs = Channel<ReceivedTabs>(Channel.UNLIMITED)
+    val receivedTabs: Flow<ReceivedTabs> = _receivedTabs.receiveAsFlow()
+
+    /**
+     * Bumped on sign-out. Every batch carries the value from the moment it was
+     * polled, so the screen can tell arrivals that belong to the account that
+     * just left and drop them instead of opening them.
+     */
+    @Volatile
+    private var receivedTabsGeneration = 0
+
+    /** True when [generation] predates the current sign-in state. */
+    internal fun isStaleReceivedTabs(generation: Int): Boolean =
+        generation != receivedTabsGeneration
 
     private var reloading = false
     private var bootstrapped = false
@@ -498,6 +510,9 @@ class AppViewModel(
     }
 
     fun signOut() {
+        // Arrivals already polled belong to the account that is leaving: bump
+        // synchronously, before anything suspends, so the screen drops them.
+        receivedTabsGeneration++
         // A refresh or history load still in flight must not repopulate the
         // signed-out app (AccountStore's generation check backs this up).
         reloadJob?.cancel()
@@ -962,9 +977,12 @@ class AppViewModel(
         val session = _session.value ?: return
         if (session.isDemo) return
         if (sendTabJob?.isActive == true) return
+        val generation = receivedTabsGeneration
         sendTabJob = viewModelScope.launch(Dispatchers.IO) {
             val tabs = sendTabReceiver.poll()
-            if (tabs.isNotEmpty()) _receivedTabs.send(tabs)
+            // Tagged, not filtered: the screen decides, so a batch polled
+            // across a sign-out is dropped before anything opens.
+            if (tabs.isNotEmpty()) _receivedTabs.send(ReceivedTabs(generation, tabs))
         }
     }
 

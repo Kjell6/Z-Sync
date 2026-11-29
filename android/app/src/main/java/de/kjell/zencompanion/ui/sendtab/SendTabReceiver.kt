@@ -11,7 +11,6 @@ import kotlinx.coroutines.CancellationException
  * taken, so a tab is never dropped because a later step failed.
  */
 class SendTabReceiver(private val provider: SendTabProvider) {
-
     suspend fun poll(): List<ReceivedTab> {
         try {
             provider.registerIfNeeded()
@@ -36,3 +35,10 @@ class SendTabReceiver(private val provider: SendTabProvider) {
         }
     }
 }
+
+/**
+ * One poll's arrivals. [generation] is the account generation at poll time:
+ * the screen opens a batch only while it still matches, so tabs polled for an
+ * account that signed out in the meantime never reach the browser.
+ */
+data class ReceivedTabs(val generation: Int, val tabs: List<ReceivedTab>)

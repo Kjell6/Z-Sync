@@ -20,6 +20,32 @@ struct ReceivedTab: Codable, Hashable, Sendable {
     let fromDeviceName: String?
     /// The account command index, monotonic per account.
     let index: Int
+    /// Firefox can send a tab from one of its private windows. It is never
+    /// kept: private browsing in this app owns its own data stores, so such a
+    /// tab is dropped before it reaches the inbox.
+    let isPrivate: Bool
+
+    init(url: URL, title: String?, fromDeviceName: String?, index: Int, isPrivate: Bool = false) {
+        self.url = url
+        self.title = title
+        self.fromDeviceName = fromDeviceName
+        self.index = index
+        self.isPrivate = isPrivate
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case url, title, fromDeviceName, index, isPrivate
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        url = try c.decode(URL.self, forKey: .url)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        fromDeviceName = try c.decodeIfPresent(String.self, forKey: .fromDeviceName)
+        index = try c.decode(Int.self, forKey: .index)
+        // Written before the flag existed, and absent from older payloads.
+        isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
+    }
 }
 
 enum SendTabError: LocalizedError, Equatable {
@@ -265,7 +291,7 @@ enum SendTabProtocol {
 
     /// Mozilla's receiver rule: `entries[current]` when `current` is in range,
     /// otherwise the last entry. Only web links are accepted.
-    static func tab(fromPayload data: Data) -> (url: URL, title: String?)? {
+    static func tab(fromPayload data: Data) -> (url: URL, title: String?, isPrivate: Bool)? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let entries = object["entries"] as? [[String: Any]],
               !entries.isEmpty
@@ -283,7 +309,7 @@ enum SendTabProtocol {
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https"
         else { return nil }
-        return (url, entry["title"] as? String)
+        return (url, entry["title"] as? String, (entry["private"] as? Bool) ?? false)
     }
 
     // MARK: - Device list
@@ -361,18 +387,22 @@ enum SendTabProtocol {
             url: tab.url,
             title: tab.title,
             fromDeviceName: sender.flatMap { senderNames[$0] },
-            index: index
+            index: index,
+            isPrivate: tab.isPrivate
         )
     }
 
     /// Merges a poll into the stored state: commands at or below `lastIndex`
     /// were already handled and are dropped, the index only moves to the high
     /// mark of what the server actually returned (skipped commands advance it
-    /// too), and every readable tab is appended in order.
+    /// too), and every readable tab is appended in order. A tab a sender marked
+    /// private is dropped here, before it can reach the inbox: this app's
+    /// private browsing has its own data stores, and an arrived page has no
+    /// private one to open in.
     static func merge(_ commands: [PolledCommand], into state: inout SendTabState) {
         guard let highest = commands.map(\.index).max(), highest > state.lastIndex else { return }
         for command in commands where command.index > state.lastIndex {
-            if let tab = command.tab {
+            if let tab = command.tab, !tab.isPrivate {
                 state.inbox.append(tab)
             }
         }
@@ -419,11 +449,18 @@ actor SendTabService: SendTabProviding {
     func registerIfNeeded() async throws {
         let startGeneration = generation
         let account = try signedInAccount()
-        var state = try store.load() ?? SendTabProtocol.freshState()
         let session = SendTabProtocol.sessionHash(account.sessionTokenHex)
+        let stored = store.load()
+        var state: SendTabState
+        if let stored {
+            state = stored
+        } else {
+            state = try SendTabProtocol.freshState()
+        }
         let kB = try FxACrypto.unhex(account.kBHex)
         let currentKid = SendTabProtocol.kid(kB: kB)
-        if state.sessionHash == session,
+        if stored != nil,
+           state.sessionHash == session,
            state.deviceID != nil,
            state.publishedKid == currentKid,
            let registeredAt = state.registeredAt,
@@ -437,6 +474,11 @@ actor SendTabService: SendTabProviding {
             state.lastIndex = 0
             state.inbox = []
         }
+        // The keys must have a home across the request: a second process
+        // registering for the same session has to publish the same ones.
+        if generation == startGeneration, stored == nil {
+            store.save(state)
+        }
 
         let blob = try SendTabProtocol.keysBlob(
             kB: kB,
@@ -448,11 +490,12 @@ actor SendTabService: SendTabProviding {
             "type": "mobile",
             "availableCommands": [SendTabProtocol.command: blob]
         ]
-        if let id = state.deviceID {
-            body["id"] = id
+        if let deviceID = state.deviceID {
+            body["id"] = deviceID
         }
 
-        let response: Any
+        var response: Any
+        var createdWithoutID = false
         do {
             response = try await client.deviceAPI(
                 path: "account/device",
@@ -460,30 +503,60 @@ actor SendTabService: SendTabProviding {
                 json: body,
                 sessionTokenHex: account.sessionTokenHex
             )
-        } catch {
-            // The session may already have a record this process didn't know
-            // of (the app and the ShareExtension register independently), or
-            // the record it knew is gone. Update the session's own record.
-            guard let current = try? await currentDeviceID(sessionTokenHex: account.sessionTokenHex) else {
-                throw error
+        } catch let error as FxADeviceError where error.errno == FxADeviceError.unknownDevice {
+            // errno 123: the record this app saved is gone from the account.
+            // The session may own a record another process created (the
+            // ShareExtension registers on its own), or none at all.
+            if let current = try? await currentDeviceID(sessionTokenHex: account.sessionTokenHex) {
+                body["id"] = current
+                response = try await client.deviceAPI(
+                    path: "account/device",
+                    method: "POST",
+                    json: body,
+                    sessionTokenHex: account.sessionTokenHex
+                )
+            } else {
+                // A new device reads a new command stream, so the stored
+                // index no longer applies. The inbox is untouched.
+                body.removeValue(forKey: "id")
+                createdWithoutID = true
+                response = try await client.deviceAPI(
+                    path: "account/device",
+                    method: "POST",
+                    json: body,
+                    sessionTokenHex: account.sessionTokenHex
+                )
             }
-            body["id"] = current
-            response = try await client.deviceAPI(
-                path: "account/device",
-                method: "POST",
-                json: body,
-                sessionTokenHex: account.sessionTokenHex
-            )
         }
         guard let id = (response as? [String: Any])?["id"] as? String else {
             throw SendTabError.server("The account didn't accept this device.")
         }
-        guard generation == startGeneration else { return }
-        state.deviceID = id
-        state.sessionHash = session
-        state.publishedKid = currentKid
-        state.registeredAt = now()
-        store.save(state)
+        // Another process may have registered or polled while this request was
+        // in flight, and sign-out may have cleared everything: merge into the
+        // state that is stored now, and only while the same session is signed
+        // in. Without a stored state our fresh keys are what goes in.
+        guard generation == startGeneration,
+              let live = accountProvider(), !live.isDemo,
+              SendTabProtocol.sessionHash(live.sessionTokenHex) == session
+        else { return }
+        var merged = store.load() ?? state
+        if merged.sessionHash != session {
+            // The stored record belongs to a session that is gone.
+            merged.lastIndex = 0
+            merged.inbox = []
+        }
+        // The record now carries the keys this request published, so those
+        // are the ones that must decrypt what arrives for it.
+        merged.privateKey = state.privateKey
+        merged.authSecret = state.authSecret
+        merged.deviceID = id
+        merged.sessionHash = session
+        merged.publishedKid = currentKid
+        merged.registeredAt = now()
+        if createdWithoutID {
+            merged.lastIndex = 0
+        }
+        store.save(merged)
     }
 
     private func currentDeviceID(sessionTokenHex: String) async throws -> String? {
@@ -559,8 +632,9 @@ actor SendTabService: SendTabProviding {
 
         let startGeneration = generation
         let account = try signedInAccount()
+        let session = SendTabProtocol.sessionHash(account.sessionTokenHex)
         try await registerIfNeeded()
-        guard generation == startGeneration, let state = store.load() else { return }
+        guard generation == startGeneration, let state = store.load(), state.sessionHash == session else { return }
         let privateKey: P256.KeyAgreement.PrivateKey
         do {
             privateKey = try P256.KeyAgreement.PrivateKey(rawRepresentation: state.privateKey)
@@ -605,8 +679,13 @@ actor SendTabService: SendTabProviding {
                 return SendTabProtocol.PolledCommand(index: index, tab: tab)
             }
 
-            guard generation == startGeneration else { return }
-            var merged = store.load() ?? base
+            // Nothing lands once the account that asked is gone or has been
+            // replaced, whichever process wrote state in the meantime.
+            guard generation == startGeneration,
+                  let live = accountProvider(), !live.isDemo,
+                  SendTabProtocol.sessionHash(live.sessionTokenHex) == session,
+                  var merged = store.load(), merged.sessionHash == session
+            else { return }
             SendTabProtocol.merge(polled, into: &merged)
             store.save(merged)
 
@@ -614,9 +693,22 @@ actor SendTabService: SendTabProviding {
         }
     }
 
-    /// Hands the received tabs to the UI and clears them.
+    /// Hands the received tabs to the UI and clears them. Tabs only belong to
+    /// the account that received them: with no signed-in account, or another
+    /// one than the state was written for, the stale inbox is dropped.
     func drainInbox() async -> [ReceivedTab] {
-        guard var state = store.load(), !state.inbox.isEmpty else { return [] }
+        guard var state = store.load() else { return [] }
+        let live = accountProvider().flatMap { account in
+            account.isDemo ? nil : SendTabProtocol.sessionHash(account.sessionTokenHex)
+        }
+        guard let live, live == state.sessionHash else {
+            if !state.inbox.isEmpty {
+                state.inbox = []
+                store.save(state)
+            }
+            return []
+        }
+        guard !state.inbox.isEmpty else { return [] }
         let tabs = state.inbox
         state.inbox = []
         store.save(state)

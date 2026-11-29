@@ -394,11 +394,17 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // Tabs another device sent: every one becomes an open page, the newest
     // last and therefore on screen. Without a browser up, the newest opens.
     LaunchedEffect(Unit) {
-        viewModel.receivedTabs.collect { tabs ->
+        viewModel.receivedTabs.collect { batch ->
+            // Polled for the account that has since signed out: never open it.
+            if (viewModel.isStaleReceivedTabs(batch.generation)) return@collect
+            val tabs = batch.tabs
+            // Back before the pages land. A pending departure ends the browser
+            // session, and doing it after the pages opened would close the
+            // batch that just arrived.
+            finishLeaving()
             tabs.forEach { tab -> pages.open(tab.url, tab.title) }
             sendHint = SendTabHints.forTabs(tabs)
             if (activeBrowserLaunch == null && tabs.isNotEmpty()) {
-                finishLeaving()
                 showSettings = false
                 showActivity = false
                 val newest = tabs.last()

@@ -192,6 +192,22 @@ final class SendTabTests: XCTestCase {
         XCTAssertNil(SendTabProtocol.tab(fromPayload: payload))
     }
 
+    /// Firefox can send a tab from a private window. The flag must survive the
+    /// payload parse so the receiver can drop it, and a payload without the
+    /// field is an ordinary tab.
+    func testPayloadKeepsThePrivateFlag() throws {
+        let privatePayload = try json([
+            "entries": [["url": "https://private.example/", "title": "Private", "private": true]]
+        ])
+        let parsed = try XCTUnwrap(SendTabProtocol.tab(fromPayload: privatePayload))
+        XCTAssertTrue(parsed.isPrivate)
+
+        let plainPayload = try json([
+            "entries": [["url": "https://plain.example/", "title": "Plain"]]
+        ])
+        XCTAssertFalse(try XCTUnwrap(SendTabProtocol.tab(fromPayload: plainPayload)).isPrivate)
+    }
+
     // MARK: - Merge
 
     func testMergeDropsHandledIndicesAndStopsAtHighest() throws {
@@ -234,6 +250,30 @@ final class SendTabTests: XCTestCase {
         XCTAssertEqual(state.inbox.map(\.index), [1, 2, 3])
     }
 
+    /// A tab sent from a private window is never stored, but its command is
+    /// handled: the index still moves past it.
+    func testMergeDropsPrivateTabsAndStillAdvancesTheIndex() throws {
+        var state = try SendTabProtocol.freshState()
+        let privateTab = ReceivedTab(
+            url: try url("https://private.example/"),
+            title: "Private",
+            fromDeviceName: "Zen on MacBook Pro",
+            index: 2,
+            isPrivate: true
+        )
+        let commands = [
+            SendTabProtocol.PolledCommand(index: 1, tab: try tab(index: 1)),
+            SendTabProtocol.PolledCommand(index: 2, tab: privateTab),
+            SendTabProtocol.PolledCommand(index: 3, tab: try tab(index: 3))
+        ]
+
+        SendTabProtocol.merge(commands, into: &state)
+
+        XCTAssertEqual(state.lastIndex, 3)
+        XCTAssertEqual(state.inbox.map(\.index), [1, 3])
+        XCTAssertFalse(state.inbox.contains { $0.isPrivate })
+    }
+
     // MARK: - Registration
 
     func testRegisterPublishesKeysOncePerSessionAndDay() async throws {
@@ -266,8 +306,9 @@ final class SendTabTests: XCTestCase {
         let transport = FakeSyncTransport()
         let store = MemorySendTabStateStore()
         let service = makeService(transport: transport, store: store)
+        // errno 123: the record this app saved is gone from the account.
         transport.stubs = [
-            .init(status: 400, body: try json(["error": "invalid", "message": "device exists"])),
+            .init(status: 400, body: try json(["errno": 123, "message": "Unknown device"])),
             .init(status: 200, body: try json([
                 ["id": "self-id", "isCurrentDevice": true],
                 ["id": "other-id", "isCurrentDevice": false]
@@ -283,6 +324,94 @@ final class SendTabTests: XCTestCase {
         XCTAssertEqual(transport.requests[2].url.path, "/v1/account/device")
         XCTAssertEqual(try body(of: transport.requests[2])["id"] as? String, "self-id")
         XCTAssertEqual(store.load()?.deviceID, "self-id")
+    }
+
+    /// Only errno 123 means the saved record is gone. A transient failure
+    /// keeps it, so a later attempt can still update the same device.
+    func testRegisterKeepsTheSavedDeviceOnTransientFailure() async throws {
+        var previous = try SendTabProtocol.freshState()
+        previous.deviceID = "self-id"
+        previous.sessionHash = SendTabProtocol.sessionHash(sessionToken)
+        previous.publishedKid = "stale-kid"
+        previous.registeredAt = Date(timeIntervalSinceNow: -2 * 24 * 3600)
+        let store = MemorySendTabStateStore(previous)
+
+        let transport = FakeSyncTransport()
+        transport.stubs = [.init(status: 500, body: try json(["error": "boom"]))]
+        let service = makeService(transport: transport, store: store)
+
+        do {
+            try await service.registerIfNeeded()
+            XCTFail("expected the server failure")
+        } catch {
+            XCTAssertFalse(error is FxADeviceError)
+        }
+
+        XCTAssertEqual(transport.requests.count, 1, "no lookup, no retry")
+        XCTAssertEqual(store.load()?.deviceID, "self-id")
+    }
+
+    /// With no record of the session anywhere, registration creates a device
+    /// afresh and resets the command position: a new device reads a new
+    /// stream. Tabs already in the inbox are kept.
+    func testRegisterCreatesANewDeviceWhenTheSavedOneIsUnknown() async throws {
+        var previous = try SendTabProtocol.freshState()
+        previous.deviceID = "gone-id"
+        previous.sessionHash = SendTabProtocol.sessionHash(sessionToken)
+        previous.publishedKid = "stale-kid"
+        previous.registeredAt = Date(timeIntervalSinceNow: -2 * 24 * 3600)
+        previous.lastIndex = 7
+        previous.inbox = [try tab(index: 7)]
+        let store = MemorySendTabStateStore(previous)
+
+        let transport = FakeSyncTransport()
+        transport.stubs = [
+            .init(status: 400, body: try json(["errno": 123, "message": "Unknown device"])),
+            .init(status: 200, body: try json([])),
+            .init(status: 200, body: try json(["id": "fresh-id"]))
+        ]
+        let service = makeService(transport: transport, store: store)
+
+        try await service.registerIfNeeded()
+
+        XCTAssertEqual(transport.requests.count, 3)
+        XCTAssertEqual(try body(of: transport.requests[0])["id"] as? String, "gone-id")
+        XCTAssertNil(try body(of: transport.requests[2])["id"], "a new device is created, not updated")
+        let state = try XCTUnwrap(store.load())
+        XCTAssertEqual(state.deviceID, "fresh-id")
+        XCTAssertEqual(state.lastIndex, 0, "a new device reads a new command stream")
+        XCTAssertEqual(state.inbox.map(\.index), [7], "tabs already received are kept")
+    }
+
+    /// The app and the ShareExtension share the state: a registration must
+    /// merge into whatever the other process stored while its request was in
+    /// flight, never write back the snapshot it started from.
+    func testRegisterMergesIntoStateWrittenDuringTheRequest() async throws {
+        var previous = try SendTabProtocol.freshState()
+        previous.deviceID = "self-id"
+        previous.sessionHash = SendTabProtocol.sessionHash(sessionToken)
+        previous.publishedKid = "stale-kid"
+        previous.registeredAt = Date(timeIntervalSinceNow: -2 * 24 * 3600)
+        previous.lastIndex = 2
+        let store = MemorySendTabStateStore(previous)
+
+        let transport = FakeSyncTransport()
+        let service = makeService(transport: transport, store: store)
+        transport.responder = { _, _ in
+            // The ShareExtension polls two commands while the POST is out.
+            var latest = store.load()!
+            latest.lastIndex = 9
+            latest.inbox = [try! self.tab(index: 8)]
+            store.save(latest)
+            return .init(status: 200, body: try! self.json(["id": "self-id"]))
+        }
+
+        try await service.registerIfNeeded()
+
+        let state = try XCTUnwrap(store.load())
+        XCTAssertEqual(state.deviceID, "self-id")
+        XCTAssertEqual(state.lastIndex, 9, "the index the other writer advanced survives")
+        XCTAssertEqual(state.inbox.map(\.index), [8], "the inbox the other writer filled survives")
     }
 
     func testNewSessionIsANewDevice() async throws {
@@ -612,6 +741,116 @@ final class SendTabTests: XCTestCase {
         XCTAssertEqual(transport.requests.count, 4)
         XCTAssertTrue(transport.requests[1].url.query?.contains("index=1") == true)
         XCTAssertTrue(transport.requests[3].url.query?.contains("index=2") == true)
+    }
+
+    /// A write that would land after the account changed belongs to nobody:
+    /// the polled commands are discarded rather than stored under a session
+    /// that is no longer signed in.
+    func testReceiveDiscardsCommandsWhenTheAccountChangesDuringThePoll() async throws {
+        var state = try SendTabProtocol.freshState()
+        state.deviceID = "self-id"
+        state.sessionHash = SendTabProtocol.sessionHash(sessionToken)
+        state.publishedKid = SendTabProtocol.kid(kB: kB)
+        state.registeredAt = Date()
+        let store = MemorySendTabStateStore(state)
+
+        let accountBox = MutableAccount(accountSnapshot)
+        let transport = FakeSyncTransport()
+        let service = SendTabService(
+            transport: transport,
+            store: store,
+            account: { accountBox.snapshot },
+            deviceName: { "Z-Sync on iPhone" }
+        )
+        let keys = (
+            try P256.KeyAgreement.PrivateKey(rawRepresentation: state.privateKey),
+            state.authSecret
+        )
+        let otherAccount = AccountSnapshot(
+            email: "other@example.com",
+            uid: "uid-2",
+            sessionTokenHex: String(repeating: "b2", count: 32),
+            kBHex: FxACrypto.hex(kB)
+        )
+        transport.responder = { _, _ in
+            accountBox.snapshot = otherAccount
+            return .init(status: 200, body: try! self.json(["last": true, "messages": [
+                try! self.message(
+                    index: 1,
+                    url: "https://one.example/",
+                    title: "One",
+                    sender: "mac",
+                    key: keys.0,
+                    authSecret: keys.1
+                )
+            ]]))
+        }
+
+        try await service.receive()
+
+        XCTAssertEqual(store.load()?.lastIndex, 0, "nothing lands for an account that is gone")
+        XCTAssertTrue(store.load()?.inbox.isEmpty == true)
+    }
+
+    // MARK: - Drain
+
+    func testDrainDropsTabsStoredForAnotherSession() async throws {
+        var state = try SendTabProtocol.freshState()
+        state.deviceID = "old-id"
+        state.sessionHash = SendTabProtocol.sessionHash("ff")
+        state.inbox = [try tab(index: 4)]
+        let store = MemorySendTabStateStore(state)
+        let service = makeService(transport: FakeSyncTransport(), store: store)
+
+        let tabs = await service.drainInbox()
+
+        XCTAssertTrue(tabs.isEmpty)
+        XCTAssertTrue(store.load()?.inbox.isEmpty == true, "the stale inbox is cleared")
+    }
+
+    func testDrainWithNoAccountDropsTheInbox() async throws {
+        var state = try SendTabProtocol.freshState()
+        state.sessionHash = SendTabProtocol.sessionHash(sessionToken)
+        state.inbox = [try tab(index: 5)]
+        let store = MemorySendTabStateStore(state)
+        let service = SendTabService(
+            transport: FakeSyncTransport(),
+            store: store,
+            account: { nil },
+            deviceName: { "Z-Sync on iPhone" }
+        )
+
+        let tabs = await service.drainInbox()
+
+        XCTAssertTrue(tabs.isEmpty)
+        XCTAssertTrue(store.load()?.inbox.isEmpty == true)
+    }
+
+    /// A failed poll is no reason to lose what earlier polls already stored.
+    func testDrainKeepsTheActiveSessionsTabsAfterAFailedPoll() async throws {
+        var state = try SendTabProtocol.freshState()
+        state.deviceID = "self-id"
+        state.sessionHash = SendTabProtocol.sessionHash(sessionToken)
+        state.publishedKid = SendTabProtocol.kid(kB: kB)
+        state.registeredAt = Date()
+        state.inbox = [try tab(index: 3)]
+        let store = MemorySendTabStateStore(state)
+
+        let transport = FakeSyncTransport()
+        transport.stubs = [.init(error: URLError(.notConnectedToInternet))]
+        let service = makeService(transport: transport, store: store)
+
+        do {
+            try await service.receive()
+            XCTFail("expected the network failure")
+        } catch {
+            // Offline: the next resume tries again.
+        }
+
+        let tabs = await service.drainInbox()
+
+        XCTAssertEqual(tabs.map(\.index), [3])
+        XCTAssertTrue(store.load()?.inbox.isEmpty == true)
     }
 
     // MARK: - Sign-out

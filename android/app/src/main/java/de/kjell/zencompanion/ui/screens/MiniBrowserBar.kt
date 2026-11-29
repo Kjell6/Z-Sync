@@ -1472,13 +1472,15 @@ private fun ExpandedMenu(
                     )
                 },
             )
-            ZenMenuItem(
-                text = { Text(stringResource(R.string.send_tab_title)) },
-                onClick = onSendToDevice,
-                index = sendIndex,
-                count = toolCount,
-                leadingIcon = { Icon(Icons.Outlined.Devices, contentDescription = null) },
-            )
+            if (canSendToDevice) {
+                ZenMenuItem(
+                    text = { Text(stringResource(R.string.send_tab_title)) },
+                    onClick = onSendToDevice,
+                    index = sendIndex,
+                    count = toolCount,
+                    leadingIcon = { Icon(Icons.Outlined.Devices, contentDescription = null) },
+                )
+            }
             ZenMenuItem(
                 text = { Text(stringResource(R.string.browser_reader)) },
                 onClick = viewModel::toggleReader,

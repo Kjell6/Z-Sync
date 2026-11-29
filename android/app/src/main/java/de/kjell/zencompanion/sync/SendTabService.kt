@@ -104,12 +104,24 @@ class SendTabService internal constructor(
 
     override suspend fun receive() = mutex.withLock {
         val account = requireAccount()
+        val session = sessionHash(account)
         registerLocked(account)
-        pollCommands(account)
+        pollCommands(account, session)
     }
 
     override suspend fun drainInbox(): List<ReceivedTab> = mutex.withLock {
         val state = loadState() ?: return@withLock emptyList<ReceivedTab>()
+        // Tabs belong to the account that received them. With nobody signed
+        // in, or another account than the state was written for, the stale
+        // inbox is dropped instead of opened.
+        val live = account()?.let(::sessionHash)
+        if (live == null || state.sessionHash != live) {
+            if (state.inbox.isNotEmpty()) {
+                state.inbox.clear()
+                saveState(state)
+            }
+            return@withLock emptyList<ReceivedTab>()
+        }
         if (state.inbox.isEmpty()) return@withLock emptyList<ReceivedTab>()
         val drained = state.inbox.toList()
         state.inbox.clear()
@@ -126,9 +138,10 @@ class SendTabService internal constructor(
     private suspend fun registerLocked(account: SendTabAccount) {
         val kB = FxACrypto.unhex(account.kBHex)
         val kid = SendTabProtocol.kid(kB)
-        val sessionHash = FxACrypto.hex(FxACrypto.sha256(account.sessionTokenHex.toByteArray(Charsets.UTF_8)))
+        val sessionHash = sessionHash(account)
 
-        val state = loadState() ?: SendTabState()
+        val stored = loadState()
+        val state = stored ?: SendTabState()
         val newSession = state.sessionHash != sessionHash
         if (newSession) {
             // A new session is a new device: the old record, its command
@@ -143,11 +156,14 @@ class SendTabService internal constructor(
             state.publicKey = publicKey
             state.authSecret = ByteArray(16).also { random.nextBytes(it) }
         }
-        val upToDate = !newSession &&
+        val upToDate = stored != null && !newSession &&
             state.deviceId != null &&
             state.kidHex == kid &&
             clock() - state.registeredAtMillis < REGISTER_INTERVAL_MS
         if (upToDate) return
+        // The keys need a home across the request: a later registration for the
+        // same session has to publish the same ones.
+        if (stored == null) saveState(state)
 
         val publicKey = state.publicKey ?: return
         val authSecret = state.authSecret ?: return
@@ -158,26 +174,47 @@ class SendTabService internal constructor(
             .put("availableCommands", JSONObject().put(SendTabProtocol.COMMAND, blob))
         state.deviceId?.let { body.put("id", it) }
 
+        var createdWithoutId = false
         val response = try {
             client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            // The session may already own a record this process doesn't know
-            // of, or the one it knew may be gone. Update the session's own
-            // record if there is one, otherwise surface the original failure.
-            val current = currentDeviceId(account) ?: state.deviceId ?: throw e
-            body.put("id", current)
-            client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
+        } catch (e: FxAClient.DeviceException) {
+            // errno 123: the record this app saved is gone from the account.
+            // The session may own one created elsewhere, or none at all.
+            if (e.errno != FxAClient.DeviceException.UNKNOWN_DEVICE) throw e
+            val current = currentDeviceId(account)
+            if (current != null) {
+                body.put("id", current)
+                client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
+            } else {
+                // A new device reads a new command stream, so the stored index
+                // no longer applies. The inbox is untouched.
+                body.remove("id")
+                createdWithoutId = true
+                client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
+            }
         }
         val id = (response as? JSONObject)?.optString("id")?.takeIf { it.isNotEmpty() }
             ?: throw SendTabException.Server("The account didn't accept this device.")
 
-        state.deviceId = id
-        state.sessionHash = sessionHash
-        state.kidHex = kid
-        state.registeredAtMillis = clock()
-        saveState(state)
+        // Another caller may have registered or polled while the request was
+        // in flight, and sign-out may have cleared everything: merge into the
+        // state stored now, and only while the same session is signed in.
+        val live = account() ?: return
+        if (sessionHash(live) != sessionHash) return
+        val merged = loadState() ?: state
+        if (merged.sessionHash != sessionHash) {
+            // The stored record belongs to a session that is gone.
+            merged.lastIndex = 0
+            merged.inbox.clear()
+        }
+        merged.deviceId = id
+        merged.sessionHash = sessionHash
+        merged.kidHex = kid
+        merged.registeredAtMillis = clock()
+        if (createdWithoutId) merged.lastIndex = 0
+        saveState(merged)
     }
 
     /** The record the account keeps for this session, if any. */
@@ -224,11 +261,12 @@ class SendTabService internal constructor(
 
     // MARK: - Receiving
 
-    private suspend fun pollCommands(account: SendTabAccount) {
+    private suspend fun pollCommands(account: SendTabAccount, sessionHash: String) {
         var pages = 0
         var names: Map<String, String>? = null
         while (pages < MAX_POLL_PAGES) {
             var state = loadState() ?: return
+            if (state.sessionHash != sessionHash) return
             if (state.privateKey == null || state.publicKey == null || state.authSecret == null) return
             val response = client.deviceApi(
                 "account/device/commands?index=${state.lastIndex + 1}",
@@ -240,9 +278,12 @@ class SendTabService internal constructor(
             val messages = SendTabProtocol.parseMessages(body)
             if (messages.isNotEmpty()) {
                 val senderNames = names ?: deviceNames(account).also { names = it }
-                // Re-read after the network await: a save that landed while the
-                // request was in flight must not be overwritten.
+                // Re-read after the network awaits: a save that landed while the
+                // request was in flight must not be overwritten, and nothing
+                // lands once the account that asked is gone or replaced.
                 state = loadState() ?: return
+                if (state.sessionHash != sessionHash) return
+                if (account()?.let(::sessionHash) != sessionHash) return
                 val privateKey = state.privateKey ?: return
                 val publicKey = state.publicKey ?: return
                 val authSecret = state.authSecret ?: return
@@ -288,6 +329,10 @@ class SendTabService internal constructor(
 
     private fun requireAccount(): SendTabAccount =
         account() ?: throw SendTabException.NotSignedIn
+
+    /** Hash of the session token that would register this device. */
+    private fun sessionHash(account: SendTabAccount): String =
+        FxACrypto.hex(FxACrypto.sha256(account.sessionTokenHex.toByteArray(Charsets.UTF_8)))
 
     private fun loadState(): SendTabState? = store.load()?.let(SendTabState::fromJSON)
 

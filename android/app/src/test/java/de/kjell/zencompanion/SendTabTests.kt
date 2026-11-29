@@ -10,7 +10,10 @@ import de.kjell.zencompanion.sync.SendTabException
 import de.kjell.zencompanion.sync.SendTabProtocol
 import de.kjell.zencompanion.sync.SendTabService
 import de.kjell.zencompanion.sync.SendTabState
+import de.kjell.zencompanion.sync.SyncError
+import de.kjell.zencompanion.sync.SyncHttpRequest
 import de.kjell.zencompanion.sync.SyncHttpResponse
+import de.kjell.zencompanion.sync.SyncHttpTransport
 import de.kjell.zencompanion.sync.WebPushEce
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -192,6 +195,56 @@ class SendTabTests {
         assertTrue(outcome.tabs.isEmpty())
     }
 
+    @Test
+    fun payloadKeepsThePrivateFlag() {
+        val payload = JSONObject()
+            .put(
+                "entries",
+                JSONArray().put(
+                    JSONObject()
+                        .put("url", "https://private.example/")
+                        .put("title", "Private")
+                        .put("private", true),
+                ),
+            )
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+
+        val tab = SendTabProtocol.parsePayload(payload)
+
+        assertNotNull(tab)
+        assertTrue(tab!!.isPrivate)
+        assertFalse(SendTabProtocol.parsePayload(payloadJson(listOf("https://plain.example/" to "Plain"), null))!!.isPrivate)
+    }
+
+    /** A tab sent from a private window is dropped, but its command is handled. */
+    @Test
+    fun mergeDropsPrivateTabsAndStillAdvancesTheIndex() {
+        val privatePayload = JSONObject()
+            .put(
+                "entries",
+                JSONArray().put(
+                    JSONObject()
+                        .put("url", "https://private.example/")
+                        .put("private", true),
+                ),
+            )
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        val private = Base64.getUrlEncoder().withoutPadding().encodeToString(privatePayload)
+        val messages = listOf(
+            message(1, encryptedFor("https://example.com/one")),
+            message(2, private),
+            message(3, encryptedFor("https://example.com/three")),
+        )
+
+        val outcome = SendTabProtocol.mergeMessages(0, messages, decrypt = ::identity, senderName = { null })
+
+        assertEquals(3L, outcome.lastIndex)
+        assertEquals(listOf("https://example.com/one", "https://example.com/three"), outcome.tabs.map { it.url })
+        assertTrue(outcome.tabs.none { it.isPrivate })
+    }
+
     // MARK: - Registration
 
     @Test
@@ -229,8 +282,9 @@ class SendTabTests {
     @Test
     fun registrationFallsBackToTheSessionsOwnDeviceRecord() {
         val http = FakeHttpTransport()
+        // errno 123: the record this app saved is gone from the account.
         http.enqueue(
-            SyncHttpResponse(400, emptyMap(), json("error" to "device already exists")),
+            SyncHttpResponse(400, emptyMap(), json("errno" to 123, "message" to "Unknown device")),
             ok(JSONArray().put(JSONObject().put("id", "existing-1").put("isCurrentDevice", true))),
             ok(JSONObject().put("id", "existing-1")),
         )
@@ -243,6 +297,167 @@ class SendTabTests {
         val retried = JSONObject(String(http.requests[2].body!!, Charsets.UTF_8))
         assertEquals("existing-1", retried.getString("id"))
         assertEquals("existing-1", loadedState().deviceId)
+    }
+
+    /** Only errno 123 means the saved record is gone; a transient failure keeps it. */
+    @Test
+    fun registrationKeepsTheSavedDeviceOnTransientFailure() {
+        seed(lastIndex = 2, registeredAt = 0)
+        val http = FakeHttpTransport()
+        http.enqueue(SyncHttpResponse(500, emptyMap(), json("error" to "boom")))
+        val service = service(http)
+
+        assertThrows(SyncError.Auth::class.java) {
+            runBlocking { service.registerIfNeeded() }
+        }
+
+        assertEquals(1, http.requests.size)
+        assertEquals("dev-1", loadedState().deviceId)
+    }
+
+    /**
+     * With no record of the session anywhere, registration creates a device
+     * afresh and resets the command position: a new device reads a new stream.
+     * Tabs already received are kept.
+     */
+    @Test
+    fun registrationCreatesANewDeviceWhenTheSavedOneIsUnknown() {
+        seed(
+            lastIndex = 7,
+            registeredAt = 0,
+            inbox = listOf(ReceivedTab("https://example.com/waiting", null, null, 7)),
+        )
+        val http = FakeHttpTransport()
+        http.enqueue(
+            SyncHttpResponse(400, emptyMap(), json("errno" to 123, "message" to "Unknown device")),
+            ok(JSONArray()),
+            ok(JSONObject().put("id", "fresh-1")),
+        )
+        val service = service(http)
+
+        runBlocking { service.registerIfNeeded() }
+
+        assertEquals(3, http.requests.size)
+        assertEquals("dev-1", JSONObject(String(http.requests[0].body!!, Charsets.UTF_8)).getString("id"))
+        assertFalse(JSONObject(String(http.requests[2].body!!, Charsets.UTF_8)).has("id"))
+        val state = loadedState()
+        assertEquals("fresh-1", state.deviceId)
+        assertEquals(0L, state.lastIndex)
+        assertEquals(listOf(7L), state.inbox.map { it.index })
+    }
+
+    /**
+     * The share sheet and the spaces screen share one service and one state:
+     * a registration must merge into whatever was stored while its request was
+     * in flight, never write back the snapshot it started from.
+     */
+    @Test
+    fun registrationMergesIntoStateWrittenDuringTheRequest() {
+        seed(lastIndex = 2, registeredAt = 0, kidHex = "stale-kid")
+        val transport = LambdaTransport { request ->
+            // A poll lands two commands while the POST is out.
+            val latest = loadedState()
+            latest.lastIndex = 9
+            latest.inbox.add(ReceivedTab("https://example.com/new", null, null, 8))
+            store.data = latest.toJSON().toString()
+            ok(JSONObject().put("id", "dev-1"))
+        }
+        val service = SendTabService(
+            store = store,
+            account = { SendTabAccount(sessionTokenHex, FxACrypto.hex(kB)) },
+            transport = transport,
+            clock = { now },
+            random = SecureRandom(),
+        )
+
+        runBlocking { service.registerIfNeeded() }
+
+        assertEquals(1, transport.requests.size)
+        val state = loadedState()
+        assertEquals("dev-1", state.deviceId)
+        assertEquals(SendTabProtocol.kid(kB), state.kidHex)
+        assertEquals(9L, state.lastIndex)
+        assertEquals(listOf(8L), state.inbox.map { it.index })
+    }
+
+    // MARK: - Draining
+
+    @Test
+    fun drainDropsInboxStoredForAnotherSession() {
+        seed(inbox = listOf(ReceivedTab("https://example.com/old", null, null, 4)))
+        val state = loadedState()
+        state.sessionHash = FxACrypto.hex(FxACrypto.sha256("other-session".toByteArray(Charsets.UTF_8)))
+        store.data = state.toJSON().toString()
+        val service = service(FakeHttpTransport())
+
+        val drained = runBlocking { service.drainInbox() }
+
+        assertTrue(drained.isEmpty())
+        assertTrue(loadedState().inbox.isEmpty())
+    }
+
+    @Test
+    fun drainWithNoAccountDropsTheInbox() {
+        seed(inbox = listOf(ReceivedTab("https://example.com/old", null, null, 5)))
+        val service = SendTabService(
+            store = store,
+            account = { null },
+            transport = FakeHttpTransport(),
+            clock = { now },
+        )
+
+        val drained = runBlocking { service.drainInbox() }
+
+        assertTrue(drained.isEmpty())
+        assertTrue(loadedState().inbox.isEmpty())
+    }
+
+    /** A failed poll must not lose what an earlier one already stored. */
+    @Test
+    fun drainKeepsTheActiveSessionsTabsAfterAFailedPoll() {
+        seed(inbox = listOf(ReceivedTab("https://example.com/waiting", null, null, 3)))
+        val http = FakeHttpTransport(failWith = java.io.IOException("offline"))
+        val service = service(http)
+
+        runCatching { runBlocking { service.receive() } }
+
+        val drained = runBlocking { service.drainInbox() }
+        assertEquals(listOf(3L), drained.map { it.index })
+        assertTrue(loadedState().inbox.isEmpty())
+    }
+
+    /** Commands polled while the account changes are discarded, not stored. */
+    @Test
+    fun receiveDiscardsCommandsWhenTheAccountChangesDuringThePoll() {
+        seed(lastIndex = 0)
+        val otherAccount = SendTabAccount("99".repeat(32), FxACrypto.hex(kB))
+        var account = SendTabAccount(sessionTokenHex, FxACrypto.hex(kB))
+        val transport = LambdaTransport {
+            account = otherAccount
+            ok(
+                JSONObject()
+                    .put("last", true)
+                    .put(
+                        "messages",
+                        JSONArray().put(
+                            command(1, command, encryptFor(publicKey, "https://example.com/one", "One")),
+                        ),
+                    ),
+            )
+        }
+        val service = SendTabService(
+            store = store,
+            account = { account },
+            transport = transport,
+            clock = { now },
+            random = SecureRandom(),
+        )
+
+        runBlocking { service.receive() }
+
+        val state = loadedState()
+        assertEquals(0L, state.lastIndex)
+        assertTrue(state.inbox.isEmpty())
     }
 
     // MARK: - Devices and sending
@@ -511,5 +726,15 @@ class SendTabTests {
         val obj = JSONObject()
         for ((key, value) in entries) obj.put(key, value)
         return obj.toString().toByteArray(Charsets.UTF_8)
+    }
+}
+
+/** A transport that answers through a lambda, for tests that write mid-request. */
+internal class LambdaTransport(private val handler: (SyncHttpRequest) -> SyncHttpResponse) : SyncHttpTransport {
+    val requests = mutableListOf<SyncHttpRequest>()
+
+    override fun execute(request: SyncHttpRequest): SyncHttpResponse {
+        requests += request
+        return handler(request)
     }
 }

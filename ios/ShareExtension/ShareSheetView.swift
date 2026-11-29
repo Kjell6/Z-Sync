@@ -289,7 +289,14 @@ struct ShareSheetView: View {
             .padding(.trailing, 20)
             .padding(.top, 20)
 
-            SendToDeviceContent(model: deviceModel, inkScheme: effectiveScheme)
+            // The list alone scrolls once the sheet is short of room, so the
+            // header (back and the page being sent) and Cancel stay put.
+            ViewThatFits(in: .vertical) {
+                SendToDeviceContent(model: deviceModel, inkScheme: effectiveScheme)
+                ScrollView(.vertical) {
+                    SendToDeviceContent(model: deviceModel, inkScheme: effectiveScheme)
+                }
+            }
 
             Spacer(minLength: 16)
 

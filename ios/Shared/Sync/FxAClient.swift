@@ -1,5 +1,15 @@
 import Foundation
 
+/// A device call the account refused with a protocol errno the caller acts on.
+/// errno 123 means the device record this app saved no longer exists on the
+/// account; everything else keeps its usual error mapping.
+struct FxADeviceError: Error, Equatable {
+    static let unknownDevice = 123
+
+    let errno: Int
+    let message: String
+}
+
 /// Official Mozilla Accounts auth-server + Sync token-server protocol
 /// (onepw + BrowserID), same path Firefox uses for Sync 1.5.
 actor FxAClient {
@@ -143,7 +153,14 @@ actor FxAClient {
         guard let url = URL(string: Self.authBase.absoluteString + "/" + path) else {
             throw SyncError.auth("Invalid account device path.")
         }
-        return try await hawkAny(url: url, method: method, token: token, tokenType: "sessionToken", json: json)
+        return try await hawkAny(
+            url: url,
+            method: method,
+            token: token,
+            tokenType: "sessionToken",
+            json: json,
+            deviceContext: true
+        )
     }
 
     private func hawkJSON(
@@ -162,7 +179,8 @@ actor FxAClient {
         method: String,
         token: Data,
         tokenType: String,
-        json: [String: Any]?
+        json: [String: Any]?,
+        deviceContext: Bool = false
     ) async throws -> Any {
         let material = FxACrypto.tokenMaterial(token: token, type: tokenType)
         var headers: [String: String] = [
@@ -188,6 +206,14 @@ actor FxAClient {
         let parsed = try? JSONSerialization.jsonObject(with: response.body)
         let obj = parsed as? [String: Any] ?? [:]
         guard (200..<300).contains(response.statusCode) else {
+            // A device call can fail with a protocol errno the caller acts on:
+            // 123 (unknown device) means the saved device record is gone.
+            if deviceContext, let errno = obj["errno"] as? Int, errno == FxADeviceError.unknownDevice {
+                throw FxADeviceError(
+                    errno: errno,
+                    message: (obj["message"] as? String) ?? "Unknown device"
+                )
+            }
             // D3 parity: auth-server failures go through the same errno
             // mapping as every other path, so an errno 103 body surfaces as
             // `.totpRequired` here too instead of a plain auth error.

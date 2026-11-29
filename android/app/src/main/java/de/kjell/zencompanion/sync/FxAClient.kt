@@ -17,6 +17,17 @@ import java.util.Base64
 class FxAClient(
     private val transport: SyncHttpTransport = UrlConnectionTransport(readTimeoutMs = 30_000),
 ) {
+    /**
+     * A device call refused with a protocol errno the caller acts on. errno
+     * 123 means the device record this app saved no longer exists on the
+     * account; everything else keeps its usual [SyncError] mapping.
+     */
+    class DeviceException(val errno: Int, message: String) : Exception(message) {
+        companion object {
+            const val UNKNOWN_DEVICE = 123
+        }
+    }
+
     suspend fun completeWebLogin(
         email: String,
         uid: String,
@@ -146,6 +157,7 @@ class FxAClient(
         token = FxACrypto.unhex(sessionTokenHex),
         tokenType = "sessionToken",
         json = if (method == "GET") null else json,
+        deviceContext = true,
     )
 
     private suspend fun hawkJSON(
@@ -165,6 +177,7 @@ class FxAClient(
         token: ByteArray,
         tokenType: String,
         json: JSONObject?,
+        deviceContext: Boolean = false,
     ): Any {
         val material = FxACrypto.tokenMaterial(token, tokenType)
         val body: ByteArray = json?.toString()?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
@@ -177,7 +190,7 @@ class FxAClient(
             payloadHash = hash,
         )
         val response = sendRequest(url, method, body, mapOf("Authorization" to authorization))
-        return parseBodyOrThrow(response, sessionContext = true) ?: JSONObject()
+        return parseBodyOrThrow(response, sessionContext = true, deviceContext = deviceContext) ?: JSONObject()
     }
 
     private suspend fun tokenServerCreds(
@@ -301,12 +314,24 @@ class FxAClient(
             RawResponse(response.statusCode, response.body)
         }
 
-    internal fun parseBodyOrThrow(response: RawResponse, sessionContext: Boolean = false): Any? {  // nullable: callers coerce
+    internal fun parseBodyOrThrow(
+        response: RawResponse,
+        sessionContext: Boolean = false,
+        deviceContext: Boolean = false,
+    ): Any? {  // nullable: callers coerce
 
         val text = String(response.body, Charsets.UTF_8)
         val parsed: Any? = runCatching { org.json.JSONTokener(text).nextValue() }.getOrNull()
         if (response.code !in 200..299) {
             val obj = parsed as? JSONObject
+            // A device call can fail with a protocol errno the caller acts on:
+            // 123 (unknown device) means the saved device record is gone.
+            if (deviceContext && obj?.optInt("errno", -1) == DeviceException.UNKNOWN_DEVICE) {
+                throw DeviceException(
+                    DeviceException.UNKNOWN_DEVICE,
+                    obj.optString("message").takeIf { it.isNotEmpty() } ?: "Unknown device",
+                )
+            }
             // errno 103 = two-step authentication enabled; the caller must
             // complete TOTP (same as iOS). Throwing here keeps the rethrow in
             // syncCredentials and the FriendlyError mapping reachable.

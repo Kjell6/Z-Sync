@@ -37,18 +37,31 @@ class DemoSendTabProvider(
 /**
  * The Send Tab provider the app uses: the real service, or the demo stand-in
  * while a sample-data account is signed in. The choice is read on every call,
- * so entering or leaving demo mode needs no rewiring. The real service is
- * built lazily: signed out, nothing touches secure storage.
+ * so entering or leaving demo mode needs no rewiring.
+ *
+ * There is one real [SendTabService] per process, however many callers ask:
+ * its mutex is what keeps the spaces screen and the share sheet from polling
+ * the same command stream at once. It is built lazily: signed out, nothing
+ * touches secure storage.
  */
 object SendTabProviders {
+    private val demo = DemoSendTabProvider()
+
+    @Volatile
+    private var realService: SendTabProvider? = null
+
+    private fun real(context: Context): SendTabProvider {
+        realService?.let { return it }
+        return synchronized(this) {
+            realService ?: SendTabService.create(context.applicationContext).also { realService = it }
+        }
+    }
 
     fun create(context: Context): SendTabProvider {
         val app = context.applicationContext
-        val demo = DemoSendTabProvider()
-        val real by lazy { SendTabService.create(app) }
         return object : SendTabProvider {
             private fun current(): SendTabProvider =
-                if (AccountStore.isDemo(app)) demo else real
+                if (AccountStore.isDemo(app)) demo else real(app)
 
             override suspend fun registerIfNeeded() = current().registerIfNeeded()
             override suspend fun devices(): List<SendTabDevice> = current().devices()

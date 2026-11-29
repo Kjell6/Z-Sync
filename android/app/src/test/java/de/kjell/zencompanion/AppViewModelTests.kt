@@ -651,7 +651,7 @@ class AppViewModelTests {
 
     @Test
     fun reviewPromptWaitsTwelveSecondsOnFirstLook() = runTest(mainDispatcherRule.testDispatcher) {
-        val prefs = FakePreferencesRepository().apply { shareTipShown = true }
+        val prefs = FakePreferencesRepository()
         val vm = newViewModel(
             browser = FakeBrowserRepository(snapshot = snapshotWithPinnedTab()),
             preferences = prefs,
@@ -677,7 +677,6 @@ class AppViewModelTests {
     @Test
     fun reviewPromptOnNextOpenAfterBouncingEarly() = runTest(mainDispatcherRule.testDispatcher) {
         val prefs = FakePreferencesRepository().apply {
-            shareTipShown = true
             reviewArmed = true
         }
         val vm = newViewModel(
@@ -700,7 +699,7 @@ class AppViewModelTests {
 
     @Test
     fun firstReviewPromptRecordsWhenItWasAsked() = runTest(mainDispatcherRule.testDispatcher) {
-        val prefs = FakePreferencesRepository().apply { shareTipShown = true }
+        val prefs = FakePreferencesRepository()
         val vm = newViewModel(
             browser = FakeBrowserRepository(snapshot = snapshotWithPinnedTab()),
             preferences = prefs,
@@ -717,7 +716,6 @@ class AppViewModelTests {
     fun reviewPromptRepeatsAfterTwoWeeks() = runTest(mainDispatcherRule.testDispatcher) {
         var clock = 1_000L + TWO_WEEKS_MS
         val prefs = FakePreferencesRepository().apply {
-            shareTipShown = true
             reviewArmed = true
             reviewRequested = true
             lastReviewAt = 1_000L
@@ -756,7 +754,6 @@ class AppViewModelTests {
     @Test
     fun reviewPromptNotRepeatedBeforeTwoWeeks() = runTest(mainDispatcherRule.testDispatcher) {
         val prefs = FakePreferencesRepository().apply {
-            shareTipShown = true
             reviewArmed = true
             reviewRequested = true
             lastReviewAt = 1_000L
@@ -781,7 +778,6 @@ class AppViewModelTests {
     @Test
     fun repeatClockStartsNowForEarlierAsks() = runTest(mainDispatcherRule.testDispatcher) {
         val prefs = FakePreferencesRepository().apply {
-            shareTipShown = true
             reviewArmed = true
             reviewRequested = true
         }
@@ -798,33 +794,6 @@ class AppViewModelTests {
         runCurrent()
         assertTrue(received.isEmpty())
         assertEquals(5_000L, prefs.lastReviewAt)
-    }
-
-    @Test
-    fun reviewPromptWaitsUntilShareTipIsDismissed() = runTest(mainDispatcherRule.testDispatcher) {
-        val prefs = FakePreferencesRepository()
-        val vm = newViewModel(
-            browser = FakeBrowserRepository(snapshot = snapshotWithPinnedTab()),
-            preferences = prefs,
-        )
-        val received = mutableListOf<Unit>()
-        backgroundScope.launch { vm.reviewRequests.collect { received += it } }
-
-        vm.completeSignIn(snapshot())
-        runCurrent()
-        advanceTimeBy(4_000)
-        runCurrent()
-        assertTrue(vm.browser.value.showShareTip)
-        assertTrue(received.isEmpty())
-
-        vm.dismissShareTip()
-        runCurrent()
-        assertTrue(received.isEmpty())
-
-        advanceTimeBy(8_000)
-        runCurrent()
-        assertEquals(1, received.size)
-        assertTrue(prefs.reviewRequested)
     }
 
     // What's New
@@ -988,7 +957,6 @@ private const val TWO_WEEKS_MS = 14L * 24 * 60 * 60 * 1000
 private class FakePreferencesRepository : PreferencesRepository {
     var state = PreferencesState()
     var syncSetupDismissedFlag = false
-    var shareTipShown = false
     var reviewRequested = false
     var reviewArmed = false
     var lastReviewAt: Long? = null
@@ -1035,12 +1003,6 @@ private class FakePreferencesRepository : PreferencesRepository {
 
     override fun setSyncSetupHintDismissed(dismissed: Boolean) {
         syncSetupDismissedFlag = dismissed
-    }
-
-    override fun didShowShareExtensionTip(): Boolean = shareTipShown
-
-    override fun setDidShowShareExtensionTip(shown: Boolean) {
-        shareTipShown = shown
     }
 
     override fun didRequestReview(): Boolean = reviewRequested

@@ -55,7 +55,6 @@ data class BrowserState(
     val loading: Boolean = false,
     val loadErrorRes: Int? = null,
     val zeroSpaces: Boolean = false,
-    val showShareTip: Boolean = false,
     val syncSetupHintDismissed: Boolean = false,
     /** Reason a delete just failed, shown briefly in the status line. */
     @StringRes val deleteErrorRes: Int? = null,
@@ -201,8 +200,6 @@ interface PreferencesRepository {
     fun setKeptPageLifetime(lifetime: KeptPageLifetime)
     fun syncSetupHintDismissed(): Boolean
     fun setSyncSetupHintDismissed(dismissed: Boolean)
-    fun didShowShareExtensionTip(): Boolean
-    fun setDidShowShareExtensionTip(shown: Boolean)
     fun didRequestReview(): Boolean
     fun setDidRequestReview(requested: Boolean)
     fun didArmReviewPrompt(): Boolean
@@ -256,13 +253,6 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         onboardingPrefs().edit().putBoolean(KEY_DISMISSED_SYNC_SETUP, dismissed).apply()
     }
 
-    override fun didShowShareExtensionTip(): Boolean =
-        onboardingPrefs().getBoolean(KEY_DID_SHOW_SHARE_TIP, false)
-
-    override fun setDidShowShareExtensionTip(shown: Boolean) {
-        onboardingPrefs().edit().putBoolean(KEY_DID_SHOW_SHARE_TIP, shown).apply()
-    }
-
     override fun didRequestReview(): Boolean =
         onboardingPrefs().getBoolean(KEY_DID_REQUEST_REVIEW, false)
 
@@ -290,7 +280,6 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
 
     private companion object {
         const val KEY_DISMISSED_SYNC_SETUP = "didDismissSyncSetupHint"
-        const val KEY_DID_SHOW_SHARE_TIP = "didShowShareExtensionTip"
         const val KEY_DID_REQUEST_REVIEW = "didRequestReview"
         const val KEY_DID_ARM_REVIEW = "didArmReviewPrompt"
         const val KEY_LAST_REVIEW_AT = "lastReviewRequestedAt"
@@ -377,7 +366,6 @@ class AppViewModel(
     private var reloading = false
     private var bootstrapped = false
     private var reviewArmedThisProcess = false
-    private var reviewWaitElapsed = false
 
     // True from process start and after each trip to the background, until
     // the next open has been considered for "Open into search".
@@ -640,7 +628,6 @@ class AppViewModel(
                 zeroSpaces = false,
             )
             considerReviewPrompt()
-            maybeShowShareTip()
         } catch (e: Exception) {
             when {
                 e is CancellationException && !retryAttempted -> {
@@ -665,22 +652,6 @@ class AppViewModel(
         } finally {
             reloading = false
         }
-    }
-
-    fun dismissShareTip() {
-        _browser.value = _browser.value.copy(showShareTip = false)
-        if (reviewWaitElapsed) requestReviewIfEligible()
-    }
-
-    /// One-time share-extension tip, further delayed so the user first takes
-    /// in their spaces. Only once (SharedPreferences flag), only with spaces.
-    private suspend fun maybeShowShareTip() {
-        if (browserRepository.isDemo()) return
-        if (preferencesRepository.didShowShareExtensionTip()) return
-        if (_browser.value.snapshot.spaces.isEmpty()) return
-        preferencesRepository.setDidShowShareExtensionTip(true)
-        delay(4000)
-        _browser.value = _browser.value.copy(showShareTip = true)
     }
 
     /**
@@ -729,7 +700,6 @@ class AppViewModel(
         reviewJob?.cancel()
         reviewJob = viewModelScope.launch {
             delay(delayMs)
-            reviewWaitElapsed = true
             requestReviewIfEligible()
         }
     }
@@ -743,7 +713,6 @@ class AppViewModel(
         }
         val state = _browser.value
         if (!state.snapshot.hasSyncedTabs) return
-        if (state.showShareTip) return
         if (state.showSyncSetupHint) return
         if (state.loading) return
         if (firstAsk) preferencesRepository.setDidRequestReview(true)

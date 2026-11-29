@@ -8,6 +8,7 @@ import WebKit
 enum PreferenceKeys {
     static let lastSpaceId = "lastSpaceId"
     static let didDismissSyncSetupHint = "didDismissSyncSetupHint"
+    /// The share tip is gone; the key stays as a sign an earlier version ran.
     static let didShowShareExtensionTip = "didShowShareExtensionTip"
     static let didRequestReview = "didRequestReview"
     static let didArmReviewPrompt = "didArmReviewPrompt"

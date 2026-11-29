@@ -322,15 +322,6 @@ struct SpacesBrowserView: View {
         }
         // Keyboard from the mini-browser sheet must not lift the space switcher.
         .ignoresSafeArea(.keyboard)
-        .overlay(alignment: .top) {
-            if isSignedIn, model.showShareTip, !model.snapshot.spaces.isEmpty {
-                ShareExtensionTip(scheme: scheme) {
-                    model.dismissShareTip()
-                }
-                .padding(.horizontal, 16)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .account:

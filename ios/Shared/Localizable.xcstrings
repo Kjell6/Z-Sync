@@ -2376,26 +2376,6 @@
         }
       }
     },
-    "sync.tip.share.body": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Share a link from any app and pick a space — it lands in your pinned tabs."
-          }
-        }
-      }
-    },
-    "sync.tip.share.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pin from any app"
-          }
-        }
-      }
-    },
     "sync.zero.body": {
       "localizations": {
         "en": {

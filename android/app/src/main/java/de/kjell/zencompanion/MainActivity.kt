@@ -403,7 +403,6 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 finishLeaving()
                 activeBrowserLaunch = BrowserLaunch(null, null, overview = true)
             },
-            onDismissShareTip = { viewModel.dismissShareTip() },
             onDismissSyncSetupHint = { viewModel.dismissSyncSetupHint() },
         )
 

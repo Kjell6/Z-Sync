@@ -42,6 +42,9 @@
  * the page's, with punctuation and glued words corrected. A block whose text
  * contains "<" or ">" is not marked up, because markers could not be told
  * apart from the page's own text; it is sent as old-style runs, one per piece.
+ * A range this script already wrote keeps its markers and its original tree in
+ * that case, and also when the translation left one of its markers without
+ * letters ("[2]" became "1"); only the source nodes around it go out as runs.
  * Native drops any unit over 5000 characters (maxTextLength), so a marked
  * block over 4000 is sent as runs too, and a run itself is cut into pieces at
  * text-node boundaries; a text node longer than that is left out and splits the
@@ -70,8 +73,12 @@
  * (writtenText / writtenAttr / writtenTitle). A unit whose current value still
  * equals what was written keeps its stored original, so the observer does not
  * echo translations back to native. A page that writes something else to a
- * translated node or attribute replaces that original. A node the page changes
- * before this script ever wrote to it also takes its live value as original.
+ * translated node or attribute replaces that original and forgets the record,
+ * so a later value that happens to equal the old write is not taken for this
+ * script's own. A node the page changes before this script ever wrote to it
+ * also takes its live value as original. When the page puts its own text back
+ * over a write, that unit is offered again even if the text matches the last
+ * request, so the page is translated once more.
  *
  * Writing a marked block moves elements and creates text nodes, so before
  * writing, pending observer records are handed to the normal handler, and
@@ -87,10 +94,11 @@
  * ----------
  * Like Firefox's translations-document.sys.mjs, translation starts at the
  * viewport instead of at the top of the page. A unit is "visible" when its
- * anchor intersects the viewport, and "near" when the anchor lies within 1.5
- * viewport heights above or below it (and 0.5 viewport widths left or right).
- * An anchor whose rect is all zeros (display:none, detached) is neither
- * visible nor near.
+ * anchor intersects the viewport, and "near" when the anchor lies within the
+ * near zone: one viewport height above the viewport and three below it (a
+ * reader scrolls down, so the work below the fold is worth more than the work
+ * above it), and 0.5 viewport widths left or right. An anchor whose rect is
+ * all zeros (display:none, detached) is neither visible nor near.
  *
  * The anchor of a block is its container element (or the parent of its first
  * node), the anchor of an attr unit is its element, and the title unit always
@@ -98,7 +106,24 @@
  *
  * Interface
  * ---------
- * start(options) -> { lang, sample, units: [{ id, text, visible }], deferred }
+ * Every posted or returned unit carries lane: "visible" | "near" | "far", the
+ * order native works in. visible is kept for compatibility: it is true only
+ * for lane "visible". Native treats a second post of one id as "move to that
+ * lane".
+ *
+ * Ordering
+ * --------
+ * The page decides which text is newer, not the moment a message reaches
+ * native. One counter, seq, rises with every message the script builds. Each
+ * { type: "units" } and { type: "drop" } message carries the value it was
+ * built with as a top-level seq, and start() answers the value taken when its
+ * read began. A message built after that read is higher than the snapshot, one
+ * built before it is lower, whatever order they arrive in. Native keeps the
+ * seq of the message that queued a unit and lets a snapshot replace that entry
+ * only when its seq is lower; a drop newer than the snapshot keeps its unit
+ * out.
+ *
+ * start(options) -> { lang, sample, seq, units: [{ id, text, visible, lane }], deferred }
  *   options.lazy (default true) translates the viewport first. With it, units
  *   holds only untranslated units near the viewport: all visible ones in
  *   document order first, then near ones ordered by distance (closest first).
@@ -110,23 +135,46 @@
  *   getBoundingClientRect against window.innerHeight/innerWidth.
  *
  *   Held-back anchors are watched with one IntersectionObserver (root null,
- *   rootMargin "150% 50% 150% 50%"). When an anchor enters the near zone, its
+ *   rootMargin in pixels: one viewport height above, three below, half a
+ *   viewport width on each side). The observer is rebuilt and the tracked
+ *   anchors are reclassified, debounced, when the viewport size changes; the
+ *   pixel margins keep observation on the same boundary zoneOfRect() uses.
+ *   When an anchor enters the near zone, its
  *   untranslated units that were not requested yet are posted as
- *   { type: "units", units: [{ id, text, visible }] }, batched. When an anchor
- *   of a requested but untranslated unit leaves the near zone, the unit goes
- *   back to deferred and ids are posted as { type: "drop", ids: [...] }; it is
- *   posted again when it comes near. A requested unit whose nodes the page
- *   removes from the document is dropped the same way, so native does not work
- *   on text that is gone. A requested unit that scrolls into the
+ *   { type: "units", units: [{ id, text, visible, lane }] }, batched. When an
+ *   anchor of a requested but untranslated unit leaves the near zone, the unit
+ *   goes back to deferred and ids are posted as { type: "drop", ids: [...] };
+ *   it is posted again when it comes near. A requested unit whose nodes the
+ *   page removes from the document is dropped the same way, so native does not
+ *   work on text that is gone. A requested unit that scrolls into the
  *   viewport is promoted: it is posted again as visible: true, which native
  *   treats as "move to the front"; a second IntersectionObserver (root null,
  *   rootMargin "0px") watches for that, and an id is promoted at most once
  *   until it is dropped. Units the page adds or changes follow the same rule.
  *   A unit apply() translates stops being observed.
  *
+ * fill() -> number posted. The background fill, used once native has finished
+ *   the visible and near work and asks for the rest of the page. Every
+ *   deferred, untranslated unit is posted as lane "far" with
+ *   { type: "units", units: [{ id, text, visible: false, lane: "far" }] },
+ *   ordered by the distance of its anchor from the viewport (closest first,
+ *   then document order; anchors with no rect go last) and batched, and is
+ *   marked requested-far. From then on units the page adds or changes that are
+ *   not near are posted as lane "far" straight away instead of being deferred.
+ *   Observers keep running: a far unit whose anchor enters the near zone is
+ *   posted again as "near"/"visible", and a unit that leaves the near zone is
+ *   re-posted as "far" instead of being dropped. A held-back revision that
+ *   became ineligible (over the text limit, no letters) is taken out of the
+ *   pending work instead of being posted; valid text that returns is offered
+ *   again. Removals are posted before the replacements of the same pass, so a
+ *   full native queue does not reject the new text. Nothing is watched any more
+ *   once restore() or uninstall runs. Asking twice posts nothing the second
+ *   time.
+ *
  * eager() -> number posted. Leaves lazy mode: every deferred untranslated unit
- *   is posted with visible: false and the IntersectionObserver is stopped.
- *   For a future find-in-page, and when the page is printed.
+ *   is posted with visible: false and lane "far", and the
+ *   IntersectionObserver is stopped. For a future find-in-page, and when the
+ *   page is printed.
  *
  * apply(results) -> number written. Each result is { id, text, source? }.
  *   source is the text the translation was made from. When it is a string and
@@ -136,6 +184,12 @@
  *   the unit was built from (a title or text node the page changed before the
  *   debounced scan caught up): the next scan offers the new text instead, so
  *   the page's own update is never overwritten or stored as the original.
+ *   A result is skipped as well when the unit's source moved into a subtree
+ *   that is no longer translatable (translate="no", notranslate, a code or
+ *   contenteditable element): the page owns that text now.
+ *   A fallback run is also skipped when a boundary the page added (a line
+ *   break, an image, a block element) now splits its text nodes: the sentence
+ *   is not the one the answer was made from.
  *   text of a marked block carries the same <span id="mN"> markers, anywhere
  *   and in any nesting the translation needs, and in any case and spacing.
  *   An answer whose markers cannot be mapped back to the block (one missing,
@@ -144,7 +198,7 @@
  *   units message, and it is not offered as a block again until its text
  *   changes.
  * restore() -> number of units visited. Disconnects both observers and clears
- *   all deferred state.
+ *   all deferred state, including fill mode.
  */
 (function () {
   "use strict";
@@ -164,9 +218,16 @@
   // whitespace are counted; past this it is sent as runs instead.
   var MAX_MARKED = 4000;
   var LETTER = /\p{L}/u;
-  // Near zone margins, in viewport fractions (Firefox uses "150% 50%").
-  var NEAR_HEIGHT = 1.5;
+  // Near zone margins, in viewport fractions. Asymmetric on purpose: a reader
+  // scrolls down, so the page below the viewport is where the next work is.
+  var NEAR_ABOVE = 1.0;
+  var NEAR_BELOW = 3.0;
   var NEAR_WIDTH = 0.5;
+  // The observer uses the same asymmetric zone as zoneOfRect(), in pixels:
+  // IntersectionObserver resolves percentage margins against the viewport
+  // width, which would put the bottom boundary at a different place than the
+  // height-based classification. The margin is rebuilt when the viewport
+  // changes.
 
   var INLINE = wordSet(
     "a label b strong i em u s small mark sub sup span abbr cite q font time " +
@@ -191,18 +252,33 @@
   var WORD = /[\p{L}\p{N}]/u;
 
   var registry = new Map();
+  // Units that count toward the translation cap. An undo-only fragment (page
+  // punctuation that came with a range this script wrote) keeps its undo
+  // record without taking a slot a translation request could use.
+  var cappedUnits = 0;
   var nodeToUnit = new WeakMap();
   var attrUnits = new WeakMap();
   var nodeOriginal = new WeakMap();
   var writtenText = new WeakMap();
+  // Text nodes whose page text replaced this script's write. The next scan
+  // offers the unit again even when the new text matches an earlier request.
+  var replacedText = new WeakSet();
   var writtenAttr = new WeakMap();
   // Text of a block that had to go back to runs, by its top-level nodes. It
   // stays in pieces until that text changes.
   var fallbackText = new WeakMap();
   var titleUnit = null;
+  // The raw text this script last assigned to the title, and the title element
+  // it assigned it to. document.title is normalized (whitespace collapsed), so
+  // comparing against it would mistake our own write for a page edit.
   var writtenTitle = null;
+  var writtenTitleNode = null;
 
   var nextId = 1;
+  // The page's own ordering of what it reported, so native can tell text
+  // posted after a snapshot was read from text posted before it. See
+  // "Ordering" in the header.
+  var seq = 1;
   var cap = DEFAULT_MAX_UNITS;
   var active = false;
   var observer = null;
@@ -213,13 +289,25 @@
   var lazyObserver = null;
   var deferred = new Set();
   var requested = new Set();
+  // Ids posted as lane "far" by fill() or by a later change in fill mode.
+  var farRequested = new Set();
+  // Native asked for the whole page: changes away from the viewport go out as
+  // lane "far" instead of being held back.
+  var fillMode = false;
   var unitAnchor = new Map();
   var anchorUnits = new Map();
   var promoObserver = null;
   var promoAnchors = new Set();
+  // Promotion-eligible ids per anchor, so a queue update never rescans every
+  // unit that shares the anchor.
+  var promoEligible = new Map();
   var visiblePosted = new Set();
   // Ids of requested units that left the page, waiting for one drop message.
   var pendingDrops = [];
+  // The pixel margin the near observer was built with, and the pending resize
+  // reclassification.
+  var nearMarginValue = "";
+  var resizeTimer = null;
 
   function wordSet(words) {
     var set = Object.create(null);
@@ -247,11 +335,24 @@
     return element.isContentEditable === true;
   }
 
+  // HTML makes translate inherited: the nearest translate attribute on the
+  // element or an ancestor decides, and an explicit translate="yes" on a
+  // descendant re-enables the text below it.
+  function translateOff(element) {
+    for (var node = element; node && node.nodeType === 1; node = node.parentElement) {
+      var raw = node.getAttribute("translate");
+      if (raw !== null) {
+        return raw.toLowerCase() === "no";
+      }
+    }
+    return false;
+  }
+
   function isSkipped(element) {
     if (SKIP[tagOf(element)]) {
       return true;
     }
-    if ((element.getAttribute("translate") || "").toLowerCase() === "no") {
+    if (translateOff(element)) {
       return true;
     }
     if (element.classList && element.classList.contains("notranslate")) {
@@ -261,13 +362,26 @@
   }
 
   function attributesSkipped(element) {
-    if ((element.getAttribute("translate") || "").toLowerCase() === "no") {
+    if (translateOff(element)) {
       return true;
     }
     if (element.classList && element.classList.contains("notranslate")) {
       return true;
     }
     return isEditable(element);
+  }
+
+  // The class-based exclusion is the one HTML does not inherit, so an ancestor
+  // that gained it is not seen by attributesSkipped(). Only that class is
+  // walked up: a skipped tag or an editor above an input says nothing about the
+  // input's own placeholder or label.
+  function ancestorNotranslate(element) {
+    for (var node = element.parentElement; node; node = node.parentElement) {
+      if (node.classList && node.classList.contains("notranslate")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function collectAttributes(element, out) {
@@ -279,6 +393,14 @@
       var value = element.getAttribute(name);
       if (value !== null && value.trim() !== "") {
         out.push({ kind: "attr", element: element, name: name, value: value });
+      } else if (value !== null) {
+        // A tracked attribute that became blank still has to reach syncAttr(),
+        // so its pending offer is taken back. An attribute with no unit yet is
+        // just page whitespace and is ignored.
+        var map = attrUnits.get(element);
+        if (map && map[name]) {
+          out.push({ kind: "attr", element: element, name: name, value: value });
+        }
       }
     }
   }
@@ -410,8 +532,11 @@
    * unit. A block is a maximal run of consecutive children of one container:
    * text nodes and inline elements that hold only text and inline markup.
    * Everything else ends the block. A block holding "<" or ">" is split into
-   * old-style runs; so is a block that had to fall back after an answer that
-   * could not be mapped. Skipped subtrees are not entered at all.
+   * old-style runs, except for a range this script already wrote; so is a
+   * block that had to fall back after an answer that could not be mapped.
+   * Skipped subtrees are not entered at all; translate="no" is inherited from
+   * the document root and any ancestor, and an explicit translate="yes" below
+   * it resumes collection.
    */
   function scan() {
     var out = [];
@@ -473,11 +598,69 @@
           }
         }
         if (marks) {
+          var angled = false;
           for (k = 0; k < nodes.length; k++) {
             if (hasAngleNode(nodes[k])) {
+              angled = true;
+              break;
+            }
+          }
+          if (angled) {
+            // A range this script already wrote stays as it is: the
+            // angle-bracket fallback only takes the source nodes around it, so
+            // Show original can still restore the marked translation.
+            var owners = [];
+            for (k = 0; k < nodes.length; k++) {
+              var nodeOwner = nodeToUnit.get(nodes[k]) || null;
+              if (nodeOwner && owners.indexOf(nodeOwner) < 0) {
+                owners.push(nodeOwner);
+              }
+            }
+            var intact = intactRanges(nodes, owners);
+            if (!intact.length) {
               collectRuns(nodes, out);
               return;
             }
+            var parts = [];
+            var at = 0;
+            for (k = 0; k < intact.length; k++) {
+              if (intact[k].at > at) {
+                parts.push({ start: at, end: intact[k].at, kept: null });
+              }
+              parts.push({
+                start: intact[k].at,
+                end: intact[k].at + intact[k].length,
+                kept: intact[k].unit
+              });
+              at = intact[k].at + intact[k].length;
+            }
+            if (at < nodes.length) {
+              parts.push({ start: at, end: nodes.length, kept: null });
+            }
+            for (k = 0; k < parts.length; k++) {
+              var slice = nodes.slice(parts[k].start, parts[k].end);
+              if (parts[k].kept) {
+                if (parts[k].kept.kind === "run") {
+                  out.push({ kind: "run", nodes: slice });
+                } else {
+                  out.push({ kind: "block", container: element, nodes: slice });
+                }
+                continue;
+              }
+              var restAngled = false;
+              for (var r = 0; r < slice.length; r++) {
+                if (hasAngleNode(slice[r])) {
+                  restAngled = true;
+                  break;
+                }
+              }
+              if (restAngled) {
+                collectRuns(slice, out);
+              } else {
+                out.push({ kind: "block", container: element, nodes: slice });
+              }
+            }
+            return;
           }
         }
         out.push({ kind: "block", container: element, nodes: nodes });
@@ -500,6 +683,7 @@
         }
         collectAttributes(child, out);
         if (isSkipped(child)) {
+          forgetExcluded(child);
           flush();
           continue;
         }
@@ -511,6 +695,21 @@
             // never walked; collect their attributes here.
             for (var t = 0; t < targets.length; t++) {
               collectAttributes(targets[t], out);
+            }
+            if (!block) {
+              block = [];
+            }
+            block.push(child);
+            continue;
+          }
+          // A marker of a block this script already wrote is not a boundary,
+          // even when the translation left it without letters ("[2]" became
+          // "1"): the range is still exactly what was written, and splitting
+          // it would clear the saved tree Show original needs. An untranslated
+          // letterless element is still a boundary.
+          if (intactMarkerOf(child)) {
+            for (var t2 = 0; t2 < targets.length; t2++) {
+              collectAttributes(targets[t2], out);
             }
             if (!block) {
               block = [];
@@ -546,14 +745,15 @@
     return out;
   }
 
-  function newUnit(kind) {
+  function newUnit(kind, undoOnly) {
     var unit = {
       id: nextId++,
       kind: kind,
       text: "",
       plain: "",
       lastEmitted: null,
-      translated: false
+      translated: false,
+      undoOnly: !!undoOnly
     };
     if (kind === "run") {
       unit.nodes = [];
@@ -572,6 +772,9 @@
       unit.trail = "";
     }
     registry.set(unit.id, unit);
+    if (!unit.undoOnly) {
+      cappedUnits++;
+    }
     return unit;
   }
 
@@ -587,6 +790,9 @@
     }
     untrack(unit);
     registry.delete(unit.id);
+    if (!unit.undoOnly && cappedUnits > 0) {
+      cappedUnits--;
+    }
     var owned = unit.owned || unit.nodes || [];
     for (var i = 0; i < owned.length; i++) {
       if (nodeToUnit.get(owned[i]) === unit) {
@@ -603,22 +809,101 @@
     }
   }
 
-  function result(unit, isNew, text) {
+  // The same rule for collecting and for dispatching: nothing over the native
+  // limit, nothing empty, nothing that has no letters at all.
+  function isEligibleText(text) {
+    return text !== "" && text.length <= MAX_TEXT && LETTER.test(text);
+  }
+
+  // A revision that is no longer eligible stops being pending work: native
+  // should not keep it queued, and fill()/start() must not post it. The stored
+  // originals stay, so Show original still works and the unit is offered again
+  // when valid text returns.
+  function forgetPending(unit) {
+    var id = unit.id;
+    if (requested.has(id) && !unit.translated && pendingDrops.indexOf(id) < 0) {
+      pendingDrops.push(id);
+    }
+    deferred.delete(id);
+    requested.delete(id);
+    farRequested.delete(id);
+    visiblePosted.delete(id);
+    var anchor = unit.kind === "title" ? null : anchorOf(unit);
+    setPromotion(anchor, id, false);
+    refreshPromotion(anchor);
+  }
+
+  // A subtree the page excluded is not offered for translation while the
+  // exclusion holds. Its unit keeps the undo record, but its emission record
+  // goes: the same text is offered again once the page lifts the exclusion,
+  // even though the text and its anchor did not change.
+  function forgetExcluded(element) {
+    forgetExcludedAttrs(element);
+    var children = element.childNodes;
+    for (var i = 0; i < children.length; i++) {
+      var child = children[i];
+      if (child.nodeType === 3) {
+        var owner = nodeToUnit.get(child);
+        // A written unit stays as the page shows it: only a pending offer is
+        // taken back.
+        if (
+          owner &&
+          !owner.translated &&
+          (owner.lastEmitted !== null || requested.has(owner.id))
+        ) {
+          owner.lastEmitted = null;
+          forgetPending(owner);
+        }
+      } else if (child.nodeType === 1) {
+        forgetExcluded(child);
+      }
+    }
+  }
+
+  // The same reset for an attribute or title unit: a written one stays as the
+  // page shows it, a pending one is offered again once the page lifts the
+  // exclusion, even though its text did not change.
+  function forgetOffer(unit) {
+    if (!unit || unit.translated) {
+      return;
+    }
+    if (unit.lastEmitted !== null || requested.has(unit.id)) {
+      unit.lastEmitted = null;
+      forgetPending(unit);
+    }
+    // The exclusion hides this unit, so stop watching its anchor. A later scan
+    // that sees the exclusion lifted classifies and tracks it again.
+    untrack(unit);
+  }
+
+  function forgetExcludedAttrs(element) {
+    var map = attrUnits.get(element);
+    if (!map) {
+      return;
+    }
+    for (var name in map) {
+      forgetOffer(map[name]);
+    }
+  }
+
+  function result(unit, isNew, text, replaced) {
     // Anything over MAX_TEXT is not offered at all: native would drop it
     // without telling us. Runs are split before they get here; attributes,
     // titles and marked blocks cannot be split and are simply skipped.
-    var eligible = text !== "" && text.length <= MAX_TEXT && LETTER.test(text);
+    var eligible = isEligibleText(text);
     if (!eligible) {
       // Forget the last emission: when the source turns valid again it has to be
-      // offered even if it matches what was sent before.
+      // offered even if it matches what was sent before. The unit itself keeps
+      // its originals, but a requested revision must leave native's queue too.
       unit.lastEmitted = null;
       if (isNew) {
         dropUnit(unit);
         return null;
       }
+      forgetPending(unit);
       return { unit: unit, emit: false };
     }
-    var emit = isNew || text !== unit.lastEmitted;
+    var emit = isNew || replaced || text !== unit.lastEmitted;
     if (emit) {
       unit.lastEmitted = text;
       unit.translated = false;
@@ -637,6 +922,12 @@
     var written = writtenText.get(node);
     if (stored !== undefined && written !== undefined && live === written) {
       return stored;
+    }
+    // The page replaced this script's write: it owns the text now, and a later
+    // value that happens to equal the old write must not count as ours.
+    if (written !== undefined) {
+      writtenText.delete(node);
+      replacedText.add(node);
     }
     nodeOriginal.set(node, live);
     return live;
@@ -668,7 +959,7 @@
 
     var isNew = false;
     if (!primary) {
-      if (registry.size >= cap || !LETTER.test(originals.join(""))) {
+      if (cappedUnits >= cap || !LETTER.test(originals.join(""))) {
         return null;
       }
       primary = newUnit("run");
@@ -684,6 +975,10 @@
     var previousNodes = primary.nodes;
     primary.nodes = nodes.slice();
     primary.originals = originals;
+    primary.parents = [];
+    for (i = 0; i < nodes.length; i++) {
+      primary.parents.push(nodes[i].parentNode);
+    }
     for (i = 0; i < nodes.length; i++) {
       nodeToUnit.set(nodes[i], primary);
     }
@@ -695,7 +990,34 @@
 
     var text = originals.join("").trim();
     primary.text = text;
-    return result(primary, isNew, text);
+    var replaced = takeReplaced(nodes);
+    return result(primary, isNew, text, replaced);
+  }
+
+  // Whether the page replaced this script's write on any of these nodes since
+  // the last scan. Consumed here, so the next scan starts clean.
+  function takeReplaced(nodes) {
+    var replaced = false;
+    for (var i = 0; i < nodes.length; i++) {
+      if (replacedText.has(nodes[i])) {
+        replaced = true;
+        replacedText.delete(nodes[i]);
+      }
+    }
+    return replaced;
+  }
+
+  /**
+   * Whether this script wrote into any of these nodes: a letterless piece of a
+   * written range still owns its original for the undo.
+   */
+  function carriesWrite(nodes) {
+    for (var i = 0; i < nodes.length; i++) {
+      if (writtenText.get(nodes[i]) !== undefined) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -981,6 +1303,24 @@
     return true;
   }
 
+  /**
+   * The written block a node belongs to, while that block still holds exactly
+   * what this script wrote. A marker of a translated block can lose its
+   * letters ("[2]" -> "1"), and the scan must not split the range there:
+   * Show original still needs the block's saved tree.
+   */
+  function intactMarkerOf(node) {
+    var unit = nodeToUnit.get(node);
+    if (!unit || unit.kind !== "block" || !unit.markers || !unit.markers.length) {
+      return null;
+    }
+    var top = unit.writtenTop;
+    if (!top || top.indexOf(node) < 0) {
+      return null;
+    }
+    return blockIntact(unit, top) ? unit : null;
+  }
+
   // The block could not be written as one piece: hand it back to the old run
   // path for this pass, without creating it again.
   function syncRunsIn(descriptor) {
@@ -997,18 +1337,126 @@
   }
 
   // Every text node a unit was read from still holds the page's original or the
-  // text this script wrote to it.
-  function textIntact(nodes, originals) {
+  // text this script wrote to it, still sits under the parent it was read from,
+  // and has not been reordered or separated by a page insertion.
+  function textIntact(nodes, originals, parents) {
     if (nodes.length !== originals.length) {
       return false;
     }
     for (var i = 0; i < nodes.length; i++) {
       var live = nodes[i].nodeValue;
-      if (live === originals[i]) {
+      if (live !== originals[i]) {
+        var written = writtenText.get(nodes[i]);
+        if (written === undefined || live !== written) {
+          return false;
+        }
+      }
+      if (parents) {
+        if (nodes[i].parentNode !== parents[i]) {
+          return false;
+        }
+        if (i > 0) {
+          if (
+            parents[i] === parents[i - 1] &&
+            nodes[i - 1].nextSibling !== nodes[i]
+          ) {
+            return false;
+          }
+          // A run can cross inline elements, so its nodes may sit under
+          // different parents and sibling checks alone miss an element the
+          // page moved: ask the document whether the pair is still in order.
+          // 4 is Node.DOCUMENT_POSITION_FOLLOWING.
+          if (!(nodes[i - 1].compareDocumentPosition(nodes[i]) & 4)) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The first text node the run's traversal reaches inside an element: a text
+   * node itself, undefined when the element holds no text at all (an empty
+   * inline element is crossed and adds nothing), or null when a boundary comes
+   * first.
+   */
+  function firstTextIn(element) {
+    var children = element.childNodes;
+    for (var i = 0; i < children.length; i++) {
+      var child = children[i];
+      if (child.nodeType === 3) {
+        return child;
+      }
+      if (child.nodeType !== 1 || isSkipped(child) || !RUN_INLINE[tagOf(child)]) {
+        return null;
+      }
+      var found = firstTextIn(child);
+      if (found !== undefined) {
+        return found;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * The text node a run reaches after `node`, crossing the inline elements runs
+   * cross and stopping at anything collectRuns() would split at. Answers null
+   * when a boundary comes first, which is where the run ends.
+   */
+  function nextRunText(node) {
+    var current = node;
+    while (current) {
+      var sibling = current.nextSibling;
+      if (sibling) {
+        if (sibling.nodeType === 3) {
+          return sibling;
+        }
+        if (
+          sibling.nodeType !== 1 ||
+          isSkipped(sibling) ||
+          !RUN_INLINE[tagOf(sibling)]
+        ) {
+          return null;
+        }
+        var found = firstTextIn(sibling);
+        if (found === null) {
+          return null;
+        }
+        if (found !== undefined) {
+          return found;
+        }
+        // An inline element with no text is crossed and adds nothing.
+        current = sibling;
         continue;
       }
-      var written = writtenText.get(nodes[i]);
-      if (written === undefined || live !== written) {
+      // Collection only ever climbs out of inline elements: a block around one
+      // of them is a boundary, even when the page put it there after the run
+      // was read.
+      var parent = current.parentNode;
+      if (
+        !parent ||
+        parent.nodeType !== 1 ||
+        isSkipped(parent) ||
+        !RUN_INLINE[tagOf(parent)]
+      ) {
+        return null;
+      }
+      current = parent;
+    }
+    return null;
+  }
+
+  /**
+   * The text nodes still form one fallback run: only the same inline elements
+   * lie between them. A page that put a boundary (a line break, an image, a
+   * block element) between two of them has split the sentence, and the answer
+   * must not be written across that boundary. A run that still crosses the
+   * same inline elements without a new boundary keeps accepting its reply.
+   */
+  function runIntact(nodes) {
+    for (var i = 1; i < nodes.length; i++) {
+      if (nextRunText(nodes[i - 1]) !== nodes[i]) {
         return false;
       }
     }
@@ -1064,8 +1512,7 @@
     }
     if (unit.kind === "title") {
       return (
-        document.title === unit.original ||
-        (writtenTitle !== null && document.title === writtenTitle)
+        titleRaw() === unit.original || titleIsOurs()
       );
     }
     if (unit.kind === "block" && unit.markers.length) {
@@ -1077,7 +1524,7 @@
         sourceStructureIntact(unit) && textIntact(unit.texts || [], unit.originals || [])
       );
     }
-    return textIntact(unit.nodes || [], unit.originals || []);
+    return textIntact(unit.nodes || [], unit.originals || [], unit.parents);
   }
 
   // The index at which `part` appears in `list`, or -1 when it is not a
@@ -1135,7 +1582,7 @@
         return null;
       }
     }
-    return textIntact(nodes, unit.originals) ? nodes : null;
+    return textIntact(nodes, unit.originals, unit.parents) ? nodes : null;
   }
 
   // The ranges of this block that are still exactly what this script wrote, in
@@ -1150,7 +1597,7 @@
       }
       var at = indexOfRun(nodes, range);
       if (at >= 0) {
-        found.push({ at: at, length: range.length });
+        found.push({ at: at, length: range.length, unit: owners[i] });
       }
     }
     found.sort(function (left, right) {
@@ -1199,6 +1646,28 @@
       return { unit: primary, emit: false };
     }
 
+    // The scan sees only part of a range this script wrote: a link in it became
+    // notranslate, or an element was added inside it. The write is still exactly
+    // what this script put there, so leave it be. Rebuilding this piece would
+    // drop the saved tree Show original needs to put the paragraph back.
+    var written = primary ? intactWrittenRange(primary) : null;
+    if (
+      written &&
+      written.length > nodes.length &&
+      indexOfRun(written, nodes) >= 0
+    ) {
+      return { unit: primary, emit: false };
+    }
+
+    // The whole range is still one fallback block the page has not touched: keep
+    // its runs. Asked before the written ranges are partitioned, since a piece
+    // on its own would look like new text and become a marked request again.
+    var built = buildBlock(container, nodes);
+    var down = fallbackText.get(nodes[0]);
+    if (down !== undefined && down === built.source) {
+      return syncRunsIn(descriptor);
+    }
+
     // The page may merge ranges this script already wrote into one block: it
     // adds a node next to a translated range, or removes the separator between
     // two. Take every range that is still exactly what this script wrote before
@@ -1234,13 +1703,7 @@
       return entries;
     }
 
-    var built = buildBlock(container, nodes);
-
     if (built.markers.length) {
-      var down = fallbackText.get(nodes[0]);
-      if (down !== undefined && down === built.source) {
-        return syncRunsIn(descriptor);
-      }
       // A marked block that long would be dropped by native with its markers,
       // so it goes out in runs, the same way a block with "<" does.
       if (built.source.length > MAX_MARKED) {
@@ -1259,10 +1722,18 @@
 
     var isNew = false;
     if (!primary) {
-      if (registry.size >= cap || !LETTER.test(built.plain)) {
+      // Page punctuation is not a translation request. A letterless piece of a
+      // range this script wrote is: its node still has to come back with the
+      // rest of the split, even though it is never translated itself. That
+      // undo-only fragment does not take a slot from the translation cap.
+      var undoOnly = !LETTER.test(built.plain) && carriesWrite(built.texts);
+      if (!LETTER.test(built.plain) && !undoOnly) {
         return null;
       }
-      primary = newUnit("block");
+      if (!undoOnly && cappedUnits >= cap) {
+        return null;
+      }
+      primary = newUnit("block", undoOnly);
       isNew = true;
     }
 
@@ -1273,6 +1744,10 @@
     var previousOwned = primary.owned;
     primary.container = container;
     primary.nodes = nodes.slice();
+    primary.parents = [];
+    for (i = 0; i < nodes.length; i++) {
+      primary.parents.push(nodes[i].parentNode);
+    }
     primary.texts = built.texts;
     primary.originals = built.values;
     primary.tree = built.tree;
@@ -1306,16 +1781,33 @@
     }
 
     primary.text = built.source;
-    return result(primary, isNew, built.source);
+    var replaced = takeReplaced(built.texts);
+    if (!LETTER.test(built.plain)) {
+      // Undo ownership only: the unit is never offered, so the page's
+      // punctuation is not sent for translation. Blank text is different: the
+      // paragraph emptied, so its old offer must be taken back and the unit
+      // offered again when its text returns.
+      if (built.plain === "") {
+        primary.lastEmitted = null;
+        if (isNew) {
+          dropUnit(primary);
+          return null;
+        }
+        forgetPending(primary);
+      }
+      return { unit: primary, emit: false };
+    }
+    return result(primary, isNew, built.source, replaced);
   }
 
   function syncAttr(element, name, value) {
     var map = attrUnits.get(element);
     var unit = map ? map[name] : null;
     var isNew = false;
+    var replaced = false;
 
     if (!unit) {
-      if (registry.size >= cap) {
+      if (cappedUnits >= cap) {
         return null;
       }
       unit = newUnit("attr");
@@ -1332,34 +1824,101 @@
       var writtenMap = writtenAttr.get(element);
       var written = writtenMap ? writtenMap[name] : undefined;
       // Keep our stored original only while the attribute still holds what we
-      // wrote. Anything else is the page's new text.
-      unit.original = written !== undefined && value === written ? unit.original : value;
+      // wrote. Anything else is the page's new text, and our recorded write is
+      // no longer what the attribute holds, so Show original must not put it
+      // back.
+      if (written === undefined || value !== written) {
+        replaced = written !== undefined;
+        unit.original = value;
+        if (written !== undefined) {
+          delete writtenMap[name];
+        }
+      }
     }
 
     var text = unit.original.trim();
     unit.text = text;
-    return result(unit, isNew, text);
+    return result(unit, isNew, text, replaced);
+  }
+
+  function titleElement() {
+    var head = document.head || document.documentElement;
+    return head && head.querySelector ? head.querySelector("title") : null;
+  }
+
+  // The title element's raw text, which is what this script assigns. The
+  // document.title getter collapses whitespace, so comparing an assigned value
+  // against it would mistake our own write for a page edit.
+  function titleRaw() {
+    var element = titleElement();
+    if (element) {
+      return element.textContent || "";
+    }
+    return document.title || "";
+  }
+
+  function titleIsOurs() {
+    return (
+      writtenTitle !== null &&
+      titleRaw() === writtenTitle &&
+      (writtenTitleNode === null || titleElement() === writtenTitleNode)
+    );
   }
 
   function syncTitle() {
-    var value = document.title || "";
+    var value = titleRaw() || "";
     var isNew = false;
+    var replaced = false;
+
+    // An inherited translate="no" on the document root skips the whole page,
+    // title included. A pending title is offered again when the attribute goes,
+    // even though its text did not change.
+    if (document.documentElement && translateOff(document.documentElement)) {
+      forgetOffer(titleUnit);
+      return null;
+    }
 
     if (!titleUnit) {
-      if (registry.size >= cap || !LETTER.test(value)) {
+      if (cappedUnits >= cap || !LETTER.test(value)) {
         return null;
       }
       titleUnit = newUnit("title");
       titleUnit.original = value;
       isNew = true;
+    } else if (titleIsOurs()) {
+      // The page still holds this script's own write: its original stays.
     } else {
-      titleUnit.original =
-        writtenTitle !== null && value === writtenTitle ? titleUnit.original : value;
+      // The page owns the title now. Forgetting the recorded write keeps a
+      // later value that happens to equal it from being taken for ours, and
+      // Show original from putting the page's own title back.
+      replaced = writtenTitle !== null;
+      titleUnit.original = value;
+      writtenTitle = null;
+      writtenTitleNode = null;
     }
 
     var text = titleUnit.original.trim();
     titleUnit.text = text;
-    return result(titleUnit, isNew, text);
+    return result(titleUnit, isNew, text, replaced);
+  }
+
+  /**
+   * A unit the page moved to another paragraph while it waits for its answer:
+   * its text did not change, so nothing would be posted, but its new anchor is
+   * what decides whether it is on screen. It is classified again, so a unit
+   * that moved into the viewport does not wait for the background fill, and the
+   * observer watches where the text is now.
+   */
+  function movedAnchor(unit) {
+    if (unit.translated) {
+      return false;
+    }
+    var anchor = anchorOf(unit);
+    if (!anchor) {
+      return false;
+    }
+    var known = unitAnchor.get(unit.id);
+    return known !== undefined && known !== anchor;
   }
 
   function collect(posting) {
@@ -1394,7 +1953,8 @@
         var entry = entries[k];
         if (entry) {
           ordered.push(entry.unit);
-          if (entry.emit) {
+          // The same text in a new place is pending work in a new zone.
+          if (entry.emit || movedAnchor(entry.unit)) {
             changed.push(entry.unit);
           }
         }
@@ -1411,7 +1971,7 @@
     for (var start = 0; start < items.length; start += MESSAGE_BATCH) {
       var batch = items.slice(start, start + MESSAGE_BATCH);
       if (batch.length) {
-        post({ type: "units", units: batch });
+        post({ type: "units", seq: seq++, units: batch });
       }
     }
   }
@@ -1420,7 +1980,7 @@
     for (var start = 0; start < ids.length; start += MESSAGE_BATCH) {
       var batch = ids.slice(start, start + MESSAGE_BATCH);
       if (batch.length) {
-        post({ type: "drop", ids: batch });
+        post({ type: "drop", seq: seq++, ids: batch });
       }
     }
   }
@@ -1438,14 +1998,18 @@
   function sendUnits(units) {
     var items = [];
     for (var i = 0; i < units.length; i++) {
-      items.push({ id: units[i].id, text: units[i].text });
+      // Not in lazy mode: there is no viewport work to hold back, so every unit
+      // is requested at once and the lane does not order anything.
+      items.push({ id: units[i].id, text: units[i].text, lane: "visible" });
     }
     postUnits(items);
   }
 
   // Report units the page added or changed. In lazy mode a unit is only sent
   // once its anchor is near; otherwise it is held back and watched. A held-back
-  // unit native still had queued is dropped, so it can be requested again.
+  // unit native still had queued is dropped, so it can be requested again. In
+  // fill mode nothing is held back any more: the unit goes out as lane "far"
+  // and native moves it to the bottom of its queue.
   function publish(units) {
     if (!lazyMode) {
       sendUnits(units);
@@ -1461,17 +2025,32 @@
       var zone = zoneOfUnit(unit);
       if (zone.near) {
         mark(unit, zone);
-        batch.push({ id: unit.id, text: unit.text, visible: zone.visible });
-      } else {
-        var wasRequested = requested.has(unit.id);
-        mark(unit, zone);
-        if (wasRequested) {
-          drops.push(unit.id);
-        }
+        batch.push({
+          id: unit.id,
+          text: unit.text,
+          visible: zone.visible,
+          lane: laneOf(zone)
+        });
+        continue;
+      }
+      if (fillMode) {
+        markFar(unit);
+        batch.push({ id: unit.id, text: unit.text, visible: false, lane: "far" });
+        continue;
+      }
+      var wasRequested = requested.has(unit.id);
+      mark(unit, zone);
+      if (wasRequested) {
+        drops.push(unit.id);
       }
     }
+    // Removals go out first: native frees those slots before the replacements
+    // are enqueued, so a full queue does not reject the new text.
+    if (drops.length) {
+      pendingDrops = pendingDrops.concat(drops);
+    }
+    flushDrops();
     postUnits(batch);
-    postDrops(drops);
   }
 
   function post(message) {
@@ -1537,6 +2116,23 @@
     return { height: height || 0, width: width || 0 };
   }
 
+  // The observer's rootMargin in pixels, computed from the same viewport
+  // dimensions zoneOfRect() classifies with (top right bottom left).
+  function nearMargin() {
+    var view = viewportSize();
+    var wide = Math.round(view.width * NEAR_WIDTH);
+    return (
+      Math.round(view.height * NEAR_ABOVE) +
+      "px " +
+      wide +
+      "px " +
+      Math.round(view.height * NEAR_BELOW) +
+      "px " +
+      wide +
+      "px"
+    );
+  }
+
   var FAR = { visible: false, near: false, distance: Infinity };
 
   function zoneOfRect(rect) {
@@ -1549,6 +2145,10 @@
     var view = viewportSize();
     var height = view.height;
     var width = view.width;
+    // The same rounded margin the observer is built with, so a rect between
+    // the rounded and the unrounded edge is classified the way the observer
+    // sees it.
+    var wide = Math.round(width * NEAR_WIDTH);
     var dx = 0;
     var dy = 0;
     if (rect.bottom < 0) {
@@ -1564,11 +2164,18 @@
     var visible =
       rect.bottom > 0 && rect.top < height && rect.right > 0 && rect.left < width;
     var near =
-      rect.top <= height + height * NEAR_HEIGHT &&
-      rect.bottom >= -height * NEAR_HEIGHT &&
-      rect.left <= width + width * NEAR_WIDTH &&
-      rect.right >= -width * NEAR_WIDTH;
+      rect.top <= height + height * NEAR_BELOW &&
+      rect.bottom >= -height * NEAR_ABOVE &&
+      rect.left <= width + wide &&
+      rect.right >= -wide;
     return { visible: visible, near: near, distance: Math.sqrt(dx * dx + dy * dy) };
+  }
+
+  function laneOf(zone) {
+    if (zone.visible) {
+      return "visible";
+    }
+    return zone.near ? "near" : "far";
   }
 
   function zoneOf(element) {
@@ -1591,20 +2198,20 @@
 
   function forgetAnchor(anchor, id) {
     var ids = anchorUnits.get(anchor);
-    if (!ids) {
-      return;
-    }
-    ids.delete(id);
-    if (ids.size === 0) {
-      anchorUnits.delete(anchor);
-      if (lazyObserver) {
-        try {
-          lazyObserver.unobserve(anchor);
-        } catch (error) {
-          // Already detached; nothing to stop watching.
+    if (ids) {
+      ids.delete(id);
+      if (ids.size === 0) {
+        anchorUnits.delete(anchor);
+        if (lazyObserver) {
+          try {
+            lazyObserver.unobserve(anchor);
+          } catch (error) {
+            // Already detached; nothing to stop watching.
+          }
         }
       }
     }
+    setPromotion(anchor, id, false);
   }
 
   function track(unit, anchor) {
@@ -1634,6 +2241,7 @@
   function untrack(unit) {
     deferred.delete(unit.id);
     requested.delete(unit.id);
+    farRequested.delete(unit.id);
     visiblePosted.delete(unit.id);
     var anchor = unitAnchor.get(unit.id);
     if (anchor !== undefined) {
@@ -1647,12 +2255,15 @@
   function mark(unit, zone) {
     if (unit.kind === "title") {
       requested.add(unit.id);
+      deferred.delete(unit.id);
+      farRequested.delete(unit.id);
       visiblePosted.add(unit.id);
       return;
     }
     var anchor = anchorOf(unit);
     if (!anchor) {
       requested.delete(unit.id);
+      farRequested.delete(unit.id);
       deferred.add(unit.id);
       visiblePosted.delete(unit.id);
       return;
@@ -1661,6 +2272,7 @@
     if (zone.near) {
       requested.add(unit.id);
       deferred.delete(unit.id);
+      farRequested.delete(unit.id);
       if (zone.visible) {
         visiblePosted.add(unit.id);
       } else {
@@ -1668,19 +2280,66 @@
       }
     } else {
       requested.delete(unit.id);
+      farRequested.delete(unit.id);
       deferred.add(unit.id);
       visiblePosted.delete(unit.id);
     }
+    setPromotion(
+      anchor,
+      unit.id,
+      requested.has(unit.id) && !visiblePosted.has(unit.id) && !unit.translated
+    );
     refreshPromotion(anchor);
+  }
+
+  // Record a unit as requested through the lowest lane: native has it, so it is
+  // neither deferred nor dropped when it leaves the near zone. Its anchor stays
+  // watched, so coming near or into the viewport moves it up again.
+  function markFar(unit) {
+    requested.add(unit.id);
+    deferred.delete(unit.id);
+    farRequested.add(unit.id);
+    visiblePosted.delete(unit.id);
+    var anchor = unit.kind === "title" ? null : anchorOf(unit);
+    if (anchor) {
+      track(unit, anchor);
+      setPromotion(anchor, unit.id, !unit.translated);
+      refreshPromotion(anchor);
+    }
+  }
+
+  // The anchor carries a requested id that was posted as near and is still
+  // untranslated: only then is it worth watching the exact viewport for it.
+  function setPromotion(anchor, id, eligible) {
+    if (!anchor) {
+      return;
+    }
+    var ids = promoEligible.get(anchor);
+    if (eligible) {
+      if (!ids) {
+        ids = new Set();
+        promoEligible.set(anchor, ids);
+      }
+      ids.add(id);
+      return;
+    }
+    if (!ids) {
+      return;
+    }
+    ids.delete(id);
+    if (ids.size === 0) {
+      promoEligible.delete(anchor);
+    }
   }
 
   function ensureLazyObserver() {
     if (lazyObserver || typeof window.IntersectionObserver !== "function") {
       return;
     }
+    nearMarginValue = nearMargin();
     lazyObserver = new window.IntersectionObserver(onIntersection, {
       root: null,
-      rootMargin: "150% 50% 150% 50%"
+      rootMargin: nearMarginValue
     });
   }
 
@@ -1697,22 +2356,14 @@
   }
 
   // Watch an anchor with the viewport observer only while it carries a
-  // requested unit that was posted as near and is still untranslated.
+  // promotion-eligible unit. The per-anchor set makes this constant time, so a
+  // queue update never rescans every unit that shares the anchor.
   function refreshPromotion(anchor) {
     if (!promoObserver || !anchor) {
       return;
     }
-    var ids = anchorUnits.get(anchor);
-    var watch = false;
-    if (ids) {
-      ids.forEach(function (id) {
-        if (watch || !requested.has(id) || visiblePosted.has(id)) {
-          return;
-        }
-        var unit = registry.get(id);
-        watch = !!unit && !unit.translated;
-      });
-    }
+    var ids = promoEligible.get(anchor);
+    var watch = !!ids && ids.size > 0;
     if (watch) {
       if (!promoAnchors.has(anchor)) {
         promoAnchors.add(anchor);
@@ -1761,8 +2412,16 @@
         if (!unit || unit.translated || !requested.has(id) || visiblePosted.has(id)) {
           continue;
         }
+        // A revision the page made ineligible must not be posted, even before
+        // the debounced scan has taken it out of the pending work.
+        if (!isEligibleText(unit.text)) {
+          forgetPending(unit);
+          continue;
+        }
         visiblePosted.add(id);
-        batch.push({ id: id, text: unit.text, visible: true });
+        farRequested.delete(id);
+        setPromotion(anchor, id, false);
+        batch.push({ id: id, text: unit.text, visible: true, lane: "visible" });
       }
       refreshPromotion(anchor);
     }
@@ -1780,10 +2439,14 @@
     }
     deferred = new Set();
     requested = new Set();
+    farRequested = new Set();
+    fillMode = false;
     unitAnchor = new Map();
     anchorUnits = new Map();
     promoAnchors = new Set();
+    promoEligible = new Map();
     visiblePosted = new Set();
+    nearMarginValue = "";
   }
 
   function onIntersection(entries) {
@@ -1812,29 +2475,116 @@
         if (!unit || unit.translated) {
           continue;
         }
+        // Text the page has made ineligible is not offered again: native would
+        // only drop it, and the unit has to wait for valid text to return.
+        if (!isEligibleText(unit.text)) {
+          forgetPending(unit);
+          continue;
+        }
         if (zone.near) {
-          if (requested.has(id)) {
+          // A unit posted as far (fill mode) moves up to near; one that is
+          // already near stays where native queued it.
+          if (requested.has(id) && !farRequested.has(id)) {
             continue;
           }
-          requested.add(id);
-          deferred.delete(id);
-          if (zone.visible) {
-            visiblePosted.add(id);
-          } else {
-            visiblePosted.delete(id);
-          }
-          batch.push({ id: id, text: unit.text, visible: zone.visible });
-        } else if (requested.has(id)) {
-          requested.delete(id);
-          visiblePosted.delete(id);
-          deferred.add(id);
-          drops.push(id);
+          mark(unit, zone);
+          batch.push({
+            id: id,
+            text: unit.text,
+            visible: zone.visible,
+            lane: laneOf(zone)
+          });
+          continue;
         }
+        if (!requested.has(id) || farRequested.has(id)) {
+          // Held back, or already posted as far: leaving the near zone changes
+          // nothing and no drop message is sent.
+          continue;
+        }
+        if (fillMode) {
+          // Native is filling the whole page, so a unit that scrolls away drops
+          // to the lowest lane instead of being taken out of its queue.
+          markFar(unit);
+          batch.push({ id: id, text: unit.text, visible: false, lane: "far" });
+          continue;
+        }
+        requested.delete(id);
+        visiblePosted.delete(id);
+        deferred.add(id);
+        setPromotion(anchor, id, false);
+        drops.push(id);
       }
       refreshPromotion(anchor);
     }
-    postUnits(batch);
     postDrops(drops);
+    flushDrops();
+    postUnits(batch);
+  }
+
+  // Rebuilt after a viewport change: the near margin is in pixels, so a new
+  // size needs new observers and a fresh classification of the anchors already
+  // tracked.
+  function rebuildLazyObservers() {
+    if (lazyObserver) {
+      lazyObserver.disconnect();
+      lazyObserver = null;
+    }
+    if (promoObserver) {
+      promoObserver.disconnect();
+      promoObserver = null;
+    }
+    promoAnchors = new Set();
+    if (!lazyMode) {
+      return;
+    }
+    ensureLazyObserver();
+    ensurePromotionObserver();
+    var anchors = [];
+    anchorUnits.forEach(function (ids, anchor) {
+      anchors.push(anchor);
+    });
+    for (var i = 0; i < anchors.length; i++) {
+      if (lazyObserver) {
+        try {
+          lazyObserver.observe(anchors[i]);
+        } catch (error) {
+          // Detached anchor; it can never come near.
+        }
+      }
+    }
+    for (i = 0; i < anchors.length; i++) {
+      refreshPromotion(anchors[i]);
+    }
+  }
+
+  function reclassifyAnchors() {
+    var entries = [];
+    anchorUnits.forEach(function (ids, anchor) {
+      entries.push({ target: anchor });
+    });
+    if (entries.length) {
+      onIntersection(entries);
+    }
+  }
+
+  function onResize() {
+    if (!active || !lazyMode) {
+      return;
+    }
+    if (resizeTimer !== null) {
+      window.clearTimeout(resizeTimer);
+    }
+    resizeTimer = window.setTimeout(function () {
+      resizeTimer = null;
+      if (!active || !lazyMode) {
+        return;
+      }
+      if (nearMargin() === nearMarginValue && lazyObserver) {
+        return;
+      }
+      rebuildLazyObservers();
+      reclassifyAnchors();
+    }, DEBOUNCE_MS);
   }
 
   function prune() {
@@ -1914,11 +2664,18 @@
         "title",
         "alt",
         "placeholder",
-        "aria-label"
+        "aria-label",
+        // Eligibility itself: a paragraph or subtree switched on or off by
+        // translate, notranslate or contenteditable needs a rescan even when
+        // its text did not change.
+        "translate",
+        "class",
+        "contenteditable"
       ]
     });
     window.addEventListener("popstate", onRouteChange);
     window.addEventListener("hashchange", onRouteChange);
+    window.addEventListener("resize", onResize);
     document.addEventListener("visibilitychange", onVisibilityChange);
   }
 
@@ -1931,8 +2688,13 @@
       window.clearTimeout(timer);
       timer = null;
     }
+    if (resizeTimer !== null) {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = null;
+    }
     window.removeEventListener("popstate", onRouteChange);
     window.removeEventListener("hashchange", onRouteChange);
+    window.removeEventListener("resize", onResize);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     stopLazy();
     active = false;
@@ -1964,17 +2726,33 @@
   function writeRun(unit, text) {
     var nodes = unit.nodes;
     var originals = unit.originals;
+    var parents = unit.parents;
     if (!nodes.length) {
       return false;
     }
-    var connected = false;
+    // The answer was built from these nodes: every one of them must still be in
+    // the document, under the parent it was read from, in the same order. A
+    // page that moved or removed one has changed the sentence, and writing the
+    // old answer would empty the wrong node.
     for (var c = 0; c < nodes.length; c++) {
-      if (nodes[c].isConnected) {
-        connected = true;
-        break;
+      if (!nodes[c].isConnected) {
+        return false;
+      }
+      if (parents) {
+        if (nodes[c].parentNode !== parents[c]) {
+          return false;
+        }
+        if (c > 0 && parents[c] === parents[c - 1] && nodes[c - 1].nextSibling !== nodes[c]) {
+          return false;
+        }
       }
     }
-    if (!connected) {
+
+    // The answer was built from one run: the nodes must still be one run. A
+    // boundary the page put between two of them has split the sentence, and
+    // writing the whole answer into the first node would empty the text on the
+    // far side of that boundary.
+    if (!runIntact(nodes)) {
       return false;
     }
 
@@ -2027,8 +2805,12 @@
     var original = unit.original;
     var lead = original.match(/^\s*/)[0];
     var trail = original.match(/\s*$/)[0];
-    writtenTitle = lead + text + trail;
-    document.title = writtenTitle;
+    var value = lead + text + trail;
+    document.title = value;
+    // Record the element the assignment produced and the raw text it holds, so
+    // a later title-element replacement stays distinguishable from a text edit.
+    writtenTitle = value;
+    writtenTitleNode = titleElement();
     return true;
   }
 
@@ -2143,6 +2925,22 @@
       }
     }
     return checkPlacement(unit, root) ? root : null;
+  }
+
+  // An answer whose markers hold no words at all, only padding: writing it
+  // would empty the paragraph and leave its links blank.
+  function hasWords(node) {
+    for (var i = 0; i < node.children.length; i++) {
+      var child = node.children[i];
+      if (child.type === "text") {
+        if (/\S/.test(child.value)) {
+          return true;
+        }
+      } else if (hasWords(child)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function firstChar(items) {
@@ -2464,7 +3262,9 @@
     }
     settleMutations();
     var parsed = parseAnswer(unit, text);
-    if (!parsed) {
+    // Markers and padding are not a translation: a page that would lose every
+    // word falls back to its runs, which are translated one by one.
+    if (!parsed || !hasWords(parsed)) {
       return "fallback";
     }
     var placed = placeTree(unit, parsed);
@@ -2499,6 +3299,57 @@
     publish(units);
   }
 
+  // A node that now sits in a skipped subtree: translate="no" inherited from an
+  // ancestor, notranslate, a SKIP tag, or contenteditable. Editability is not
+  // inherited by the scan's bookkeeping, so it is rechecked when a pending
+  // answer arrives.
+  function inSkippedSubtree(node) {
+    var element = node && node.nodeType === 1 ? node : node ? node.parentElement : null;
+    for (; element; element = element.parentElement) {
+      if (isSkipped(element)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // The unit's source still belongs to a translatable, non-editable subtree. A
+  // page that turned a collected paragraph into an editor while an answer was
+  // pending must not have that answer written into it. For a marked block every
+  // element that travels inside it and every text node it was read from is
+  // checked too: a link that becomes editable while the block is pending owns
+  // its own text, and rebuilding the markers would overwrite it.
+  function stillEligible(unit) {
+    if (unit.kind === "title") {
+      return !(document.documentElement && translateOff(document.documentElement));
+    }
+    if (unit.kind === "attr") {
+      return !attributesSkipped(unit.element) && !ancestorNotranslate(unit.element);
+    }
+    var anchor = anchorOf(unit);
+    if (!anchor || inSkippedSubtree(anchor)) {
+      return false;
+    }
+    var i;
+    // A fallback run can cross inline elements, so its text nodes may sit in
+    // subtrees of their own: a link that becomes an editor while the answer is
+    // pending owns its text, and the write would empty the editor's node.
+    var texts = unit.kind === "run" ? unit.nodes || [] : unit.texts || [];
+    for (i = 0; i < texts.length; i++) {
+      if (inSkippedSubtree(texts[i])) {
+        return false;
+      }
+    }
+    if (unit.kind === "block" && unit.markers.length) {
+      for (i = 0; i < unit.markers.length; i++) {
+        if (inSkippedSubtree(unit.markers[i])) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   function apply(results) {
     if (!results || typeof results.length !== "number") {
       return 0;
@@ -2513,6 +3364,12 @@
       if (!unit) {
         continue;
       }
+      // A unit whose current text is not eligible is not pending work: it was
+      // not offered, so any reply for it is stale (for example text that became
+      // blank while the answer was in flight).
+      if (!isEligibleText(unit.text)) {
+        continue;
+      }
       // A source from an older version of the text is a stale reply; writing it
       // would show a translation of words the page no longer has.
       if (typeof result.source === "string" && result.source !== unit.text) {
@@ -2523,6 +3380,13 @@
         continue;
       }
       if (!sourceIntact(unit)) {
+        continue;
+      }
+      if (!stillEligible(unit)) {
+        // The page excluded this text while the answer was in flight. The
+        // offer is gone with it: when the exclusion lifts and the text is the
+        // same, it must be offered again instead of matching the old emission.
+        unit.lastEmitted = null;
         continue;
       }
       if (unit.kind === "run") {
@@ -2573,6 +3437,41 @@
     }
   }
 
+  // A saved node the page has put back somewhere else no longer belongs to
+  // this range: reinserting it would take it out of its new parent. Nodes
+  // inside the translated tree this script wrote are still ours (markers and
+  // non-text children travel with the block), and detached ones are waiting
+  // for the undo.
+  function savedNodeReused(unit, node) {
+    if (!node || !node.parentNode) {
+      return false;
+    }
+    var top = unit.writtenTop || [];
+    for (var parent = node; parent; parent = parent.parentNode) {
+      if (top.indexOf(parent) >= 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function savedNodesReused(unit) {
+    var lists = [unit.originalNodes || []];
+    if (unit.originalChildren) {
+      unit.originalChildren.forEach(function (nodes) {
+        lists.push(nodes);
+      });
+    }
+    for (var i = 0; i < lists.length; i++) {
+      for (var k = 0; k < lists[i].length; k++) {
+        if (savedNodeReused(unit, lists[i][k])) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   // Put the page's own nodes back, but only while the block still holds
   // exactly what this script wrote.
   function restoreBlock(unit) {
@@ -2582,7 +3481,7 @@
     }
     var top = unit.writtenTop;
     var original = unit.originalNodes;
-    if (!top || !original || !blockIntact(unit, top)) {
+    if (!top || !original || !blockIntact(unit, top) || savedNodesReused(unit)) {
       return;
     }
     var parent = unit.container;
@@ -2632,25 +3531,32 @@
           unit.element.setAttribute(unit.name, unit.original);
         }
       } else {
-        if (writtenTitle !== null && document.title === writtenTitle) {
+        if (titleIsOurs()) {
           document.title = unit.original;
         }
       }
       restored++;
     });
     registry = new Map();
+    cappedUnits = 0;
     nodeToUnit = new WeakMap();
     attrUnits = new WeakMap();
     nodeOriginal = new WeakMap();
     writtenText = new WeakMap();
+    replacedText = new WeakSet();
     writtenAttr = new WeakMap();
     fallbackText = new WeakMap();
     titleUnit = null;
     writtenTitle = null;
+    writtenTitleNode = null;
     return restored;
   }
 
   function start(options) {
+    // Taken before the page is read: anything this read reports is this seq or
+    // lower, and a message built after it is higher. Native compares the two
+    // instead of the order messages happened to arrive in.
+    var captured = seq++;
     if (
       options &&
       typeof options.maxUnits === "number" &&
@@ -2674,19 +3580,37 @@
     }
     prune();
     var ordered = collect(false);
-    flushDrops();
     var pending = [];
     for (var i = 0; i < ordered.length; i++) {
-      // Native drops units over its text limit without a word, so they are not
-      // offered (attributes and titles cannot be split).
-      if (!ordered[i].translated && ordered[i].text.length <= MAX_TEXT) {
+      if (ordered[i].translated) {
+        continue;
+      }
+      // The same eligibility rule as collection: native drops units over its
+      // text limit without a word, and text without letters is not offered at
+      // all. An ineligible revision stops being pending work, but keeps its
+      // originals, so valid text that returns is offered again.
+      if (isEligibleText(ordered[i].text)) {
         pending.push(ordered[i]);
+      } else {
+        forgetPending(ordered[i]);
       }
     }
-    var started = { lang: langOf(), sample: sampleOf(pending), units: [], deferred: 0 };
+    flushDrops();
+    var started = {
+      lang: langOf(),
+      sample: sampleOf(pending),
+      seq: captured,
+      units: [],
+      deferred: 0
+    };
     if (!lazyMode) {
       for (i = 0; i < pending.length; i++) {
-        started.units.push({ id: pending[i].id, text: pending[i].text, visible: true });
+        started.units.push({
+          id: pending[i].id,
+          text: pending[i].text,
+          visible: true,
+          lane: "visible"
+        });
       }
       return started;
     }
@@ -2710,10 +3634,20 @@
       return left.distance - right.distance || left.index - right.index;
     });
     for (i = 0; i < visible.length; i++) {
-      started.units.push({ id: visible[i].unit.id, text: visible[i].unit.text, visible: true });
+      started.units.push({
+        id: visible[i].unit.id,
+        text: visible[i].unit.text,
+        visible: true,
+        lane: "visible"
+      });
     }
     for (i = 0; i < near.length; i++) {
-      started.units.push({ id: near[i].unit.id, text: near[i].unit.text, visible: false });
+      started.units.push({
+        id: near[i].unit.id,
+        text: near[i].unit.text,
+        visible: false,
+        lane: "near"
+      });
     }
     started.deferred = pending.length - started.units.length;
     return started;
@@ -2726,13 +3660,85 @@
     var items = [];
     deferred.forEach(function (id) {
       var unit = registry.get(id);
-      if (unit && !unit.translated) {
-        items.push({ id: unit.id, text: unit.text, visible: false });
+      if (!unit || unit.translated) {
+        return;
       }
+      if (!isEligibleText(unit.text)) {
+        forgetPending(unit);
+        return;
+      }
+      items.push({ id: unit.id, text: unit.text, visible: false, lane: "far" });
     });
     stopLazy();
     postUnits(items);
     return items.length;
+  }
+
+  /**
+   * The background fill. Native calls this once the visible and near work is
+   * done and asks for the rest of the page: every held-back unit is posted as
+   * lane "far", closest to the viewport first, and from then on changes away
+   * from the viewport are posted straight away instead of being deferred.
+   * Observers keep running, so a unit that comes near still moves up.
+   */
+  function fill() {
+    if (!active || !lazyMode) {
+      return 0;
+    }
+    fillMode = true;
+    var pending = [];
+    deferred.forEach(function (id) {
+      var unit = registry.get(id);
+      if (!unit || unit.translated) {
+        return;
+      }
+      // A revision that became ineligible is taken out of the pending work
+      // instead of being posted; valid text that returns is offered again.
+      if (!isEligibleText(unit.text)) {
+        forgetPending(unit);
+        return;
+      }
+      if (farRequested.has(id)) {
+        return;
+      }
+      pending.push(unit);
+    });
+    var entries = [];
+    for (var i = 0; i < pending.length; i++) {
+      var zone = zoneOfUnit(pending[i]);
+      entries.push({ unit: pending[i], index: i, distance: zone.distance });
+    }
+    // Closest to the viewport first. Zero-rect anchors report Infinity, so they
+    // go last; ties (and zero rects) keep document order.
+    entries.sort(compareByDistance);
+    var items = [];
+    for (i = 0; i < entries.length; i++) {
+      var unit = entries[i].unit;
+      markFar(unit);
+      items.push({ id: unit.id, text: unit.text, visible: false, lane: "far" });
+    }
+    flushDrops();
+    postUnits(items);
+    return items.length;
+  }
+
+  function compareByDistance(left, right) {
+    if (left.distance !== right.distance) {
+      return left.distance - right.distance;
+    }
+    var a = anchorOf(left.unit);
+    var b = anchorOf(right.unit);
+    if (a && b && a !== b) {
+      var position = a.compareDocumentPosition(b);
+      // DOCUMENT_POSITION_FOLLOWING: b comes after a.
+      if (position & 4) {
+        return -1;
+      }
+      if (position & 2) {
+        return 1;
+      }
+    }
+    return left.index - right.index;
   }
 
   function isActive() {
@@ -2743,6 +3749,7 @@
     value: {
       start: start,
       eager: eager,
+      fill: fill,
       apply: apply,
       restore: restore,
       isActive: isActive

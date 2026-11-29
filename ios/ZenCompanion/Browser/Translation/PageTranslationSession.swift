@@ -98,16 +98,28 @@ struct PageTranslationTask: ViewModifier {
 private struct PageTranslationSessionHost: ViewModifier {
     var translator: PageTranslator
     @State private var configuration: TranslationSession.Configuration?
+    /// The request the configuration was made for. A session created for an
+    /// older request is handed back with that request's id, so the translator
+    /// can refuse it instead of consuming the newer job's request.
+    @State private var configurationRequestID: UUID?
 
     func body(content: Content) -> some View {
-        content
+        // Captured by value with the configuration: the task for an older
+        // configuration passes its own request's id, not the newest one.
+        let sessionRequestID = configurationRequestID
+        return content
             .translationTask(configuration) { session in
-                await translator.resume(with: ApplePageTextTranslator(session: session))
+                guard let sessionRequestID else { return }
+                await translator.resume(
+                    with: ApplePageTextTranslator(session: session),
+                    requestID: sessionRequestID
+                )
             }
             .onChange(of: translator.request) { _, request in
                 guard let request else { return }
                 let source = Locale.Language(identifier: request.source)
                 let target = Locale.Language(identifier: request.target)
+                configurationRequestID = request.id
                 if configuration?.source == source, configuration?.target == target {
                     // The same languages again: re-open the session for this job.
                     configuration?.invalidate()

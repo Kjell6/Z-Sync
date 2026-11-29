@@ -3,6 +3,7 @@ package de.kjell.zencompanion
 import de.kjell.zencompanion.data.SiteTranslationRule
 import de.kjell.zencompanion.ui.browser.translation.LanguageDetecting
 import de.kjell.zencompanion.ui.browser.translation.LanguagePacks
+import de.kjell.zencompanion.ui.browser.translation.PageTextLane
 import de.kjell.zencompanion.ui.browser.translation.PageTextResult
 import de.kjell.zencompanion.ui.browser.translation.PageTextSnapshot
 import de.kjell.zencompanion.ui.browser.translation.PageTextTranslating
@@ -16,6 +17,7 @@ import de.kjell.zencompanion.ui.browser.translation.PageTranslationScripting
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
 import de.kjell.zencompanion.ui.browser.translation.PageTranslator
 import de.kjell.zencompanion.ui.browser.translation.SiteRuleAction
+import de.kjell.zencompanion.ui.browser.translation.TranslationDownloadPrompts
 import de.kjell.zencompanion.ui.browser.translation.parsePageTextSnapshot
 import de.kjell.zencompanion.ui.browser.translation.parsePageTranslationMessage
 import de.kjell.zencompanion.ui.browser.translation.siteRuleAction
@@ -59,7 +61,9 @@ class PageTranslatorTests {
 
         assertTrue(queue.hasVisible)
         assertEquals(3, queue.size)
-        assertEquals(listOf(2, 1, 3), queue.next(limit = 8).map { it.id })
+        // One lane per chunk: the visible unit alone, then the near ones.
+        assertEquals(listOf(2), queue.next(limit = 8).map { it.id })
+        assertEquals(listOf(1, 3), queue.next(limit = 8).map { it.id })
         assertTrue(queue.isEmpty)
     }
 
@@ -79,8 +83,12 @@ class PageTranslatorTests {
         queue.enqueue(listOf(PageTextUnit(3, "near three", visible = true)))
 
         assertEquals(3, queue.size)
+        // The promoted unit is visible, so it is a chunk of its own; the near
+        // ones follow in the next chunk.
+        val promoted = queue.next(limit = 8)
+        assertEquals(listOf(3), promoted.map { it.id })
         val taken = queue.next(limit = 8)
-        assertEquals(listOf(3, 2, 1), taken.map { it.id })
+        assertEquals(listOf(2, 1), taken.map { it.id })
         // The newest text is the one the engine gets.
         assertEquals("changed", taken.last().text)
     }
@@ -105,6 +113,25 @@ class PageTranslatorTests {
     }
 
     @Test
+    fun theQueueIgnoresADropBuiltBeforeTheUnitWasPosted() {
+        val queue = PageTranslationQueue()
+        queue.enqueue(listOf(PageTextUnit(1, "newer", PageTextLane.VISIBLE, seq = 10)))
+
+        // The snapshot read this text after the drop was built: the drop is
+        // stale and must not take the newer text out of the queue.
+        queue.drop(listOf(1), seq = 5)
+        assertTrue(queue.contains(1))
+
+        queue.drop(listOf(1), seq = 11)
+        assertFalse(queue.contains(1))
+
+        // A drop that carries no seq keeps the older rule.
+        queue.enqueue(listOf(PageTextUnit(2, "old", PageTextLane.NEAR)))
+        queue.drop(listOf(2))
+        assertFalse(queue.contains(2))
+    }
+
+    @Test
     fun theQueueStopsTakingNewNearUnitsAtThePageLimit() {
         // Zero would make every expectation below pass with an empty queue.
         assertTrue(PageTranslationMaxSnapshotUnits > 0)
@@ -123,10 +150,136 @@ class PageTranslatorTests {
         assertTrue(queue.hasVisible)
 
         // The visible unit goes first, and the queued one comes back updated.
-        val taken = queue.next(limit = queue.size)
-        assertEquals(PageTranslationMaxSnapshotUnits + 1, taken.size)
-        assertEquals(PageTextUnit(PageTranslationMaxSnapshotUnits + 2, "seen"), taken.first())
-        assertEquals("changed", taken.first { it.id == 1 }.text)
+        val first = queue.next(limit = queue.size)
+        assertEquals(1, first.size)
+        assertEquals(PageTextUnit(PageTranslationMaxSnapshotUnits + 2, "seen"), first.first())
+        val rest = queue.next(limit = queue.size)
+        assertEquals(PageTranslationMaxSnapshotUnits, rest.size)
+        assertEquals("changed", rest.first { it.id == 1 }.text)
+    }
+
+    @Test
+    fun theQueueTakesFarTextAfterTheTextNearTheViewport() {
+        val queue = PageTranslationQueue()
+        queue.enqueue(
+            listOf(
+                PageTextUnit(1, "far", PageTextLane.FAR),
+                PageTextUnit(2, "visible", PageTextLane.VISIBLE),
+                PageTextUnit(3, "near", PageTextLane.NEAR),
+                PageTextUnit(4, "far too", PageTextLane.FAR),
+            ),
+        )
+
+        assertEquals(listOf(2), queue.next(limit = 2).map { it.id })
+        assertTrue(queue.hasNear)
+        assertTrue(queue.hasFar)
+        // The near lane, then the far one, each a chunk of its own.
+        assertEquals(listOf(3), queue.next(limit = 8).map { it.id })
+        assertEquals(listOf(1, 4), queue.next(limit = 8).map { it.id })
+        assertTrue(queue.isEmpty)
+    }
+
+    @Test
+    fun theQueueMovesAUnitBetweenLanes() {
+        val queue = PageTranslationQueue()
+        queue.enqueue(
+            listOf(
+                PageTextUnit(1, "far one", PageTextLane.FAR),
+                PageTextUnit(2, "far two", PageTextLane.FAR),
+                PageTextUnit(3, "near three", PageTextLane.NEAR),
+            ),
+        )
+
+        // The script re-posts a unit when it moves instead of dropping it: the
+        // id keeps its newest text and changes lane.
+        queue.enqueue(listOf(PageTextUnit(2, "far two", PageTextLane.NEAR)))
+        queue.enqueue(listOf(PageTextUnit(3, "near three", PageTextLane.FAR)))
+
+        assertEquals(3, queue.size)
+        val taken = queue.next(limit = 8)
+        // Lane priority per chunk: the near unit first, then the far ones.
+        assertEquals(listOf(2), taken.map { it.id })
+        assertEquals(listOf(PageTextLane.NEAR), taken.map { it.lane })
+        val rest = queue.next(limit = 8)
+        assertEquals(listOf(1, 3), rest.map { it.id })
+        assertEquals(listOf(PageTextLane.FAR, PageTextLane.FAR), rest.map { it.lane })
+    }
+
+    @Test
+    fun theQueueLeavesOutFarUnitsFirstAtThePageLimit() {
+        val queue = PageTranslationQueue()
+        queue.enqueue(
+            (1 until PageTranslationMaxSnapshotUnits).map {
+                PageTextUnit(it, "text $it", PageTextLane.NEAR)
+            },
+        )
+
+        // The last place goes to the near unit; the far one is the first left out.
+        val farId = PageTranslationMaxSnapshotUnits
+        val nearId = PageTranslationMaxSnapshotUnits + 1
+        queue.enqueue(
+            listOf(
+                PageTextUnit(farId, "far", PageTextLane.FAR),
+                PageTextUnit(nearId, "near", PageTextLane.NEAR),
+            ),
+        )
+
+        assertEquals(PageTranslationMaxSnapshotUnits, queue.size)
+        assertFalse(queue.contains(farId))
+        assertTrue(queue.contains(nearId))
+    }
+
+    @Test
+    fun aSnapshotUsesThePageSeqNotTheOrderMessagesArrivedIn() {
+        val queue = PageTranslationQueue()
+        // Both posts arrived before the snapshot's answer, but the page built
+        // one before its read began (seq 1) and one after it (seq 3).
+        queue.enqueue(
+            listOf(
+                PageTextUnit(1, "Old", PageTextLane.NEAR, seq = 1),
+                PageTextUnit(2, "Newer", PageTextLane.NEAR, seq = 3),
+            ),
+        )
+
+        queue.mergeSnapshot(
+            listOf(
+                PageTextUnit(1, "New", PageTextLane.NEAR, seq = 2),
+                PageTextUnit(2, "New two", PageTextLane.NEAR, seq = 2),
+            ),
+            seq = 2,
+        )
+
+        val taken = queue.next(limit = 8)
+        assertEquals(2, taken.size)
+        // The snapshot read the page after "Old" was posted: it wins.
+        assertEquals("New", taken.single { it.id == 1 }.text)
+        // "Newer" was posted after the read: the snapshot must not replace it.
+        assertEquals("Newer", taken.single { it.id == 2 }.text)
+    }
+
+    @Test
+    fun aSnapshotDropsQueuedTextTheFreshReadMovedOutOfRange() {
+        val queue = PageTranslationQueue()
+        queue.enqueue(
+            listOf(
+                PageTextUnit(1, "Visible", PageTextLane.VISIBLE, seq = 1),
+                PageTextUnit(2, "Near", PageTextLane.NEAR, seq = 1),
+                PageTextUnit(3, "Posted later", PageTextLane.NEAR, seq = 6),
+            ),
+        )
+
+        // The fresh read saw the page after seq 5: it reports only unit 2 as
+        // near. Unit 1 was held back (or dropped), so it must not run as
+        // visible ahead of the text the read still sees.
+        queue.mergeSnapshot(
+            listOf(PageTextUnit(2, "Near", PageTextLane.NEAR, seq = 5)),
+            seq = 5,
+        )
+
+        assertFalse(queue.contains(1))
+        // Text posted after the read keeps its place.
+        assertTrue(queue.contains(3))
+        assertEquals(listOf(2, 3), queue.next(limit = 8).map { it.id }.sorted())
     }
 
     // MARK: - The translator
@@ -142,8 +295,8 @@ class PageTranslatorTests {
         advanceUntilIdle()
 
         // Eight at a time while text on screen is left, then the near ones in
-        // bigger chunks. The last visible chunk tops up with near text.
-        assertEquals(listOf(8, 8, 8, 16), engine.calls.map { it.size })
+        // bigger chunks. A chunk never mixes the lanes.
+        assertEquals(listOf(8, 8, 4, 20), engine.calls.map { it.size })
         // The reader's viewport is all the engine ever sees first.
         assertEquals(
             (1..40).toList(),
@@ -174,6 +327,93 @@ class PageTranslatorTests {
         advanceUntilIdle()
         assertEquals(28, scripting.applied.size)
         assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    // MARK: - The rest of the page
+
+    @Test
+    fun asksForTheRestOfThePageOnceAndTranslatesItLast() = runTest {
+        val visible = (1..2).map { PageTextUnit(it, "visible $it") }
+        val near = (101..102).map { PageTextUnit(it, "near $it", PageTextLane.NEAR) }
+        val far = (201..202).map { PageTextUnit(it, "far $it", PageTextLane.FAR) }
+        val scripting = FakeScripting(snapshot = snapshot(visible + near))
+        val engine = FakeEngine()
+        val translator = pageTranslator(scripting, engine)
+        scripting.onFill = { translator.receive(far) }
+
+        translator.translate()
+        advanceUntilIdle()
+
+        // Asked for once, when nothing around the viewport is left.
+        assertEquals(1, scripting.fills)
+        assertEquals(
+            (1..2).map { "visible $it" } + (101..102).map { "near $it" } + (201..202).map { "far $it" },
+            engine.calls.flatten(),
+        )
+        assertEquals(6, scripting.applied.size)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    @Test
+    fun aFarUnitPostedAgainAsNearGoesBeforeFarTextBehindIt() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val visible = (1..8).map { PageTextUnit(it, "visible $it") }
+        val scripting = FakeScripting(snapshot = snapshot(visible))
+        val engine = FakeEngine(gate = gate)
+        val translator = pageTranslator(scripting, engine)
+
+        translator.translate()
+        runCurrent()
+        // The first chunk is in the engine while the page reports three far
+        // units, then the reader scrolls to the last of them.
+        translator.receive(
+            listOf(
+                PageTextUnit(200, "far 200", PageTextLane.FAR),
+                PageTextUnit(201, "far 201", PageTextLane.FAR),
+                PageTextUnit(202, "far 202", PageTextLane.FAR),
+            ),
+        )
+        translator.receive(listOf(PageTextUnit(202, "far 202", PageTextLane.NEAR)))
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        // The promoted unit comes before the far text behind it, in a chunk of
+        // its own: the near lane goes before the far one.
+        assertEquals(3, engine.calls.size)
+        assertEquals(listOf("far 202"), engine.calls[1])
+        assertEquals(listOf("far 200", "far 201"), engine.calls[2])
+    }
+
+    @Test
+    fun farWorkKeepsThePageTranslated() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val visible = listOf(PageTextUnit(1, "Hello"))
+        val far = (201..202).map { PageTextUnit(it, "far $it", PageTextLane.FAR) }
+        val scripting = FakeScripting(snapshot = snapshot(visible))
+        // The visible chunk answers; the far chunk after it waits.
+        val engine = FakeEngine(gate = gate, holdFrom = 1)
+        val translator = pageTranslator(scripting, engine)
+        scripting.onFill = { translator.receive(far) }
+
+        translator.translate()
+        advanceUntilIdle()
+
+        // The visible text is on the page and the far chunk is in the engine.
+        // The call itself is what proves it started: `fills` alone would pass
+        // even if the far request had not reached the engine yet.
+        assertEquals(2, engine.calls.size)
+        assertEquals(listOf("far 201", "far 202"), engine.calls[1])
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+        assertEquals(1, scripting.applied.size)
+        assertEquals(1, scripting.fills)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(3, scripting.applied.size)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+        // Asked for once, not again when the far lane ran out.
+        assertEquals(1, scripting.fills)
     }
 
     @Test
@@ -300,19 +540,22 @@ class PageTranslatorTests {
 
     @Test
     fun showingTheOriginalDropsLateResults() = runTest {
-        val gate = CompletableDeferred<Unit>()
         val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
-        val engine = FakeEngine(gate = gate)
+        val engine = LateAnswerEngine()
         val translator = pageTranslator(scripting, engine)
 
         translator.translate()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(PageTranslationState.Translating, translator.state.value)
 
         translator.showOriginal()
-        gate.complete(Unit)
+        advanceUntilIdle()
+        // The engine answers after the job is gone, as Apple's does while its
+        // call winds down: the run token is what keeps that write out.
+        engine.release()
         advanceUntilIdle()
 
+        assertEquals(1, engine.deliveries)
         assertEquals(PageTranslationState.Idle, translator.state.value)
         assertTrue(scripting.applied.isEmpty())
         assertTrue(scripting.restores >= 1)
@@ -349,6 +592,54 @@ class PageTranslatorTests {
     }
 
     @Test
+    fun aSecondFailedUndoStillOffersShowOriginal() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        scripting.failsRestore = true
+        val translator = pageTranslator(scripting, FakeEngine())
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+
+        // The job that wrote is gone after the first undo, but the page still
+        // holds its text: a second failure has to keep the undo on offer too.
+        translator.showOriginal()
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+
+        translator.showOriginal()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+        assertEquals(2, scripting.restores)
+    }
+
+    @Test
+    fun aCancelledRunThatNeverWroteGoesIdleEvenWhenTheUndoFails() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val scripting = SlowStartScripting(snapshot(listOf(PageTextUnit(1, "Hello"))), gate)
+        // The page never installed the script, so the undo has nothing to run.
+        scripting.failsRestore = true
+        val translator = pageTranslator(scripting, FakeEngine())
+
+        translator.translate()
+        runCurrent()
+        assertEquals(PageTranslationState.Preparing, translator.state.value)
+        assertEquals(1, scripting.starts)
+
+        // The reader shows the original before the page script was installed:
+        // nothing was written, so a failed undo must not offer the undo on a
+        // page that never changed.
+        translator.showOriginal()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertEquals(1, scripting.restores)
+        assertTrue(scripting.applied.isEmpty())
+    }
+
+    @Test
     fun neverWhileThePageIsBeingPreparedStopsIt() = runTest {
         val gate = CompletableDeferred<Unit>()
         val scripting = SlowStartScripting(snapshot(listOf(PageTextUnit(1, "Hello"))), gate)
@@ -358,6 +649,8 @@ class PageTranslatorTests {
         translator.translate()
         runCurrent()
         assertEquals(PageTranslationState.Preparing, translator.state.value)
+        // The worker really asked the page for its script.
+        assertEquals(1, scripting.starts)
 
         // Picking "Never translate" acts on a page that has written nothing yet.
         assertEquals(
@@ -372,6 +665,52 @@ class PageTranslatorTests {
         assertEquals(PageTranslationState.Idle, translator.state.value)
         assertTrue(engine.calls.isEmpty())
         assertTrue(scripting.applied.isEmpty())
+    }
+
+    @Test
+    fun anAutomaticRunStopsWhenTheSiteSaysNeverWhileItReads() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val scripting = SlowStartScripting(snapshot(listOf(PageTextUnit(1, "Hello"))), gate)
+        val engine = FakeEngine()
+        var rule = SiteTranslationRule.DEFAULT
+        val translator = pageTranslator(scripting, engine, currentSiteRule = { rule })
+
+        translator.autoTranslate()
+        runCurrent()
+        assertEquals(PageTranslationState.Preparing, translator.state.value)
+        assertEquals(1, scripting.starts)
+
+        // Another tab marks the site "Never translate" while this page is still
+        // being read. Nothing of this run may reach the page afterwards.
+        rule = SiteTranslationRule.NEVER
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(engine.calls.isEmpty())
+        assertTrue(scripting.applied.isEmpty())
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    @Test
+    fun aTapStillTranslatesWhileTheSiteSaysNever() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val scripting = SlowStartScripting(snapshot(listOf(PageTextUnit(1, "Hello"))), gate)
+        val engine = FakeEngine()
+        val translator = pageTranslator(
+            scripting,
+            engine,
+            currentSiteRule = { SiteTranslationRule.NEVER },
+        )
+
+        // The reader's own tap is a request of theirs, not the site's rule: it
+        // translates the page they asked for.
+        translator.translate()
+        runCurrent()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(listOf("Hello")), engine.calls)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
     }
 
     @Test
@@ -556,6 +895,10 @@ class PageTranslatorTests {
 
         translator.translate()
         advanceUntilIdle()
+        // The run has real work in flight: the zero-write check below is not
+        // passing because nothing ever started.
+        assertEquals(listOf(listOf("Hello")), engine.calls)
+        assertEquals(PageTranslationState.Translating, translator.state.value)
 
         translator.reset()
         gate.complete(Unit)
@@ -795,6 +1138,47 @@ class PageTranslatorTests {
     }
 
     @Test
+    fun aDropBuiltBeforeTheSnapshotSparesTheUnitItSawAgain() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val units = listOf(PageTextUnit(1, "Hello"), PageTextUnit(2, "Near", visible = false))
+        val scripting = SlowStartScripting(snapshot(units, seq = 7), gate)
+        val engine = FakeEngine()
+        val translator = pageTranslator(scripting, engine)
+
+        translator.translate()
+        runCurrent()
+
+        // Built before the read began (5 < 7): the page then saw the unit near
+        // again, so the snapshot holds the newer word and it is translated.
+        translator.drop(listOf(2), seq = 5)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(setOf(1, 2), scripting.applied.map { it.id }.toSet())
+        assertEquals(setOf("Hello", "Near"), engine.calls.flatten().toSet())
+    }
+
+    @Test
+    fun aDropBuiltAfterTheSnapshotKeepsTheUnitOut() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val units = listOf(PageTextUnit(1, "Hello"), PageTextUnit(2, "Near", visible = false))
+        val scripting = SlowStartScripting(snapshot(units, seq = 7), gate)
+        val engine = FakeEngine()
+        val translator = pageTranslator(scripting, engine)
+
+        translator.translate()
+        runCurrent()
+
+        // Built after the read (9 > 7): the unit left the near zone since.
+        translator.drop(listOf(2), seq = 9)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(listOf("Hello")), engine.calls)
+        assertEquals(listOf(1), scripting.applied.map { it.id })
+    }
+
+    @Test
     fun aUnitDroppedThenPostedAgainBeforeTheSnapshotIsTranslated() = runTest {
         val gate = CompletableDeferred<Unit>()
         val units = listOf(PageTextUnit(1, "Hello"), PageTextUnit(2, "Near", visible = false))
@@ -879,7 +1263,7 @@ class PageTranslatorTests {
     @Test
     fun aLiveMessageBeatsTheFreshSnapshotTakenBeforeIt() = runTest {
         val freshStart = CompletableDeferred<Unit>()
-        val scripting = GatedSecondStartScripting(snapshot(listOf(PageTextUnit(1, "Old"))), freshStart)
+        val scripting = GatedSecondStartScripting(snapshot(listOf(PageTextUnit(1, "Old")), seq = 2), freshStart)
         val packs = FakePacks(downloaded = false)
         val engine = FakeEngine()
         val translator = pageTranslator(scripting, engine, packs = packs)
@@ -889,10 +1273,69 @@ class PageTranslatorTests {
         assertEquals(PageTranslationState.NeedsDownload("en", "de"), translator.state.value)
 
         // The page changed after the fresh read was asked for but before its
-        // answer merged: that newer text has to win over the snapshot's copy.
+        // answer merged: that message's seq is higher than the read's, so the
+        // newer text wins even though both arrived before the merge.
         translator.confirmDownload()
         runCurrent()
-        translator.receive(listOf(PageTextUnit(1, "New")))
+        translator.receive(listOf(PageTextUnit(1, "New", seq = 3)))
+        freshStart.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(listOf("New")), engine.calls)
+        assertEquals("T:New", scripting.applied.single().text)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    @Test
+    fun textPostedBeforeTheFirstReadIsOrderedByThePageNotByItsArrival() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        // The read began at seq 2. Both posts arrived before its answer, but
+        // one was built before the read (seq 1) and one after it (seq 3).
+        val scripting = SlowStartScripting(
+            snapshot(
+                listOf(PageTextUnit(1, "Snapshot one"), PageTextUnit(2, "Snapshot two")),
+                seq = 2,
+            ),
+            gate,
+        )
+        val engine = FakeEngine()
+        val translator = pageTranslator(scripting, engine)
+
+        translator.translate()
+        runCurrent()
+        translator.receive(listOf(PageTextUnit(1, "Posted before", seq = 1)))
+        translator.receive(listOf(PageTextUnit(2, "Posted after", seq = 3)))
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        // The snapshot read the page after "Posted before" was built, so it
+        // replaces it; "Posted after" is newer than the read and stays.
+        assertEquals(
+            listOf("T:Posted after", "T:Snapshot one"),
+            scripting.applied.map { it.text }.sorted(),
+        )
+    }
+
+    @Test
+    fun aFreshSnapshotReplacesTextQueuedBeforeItWasRead() = runTest {
+        val freshStart = CompletableDeferred<Unit>()
+        val scripting = TwoSnapshotScripting(
+            first = snapshot(listOf(PageTextUnit(1, "Old")), seq = 1),
+            second = snapshot(listOf(PageTextUnit(1, "New")), seq = 2),
+            gate = freshStart,
+        )
+        val packs = FakePacks(downloaded = false)
+        val engine = FakeEngine()
+        val translator = pageTranslator(scripting, engine, packs = packs)
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.NeedsDownload("en", "de"), translator.state.value)
+
+        // The title changed from "Old" to "New" before the page was read again:
+        // the fresh answer is newer than the queue entry it replaces.
+        translator.confirmDownload()
+        runCurrent()
         freshStart.complete(Unit)
         advanceUntilIdle()
 
@@ -928,14 +1371,20 @@ class PageTranslatorTests {
 
         translator.translate()
         advanceUntilIdle()
-        // The near unit was posted after the visible one and then left the zone.
-        translator.receive(listOf(PageTextUnit(2, "Near", visible = false)))
+        // Two near units are posted, and only one leaves the zone: the other
+        // still reaches the engine, so the drop really removed something.
+        translator.receive(
+            listOf(
+                PageTextUnit(2, "Near", visible = false),
+                PageTextUnit(3, "Stays", visible = false),
+            ),
+        )
         translator.drop(listOf(2))
         gate.complete(Unit)
         advanceUntilIdle()
 
-        assertEquals(listOf(listOf("Hello")), engine.calls)
-        assertEquals(listOf(1), scripting.applied.map { it.id })
+        assertEquals(listOf("Hello", "Stays"), engine.calls.flatten())
+        assertEquals(listOf(1, 3), scripting.applied.map { it.id })
         assertEquals(PageTranslationState.Translated, translator.state.value)
     }
 
@@ -988,7 +1437,9 @@ class PageTranslatorTests {
         advanceUntilIdle()
 
         // The first chunk says the page cannot be written: the job gives up
-        // instead of calling itself translated.
+        // instead of calling itself translated. The write really reached
+        // apply(); only the page's refusal kept it out.
+        assertEquals(listOf(listOf(PageTextResult(1, "T:Hello", "Hello"))), scripting.applies)
         assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
         assertTrue(scripting.applied.isEmpty())
     }
@@ -1005,7 +1456,9 @@ class PageTranslatorTests {
         advanceUntilIdle()
 
         // The text the failed chunk held stays as it is; the visible part is
-        // written and the page counts as translated.
+        // written and the page counts as translated. The later chunk really
+        // reached the engine with texts 9 through 28.
+        assertEquals((9..28).map { "text $it" }, engine.calls[1])
         assertEquals(PageTranslationState.Translated, translator.state.value)
         assertEquals((1..8).toList(), scripting.applied.map { it.id }.sorted())
     }
@@ -1033,6 +1486,127 @@ class PageTranslatorTests {
 
         assertEquals(1, engine.calls.size)
         assertEquals(listOf("Hello", "Hello"), scripting.applied.map { it.source })
+    }
+
+    @Test
+    fun aFailedRollbackAfterAPartialWriteKeepsShowOriginal() = runTest {
+        val units = (1..6).map { PageTextUnit(it, "text $it") }
+        val scripting = FakeScripting(snapshot = snapshot(units))
+        // One group reaches the page, then the rest of the chunk dies.
+        val engine = HalfFailingEngine(group = 3)
+        val translator = pageTranslator(scripting, engine)
+        // And the undo cannot reach the page either.
+        scripting.failsRestore = true
+
+        translator.translate()
+        advanceUntilIdle()
+
+        // The page holds three translated units the undo did not take back:
+        // the menu keeps offering it instead of saying the page failed.
+        assertEquals(3, scripting.applied.size)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+        assertEquals(
+            SiteRuleAction.SHOW_ORIGINAL,
+            siteRuleAction(SiteTranslationRule.NEVER, translator.state.value),
+        )
+        assertEquals(1, scripting.restores)
+
+        // The reader tries again, and this time the page gives its text back.
+        scripting.failsRestore = false
+        translator.showOriginal()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertEquals(2, scripting.restores)
+    }
+
+    @Test
+    fun aFailedRollbackAfterAPartialWriteStillFailsWhenTheOriginalComesBack() = runTest {
+        val units = (1..6).map { PageTextUnit(it, "text $it") }
+        val scripting = FakeScripting(snapshot = snapshot(units))
+        val engine = HalfFailingEngine(group = 3)
+        val translator = pageTranslator(scripting, engine)
+
+        translator.translate()
+        advanceUntilIdle()
+
+        // The undo worked: the page is its own again, so the failure stands.
+        assertEquals(3, scripting.applied.size)
+        assertEquals(1, scripting.restores)
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+    }
+
+    @Test
+    fun anEmptyEngineAnswerDoesNotReportATranslation() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val engine = EmptyAnswerEngine()
+        val translator = pageTranslator(scripting, engine)
+
+        translator.translate()
+        advanceUntilIdle()
+
+        // Nothing reached the page: it is still its own text, so the job did
+        // not translate it and says why. The request really reached the empty
+        // engine.
+        assertEquals(listOf(listOf("Hello")), engine.calls)
+        assertTrue(scripting.applied.isEmpty())
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+        assertEquals(1, scripting.restores)
+    }
+
+    @Test
+    fun anEmptyEngineAnswerStaysQuietForAutomaticTranslation() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val engine = EmptyAnswerEngine()
+        val translator = pageTranslator(scripting, engine)
+
+        translator.autoTranslate()
+        advanceUntilIdle()
+
+        // The automatic run really reached the engine: the empty page below is
+        // not just a run that never started.
+        assertEquals(listOf(listOf("Hello")), engine.calls)
+        assertTrue(scripting.applied.isEmpty())
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    @Test
+    fun anEmptyAnswerForTheOnlyNearTextDoesNotReportATranslation() = runTest {
+        // Nothing on screen: the page's only text is one paragraph below it.
+        val scripting = FakeScripting(
+            snapshot = snapshot(listOf(PageTextUnit(1, "Near", visible = false))),
+        )
+        val engine = EmptyAnswerEngine()
+        val translator = pageTranslator(scripting, engine)
+
+        translator.translate()
+        advanceUntilIdle()
+
+        // The engine really had the only text and had nothing for it: the page
+        // is still its own, so the menu offers a retry instead of Show original.
+        assertEquals(listOf(listOf("Near")), engine.calls)
+        assertTrue(scripting.applied.isEmpty())
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+    }
+
+    @Test
+    fun aPageWithNoTextAtAllTranslatesWhatArrivesLater() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(emptyList()))
+        val engine = FakeEngine()
+        val translator = pageTranslator(scripting, engine)
+
+        translator.translate()
+        advanceUntilIdle()
+
+        // Nothing to translate is not a failure: the worker stays for the
+        // text the page may still report.
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+        assertTrue(engine.calls.isEmpty())
+
+        translator.receive(listOf(PageTextUnit(2, "More text")))
+        advanceUntilIdle()
+
+        assertEquals(listOf("T:More text"), scripting.applied.map { it.text })
     }
 
     // MARK: - ML Kit's concurrency
@@ -1130,6 +1704,23 @@ class PageTranslatorTests {
     }
 
     @Test
+    fun aTitleReadThatFinishesAfterTheDocumentChangedIsDropped() {
+        val shown = mutableListOf<String>()
+        val titles = PageTitleReports { shown += it }
+        val read = titles.generation
+
+        // The read started on the old document and answers after a new one went
+        // into the page: its title is not this document's.
+        titles.documentChanged()
+        titles.report("Old page", read)
+
+        assertTrue(shown.isEmpty())
+        // The same title, read on the new document, is reported.
+        titles.report("Old page", titles.generation)
+        assertEquals(listOf("Old page"), shown)
+    }
+
+    @Test
     fun parsesUnitsFromThePageScript() {
         val message = parsePageTranslationMessage(
             """{"type":"units","units":[{"id":7,"text":"Hallo"},{"id":8,"text":"Welt","visible":false}]}""",
@@ -1147,10 +1738,47 @@ class PageTranslatorTests {
     }
 
     @Test
+    fun aMessageAndASnapshotCarryThePageSeq() {
+        val message = parsePageTranslationMessage(
+            """{"type":"units","seq":7,"units":[{"id":7,"text":"Hallo"}]}""",
+        )
+        assertEquals(listOf(7), (message as PageTranslationMessage.Units).units.map { it.seq })
+
+        // An older script said nothing: that counts as the lowest order.
+        val older = parsePageTranslationMessage(
+            """{"type":"units","units":[{"id":7,"text":"Hallo"}]}""",
+        )
+        assertEquals(listOf(0), (older as PageTranslationMessage.Units).units.map { it.seq })
+
+        val snapshot = parsePageTextSnapshot(
+            """{"seq":12,"units":[{"id":1,"text":"Hallo"}]}""",
+        )
+        assertEquals(12, snapshot?.seq)
+        assertEquals(listOf(12), snapshot?.units?.map { it.seq })
+        assertEquals(0, parsePageTextSnapshot("""{"units":[]}""")?.seq)
+    }
+
+    @Test
+    fun aSnapshotWithoutAUnitsArrayIsNotAccepted() {
+        // The script always says what it holds. Without the array nothing can
+        // be translated, and an empty list would report the page translated.
+        assertNull(parsePageTextSnapshot("""{"lang":"en","sample":"Some page text"}"""))
+        assertNull(parsePageTextSnapshot("""{"lang":"en","sample":"Some page text","units":{}}"""))
+        assertNull(parsePageTextSnapshot("""{"lang":"en","sample":"Some page text","units":null}"""))
+        // An empty page is still a page.
+        assertEquals(emptyList<PageTextUnit>(), parsePageTextSnapshot("""{"units":[]}""")?.units)
+    }
+
+    @Test
     fun parsesDropsFromThePageScript() {
         assertEquals(
             PageTranslationMessage.Drop(listOf(4, 9)),
             parsePageTranslationMessage("""{"type":"drop","ids":[4,9]}"""),
+        )
+        // The script's seq orders the drop against a snapshot's read.
+        assertEquals(
+            PageTranslationMessage.Drop(listOf(4, 9), 12),
+            parsePageTranslationMessage("""{"type":"drop","ids":[4,9],"seq":12}"""),
         )
         assertNull(parsePageTranslationMessage("""{"type":"drop","ids":[]}"""))
         assertNull(parsePageTranslationMessage("""{"type":"drop","ids":[4,"9"]}"""))
@@ -1208,6 +1836,44 @@ class PageTranslatorTests {
     }
 
     @Test
+    fun aSnapshotAndAMessageCarryTheLane() {
+        val snapshot = parsePageTextSnapshot(
+            """{"units":[
+                {"id":1,"text":"Hallo","visible":true,"lane":"visible"},
+                {"id":2,"text":"Welt","visible":false,"lane":"far"},
+                {"id":3,"text":"Ohne Angabe"},
+                {"id":4,"text":"Nicht sichtbar","visible":false}
+            ]}""",
+        )
+
+        // A missing lane comes from the old flag; the rest of the page is near.
+        assertEquals(
+            listOf(PageTextLane.VISIBLE, PageTextLane.FAR, PageTextLane.VISIBLE, PageTextLane.NEAR),
+            snapshot?.units?.map { it.lane },
+        )
+        assertEquals(listOf(true, false, true, false), snapshot?.units?.map { it.visible })
+
+        assertEquals(
+            PageTranslationMessage.Units(listOf(PageTextUnit(7, "Hallo", PageTextLane.FAR))),
+            parsePageTranslationMessage(
+                """{"type":"units","units":[{"id":7,"text":"Hallo","visible":false,"lane":"far"}]}""",
+            ),
+        )
+    }
+
+    @Test
+    fun anUnknownLaneMakesAUnitInvalid() {
+        // A unit the app cannot place is malformed, like any other wrong field.
+        assertNull(parsePageTranslationMessage("""{"type":"units","units":[{"id":7,"text":"x","lane":"middle"}]}"""))
+        assertNull(parsePageTranslationMessage("""{"type":"units","units":[{"id":7,"text":"x","lane":2}]}"""))
+        // A snapshot leaves that one unit out instead of the whole page.
+        val snapshot = parsePageTextSnapshot(
+            """{"units":[{"id":1,"text":"Hallo"},{"id":2,"text":"Kaputt","lane":"middle"}]}""",
+        )
+        assertEquals(listOf(PageTextUnit(1, "Hallo")), snapshot?.units)
+    }
+
+    @Test
     fun aSnapshotDropsOnlyTheUnitsItCannotUse() {
         val json = """{"lang":"en","sample":"Some page text","units":[
             {"id":1,"text":"Hallo"},
@@ -1222,10 +1888,721 @@ class PageTranslatorTests {
         assertEquals(listOf(PageTextUnit(1, "Hallo"), PageTextUnit(4, "Welt")), snapshot?.units)
     }
 
+    @Test
+    fun theQueueKeepsItsIndexThroughMovesAndDrops() {
+        val queue = PageTranslationQueue()
+        queue.enqueue((1..6).map { PageTextUnit(it, "text $it", PageTextLane.NEAR) })
+
+        // Two units are posted again into other lanes, and one of them is then
+        // dropped. The lane index has to follow both moves, or a stale place
+        // in the old lane would hand the unit out twice or never.
+        queue.enqueue(listOf(PageTextUnit(2, "two far", PageTextLane.FAR)))
+        queue.enqueue(listOf(PageTextUnit(5, "five visible", PageTextLane.VISIBLE)))
+        queue.drop(listOf(5))
+
+        assertEquals(5, queue.size)
+        assertFalse(queue.contains(5))
+        // The moved unit is at the end of its new lane, in the order posted.
+        val near = queue.next(limit = 8)
+        assertEquals(listOf(1, 3, 4, 6), near.map { it.id })
+        val far = queue.next(limit = 8)
+        assertEquals(listOf(2), far.map { it.id })
+        assertEquals("two far", far.single().text)
+        assertTrue(queue.isEmpty)
+    }
+
+    @Test
+    fun aRejectedVisibleWriteStillEndsTheVisiblePhase() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        // The page changed the text while the answer was on its way: the script
+        // skipped the write, so nothing reached the page.
+        scripting.rejectsWrites = true
+        val engine = FakeEngine()
+        val translator = pageTranslator(scripting, engine)
+
+        translator.translate()
+        advanceUntilIdle()
+
+        // The engine really answered the visible text; the page rejected it.
+        assertEquals(listOf(listOf("Hello")), engine.calls)
+        // The engine answered the text on screen, so the visible phase ends
+        // there. What the page did with the answer is the script's business: it
+        // re-emits the text the page changed.
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+        assertEquals(0, scripting.restores)
+        // The worker really handed the page the write it rejected.
+        assertEquals(listOf(listOf(PageTextResult(1, "T:Hello", "Hello"))), scripting.applies)
+        assertTrue(scripting.applied.isEmpty())
+
+        // The page reports its new text: it goes through the visible lane and
+        // is written, and the page stays translated.
+        scripting.rejectsWrites = false
+        translator.receive(listOf(PageTextUnit(1, "Hello there", PageTextLane.VISIBLE)))
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+        assertEquals("T:Hello there", scripting.applied.last().text)
+    }
+
+    @Test
+    fun aLaterChunkThatThrowsKeepsTheUndoOnOffer() = runTest {
+        val visible = (1..2).map { PageTextUnit(it, "visible $it") }
+        val near = (101..102).map { PageTextUnit(it, "near $it", PageTextLane.NEAR) }
+        val scripting = FakeScripting(snapshot = snapshot(visible + near))
+        val engine = FakeEngine(group = 1, failAfterFirstGroup = setOf(1))
+        val translator = pageTranslator(scripting, engine)
+
+        translator.translate()
+        advanceUntilIdle()
+
+        // The visible chunk answered and was written. The near chunk wrote its
+        // first unit and then threw: what landed stays, and the run is not
+        // called untranslated because of it.
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+        assertEquals(0, scripting.restores)
+        assertEquals(listOf(1, 2, 101), scripting.applied.map { it.id })
+    }
+
+    @Test
+    fun theEngineHavingNothingForTheVisibleTextFailsTheJob() = runTest {
+        val visible = (1..2).map { PageTextUnit(it, "visible $it") }
+        val near = (101..103).map { PageTextUnit(it, "near $it", PageTextLane.NEAR) }
+        val scripting = FakeScripting(snapshot = snapshot(visible + near))
+        val translator = pageTranslator(scripting, EmptyForVisibleEngine())
+
+        translator.translate()
+        advanceUntilIdle()
+
+        // Nothing on screen got an answer, so the near text having one does not
+        // make this a translated page.
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+        assertTrue(scripting.applied.isEmpty())
+        assertEquals(1, scripting.restores)
+    }
+
+    @Test
+    fun aStaleDropDoesNotRemoveNewerTextFromTheQueue() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val engine = FakeEngine(gate = gate)
+        val translator = pageTranslator(scripting, engine)
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, engine.calls.size)
+
+        // A post built after the snapshot is in the queue behind the held
+        // chunk; a drop built before that post must not take it out.
+        translator.receive(listOf(PageTextUnit(2, "Later", PageTextLane.VISIBLE, seq = 10)))
+        advanceUntilIdle()
+        translator.drop(listOf(2), seq = 5)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2, engine.calls.size)
+        assertEquals(listOf("Later"), engine.calls[1])
+    }
+
+    @Test
+    fun aBackgroundPageDoesNotConsumeTheDownloadQuestion() = runTest {
+        val prompts = TranslationDownloadPrompts()
+        val packs = FakePacks(downloaded = false)
+        val background = pageTranslator(
+            FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello")))),
+            FakeEngine(),
+            packs = packs,
+            automaticDownloads = prompts,
+        )
+        val foreground = pageTranslator(
+            FakeScripting(snapshot = snapshot(listOf(PageTextUnit(2, "Hello")))),
+            FakeEngine(),
+            packs = packs,
+            automaticDownloads = prompts,
+        )
+
+        // A page the reader is not looking at waits instead of asking.
+        background.autoTranslate(allowDownloadPrompt = false)
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Idle, background.state.value)
+
+        // The page on screen can still claim the pair for its own question.
+        foreground.autoTranslate()
+        advanceUntilIdle()
+        assertTrue(foreground.state.value is PageTranslationState.NeedsDownload)
+    }
+
+    @Test
+    fun aDeferredPageAsksOnceItIsOnScreen() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val translator = pageTranslator(
+            scripting,
+            FakeEngine(),
+            packs = FakePacks(downloaded = false),
+        )
+
+        translator.autoTranslate(allowDownloadPrompt = false)
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertEquals(1, scripting.starts)
+
+        // On screen the question can be shown, and the page asks for the pack.
+        translator.pageBecameActive()
+        advanceUntilIdle()
+        assertTrue(translator.state.value is PageTranslationState.NeedsDownload)
+        assertEquals(2, scripting.starts)
+    }
+
+    @Test
+    fun aPageThatLeftTheScreenWhilePreparingDoesNotClaimTheDownloadQuestion() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val scripting = SlowStartScripting(snapshot(listOf(PageTextUnit(1, "Hello"))), gate)
+        val packs = FakePacks(downloaded = false)
+        var active = true
+        val translator = pageTranslator(scripting, FakeEngine(), packs = packs, isActive = { active })
+
+        translator.autoTranslate(allowDownloadPrompt = true)
+        runCurrent()
+        assertEquals(PageTranslationState.Preparing, translator.state.value)
+
+        // The reader swiped to another page while this one was being read.
+        active = false
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        // The question can only be shown on screen: the pair is not claimed.
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertTrue(packs.downloads.isEmpty())
+
+        // Back on screen, the page asks its own question.
+        active = true
+        translator.pageBecameActive()
+        advanceUntilIdle()
+        assertTrue(translator.state.value is PageTranslationState.NeedsDownload)
+    }
+
+    @Test
+    fun aPageCoveredByTheOverviewWhilePreparingDoesNotClaimTheDownloadQuestion() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val scripting = SlowStartScripting(snapshot(listOf(PageTextUnit(1, "Hello"))), gate)
+        val packs = FakePacks(downloaded = false)
+        // The tab stays the active one: the overview only covers the page.
+        var visible = true
+        val translator = pageTranslator(
+            scripting,
+            FakeEngine(),
+            packs = packs,
+            isVisible = { visible },
+        )
+
+        translator.autoTranslate(allowDownloadPrompt = true)
+        runCurrent()
+        assertEquals(PageTranslationState.Preparing, translator.state.value)
+
+        // The reader opens the tab overview while the page is still being read.
+        // The active tab does not change, but the question would be under the
+        // overview, so it may not be claimed now.
+        visible = false
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertTrue(packs.downloads.isEmpty())
+
+        // The overview closes: the page is on screen and asks its own question.
+        visible = true
+        translator.pageBecameActive()
+        advanceUntilIdle()
+        assertTrue(translator.state.value is PageTranslationState.NeedsDownload)
+    }
+
+    @Test
+    fun aPageThatCameOnScreenWhilePreparingAsksWithoutAnotherSwitch() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val scripting = SlowStartScripting(snapshot(listOf(PageTextUnit(1, "Hello"))), gate)
+        val packs = FakePacks(downloaded = false)
+        var active = false
+        val translator = pageTranslator(scripting, FakeEngine(), packs = packs, isActive = { active })
+
+        // Automatic translation started while the page was in the background.
+        translator.autoTranslate(allowDownloadPrompt = false)
+        runCurrent()
+        assertEquals(PageTranslationState.Preparing, translator.state.value)
+
+        // The page came on screen before the page was even read.
+        active = true
+        translator.pageBecameActive()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        // The question is asked as preparation reaches it: no second switch.
+        assertTrue(translator.state.value is PageTranslationState.NeedsDownload)
+        assertEquals(1, scripting.starts)
+    }
+
+    @Test
+    fun aTranslateTapWhileTheUndoIsOnThePageRunsOnceItIsFree() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val gate = CompletableDeferred<Unit>()
+        scripting.restoreGate = gate
+        val translator = pageTranslator(scripting, FakeEngine())
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+
+        translator.showOriginal()
+        runCurrent()
+        assertEquals(1, scripting.restores)
+
+        // The undo is still on the page: a run started now would share the
+        // document with it, and the restore would wipe what it wrote. The tap
+        // waits for it instead of being lost.
+        translator.translate()
+        runCurrent()
+        assertEquals(1, scripting.starts)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        // The tap was not dropped: it ran once the page was free.
+        assertEquals(2, scripting.starts)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+        assertEquals(listOf("T:Hello", "T:Hello"), scripting.applied.map { it.text })
+    }
+
+    @Test
+    fun aSecondUndoWaitsForTheFirstOneOnThePage() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        scripting.restoreGates += first
+        scripting.restoreGates += second
+        val translator = pageTranslator(scripting, FakeEngine())
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+
+        translator.showOriginal()
+        runCurrent()
+        translator.showOriginal()
+        runCurrent()
+
+        // One undo at a time: the second waits behind the one on the page.
+        assertEquals(1, scripting.restores)
+
+        // The undo on the page owns the document: the tap waits for it.
+        translator.translate()
+        runCurrent()
+        assertEquals(1, scripting.starts)
+
+        // The first answers, and the second takes the page and holds it too.
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(2, scripting.restores)
+
+        translator.translate()
+        runCurrent()
+        assertEquals(1, scripting.starts)
+
+        second.complete(Unit)
+        advanceUntilIdle()
+
+        // The tap was not dropped: it runs once the last undo has answered.
+        assertEquals(2, scripting.starts)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    @Test
+    fun aTranslateTapWhileTheFailedUndoHandsOverRunsOnceItIsFree() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        scripting.restoreGates += first
+        scripting.restoreGates += second
+        // The job fails before it writes anything, so its own undo is the only
+        // one on the page.
+        val translator = pageTranslator(scripting, FakeEngine(failOn = setOf(0)))
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+        assertEquals(1, scripting.restores)
+
+        // A site rule shows the original while that undo is on the page: the
+        // undo it asks for queues behind the one there.
+        translator.showOriginal()
+        advanceUntilIdle()
+        assertEquals(1, scripting.restores)
+
+        // The first undo answers, and the queued one takes the page and holds it.
+        first.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(2, scripting.restores)
+
+        // The tap lands on the failure's state, before the queued undo is
+        // released. It must start nothing yet: that undo still owns the
+        // document, so the tap waits for it.
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+
+        second.complete(Unit)
+        advanceUntilIdle()
+
+        // The tap was not dropped: it ran once the page was free.
+        assertEquals(2, scripting.starts)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    @Test
+    fun anAutomaticTranslationWaitsForTheUndoOfTheLastJob() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val undo = CompletableDeferred<Unit>()
+        scripting.restoreGates += undo
+        // The job fails before it writes anything, so its own undo is the only
+        // one on the page.
+        val translator = pageTranslator(scripting, FakeEngine(failOn = setOf(0)))
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+
+        // Document B arrives while that undo is still on the old one, and the
+        // browser asks for it at once.
+        translator.reset()
+        translator.autoTranslate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+
+        undo.complete(Unit)
+        advanceUntilIdle()
+
+        // The request was not lost: it ran once the page was free.
+        assertEquals(2, scripting.starts)
+        assertEquals("T:Hello", scripting.applied.single().text)
+    }
+
+    @Test
+    fun aDeferredTranslationDoesNotTranslateTheNextDocument() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val undo = CompletableDeferred<Unit>()
+        scripting.restoreGates += undo
+        // The job fails before it writes anything, so its own undo is the only
+        // one on the page.
+        val translator = pageTranslator(scripting, FakeEngine(failOn = setOf(0)))
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+        assertEquals(1, scripting.starts)
+
+        // Document B arrives while the undo still owns the page, and B asks for
+        // a translation: an eligible Idle document, so only the pending undo
+        // holds the request back.
+        translator.reset()
+        translator.autoTranslate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+
+        // Document C loads before that undo answers.
+        translator.reset()
+        undo.complete(Unit)
+        advanceUntilIdle()
+
+        // The request belonged to B: C decides for itself, and its rule may be
+        // "Never translate".
+        assertEquals(1, scripting.starts)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    @Test
+    fun aNeverRuleDropsADeferredAutomaticTranslation() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val undo = CompletableDeferred<Unit>()
+        scripting.restoreGates += undo
+        // The job fails before it writes anything, so its own undo is the only
+        // one on the page.
+        val translator = pageTranslator(scripting, FakeEngine(failOn = setOf(0)))
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+
+        // The page asks for a translation while the undo still owns it, and the
+        // reader picks "Never translate" before that undo answers.
+        translator.autoTranslate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+        // The failure is cleared while the undo is gated, so the Idle guard is
+        // not what keeps the request from running: only the dropped request is.
+        translator.clearFailure()
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        translator.forgetDeferredAutoTranslation()
+
+        undo.complete(Unit)
+        advanceUntilIdle()
+
+        // The request is gone: the site the reader said no to stays as it is.
+        assertEquals(1, scripting.starts)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    @Test
+    fun anIdleDeferredAutomaticTranslationRunsWithoutANeverRule() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val undo = CompletableDeferred<Unit>()
+        scripting.restoreGates += undo
+        val translator = pageTranslator(scripting, FakeEngine(failOn = setOf(0)))
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+
+        // Same Idle setup as the Never case, without the reader saying no: the
+        // deferred request has to run, or the Never test proves nothing.
+        translator.autoTranslate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+        translator.clearFailure()
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+
+        undo.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2, scripting.starts)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    @Test
+    fun aNeverRuleDropsADeferredRuleTranslation() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val undo = CompletableDeferred<Unit>()
+        scripting.restoreGates += undo
+        // The job fails before it writes anything, so its own undo is the only
+        // one on the page.
+        val translator = pageTranslator(scripting, FakeEngine(failOn = setOf(0)))
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+
+        // "Always translate" asks for the page while the undo still owns it,
+        // and the reader picks "Never translate" before that undo answers.
+        translator.translateFromRule()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+        translator.forgetDeferredAutoTranslation()
+
+        undo.complete(Unit)
+        advanceUntilIdle()
+
+        // The rule's own request is gone: the site the reader said no to stays
+        // as it is.
+        assertEquals(1, scripting.starts)
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+    }
+
+    @Test
+    fun aDeferredRuleTranslationRunsWithoutANeverRule() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val undo = CompletableDeferred<Unit>()
+        scripting.restoreGates += undo
+        // The job fails before it writes anything, so its own undo is the only
+        // one on the page.
+        val translator = pageTranslator(scripting, FakeEngine(failOn = setOf(0)))
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+
+        // "Always translate" asks for the page while the undo still owns it.
+        translator.translateFromRule()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+
+        // Without a "Never translate" the request still runs: the control the
+        // other test needs, so it proves the rule's request itself starts.
+        undo.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2, scripting.starts)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    @Test
+    fun aDeferredRuleTranslationDoesNotRunAfterTheSiteSaysNever() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val undo = CompletableDeferred<Unit>()
+        scripting.restoreGates += undo
+        var rule = SiteTranslationRule.ALWAYS
+        val translator = pageTranslator(
+            scripting,
+            FakeEngine(failOn = setOf(0)),
+            currentSiteRule = { rule },
+        )
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+
+        // "Always translate" queues behind the undo; another tab then marks the
+        // site "Never translate" before that undo answers.
+        translator.translateFromRule()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+        rule = SiteTranslationRule.NEVER
+
+        undo.complete(Unit)
+        advanceUntilIdle()
+
+        // The replay re-reads the rule: the site the reader said no to stays.
+        assertEquals(1, scripting.starts)
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+    }
+
+    @Test
+    fun aNeverRuleDoesNotStopTheReadersDeferredTap() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val undo = CompletableDeferred<Unit>()
+        scripting.restoreGates += undo
+        val translator = pageTranslator(
+            scripting,
+            FakeEngine(failOn = setOf(0)),
+            currentSiteRule = { SiteTranslationRule.NEVER },
+        )
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+
+        // The reader's own tap waits behind the undo. The site rule does not
+        // apply to it, even when it says Never.
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+
+        undo.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2, scripting.starts)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    @Test
+    fun aNeverRuleKeepsTheReadersOwnDeferredTap() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val undo = CompletableDeferred<Unit>()
+        scripting.restoreGates += undo
+        val translator = pageTranslator(scripting, FakeEngine(failOn = setOf(0)))
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+
+        // The reader's own tap waits behind the undo; "Never translate" after
+        // it is about the site's rule, not about the page they just asked for.
+        translator.translate()
+        advanceUntilIdle()
+        translator.forgetDeferredAutoTranslation()
+
+        undo.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2, scripting.starts)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    @Test
+    fun aNeverRuleKeepsATapThatCameBeforeAlways() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        val undo = CompletableDeferred<Unit>()
+        scripting.restoreGates += undo
+        val translator = pageTranslator(scripting, FakeEngine(failOn = setOf(0)))
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+
+        // The reader taps while the rollback owns the page, then picks Always,
+        // then Never before the undo answers.
+        translator.translate()
+        translator.translateFromRule()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+        translator.forgetDeferredAutoTranslation()
+
+        undo.complete(Unit)
+        advanceUntilIdle()
+
+        // The rule's request is gone, the reader's own tap is not.
+        assertEquals(2, scripting.starts)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    @Test
+    fun aFailedRollbackKeepsTheUndoInsteadOfRunningADeferredTap() = runTest {
+        val scripting = FakeScripting(snapshot = snapshot(listOf(PageTextUnit(1, "Hello"))))
+        scripting.failsRestore = true
+        val undo = CompletableDeferred<Unit>()
+        scripting.restoreGate = undo
+        val translator = pageTranslator(scripting, HalfFailingEngine(group = 1))
+
+        translator.translate()
+        advanceUntilIdle()
+        // One unit reached the page before the engine failed, so the undo is
+        // on offer while the rollback runs.
+        assertEquals(1, scripting.applied.size)
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+
+        // The reader taps Translate page while the rollback is still pending.
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, scripting.starts)
+
+        undo.complete(Unit)
+        advanceUntilIdle()
+
+        // The page could not put its own text back: it still holds the
+        // translation, so no fresh job runs over it and the undo stays on offer.
+        assertEquals(1, scripting.starts)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+        assertEquals(
+            SiteRuleAction.SHOW_ORIGINAL,
+            siteRuleAction(SiteTranslationRule.NEVER, translator.state.value),
+        )
+    }
+
+    @Test
+    fun aVisibleWriteThatThrowsDoesNotAnswerThePage() = runTest {
+        val units = (1..10).map { PageTextUnit(it, "Phrase $it") }
+        val scripting = FakeScripting(snapshot = snapshot(units))
+        scripting.failsApply = true
+        val engine = EmptyFirstCallEngine()
+        val translator = pageTranslator(scripting, engine)
+
+        translator.translate()
+        advanceUntilIdle()
+
+        // The engine really answered the second visible chunk; the page never
+        // took it, so no visible text reached the page and the run failed.
+        assertEquals(listOf(8, 2), engine.calls.map { it.size })
+        // The second chunk did reach apply(): the write was attempted with
+        // units 9 and 10, and only the page's refusal kept them out.
+        assertEquals(listOf(listOf(9, 10)), scripting.applies.map { call -> call.map { it.id } })
+        assertTrue(scripting.applied.isEmpty())
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+        assertEquals(1, scripting.restores)
+    }
+
     // MARK: - Fakes
 
-    private fun snapshot(units: List<PageTextUnit>) =
-        PageTextSnapshot(lang = "en", sample = "Some page text", units = units)
+    private fun snapshot(units: List<PageTextUnit>, seq: Int = 0) =
+        PageTextSnapshot(lang = "en", sample = "Some page text", units = units, seq = seq)
 
     /**
      * The translator's scope. It shares the test's scheduler, so `advanceUntilIdle`
@@ -1240,6 +2617,10 @@ class PageTranslatorTests {
         packs: LanguagePacks = FakePacks(),
         detecting: LanguageDetecting = FakeDetecting("en"),
         target: String = "de",
+        automaticDownloads: TranslationDownloadPrompts = TranslationDownloadPrompts(),
+        isActive: () -> Boolean = { true },
+        isVisible: () -> Boolean = { true },
+        currentSiteRule: () -> SiteTranslationRule = { SiteTranslationRule.DEFAULT },
     ): PageTranslator = PageTranslator(
         scope = translationScope(),
         scripting = scripting,
@@ -1248,6 +2629,10 @@ class PageTranslatorTests {
         detecting = detecting,
         supportsLanguage = { true },
         targetLanguage = { target },
+        automaticDownloads = automaticDownloads,
+        isActive = isActive,
+        isVisible = isVisible,
+        currentSiteRule = currentSiteRule,
     )
 
     private class FakeScripting(var snapshot: PageTextSnapshot) : PageTranslationScripting {
@@ -1257,10 +2642,20 @@ class PageTranslatorTests {
         val applies = mutableListOf<List<PageTextResult>>()
         var restores = 0
         var starts = 0
+        var fills = 0
         var documentChanges = 0
+
+        /** What the page does when asked for the rest of itself. */
+        var onFill: (() -> Unit)? = null
 
         /** Makes a write fail, as a page that cannot take it. */
         var failsApply = false
+
+        /**
+         * The page takes none of the results it is handed: it had already
+         * changed that text, so the script skipped every one of them.
+         */
+        var rejectsWrites = false
 
         /** Makes the undo fail, as a page that never ran it. */
         var failsRestore = false
@@ -1268,23 +2663,38 @@ class PageTranslatorTests {
         /** Holds a write open, as the page does while it runs the script. */
         var applyGate: CompletableDeferred<Unit>? = null
 
+        /** Holds the undo open, so the test can tap while it is on the page. */
+        var restoreGate: CompletableDeferred<Unit>? = null
+
+        /** Holds each undo open in turn, so a second one can be seen waiting. */
+        val restoreGates = mutableListOf<CompletableDeferred<Unit>>()
+
         override suspend fun start(): PageTextSnapshot {
             starts++
             return snapshot
         }
 
-        override suspend fun apply(results: List<PageTextResult>) {
+        override suspend fun apply(results: List<PageTextResult>): Int {
             applies += results
             // Not cancellable: a write already handed to WebKit runs to the
             // end, so what comes after it must check the job itself.
             applyGate?.let { gate -> withContext(NonCancellable) { gate.await() } }
             if (failsApply) error("the page is gone")
+            if (rejectsWrites) return 0
             applied += results
+            return results.size
         }
 
         override suspend fun restore() {
             restores++
+            val gate = restoreGate ?: restoreGates.getOrNull(restores - 1)
+            gate?.let { withContext(NonCancellable) { it.await() } }
             if (failsRestore) error("the page is gone")
+        }
+
+        override suspend fun fill() {
+            fills++
+            onFill?.invoke()
         }
 
         override fun documentChanged() {
@@ -1298,17 +2708,29 @@ class PageTranslatorTests {
         private val gate: CompletableDeferred<Unit>,
     ) : PageTranslationScripting {
         val applied = mutableListOf<PageTextResult>()
+        var starts = 0
+        var restores = 0
+
+        /** Makes the undo fail, as a page that never installed the script. */
+        var failsRestore = false
 
         override suspend fun start(): PageTextSnapshot {
+            starts++
             gate.await()
             return snapshot
         }
 
-        override suspend fun apply(results: List<PageTextResult>) {
+        override suspend fun apply(results: List<PageTextResult>): Int {
             applied += results
+            return results.size
         }
 
-        override suspend fun restore() = Unit
+        override suspend fun restore() {
+            restores++
+            if (failsRestore) error("the page never installed the script")
+        }
+
+        override suspend fun fill() = Unit
     }
 
     /** A page that grew while its language pack was being downloaded. */
@@ -1329,16 +2751,18 @@ class PageTranslatorTests {
             }
         }
 
-        override suspend fun apply(results: List<PageTextResult>) {
+        override suspend fun apply(results: List<PageTextResult>): Int {
             applied += results
+            return results.size
         }
 
         override suspend fun restore() = Unit
+
+        override suspend fun fill() = Unit
     }
 
     /** A page whose second read waits, as it does after the pack downloaded. */
-    private class GatedSecondStartScripting(
-        private val snapshot: PageTextSnapshot,
+    private class GatedSecondStartScripting(        private val snapshot: PageTextSnapshot,
         private val gate: CompletableDeferred<Unit>,
     ) : PageTranslationScripting {
         val applied = mutableListOf<PageTextResult>()
@@ -1350,22 +2774,53 @@ class PageTranslatorTests {
             return snapshot
         }
 
-        override suspend fun apply(results: List<PageTextResult>) {
+        override suspend fun apply(results: List<PageTextResult>): Int {
             applied += results
+            return results.size
         }
 
         override suspend fun restore() = Unit
+
+        override suspend fun fill() = Unit
+    }
+
+    /** A page read twice with different text, as happens across a download. */
+    private class TwoSnapshotScripting(
+        private val first: PageTextSnapshot,
+        private val second: PageTextSnapshot,
+        private val gate: CompletableDeferred<Unit>? = null,
+    ) : PageTranslationScripting {
+        val applied = mutableListOf<PageTextResult>()
+        var starts = 0
+
+        override suspend fun start(): PageTextSnapshot {
+            starts++
+            if (starts == 1) return first
+            gate?.await()
+            return second
+        }
+
+        override suspend fun apply(results: List<PageTextResult>): Int {
+            applied += results
+            return results.size
+        }
+
+        override suspend fun restore() = Unit
+
+        override suspend fun fill() = Unit
     }
 
     /**
      * Translates in [group]-sized groups, as ML Kit answers. [gate] holds a
      * call open from call number [holdFrom] on, [failOn] makes that call fail,
+     * [failAfterFirstGroup] makes it write one group and then fail,
      * [afterFirstGroup] holds the call once its first group is written.
      */
     private class FakeEngine(
         private val gate: CompletableDeferred<Unit>? = null,
         private val group: Int = 6,
         private val failOn: Set<Int> = emptySet(),
+        private val failAfterFirstGroup: Set<Int> = emptySet(),
         private val holdFrom: Int = 0,
         private val afterFirstGroup: CompletableDeferred<Unit>? = null,
     ) : PageTextTranslating {
@@ -1384,6 +2839,7 @@ class PageTranslatorTests {
             while (at < texts.size) {
                 val end = minOf(at + group, texts.size)
                 each((at until end).map { index -> index to "T:${texts[index]}" })
+                if (call in failAfterFirstGroup) error("engine down")
                 if (afterFirstGroup != null && end == group) afterFirstGroup.await()
                 at = end
             }
@@ -1391,6 +2847,80 @@ class PageTranslatorTests {
 
         override fun close() {
             closes++
+        }
+    }
+
+    /** Writes its first group, then dies, as an engine can mid-chunk. */
+    private class HalfFailingEngine(private val group: Int) : PageTextTranslating {
+        override suspend fun translate(
+            texts: List<String>,
+            each: suspend (List<Pair<Int, String>>) -> Unit,
+        ) {
+            each((0 until minOf(group, texts.size)).map { index -> index to "T:${texts[index]}" })
+            error("engine down")
+        }
+    }
+
+    /** Has nothing for its first call, and answers the rest. */
+    private class EmptyFirstCallEngine : PageTextTranslating {
+        val calls = mutableListOf<List<String>>()
+
+        override suspend fun translate(
+            texts: List<String>,
+            each: suspend (List<Pair<Int, String>>) -> Unit,
+        ) {
+            calls += texts
+            val first = calls.size == 1
+            each(texts.indices.map { index -> index to if (first) "" else "T:${texts[index]}" })
+        }
+    }
+
+    /** Has no answer for the text on screen, and answers the rest. */
+    private class EmptyForVisibleEngine : PageTextTranslating {
+        override suspend fun translate(
+            texts: List<String>,
+            each: suspend (List<Pair<Int, String>>) -> Unit,
+        ) {
+            each(
+                texts.indices.map { index ->
+                    index to if (texts[index].startsWith("visible")) "" else "T:${texts[index]}"
+                },
+            )
+        }
+    }
+
+    /** Has no answer for any text, the way a model that gives up does. */
+    private class EmptyAnswerEngine : PageTextTranslating {
+        /** What the engine was asked, so a quiet run is proven to have reached it. */
+        val calls = mutableListOf<List<String>>()
+
+        override suspend fun translate(
+            texts: List<String>,
+            each: suspend (List<Pair<Int, String>>) -> Unit,
+        ) {
+            calls += texts
+            each(texts.indices.map { index -> index to "" })
+        }
+    }
+
+    /** Answers only once the test lets it, even when its job is already gone. */
+    private class LateAnswerEngine : PageTextTranslating {
+        var deliveries = 0
+        private val gate = CompletableDeferred<Unit>()
+
+        fun release() {
+            gate.complete(Unit)
+        }
+
+        override suspend fun translate(
+            texts: List<String>,
+            each: suspend (List<Pair<Int, String>>) -> Unit,
+        ) {
+            // The callback of a call already handed to the engine still runs,
+            // cancelled job or not.
+            withContext(NonCancellable) { gate.await() }
+            deliveries++
+            each(texts.indices.map { index -> index to "T:${texts[index]}" })
         }
     }
 

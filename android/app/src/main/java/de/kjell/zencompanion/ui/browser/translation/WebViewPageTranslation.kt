@@ -2,6 +2,7 @@ package de.kjell.zencompanion.ui.browser.translation
 
 import android.content.Context
 import android.webkit.WebView
+import de.kjell.zencompanion.data.SiteTranslationRule
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,8 +39,14 @@ object PageTranslationScript {
 internal class PageTitleReports(private val onPageTitle: (String) -> Unit) {
     private var reported: String? = null
 
-    fun report(title: String) {
-        if (title == reported) return
+    /** Counts documents. A read that started under an earlier one is dropped. */
+    var generation = 0
+        private set
+
+    fun report(title: String, since: Int = generation) {
+        // A read that started before a new document went into the page answers
+        // with that page's title, which is not this document's.
+        if (since != generation || title == reported) return
         reported = title
         onPageTitle(title)
     }
@@ -47,6 +54,7 @@ internal class PageTitleReports(private val onPageTitle: (String) -> Unit) {
     /** A new document: the same title there is not a repeat of this one's. */
     fun documentChanged() {
         reported = null
+        generation++
     }
 }
 
@@ -86,9 +94,9 @@ class WebViewPageTranslationScripting(
             ?: throw IllegalStateException("The page answered a shape it never promised.")
     }
 
-    override suspend fun apply(results: List<PageTextResult>) {
-        if (results.isEmpty()) return
-        val view = webView() ?: return
+    override suspend fun apply(results: List<PageTextResult>): Int {
+        if (results.isEmpty()) return 0
+        val view = webView() ?: return 0
         val payload = JSONArray().apply {
             results.forEach { result ->
                 put(
@@ -99,8 +107,13 @@ class WebViewPageTranslationScripting(
                 )
             }
         }.toString()
-        view.evaluate("window.__zTranslate.apply(JSON.parse(${JSONObject.quote(payload)}))")
+        val raw = view.evaluate("window.__zTranslate.apply(JSON.parse(${JSONObject.quote(payload)}))")
         reportTitle(view)
+        // The script answers how many results it wrote. A call the timeout cut
+        // off may still have landed, so it is not a write the worker can count;
+        // `mayHaveWritten` keeps the undo on offer for it.
+        return raw?.trim()?.toIntOrNull()
+            ?: throw IllegalStateException("The page did not answer.")
     }
 
     /**
@@ -119,14 +132,25 @@ class WebViewPageTranslationScripting(
     }
 
     /**
+     * Asks the page for the rest of itself, at the lowest priority. The answer
+     * is how many units it posted; those arrive as messages of their own, so
+     * only the call itself matters here.
+     */
+    override suspend fun fill() {
+        val view = webView() ?: return
+        view.evaluate("window.__zTranslate.fill()")
+    }
+
+    /**
      * Reads the title the script just wrote. `document.title` answers in the
      * same round trip that wrote it, where the WebView's own title callback
      * never comes once the document has finished loading.
      */
     private suspend fun reportTitle(view: WebView) {
+        val since = titles.generation
         val raw = view.evaluate("document.title") ?: return
         val title = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull() ?: return
-        titles.report(title)
+        titles.report(title, since)
     }
 
     override fun documentChanged() = titles.documentChanged()
@@ -158,6 +182,9 @@ class PageTranslationFactory(private val context: Context) {
         scope: CoroutineScope,
         webView: () -> WebView?,
         onPageTitle: (String) -> Unit = {},
+        isActive: () -> Boolean = { true },
+        isVisible: () -> Boolean = { true },
+        currentSiteRule: () -> SiteTranslationRule = { SiteTranslationRule.DEFAULT },
     ): PageTranslator =
         PageTranslator(
             scope = scope,
@@ -166,6 +193,9 @@ class PageTranslationFactory(private val context: Context) {
             packs = mlKit.packs,
             detecting = mlKit.detecting,
             supportsLanguage = mlKit::supports,
+            isActive = isActive,
+            isVisible = isVisible,
+            currentSiteRule = currentSiteRule,
             automaticDownloads = automaticDownloads,
         )
 }

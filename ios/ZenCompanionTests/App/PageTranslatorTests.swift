@@ -22,7 +22,14 @@ final class PageTranslatorTests: XCTestCase {
         private let snapshot: PageTextSnapshot
         private(set) var startCount = 0
         private(set) var restoreCount = 0
+        private(set) var fillCount = 0
         private(set) var applied: [[PageTextResult]] = []
+        /// How many times a write reached the page, taken or rejected.
+        private(set) var applyCalls = 0
+
+        /// What the page does when it is asked for the rest of itself: posts
+        /// far units, or nothing at all.
+        var onFill: (() -> Void)?
 
         /// When set, `start()` waits for the test, so page text reported
         /// meanwhile can be sent in before the snapshot arrives.
@@ -30,72 +37,104 @@ final class PageTranslatorTests: XCTestCase {
         /// When set, every write to the page fails, the way a page that went
         /// away does.
         var failsApply = false
+        /// When set, the page takes none of the results: it had already changed
+        /// that text, so the script skipped every one of them.
+        var rejectsWrites = false
         /// When set, the restore fails: the page keeps the translated text.
         var failsRestore = false
+        /// When set, a restore answers as if the page had no active script: it
+        /// returns without putting anything back, the way a probe that ran
+        /// before a late start activated the script does.
+        var restoreSeesInactive = false
         /// When set, `restore()` waits for the test, so a new document can
         /// commit while the old one is still being put back.
         var holdsRestore = false
+        /// Teardown sets it: a restore that reaches the page afterwards must
+        /// not suspend, or the suite could never end.
+        var gatesDisabled = false
+        /// Called at the end of `restore()`, before it answers. Work queued here
+        /// runs before the undo that waited behind it takes the page.
+        var afterRestore: (() -> Void)?
         private var entered = false
-        private var enteredWaiters: [CheckedContinuation<Void, Never>] = []
         private var gate: CheckedContinuation<Void, Never>?
+        /// Set once the test lets the start go: a start that reaches the page
+        /// after that (or after teardown) must not suspend again.
+        private var startReleased = false
         private var restoreEntered = false
-        private var restoreEnteredWaiters: [CheckedContinuation<Void, Never>] = []
-        private var restoreGate: CheckedContinuation<Void, Never>?
+        /// Each restore waiting for the test, in the order they reached the page.
+        private var restoreGates: [CheckedContinuation<Void, Never>] = []
 
         var appliedUnits: [PageTextResult] { applied.flatMap { $0 } }
 
-        init(units: [PageTextUnit], language: String? = "en", sample: String = englishSample) {
-            snapshot = PageTextSnapshot(language: language, sample: sample, units: units)
+        /// `start()` is inside the page, waiting for the test.
+        var started: Bool { entered }
+        /// `restore()` is inside the page, waiting for the test.
+        var restoring: Bool { restoreEntered }
+        /// How many restores came back, whether they worked or not.
+        private(set) var restoreFinished = 0
+
+        init(
+            units: [PageTextUnit],
+            language: String? = "en",
+            sample: String = englishSample,
+            seq: Int = 0
+        ) {
+            snapshot = PageTextSnapshot(language: language, sample: sample, units: units, seq: seq)
         }
 
         func start() async throws -> PageTextSnapshot {
             startCount += 1
             entered = true
-            let waiters = enteredWaiters
-            enteredWaiters = []
-            waiters.forEach { $0.resume() }
-            if holdsStart {
+            if holdsStart && !startReleased {
                 await withCheckedContinuation { gate = $0 }
             }
             return snapshot
         }
 
-        func waitUntilStarted() async {
-            if entered { return }
-            await withCheckedContinuation { enteredWaiters.append($0) }
-        }
-
         func release() {
+            startReleased = true
             gate?.resume()
             gate = nil
         }
 
-        /// Waits until `restore()` is inside the page, before it answers.
-        func waitUntilRestoring() async {
-            if restoreEntered { return }
-            await withCheckedContinuation { restoreEnteredWaiters.append($0) }
-        }
-
         /// Lets a held restore finish.
         func releaseRestore() {
-            restoreGate?.resume()
-            restoreGate = nil
+            guard !restoreGates.isEmpty else { return }
+            restoreGates.removeFirst().resume()
         }
 
-        func apply(_ results: [PageTextResult]) async throws {
+        /// Lets every restore still waiting finish, so teardown cannot leave
+        /// one of them suspended.
+        func releaseAllRestores() {
+            for gate in restoreGates { gate.resume() }
+            restoreGates.removeAll()
+        }
+
+        func apply(_ results: [PageTextResult]) async throws -> Int {
+            applyCalls += 1
             if failsApply { throw PageTranslationScriptError.noPage }
+            if rejectsWrites { return 0 }
             applied.append(results)
+            return results.count
+        }
+
+        func fill() async throws {
+            fillCount += 1
+            onFill?()
         }
 
         func restore() async throws {
             restoreCount += 1
             restoreEntered = true
-            let waiters = restoreEnteredWaiters
-            restoreEnteredWaiters = []
-            waiters.forEach { $0.resume() }
-            if holdsRestore {
-                await withCheckedContinuation { restoreGate = $0 }
+            defer { restoreFinished += 1 }
+            // Asked before the page moves: a start still on its way has not
+            // activated the script yet, so this answers "nothing to undo".
+            let found = !restoreSeesInactive
+            if holdsRestore && !gatesDisabled {
+                await withCheckedContinuation { restoreGates.append($0) }
             }
+            afterRestore?()
+            guard found else { return }
             if failsRestore { throw PageTranslationScriptError.noPage }
         }
     }
@@ -117,43 +156,27 @@ final class PageTranslatorTests: XCTestCase {
     /// Answers only once the test lets it, so a cancel can land mid-job.
     @MainActor
     private final class GatedEngine: PageTextTranslating, ReleasableFixture {
-        private var started: CheckedContinuation<Void, Never>?
+        private(set) var calls: [[String]] = []
+        private(set) var didFinish = false
         private var gate: CheckedContinuation<Void, Never>?
-        private var finishedWaiters: [CheckedContinuation<Void, Never>] = []
-        private var didStart = false
-        private var didFinish = false
         private var released = false
-
-        func waitUntilStarted() async {
-            if didStart { return }
-            await withCheckedContinuation { started = $0 }
-        }
 
         func translate(
             _ texts: [String],
             each: @escaping @MainActor ([(index: Int, text: String)]) async throws -> Void
         ) async throws {
-            didStart = true
-            started?.resume()
-            started = nil
+            calls.append(texts)
             if !released {
                 await withCheckedContinuation { gate = $0 }
             }
             try await each(texts.indices.map { (index: $0, text: "T:" + texts[$0]) })
             didFinish = true
-            finishedWaiters.forEach { $0.resume() }
-            finishedWaiters = []
         }
 
         func release() {
             released = true
             gate?.resume()
             gate = nil
-        }
-
-        func waitUntilFinished() async {
-            if didFinish { return }
-            await withCheckedContinuation { finishedWaiters.append($0) }
         }
     }
 
@@ -162,9 +185,8 @@ final class PageTranslatorTests: XCTestCase {
     @MainActor
     private final class HoldingEngine: PageTextTranslating, ReleasableFixture {
         private(set) var calls: [[String]] = []
+        private(set) var blocked = false
         private var gate: CheckedContinuation<Void, Never>?
-        private var started: CheckedContinuation<Void, Never>?
-        private var didBlock = false
         private var released = false
         private var heldOnce = false
 
@@ -175,17 +197,10 @@ final class PageTranslatorTests: XCTestCase {
             calls.append(texts)
             if !heldOnce, !released {
                 heldOnce = true
-                didBlock = true
-                started?.resume()
-                started = nil
+                blocked = true
                 await withCheckedContinuation { gate = $0 }
             }
             try await each(texts.indices.map { (index: $0, text: "T:" + texts[$0]) })
-        }
-
-        func waitUntilBlocked() async {
-            if didBlock { return }
-            await withCheckedContinuation { started = $0 }
         }
 
         func release() {
@@ -200,9 +215,8 @@ final class PageTranslatorTests: XCTestCase {
     @MainActor
     private final class SecondChunkEngine: PageTextTranslating, ReleasableFixture {
         private(set) var calls: [[String]] = []
+        private(set) var blocked = false
         private var gate: CheckedContinuation<Void, Never>?
-        private var started: CheckedContinuation<Void, Never>?
-        private var didBlock = false
         private var released = false
 
         func translate(
@@ -211,17 +225,43 @@ final class PageTranslatorTests: XCTestCase {
         ) async throws {
             calls.append(texts)
             if calls.count > 1, !released {
-                didBlock = true
-                started?.resume()
-                started = nil
+                blocked = true
                 await withCheckedContinuation { gate = $0 }
             }
             try await each(texts.indices.map { (index: $0, text: "T:" + texts[$0]) })
         }
 
-        func waitUntilBlocked() async {
-            if didBlock { return }
-            await withCheckedContinuation { started = $0 }
+        func release() {
+            released = true
+            gate?.resume()
+            gate = nil
+        }
+    }
+
+    /// Holds the chunk it is told to before answering it, so the test can read
+    /// the page and the state while that chunk is in the engine.
+    @MainActor
+    private final class ChunkGateEngine: PageTextTranslating, ReleasableFixture {
+        private(set) var calls: [[String]] = []
+        private(set) var blocked = false
+        private let holds: Int
+        private var gate: CheckedContinuation<Void, Never>?
+        private var released = false
+
+        init(holds: Int) {
+            self.holds = holds
+        }
+
+        func translate(
+            _ texts: [String],
+            each: @escaping @MainActor ([(index: Int, text: String)]) async throws -> Void
+        ) async throws {
+            calls.append(texts)
+            if calls.count == holds, !released {
+                blocked = true
+                await withCheckedContinuation { gate = $0 }
+            }
+            try await each(texts.indices.map { (index: $0, text: "T:" + texts[$0]) })
         }
 
         func release() {
@@ -237,7 +277,6 @@ final class PageTranslatorTests: XCTestCase {
     private final class StreamingEngine: PageTextTranslating, ReleasableFixture {
         private(set) var calls: [[String]] = []
         private var gate: CheckedContinuation<Void, Never>?
-        private var waiter: CheckedContinuation<Void, Never>?
         private var released = false
         private(set) var streamedFirstGroup = false
 
@@ -249,17 +288,10 @@ final class PageTranslatorTests: XCTestCase {
             let split = max(1, texts.count / 2)
             try await each((0..<split).map { (index: $0, text: "T:" + texts[$0]) })
             streamedFirstGroup = true
-            waiter?.resume()
-            waiter = nil
             if !released {
                 await withCheckedContinuation { gate = $0 }
             }
             try await each((split..<texts.count).map { (index: $0, text: "T:" + texts[$0]) })
-        }
-
-        func waitForFirstGroup() async {
-            if streamedFirstGroup { return }
-            await withCheckedContinuation { waiter = $0 }
         }
 
         func release() {
@@ -288,6 +320,94 @@ final class PageTranslatorTests: XCTestCase {
             calls.append(texts)
             if calls.count == failsAt { throw PageTranslationScriptError.badAnswer }
             try await each(texts.indices.map { (index: $0, text: "T:" + texts[$0]) })
+        }
+    }
+
+    /// Writes its first group, then dies, as an engine can mid-chunk.
+    @MainActor
+    private final class PartialThenFailingEngine: PageTextTranslating {
+        private let group: Int
+
+        init(group: Int) {
+            self.group = group
+        }
+
+        func translate(
+            _ texts: [String],
+            each: @escaping @MainActor ([(index: Int, text: String)]) async throws -> Void
+        ) async throws {
+            let split = min(group, texts.count)
+            try await each((0..<split).map { (index: $0, text: "T:" + texts[$0]) })
+            throw PageTranslationScriptError.badAnswer
+        }
+    }
+
+    /// Has no answer for any text, the way a model that gives up does.
+    @MainActor
+    private final class EmptyEngine: PageTextTranslating {
+        private(set) var calls: [[String]] = []
+
+        func translate(
+            _ texts: [String],
+            each: @escaping @MainActor ([(index: Int, text: String)]) async throws -> Void
+        ) async throws {
+            calls.append(texts)
+            try await each(texts.indices.map { (index: $0, text: "") })
+        }
+    }
+
+    /// Has nothing for the text on screen, and answers the rest, the way a
+    /// model that is out of its depth on a short paragraph does.
+    @MainActor
+    private final class EmptyForVisibleEngine: PageTextTranslating {
+        private(set) var calls: [[String]] = []
+
+        func translate(
+            _ texts: [String],
+            each: @escaping @MainActor ([(index: Int, text: String)]) async throws -> Void
+        ) async throws {
+            calls.append(texts)
+            try await each(
+                texts.indices.map {
+                    (index: $0, text: texts[$0].hasPrefix("Visible") ? "" : "T:" + texts[$0])
+                }
+            )
+        }
+    }
+
+    /// Has nothing for its first chunk and answers the rest, the way a model
+    /// that is out of its depth on the top of a page does.
+    @MainActor
+    private final class EmptyFirstChunkEngine: PageTextTranslating {
+        private(set) var calls: [[String]] = []
+
+        func translate(
+            _ texts: [String],
+            each: @escaping @MainActor ([(index: Int, text: String)]) async throws -> Void
+        ) async throws {
+            calls.append(texts)
+            let first = calls.count == 1
+            try await each(texts.indices.map { (index: $0, text: first ? "" : "T:" + texts[$0]) })
+        }
+    }
+
+    /// Answers its first chunk, then writes part of the next one and dies, as
+    /// an engine can mid-chunk.
+    @MainActor
+    private final class SecondChunkPartialThenFailingEngine: PageTextTranslating {
+        private(set) var calls: [[String]] = []
+
+        func translate(
+            _ texts: [String],
+            each: @escaping @MainActor ([(index: Int, text: String)]) async throws -> Void
+        ) async throws {
+            calls.append(texts)
+            if calls.count == 1 {
+                try await each(texts.indices.map { (index: $0, text: "T:" + texts[$0]) })
+                return
+            }
+            try await each([(index: 0, text: "T:" + texts[0])])
+            throw PageTranslationScriptError.badAnswer
         }
     }
 
@@ -330,34 +450,37 @@ final class PageTranslatorTests: XCTestCase {
 
     /// The worker runs on its own once a job starts, so a test waits for what
     /// it asked for instead of for the call to return.
+    @discardableResult
     private func waitUntil(
         _ what: String,
         timeout: Duration = .seconds(10),
         until condition: @MainActor () -> Bool
-    ) async {
+    ) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
-            if condition() { return }
+            if condition() { return true }
             try? await Task.sleep(for: .milliseconds(5))
         }
         XCTFail("Timed out waiting for \(what)")
+        return false
     }
 
     /// Every translator a test built, and every fixture that may still hold a
     /// worker. Teardown ends the jobs first, so a released engine's late
-    /// answer belongs to a page that is gone, then lets the engine go.
+    /// answer belongs to a page that is gone, then lets the engine go. A script
+    /// gate is released too, so a worker that timed out can still finish.
     private var translators: [PageTranslator] = []
-    private var enginesToRelease: [() -> Void] = []
+    private var fixturesToRelease: [() -> Void] = []
 
     override func tearDown() async throws {
         for translator in translators {
             translator.reset()
         }
         translators.removeAll()
-        for release in enginesToRelease {
+        for release in fixturesToRelease {
             release()
         }
-        enginesToRelease.removeAll()
+        fixturesToRelease.removeAll()
         try await super.tearDown()
     }
 
@@ -381,7 +504,15 @@ final class PageTranslatorTests: XCTestCase {
         )
         translators.append(translator)
         if let engine, let releasable = engine as? ReleasableFixture {
-            enginesToRelease.append { releasable.release() }
+            fixturesToRelease.append { releasable.release() }
+        }
+        if let fake = script as? FakeScript {
+            fixturesToRelease.append {
+                // No restore that reaches the page after this may suspend.
+                fake.gatesDisabled = true
+                fake.release()
+                fake.releaseAllRestores()
+            }
         }
         return translator
     }
@@ -439,7 +570,51 @@ final class PageTranslatorTests: XCTestCase {
         ])
         queue.enqueue([PageTextUnit(id: 6, text: "Six", visible: true)])
         XCTAssertTrue(queue.hasVisible)
-        XCTAssertEqual(queue.next(limit: 8).map(\.id), [6, 5])
+        // The promoted unit is on screen, so it is a chunk of its own.
+        XCTAssertEqual(queue.next(limit: 8).map(\.id), [6])
+        XCTAssertEqual(queue.next(limit: 8).map(\.id), [5])
+    }
+
+    /// A page that keeps replacing one queued unit while the lane does not
+    /// drain appends a slot every time: the replaced ones must not pile up in
+    /// front of the live ones, and the newest text still goes out first.
+    func testQueueCompactsReplacedSlotsWhileTheLaneDoesNotDrain() {
+        var queue = PageTranslationQueue()
+        queue.enqueue((0..<200).map { PageTextUnit(id: $0, text: "Unit \($0)") })
+        // The engine is busy with another chunk: every update only queues again.
+        for round in 0..<500 {
+            queue.enqueue([PageTextUnit(id: 0, text: "Unit 0 again \(round)")])
+        }
+
+        XCTAssertEqual(queue.count, 200)
+        // The newest text of the replaced unit goes out where its replacement
+        // put it: at the end of the lane, after the units queued before it.
+        let taken = queue.next(limit: 300)
+        XCTAssertEqual(taken.count, 200)
+        XCTAssertEqual(taken.first?.id, 1)
+        XCTAssertEqual(taken.last?.id, 0)
+        XCTAssertEqual(taken.last?.text, "Unit 0 again 499")
+    }
+
+    /// The same with nothing ever taken: the dequeue's head stays at the front,
+    /// so only a count of the replaced slots can keep the log bounded.
+    func testQueueKeepsTheLogBoundedWithoutADrain() {
+        var queue = PageTranslationQueue()
+        queue.enqueue((0..<200).map { PageTextUnit(id: $0, text: "Unit \($0)") })
+        for round in 0..<5000 {
+            queue.enqueue([PageTextUnit(id: 0, text: "Unit 0 again \(round)")])
+        }
+
+        XCTAssertEqual(queue.count, 200)
+        // Every replacement left a slot behind: only the live ones may remain.
+        XCTAssertLessThanOrEqual(queue.slotCount, 500)
+        // The order the log keeps is still the live one: the newest text of the
+        // replaced unit goes out after the units queued before it.
+        let taken = queue.next(limit: 300)
+        XCTAssertEqual(taken.count, 200)
+        XCTAssertEqual(taken.first?.id, 1)
+        XCTAssertEqual(taken.last?.id, 0)
+        XCTAssertEqual(taken.last?.text, "Unit 0 again 4999")
     }
 
     func testQueueDropRemovesFromBothLanes() {
@@ -455,6 +630,24 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertFalse(queue.hasVisible)
         XCTAssertEqual(queue.next(limit: 8).map(\.id), [2])
         XCTAssertTrue(queue.isEmpty)
+    }
+
+    /// A drop built before the snapshot read the page must not take the newer
+    /// text out of the queue; a later drop still does.
+    func testQueueIgnoresADropBuiltBeforeTheUnitWasPosted() {
+        var queue = PageTranslationQueue()
+        queue.enqueue([PageTextUnit(id: 1, text: "newer", lane: .visible, seq: 10)])
+
+        queue.drop(ids: [1], seq: 5)
+        XCTAssertTrue(queue.contains(1))
+
+        queue.drop(ids: [1], seq: 11)
+        XCTAssertFalse(queue.contains(1))
+
+        // A drop without a seq keeps the older rule.
+        queue.enqueue([PageTextUnit(id: 2, text: "old", lane: .near)])
+        queue.drop(ids: [2])
+        XCTAssertFalse(queue.contains(2))
     }
 
     func testQueueCapsNearUnits() {
@@ -480,7 +673,14 @@ final class PageTranslatorTests: XCTestCase {
 
         var drained: [Int] = []
         while !queue.isEmpty {
-            drained += queue.next(limit: PageTranslator.nearChunk).map(\.id)
+            let batch = queue.next(limit: PageTranslator.nearChunk)
+            // A queue that says it has units but hands out none would leave
+            // this loop spinning and the ID assertion unreached.
+            guard !batch.isEmpty else {
+                XCTFail("A dequeue made no progress with \(queue.count) units left")
+                return
+            }
+            drained += batch.map(\.id)
         }
 
         XCTAssertEqual(drained, Array(0..<400))
@@ -501,7 +701,134 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(queue.next(limit: 8), [PageTextUnit(id: 2, text: "Dos", visible: false)])
     }
 
+    /// A unit posted again is taken out of the lane the index says it is in, so
+    /// a replacement never disturbs the other lanes and the queue keeps the
+    /// order the units were queued in.
+    func testQueueReplacementFollowsTheUnitAcrossLanes() {
+        var queue = PageTranslationQueue()
+        queue.enqueue((0..<6).map { PageTextUnit(id: $0, text: "Text \($0)", lane: .near) })
+
+        queue.enqueue([PageTextUnit(id: 2, text: "Two far", lane: .far)])
+        queue.enqueue([PageTextUnit(id: 5, text: "Five visible", lane: .visible)])
+        queue.drop(ids: [5])
+
+        XCTAssertEqual(queue.count, 5)
+        XCTAssertFalse(queue.contains(5))
+        // The replaced unit is at the end of its new lane; the near lane keeps
+        // its own order around the hole the move left.
+        XCTAssertEqual(queue.next(limit: 8).map(\.id), [0, 1, 3, 4])
+        XCTAssertEqual(queue.next(limit: 8), [PageTextUnit(id: 2, text: "Two far", lane: .far)])
+        XCTAssertTrue(queue.isEmpty)
+    }
+
+    func testQueueTakesFarUnitsAfterNearOnes() {
+        var queue = PageTranslationQueue()
+        queue.enqueue([
+            PageTextUnit(id: 1, text: "Far one", lane: .far),
+            PageTextUnit(id: 2, text: "Visible two", lane: .visible),
+            PageTextUnit(id: 3, text: "Near three", lane: .near),
+            PageTextUnit(id: 4, text: "Far four", lane: .far),
+        ])
+
+        // A chunk comes from one lane only: the visible unit, then the near
+        // one, then the rest of the page.
+        XCTAssertEqual(queue.next(limit: 2).map(\.id), [2])
+        XCTAssertTrue(queue.hasNear)
+        XCTAssertTrue(queue.hasFar)
+        XCTAssertEqual(queue.next(limit: 8).map(\.id), [3])
+        XCTAssertEqual(queue.next(limit: 8).map(\.id), [1, 4])
+        XCTAssertTrue(queue.isEmpty)
+    }
+
+    /// The script re-posts a unit when it moves, instead of dropping it: the
+    /// id keeps its newest text and changes lane.
+    func testQueueMovesAUnitBetweenLanes() {
+        var queue = PageTranslationQueue()
+        queue.enqueue([
+            PageTextUnit(id: 1, text: "Far one", lane: .far),
+            PageTextUnit(id: 2, text: "Far two", lane: .far),
+            PageTextUnit(id: 3, text: "Near three", lane: .near),
+        ])
+        // One comes near, another leaves the near zone.
+        queue.enqueue([PageTextUnit(id: 2, text: "Far two", lane: .near)])
+        queue.enqueue([PageTextUnit(id: 3, text: "Near three", lane: .far)])
+
+        XCTAssertEqual(queue.count, 3)
+        // Lane priority per chunk: the near unit alone, then the far ones.
+        XCTAssertEqual(queue.next(limit: 8), [
+            PageTextUnit(id: 2, text: "Far two", lane: .near),
+        ])
+        XCTAssertEqual(queue.next(limit: 8), [
+            PageTextUnit(id: 1, text: "Far one", lane: .far),
+            PageTextUnit(id: 3, text: "Near three", lane: .far),
+        ])
+    }
+
+    /// The cap is the whole queue's: the last place goes to the near unit, and
+    /// a far unit is the first to be left out.
+    func testQueueCapsAtThePageLimitDroppingFarUnitsFirst() {
+        let limit = PageTranslationMessage.maxSnapshotUnits
+        var queue = PageTranslationQueue()
+        queue.enqueue((0..<(limit - 1)).map { PageTextUnit(id: $0, text: "Text \($0)", lane: .near) })
+
+        queue.enqueue([
+            PageTextUnit(id: limit, text: "Far", lane: .far),
+            PageTextUnit(id: limit + 1, text: "Near", lane: .near),
+        ])
+
+        XCTAssertEqual(queue.count, limit)
+        XCTAssertFalse(queue.contains(limit))
+        XCTAssertTrue(queue.contains(limit + 1))
+    }
+
     // MARK: - Batching
+
+    /// The page's own order decides, not when a message reached the app: text
+    /// posted before the snapshot's read (a lower seq) is replaced by it, text
+    /// posted after the read (a higher seq) survives.
+    func testSnapshotMergeUsesThePageSeqNotTheOrderMessagesArrivedIn() {
+        var queue = PageTranslationQueue()
+        queue.enqueue([
+            PageTextUnit(id: 1, text: "Old", seq: 1),
+            PageTextUnit(id: 2, text: "Newer", seq: 3),
+        ])
+
+        // The read began at seq 2: the answer is newer than the seq 1 post and
+        // older than the seq 3 one.
+        queue.mergeSnapshot(
+            [
+                PageTextUnit(id: 1, text: "New", seq: 2),
+                PageTextUnit(id: 2, text: "New two", seq: 2),
+            ],
+            seq: 2
+        )
+
+        let taken = queue.next(limit: 8)
+        XCTAssertEqual(taken.count, 2)
+        XCTAssertEqual(taken.first { $0.id == 1 }?.text, "New")
+        XCTAssertEqual(taken.first { $0.id == 2 }?.text, "Newer")
+    }
+
+    /// A fresh read that no longer reports a queued unit moved it out of range
+    /// (or the page dropped it): it must not run as visible ahead of the text
+    /// the read still sees. Text posted after the read keeps its place.
+    func testSnapshotDropsQueuedTextTheFreshReadMovedOutOfRange() {
+        var queue = PageTranslationQueue()
+        queue.enqueue([
+            PageTextUnit(id: 1, text: "Visible", lane: .visible, seq: 1),
+            PageTextUnit(id: 2, text: "Near", lane: .near, seq: 1),
+            PageTextUnit(id: 3, text: "Posted later", lane: .near, seq: 6),
+        ])
+
+        // The read began at seq 5 and saw only unit 2 near.
+        queue.mergeSnapshot([
+            PageTextUnit(id: 2, text: "Near", lane: .near, seq: 5),
+        ], seq: 5)
+
+        XCTAssertFalse(queue.contains(1))
+        XCTAssertTrue(queue.contains(3))
+        XCTAssertEqual(queue.next(limit: 8).map(\.id).sorted(), [2, 3])
+    }
 
     func testTranslatesVisibleTextInSmallChunks() async {
         let units = (0..<130).map { PageTextUnit(id: $0, text: "Phrase number \($0)") }
@@ -541,16 +868,97 @@ final class PageTranslatorTests: XCTestCase {
         let (translator, script) = makeTranslator(units: visible + near, engine: engine)
 
         await translator.translate()
-        await engine.waitUntilBlocked()
+        await waitUntil("the second chunk to start") { engine.blocked }
 
         // The visible text is written while the second, near chunk is still in
         // the engine: the spinner stops, the work does not.
         XCTAssertEqual(translator.state, .translated)
-        XCTAssertEqual(script.appliedUnits.count, 8)
+        XCTAssertEqual(script.appliedUnits.count, 3)
         XCTAssertEqual(engine.calls.count, 2)
 
         engine.release()
         await waitUntil("the near text too") { script.appliedUnits.count == 43 }
+    }
+
+    // MARK: - The rest of the page
+
+    /// Once the page around the viewport is done, the worker asks for the rest
+    /// of it: once, and after everything near.
+    func testTheRestOfThePageIsAskedForOnceAndComesLast() async {
+        let visible = (0..<2).map { PageTextUnit(id: $0, text: "Visible \($0)", lane: .visible) }
+        let near = (100..<102).map { PageTextUnit(id: $0, text: "Near \($0)", lane: .near) }
+        let far = (200..<202).map { PageTextUnit(id: $0, text: "Far \($0)", lane: .far) }
+        let engine = FakeEngine()
+        let script = FakeScript(units: visible + near)
+        let translator = makeTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "de"),
+            engine: engine
+        )
+        script.onFill = { [weak translator] in translator?.receive(units: far) }
+
+        await translator.translate()
+        await waitUntil("the rest of the page") {
+            script.appliedUnits.count == 6 && translator.state == .translated
+        }
+
+        XCTAssertEqual(script.fillCount, 1)
+        XCTAssertEqual(engine.calls.flatMap { $0 }, (visible + near + far).map(\.text))
+        XCTAssertEqual(translator.state, .translated)
+    }
+
+    /// A far unit that comes near while far text waits behind it goes first:
+    /// the reader is looking at it now.
+    func testAFarUnitPostedAgainAsNearGoesBeforeFarTextBehindIt() async {
+        let visible = (0..<8).map { PageTextUnit(id: $0, text: "Visible \($0)") }
+        let engine = ChunkGateEngine(holds: 1)
+        let (translator, script) = makeTranslator(units: visible, engine: engine)
+
+        await translator.translate()
+        await waitUntil("the first chunk to start") { engine.blocked }
+        translator.receive(units: [
+            PageTextUnit(id: 200, text: "Far 200", lane: .far),
+            PageTextUnit(id: 201, text: "Far 201", lane: .far),
+            PageTextUnit(id: 202, text: "Far 202", lane: .far),
+        ])
+        // The page scrolls to the last of them.
+        translator.receive(units: [PageTextUnit(id: 202, text: "Far 202", lane: .near)])
+        engine.release()
+        await waitUntil("the rest of the page") { script.appliedUnits.count == 11 }
+
+        // The promoted unit gets a chunk of its own, ahead of the far text.
+        XCTAssertEqual(engine.calls, [visible.map(\.text), ["Far 202"], ["Far 200", "Far 201"]])
+    }
+
+    /// The spinner follows the visible work alone: the rest of the page is
+    /// translated while the reader reads, and a page already translated stays
+    /// translated through it.
+    func testFarWorkKeepsThePageTranslated() async {
+        let visible = [PageTextUnit(id: 1, text: "Hello")]
+        let far = (200..<202).map { PageTextUnit(id: $0, text: "Far \($0)", lane: .far) }
+        let engine = ChunkGateEngine(holds: 2)
+        let script = FakeScript(units: visible)
+        let translator = makeTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "de"),
+            engine: engine
+        )
+        script.onFill = { [weak translator] in translator?.receive(units: far) }
+
+        await translator.translate()
+        await waitUntil("the far chunk to start") { engine.blocked }
+
+        // The visible text is on the page and the far chunk is in the engine.
+        XCTAssertEqual(translator.state, .translated)
+        XCTAssertEqual(script.appliedUnits.count, 1)
+        XCTAssertEqual(script.fillCount, 1)
+
+        engine.release()
+        await waitUntil("the rest of the page") { script.appliedUnits.count == 3 }
+
+        XCTAssertEqual(translator.state, .translated)
+        // Asked for once, not again when the far lane ran out.
+        XCTAssertEqual(script.fillCount, 1)
     }
 
     func testTheSameTextInOneBatchIsTranslatedOnce() async {
@@ -655,7 +1063,7 @@ final class PageTranslatorTests: XCTestCase {
         let (translator, script) = makeTranslator(units: units, engine: engine)
 
         await translator.translate()
-        await engine.waitForFirstGroup()
+        await waitUntil("the first group to be written") { engine.streamedFirstGroup }
 
         // The first group is in the page while the engine still works.
         XCTAssertEqual(script.appliedUnits, [PageTextResult(id: 1, text: "T:Hello", source: "Hello")])
@@ -855,15 +1263,228 @@ final class PageTranslatorTests: XCTestCase {
 
         await translator.translate()
         await waitUntil("the job to finish") {
-            translator.state == .translated && engine.calls.count == 3
+            translator.state == .translated && engine.calls.count == 4
         }
 
-        XCTAssertEqual(engine.calls.map(\.count), [8, 8, 5])
+        XCTAssertEqual(engine.calls.map(\.count), [8, 8, 2, 3])
         XCTAssertEqual(script.appliedUnits.count, 13)
         XCTAssertEqual(script.appliedUnits.map(\.id), Array(0..<8) + [16, 17, 100, 101, 102])
         // The failed chunk's own text never reached the page.
         XCTAssertTrue(script.appliedUnits.allSatisfy { $0.id < 8 || $0.id > 15 })
         XCTAssertEqual(script.restoreCount, 0)
+    }
+
+    /// A chunk can write a group and then fail: the undo has to be able to
+    /// take that text back, even when the restore itself does not answer.
+    func testAFailedRollbackAfterAPartialWriteKeepsShowOriginal() async {
+        let units = (0..<6).map { PageTextUnit(id: $0, text: "Phrase \($0)") }
+        let engine = PartialThenFailingEngine(group: 3)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.failsRestore = true
+
+        await translator.translate()
+        await waitUntil("the job to fail") {
+            translator.state == .translated && script.restoreCount == 1
+        }
+
+        // Three units are on the page and the undo did not reach them: the row
+        // keeps offering it instead of saying the page failed.
+        XCTAssertEqual(script.appliedUnits.count, 3)
+        XCTAssertEqual(PageTranslator.pageAction(for: .never, state: translator.state), .showOriginal)
+
+        // The reader tries again, and this time the page gives its text back.
+        script.failsRestore = false
+        await translator.showOriginal()
+        XCTAssertEqual(translator.state, .idle)
+        XCTAssertEqual(script.restoreCount, 2)
+    }
+
+    /// The same failure with a working undo: the page is its own text again, so
+    /// the failure stands as it always did.
+    func testAFailedRollbackAfterAPartialWriteStillFailsWhenTheOriginalComesBack() async {
+        let units = (0..<6).map { PageTextUnit(id: $0, text: "Phrase \($0)") }
+        let engine = PartialThenFailingEngine(group: 3)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+
+        await translator.translate()
+        await waitUntil("the job to fail") {
+            if case .failed = translator.state { return true }
+            return false
+        }
+
+        XCTAssertEqual(script.appliedUnits.count, 3)
+        XCTAssertEqual(script.restoreCount, 1)
+        XCTAssertEqual(translator.state, .failed(.engine))
+    }
+
+    /// An engine that answers nothing wrote nothing: the page is still its own
+    /// text, so the job does not call itself translated.
+    func testAnEmptyEngineAnswerDoesNotReportATranslation() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = EmptyEngine()
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        var failures: [PageTranslationFailure] = []
+        translator.onFailure = { failure, _ in failures.append(failure) }
+
+        await translator.translate()
+        await waitUntil("the job to fail") {
+            if case .failed = translator.state { return true }
+            return false
+        }
+
+        XCTAssertEqual(engine.calls, [["Hello"]])
+        XCTAssertTrue(script.appliedUnits.isEmpty)
+        XCTAssertEqual(translator.state, .failed(.engine))
+        XCTAssertEqual(failures, [.engine])
+        XCTAssertEqual(script.restoreCount, 1)
+    }
+
+    /// The page changed its only visible text while the answer was on the way,
+    /// so the script skipped the write. That is a page the engine answered, not
+    /// an engine that answered nothing: the visible phase still ends, and the
+    /// text the page re-emits is translated when it comes, without the spinner
+    /// coming back.
+    func testARejectedVisibleWriteStillEndsTheVisiblePhase() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FakeEngine()
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.rejectsWrites = true
+        var failures: [PageTranslationFailure] = []
+        translator.onFailure = { failure, _ in failures.append(failure) }
+
+        await translator.translate()
+        await waitUntil("the page to reject the write") { script.applyCalls == 1 }
+        await waitUntil("the visible phase to end") { translator.state == .translated }
+
+        XCTAssertTrue(failures.isEmpty)
+        XCTAssertEqual(script.restoreCount, 0)
+        XCTAssertTrue(script.appliedUnits.isEmpty)
+
+        // The page reports the text it changed to: it goes through the visible
+        // lane and is written, and the page stays translated throughout.
+        script.rejectsWrites = false
+        translator.receive(units: [PageTextUnit(id: 1, text: "Hello there")])
+        await waitUntil("the new text to be written") { script.appliedUnits.count == 1 }
+
+        XCTAssertEqual(script.appliedUnits.last?.text, "T:Hello there")
+        XCTAssertEqual(translator.state, .translated)
+        XCTAssertTrue(failures.isEmpty)
+    }
+
+    /// The engine answered the text on screen and a later chunk wrote a group
+    /// before it threw: the group stays, the job does not roll the page back,
+    /// and Show original is still on offer.
+    func testALaterChunkThatThrowsKeepsTheUndoOnOffer() async {
+        let visible = (0..<2).map { PageTextUnit(id: $0, text: "Visible \($0)") }
+        let near = (100..<102).map { PageTextUnit(id: $0, text: "Near \($0)", visible: false) }
+        let engine = SecondChunkPartialThenFailingEngine()
+        let (translator, script) = makeTranslator(units: visible + near, engine: engine)
+        var failures: [PageTranslationFailure] = []
+        translator.onFailure = { failure, _ in failures.append(failure) }
+
+        await translator.translate()
+        await waitUntil("the failing chunk to write what it could") {
+            script.appliedUnits.count == 3 && script.fillCount == 1
+        }
+
+        // What the failing chunk wrote stays on the page, and the job never
+        // called the page untranslated because of it.
+        XCTAssertTrue(failures.isEmpty)
+        XCTAssertEqual(script.restoreCount, 0)
+        XCTAssertEqual(script.appliedUnits.map(\.id), visible.map(\.id) + [100])
+        XCTAssertEqual(translator.state, .translated)
+        XCTAssertEqual(PageTranslator.pageAction(for: .never, state: translator.state), .showOriginal)
+    }
+
+    /// The engine answered nothing for the first visible chunk and the second
+    /// one's write threw: no visible text reached the page, so the answer that
+    /// never landed must not end the visible phase as translated.
+    func testAVisibleWriteThatThrowsDoesNotAnswerThePage() async {
+        let units = (0..<10).map { PageTextUnit(id: $0, text: "Phrase \($0)") }
+        let engine = EmptyFirstChunkEngine()
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.failsApply = true
+        var failures: [PageTranslationFailure] = []
+        translator.onFailure = { failure, _ in failures.append(failure) }
+
+        await translator.translate()
+        await waitUntil("the job to fail") { translator.state == .failed(.engine) }
+
+        // The engine really answered the visible text; the page never took it.
+        XCTAssertEqual(engine.calls.map(\.count), [8, 2])
+        XCTAssertTrue(script.appliedUnits.isEmpty)
+        XCTAssertEqual(failures, [.engine])
+        XCTAssertEqual(script.restoreCount, 1)
+    }
+
+    /// The engine had nothing for the text on screen while the text near it
+    /// would have answered: a near answer must not stand in for the page the
+    /// reader is looking at.
+    func testTheEngineHavingNothingForTheVisibleTextFailsTheJob() async {
+        let visible = (0..<2).map { PageTextUnit(id: $0, text: "Visible \($0)") }
+        let near = (100..<103).map { PageTextUnit(id: $0, text: "Near \($0)", visible: false) }
+        let engine = EmptyForVisibleEngine()
+        let (translator, script) = makeTranslator(units: visible + near, engine: engine)
+        var failures: [PageTranslationFailure] = []
+        translator.onFailure = { failure, _ in failures.append(failure) }
+
+        await translator.translate()
+        await waitUntil("the job to fail") { translator.state == .failed(.engine) }
+
+        XCTAssertTrue(failures == [.engine])
+        XCTAssertTrue(script.appliedUnits.isEmpty)
+        XCTAssertEqual(script.restoreCount, 1)
+    }
+
+    /// A page whose only text is below the viewport has nothing on screen to
+    /// report translated: an empty answer for that text is still no
+    /// translation, so the row offers a retry instead of Show original.
+    func testAnEmptyAnswerForTheOnlyNearTextFailsTheJob() async {
+        let near = [PageTextUnit(id: 1, text: "Near", visible: false)]
+        let engine = EmptyEngine()
+        let (translator, script) = makeTranslator(units: near, engine: engine)
+        var failures: [PageTranslationFailure] = []
+        translator.onFailure = { failure, _ in failures.append(failure) }
+
+        await translator.translate()
+        await waitUntil("the job to fail") { translator.state == .failed(.engine) }
+
+        // The engine really had the page's only text, and had nothing for it.
+        XCTAssertEqual(engine.calls, [["Near"]])
+        XCTAssertTrue(failures == [.engine])
+        XCTAssertTrue(script.appliedUnits.isEmpty)
+        XCTAssertEqual(script.restoreCount, 1)
+    }
+
+    func testAnEmptyEngineAnswerStaysQuietForAutomaticTranslation() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = EmptyEngine()
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        var failures = 0
+        translator.onFailure = { _, _ in failures += 1 }
+
+        await translator.autoTranslate()
+        await waitUntil("the job to end") { translator.state == .idle && script.restoreCount == 1 }
+
+        XCTAssertTrue(script.appliedUnits.isEmpty)
+        XCTAssertEqual(failures, 0)
+    }
+
+    /// Nothing to translate at first is not a failure: the worker stays for the
+    /// text the page may still report.
+    func testAPageWithNoTextAtAllTranslatesWhatArrivesLater() async {
+        let engine = FakeEngine()
+        let (translator, script) = makeTranslator(units: [], engine: engine)
+
+        await translator.translate()
+        await waitUntil("the empty page") { translator.state == .translated }
+        XCTAssertTrue(engine.calls.isEmpty)
+
+        translator.receive(units: [PageTextUnit(id: 2, text: "Added later")])
+        await waitUntil("the text added later") { script.appliedUnits.count == 1 }
+
+        XCTAssertEqual(engine.calls, [["Added later"]])
+        XCTAssertEqual(translator.state, .translated)
     }
 
     // MARK: - Jobs
@@ -874,10 +1495,10 @@ final class PageTranslatorTests: XCTestCase {
         let (translator, script) = makeTranslator(units: units, engine: engine)
 
         await translator.translate()
-        await engine.waitUntilStarted()
+        await waitUntil("the engine to start") { engine.calls.count == 1 }
         await translator.showOriginal()
         engine.release()
-        await engine.waitUntilFinished()
+        await waitUntil("the engine to finish") { engine.didFinish }
 
         XCTAssertEqual(translator.state, .idle)
         XCTAssertEqual(script.restoreCount, 1)
@@ -897,16 +1518,129 @@ final class PageTranslatorTests: XCTestCase {
             engine: engine
         )
 
-        let job = Task { await translator.translate() }
-        await script.waitUntilStarted()
+        var jobReturned = false
+        Task {
+            await translator.translate()
+            jobReturned = true
+        }
+        guard await waitUntil("the script to start", until: { script.started }) else { return }
         await translator.showOriginal()
         XCTAssertEqual(script.restoreCount, 1)
 
         script.release()
-        await job.value
+        guard await waitUntil("the job to return", until: { jobReturned }) else { return }
 
         // The stale start did not leave the script active: a second restore.
         XCTAssertEqual(script.restoreCount, 2)
+        XCTAssertEqual(translator.state, .idle)
+        XCTAssertTrue(engine.calls.isEmpty)
+        XCTAssertTrue(script.applied.isEmpty)
+    }
+
+    /// Show original while the script is still being injected and the undo is
+    /// still on the page: the late start must not queue a second restore over
+    /// it. It waits for that undo to answer, then undoes itself.
+    func testShowOriginalWhileTheScriptStartsKeepsTheUndoDeciding() async {
+        let script = FakeScript(units: [PageTextUnit(id: 1, text: "Hello")])
+        script.holdsStart = true
+        script.holdsRestore = true
+        let engine = FakeEngine()
+        let translator = makeTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "de"),
+            engine: engine
+        )
+
+        var jobReturned = false
+        var undoReturned = false
+        let job = Task {
+            await translator.translate()
+            jobReturned = true
+        }
+        guard await waitUntil("the script to start", until: { script.started }) else { return }
+
+        let undo = Task {
+            await translator.showOriginal()
+            undoReturned = true
+        }
+        await waitUntil("the undo to reach the page") { script.restoring }
+
+        // The start lands while the explicit undo still owns the page.
+        var staleStartWaiting = false
+        translator.staleStartWaiting = { staleStartWaiting = true }
+        script.release()
+        guard await waitUntil("the stale start to reach its cleanup", until: {
+            staleStartWaiting
+        }) else { return }
+        XCTAssertEqual(script.restoreCount, 1)
+
+        // The undo answers and hands the page over, and the late start undoes
+        // what it activated. Nothing asked for another undo of its own.
+        script.holdsRestore = false
+        script.releaseRestore()
+        guard await waitUntil("both calls to return", until: {
+            jobReturned && undoReturned
+        }) else { return }
+
+        XCTAssertEqual(script.restoreCount, 2)
+        XCTAssertEqual(script.restoreFinished, 2)
+        XCTAssertEqual(translator.state, .idle)
+        XCTAssertTrue(engine.calls.isEmpty)
+        XCTAssertTrue(script.applied.isEmpty)
+    }
+
+    /// The undo that ran while the start was on its way asked the page before
+    /// the start activated the script, so it found nothing to put back. The
+    /// late start has to undo itself once that undo has answered, instead of
+    /// trusting the answer it gave.
+    func testALateStartUndoesItselfAfterAnUndoThatSawNoScript() async {
+        let script = FakeScript(units: [PageTextUnit(id: 1, text: "Hello")])
+        script.holdsStart = true
+        script.holdsRestore = true
+        script.restoreSeesInactive = true
+        let engine = FakeEngine()
+        let translator = makeTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "de"),
+            engine: engine
+        )
+
+        var jobReturned = false
+        var undoReturned = false
+        let job = Task {
+            await translator.translate()
+            jobReturned = true
+        }
+        guard await waitUntil("the script to start", until: { script.started }) else { return }
+
+        let undo = Task {
+            await translator.showOriginal()
+            undoReturned = true
+        }
+        await waitUntil("the undo to reach the page") { script.restoring }
+
+        // The start activates the script while that undo is still on its way.
+        // The undo's answer was already decided: it saw no script.
+        script.restoreSeesInactive = true
+        var staleStartWaiting = false
+        translator.staleStartWaiting = { staleStartWaiting = true }
+        script.release()
+        guard await waitUntil("the stale start to reach its cleanup", until: {
+            staleStartWaiting
+        }) else { return }
+        // Nothing else restored over the undo that is still on the page.
+        XCTAssertEqual(script.restoreCount, 1)
+
+        script.holdsRestore = false
+        script.restoreSeesInactive = false
+        script.releaseRestore()
+        guard await waitUntil("the late start to undo itself", until: {
+            script.restoreCount == 2
+        }) else { return }
+        guard await waitUntil("both calls to return", until: {
+            jobReturned && undoReturned
+        }) else { return }
+
         XCTAssertEqual(translator.state, .idle)
         XCTAssertTrue(engine.calls.isEmpty)
         XCTAssertTrue(script.applied.isEmpty)
@@ -935,6 +1669,488 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(translator.state, .idle)
     }
 
+    /// A restore still on the page owns the document: a tap on Translate while
+    /// the failed job's undo runs waits for it instead of being lost, and runs
+    /// once the page is free.
+    func testTranslateWhileTheFailedUndoIsOnThePageWaitsForIt() async {
+        let units = (0..<6).map { PageTextUnit(id: $0, text: "Phrase \($0)") }
+        let engine = FlakyEngine(failsAt: 1)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.holdsRestore = true
+        var failures: [PageTranslationFailure] = []
+        translator.onFailure = { failure, _ in failures.append(failure) }
+
+        await translator.translate()
+        await waitUntil("the job to fail") {
+            if case .failed = translator.state { return true }
+            return false
+        }
+        await waitUntil("the restore to reach the page") { script.restoring }
+        XCTAssertEqual(failures, [.engine])
+
+        // The undo of the failed job is still moving the page: a job started
+        // now would share the document with it, so the tap waits for it.
+        await translator.translate()
+        XCTAssertEqual(script.startCount, 1)
+        if case .failed = translator.state {} else {
+            XCTFail("A tap started a job while the undo was on the page")
+        }
+
+        script.releaseRestore()
+        script.holdsRestore = false
+        guard await waitUntil("the tap's job to start", until: {
+            script.startCount == 2
+        }) else { return }
+
+        // The request was not dropped: the page is translated after the undo.
+        await waitUntil("the page to be translated") {
+            script.appliedUnits.count == 6 && translator.state == .translated
+        }
+        XCTAssertEqual(failures, [.engine])
+    }
+
+    /// Two undo calls run one after the other: the newer restore finishing
+    /// first must not free the page while the older one still moves it.
+    func testASecondUndoWaitsForTheFirstOneOnThePage() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FakeEngine()
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        await translator.translate()
+        await waitUntil("the page to be translated") {
+            script.appliedUnits.count == 1 && translator.state == .translated
+        }
+
+        script.holdsRestore = true
+        var firstReturned = false
+        var secondReturned = false
+        let first = Task {
+            await translator.showOriginal()
+            firstReturned = true
+        }
+        await waitUntil("the first restore to reach the page") { script.restoring }
+
+        var secondQueued = false
+        translator.restoreQueued = { secondQueued = true }
+        let second = Task {
+            await translator.showOriginal()
+            secondReturned = true
+        }
+        // The second undo reaches the coordinator's wait point while the first
+        // restore is still held: no sleep is needed to know it got there.
+        guard await waitUntil("the second undo to queue", until: { secondQueued }) else { return }
+        XCTAssertEqual(script.restoreCount, 1)
+
+        // The undo on the page owns the document: the tap waits for it.
+        await translator.translate()
+        XCTAssertEqual(script.startCount, 1)
+
+        // The first answers and the second takes the page, still holding it.
+        script.releaseRestore()
+        guard await waitUntil("the second restore to reach the page", until: {
+            script.restoreCount == 2
+        }) else { return }
+        await translator.translate()
+        XCTAssertEqual(script.startCount, 1)
+
+        script.releaseRestore()
+        guard await waitUntil("both undos to return", until: {
+            firstReturned && secondReturned
+        }) else { return }
+
+        XCTAssertEqual(script.restoreCount, 2)
+        // The tap was not dropped: it runs once the last undo has answered,
+        // and the text is written again after the undo took it back.
+        guard await waitUntil("the tap's job to start", until: {
+            script.startCount == 2
+        }) else { return }
+        await waitUntil("the page to be translated") {
+            script.appliedUnits.count == 2 && translator.state == .translated
+        }
+    }
+
+    /// The undo on the page hands the document over to the one that waited
+    /// behind it: a tap that lands between the two waits for the page instead
+    /// of starting a job, even though the failure it finds on show is a state
+    /// that allows one, and runs once both undos have answered.
+    func testTranslateBetweenTwoQueuedUndosWaitsForThePage() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FlakyEngine(failsAt: 1)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.holdsRestore = true
+        var failures: [PageTranslationFailure] = []
+        translator.onFailure = { failure, _ in failures.append(failure) }
+
+        var jobReturned = false
+        let job = Task {
+            await translator.translate()
+            jobReturned = true
+        }
+        await waitUntil("the job to fail") {
+            if case .failed = translator.state { return true }
+            return false
+        }
+        await waitUntil("the failure's undo to reach the page") {
+            script.restoreCount == 1 && script.restoring
+        }
+        XCTAssertEqual(failures, [.engine])
+
+        // A site rule shows the original while that undo is on the page: the
+        // undo it asks for queues behind the one there.
+        var showOriginalReturned = false
+        let showOriginal = Task {
+            await translator.showOriginal()
+            showOriginalReturned = true
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(script.restoreCount, 1)
+
+        // Hold the handoff: the first undo has answered and the queued one has
+        // not taken the page yet, which is the only moment the queued undo owns
+        // the document without being on it.
+        var gapReached = false
+        var gapGate: CheckedContinuation<Void, Never>?
+        translator.restoreGap = {
+            gapReached = true
+            await withCheckedContinuation { gapGate = $0 }
+        }
+        script.holdsRestore = false
+        script.releaseRestore()
+        guard await waitUntil("the handoff gap", until: { gapReached }) else { return }
+
+        // The tap lands in the gap. The queued undo owns the document even
+        // though it is not on the page, so the job waits for it.
+        await translator.translate()
+        XCTAssertEqual(script.startCount, 1)
+        XCTAssertEqual(script.restoreCount, 1)
+        if case .failed = translator.state {} else {
+            XCTFail("A tap started a job while an undo was still queued for the page")
+        }
+
+        gapGate?.resume()
+        guard await waitUntil("the queued undo to return", until: {
+            showOriginalReturned
+        }) else { return }
+        guard await waitUntil("the failed job to return", until: { jobReturned }) else { return }
+
+        XCTAssertEqual(script.restoreCount, 2)
+        // The tap was not dropped: it runs once the page is free.
+        guard await waitUntil("the tap's job to start", until: {
+            script.startCount == 2
+        }) else { return }
+        await waitUntil("the page to be translated") {
+            script.appliedUnits.count == 1 && translator.state == .translated
+        }
+    }
+
+    /// An automatic translation that arrives while an undo still owns the page
+    /// is not lost: the browser will not ask again for this document, so it runs
+    /// once the last undo has answered.
+    func testAnAutomaticTranslationWaitsForTheUndoOfTheLastJob() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FlakyEngine(failsAt: 1)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.holdsRestore = true
+
+        await translator.translate()
+        await waitUntil("the failure's undo to reach the page") {
+            script.restoreCount == 1 && script.restoring
+        }
+
+        // A new document arrives while the undo is still on the old one, and
+        // the browser asks for it at once.
+        translator.reset()
+        await translator.autoTranslate()
+        XCTAssertEqual(script.startCount, 1)
+
+        script.holdsRestore = false
+        script.releaseRestore()
+        guard await waitUntil("the automatic translation to start", until: {
+            script.startCount == 2
+        }) else { return }
+        await waitUntil("the page to be translated") {
+            script.appliedUnits.count == 1 && translator.state == .translated
+        }
+    }
+
+    /// An automatic translation asked for by one document must not run on the
+    /// next: the reader may have landed on a site whose rule is to leave it
+    /// alone, and the browser will not ask again for the document it replaced.
+    func testADeferredTranslationDoesNotRunOnTheNextDocument() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FlakyEngine(failsAt: 1)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.holdsRestore = true
+
+        await translator.translate()
+        await waitUntil("the failure's undo to reach the page") {
+            script.restoreCount == 1 && script.restoring
+        }
+        XCTAssertEqual(script.startCount, 1)
+
+        // Document B asks for a translation while the undo still owns the page.
+        await translator.autoTranslate()
+        XCTAssertEqual(script.startCount, 1)
+
+        // Document C loads before that undo answers. The replay still runs and
+        // looks at the request: its signal says the decision is in.
+        var replayDone = false
+        translator.deferredReplayDone = { replayDone = true }
+        translator.reset()
+        script.holdsRestore = false
+        script.releaseRestore()
+        guard await waitUntil("the deferred request to be decided", until: {
+            replayDone
+        }) else { return }
+
+        XCTAssertEqual(script.startCount, 1)
+        XCTAssertEqual(translator.state, .idle)
+    }
+
+    /// The same window one step later: the undo has answered and the retry is
+    /// scheduled, and the next document loads before the retry looks at the
+    /// page. It must not translate the document it was not asked for.
+    func testADeferredTranslationDoesNotStartOnceTheRetryIsScheduled() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FlakyEngine(failsAt: 1)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.holdsRestore = true
+
+        await translator.translate()
+        await waitUntil("the failure's undo to reach the page") {
+            script.restoreCount == 1 && script.restoring
+        }
+        await translator.autoTranslate()
+        XCTAssertEqual(script.startCount, 1)
+
+        // The undo answers and schedules the retry. Before the retry looks at
+        // the page, the next document loads.
+        var replayReached = false
+        var replayDone = false
+        translator.deferredReplay = { [weak translator] in
+            replayReached = true
+            translator?.reset()
+        }
+        translator.deferredReplayDone = { replayDone = true }
+        script.holdsRestore = false
+        script.releaseRestore()
+        // The signal fires before the replay decides: wait for its decision.
+        guard await waitUntil("the deferred retry to be decided", until: {
+            replayReached && replayDone
+        }) else { return }
+
+        XCTAssertEqual(script.startCount, 1)
+        XCTAssertEqual(translator.state, .idle)
+    }
+
+    /// A tap that comes while an undo owns the page is not lost either: it
+    /// waits like an automatic request and translates once the page is free.
+    func testATapWhileTheUndoOwnsThePageRunsAfterIt() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FlakyEngine(failsAt: 1)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.holdsRestore = true
+
+        await translator.translate()
+        await waitUntil("the failure's undo to reach the page") {
+            script.restoreCount == 1 && script.restoring
+        }
+        XCTAssertEqual(script.startCount, 1)
+
+        await translator.translate()
+        XCTAssertEqual(script.startCount, 1)
+
+        script.holdsRestore = false
+        script.releaseRestore()
+        guard await waitUntil("the tap's job to start", until: {
+            script.startCount == 2
+        }) else { return }
+        await waitUntil("the page to be translated") {
+            script.appliedUnits.count == 1 && translator.state == .translated
+        }
+    }
+
+    /// A deferred automatic request must not translate a site the reader just
+    /// marked "Never translate": the rule is cleared with the request.
+    func testANeverRuleDropsADeferredAutomaticTranslation() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FlakyEngine(failsAt: 1)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.holdsRestore = true
+
+        await translator.translate()
+        await waitUntil("the failure's undo to reach the page") {
+            script.restoreCount == 1 && script.restoring
+        }
+        await translator.autoTranslate()
+        XCTAssertEqual(script.startCount, 1)
+
+        // The reader picks "Never translate" while the undo is still pending.
+        translator.forgetDeferredAutoTranslation()
+        var replayDone = false
+        translator.deferredReplayDone = { replayDone = true }
+        script.holdsRestore = false
+        script.releaseRestore()
+        guard await waitUntil("the deferred request to be decided", until: {
+            replayDone
+        }) else { return }
+
+        // The request is gone: the site the reader said no to stays as it is.
+        XCTAssertEqual(script.startCount, 1)
+        XCTAssertEqual(translator.state, .failed(.engine))
+    }
+
+    /// "Always translate" can queue a request behind an undo, and the reader's
+    /// newer "Never translate" takes that request with it.
+    func testANeverRuleDropsADeferredRuleTranslation() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FlakyEngine(failsAt: 1)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.holdsRestore = true
+
+        await translator.translate()
+        await waitUntil("the failure's undo to reach the page") {
+            script.restoreCount == 1 && script.restoring
+        }
+        XCTAssertEqual(script.startCount, 1)
+
+        // The site's rule asks for the page while the undo still owns it.
+        await translator.translateFromRule()
+        XCTAssertEqual(script.startCount, 1)
+
+        // The reader picks "Never translate" before that undo answers.
+        translator.forgetDeferredAutoTranslation()
+        var replayDone = false
+        translator.deferredReplayDone = { replayDone = true }
+        script.holdsRestore = false
+        script.releaseRestore()
+        guard await waitUntil("the deferred request to be decided", until: {
+            replayDone
+        }) else { return }
+
+        // The rule's own request is gone: the site the reader said no to stays
+        // as it is.
+        XCTAssertEqual(script.startCount, 1)
+        XCTAssertEqual(translator.state, .failed(.engine))
+    }
+
+    /// A tap of the reader's own is not cancelled by the site rule they pick
+    /// afterwards: it waits for the undo and then runs.
+    func testANeverRuleKeepsTheReadersOwnDeferredTap() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FlakyEngine(failsAt: 1)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.holdsRestore = true
+
+        await translator.translate()
+        await waitUntil("the failure's undo to reach the page") {
+            script.restoreCount == 1 && script.restoring
+        }
+        XCTAssertEqual(script.startCount, 1)
+
+        await translator.translate()
+        XCTAssertEqual(script.startCount, 1)
+        translator.forgetDeferredAutoTranslation()
+
+        script.holdsRestore = false
+        script.releaseRestore()
+        guard await waitUntil("the tap's job to start", until: {
+            script.startCount == 2
+        }) else { return }
+        await waitUntil("the page to be translated") {
+            script.appliedUnits.count == 1 && translator.state == .translated
+        }
+    }
+
+    /// A tap that came before the site's own "Always translate" is still the
+    /// reader's: a later "Never translate" takes the rule's request, not the
+    /// tap that was already waiting.
+    func testANeverRuleKeepsATapThatCameBeforeAlways() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FlakyEngine(failsAt: 1)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.holdsRestore = true
+
+        await translator.translate()
+        await waitUntil("the failure's undo to reach the page") {
+            script.restoreCount == 1 && script.restoring
+        }
+        XCTAssertEqual(script.startCount, 1)
+
+        // The reader taps while the rollback still owns the page, then picks
+        // "Always translate", then "Never translate" before the undo answers.
+        await translator.translate()
+        await translator.translateFromRule()
+        XCTAssertEqual(script.startCount, 1)
+        translator.forgetDeferredAutoTranslation()
+
+        script.holdsRestore = false
+        script.releaseRestore()
+        guard await waitUntil("the tap's job to start", until: {
+            script.startCount == 2
+        }) else { return }
+        await waitUntil("the page to be translated") {
+            script.appliedUnits.count == 1 && translator.state == .translated
+        }
+    }
+
+    /// A deferred automatic request is re-read against the reader's rules when
+    /// it replays: a site the rules stopped allowing is not translated.
+    func testADeferredAutomaticTranslationIsRecheckedAgainstTheRules() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FlakyEngine(failsAt: 1)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.holdsRestore = true
+        var allowed = true
+        translator.deferredAutoStillApplies = { allowed }
+
+        await translator.translate()
+        await waitUntil("the failure's undo to reach the page") {
+            script.restoreCount == 1 && script.restoring
+        }
+        await translator.autoTranslate()
+        XCTAssertEqual(script.startCount, 1)
+
+        // Another tab changes the site's rule while the undo is pending.
+        allowed = false
+        var replayDone = false
+        translator.deferredReplayDone = { replayDone = true }
+        script.holdsRestore = false
+        script.releaseRestore()
+        guard await waitUntil("the deferred request to be decided", until: {
+            replayDone
+        }) else { return }
+
+        // The replay re-read the rules: the request did not start a job.
+        XCTAssertEqual(script.startCount, 1)
+        XCTAssertEqual(translator.state, .failed(.engine))
+    }
+
+    /// The control for the test above: while the rules still allow the page,
+    /// the deferred automatic request runs.
+    func testADeferredAutomaticTranslationRunsWhileTheRulesAllowIt() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FlakyEngine(failsAt: 1)
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        script.holdsRestore = true
+        translator.deferredAutoStillApplies = { true }
+
+        await translator.translate()
+        await waitUntil("the failure's undo to reach the page") {
+            script.restoreCount == 1 && script.restoring
+        }
+        await translator.autoTranslate()
+        XCTAssertEqual(script.startCount, 1)
+
+        script.holdsRestore = false
+        script.releaseRestore()
+        guard await waitUntil("the deferred request to start", until: {
+            script.startCount == 2
+        }) else { return }
+        await waitUntil("the page to be translated") {
+            script.appliedUnits.count == 1 && translator.state == .translated
+        }
+    }
+
     /// The restore is still on the page when the next document commits: its
     /// late answer leaves the new document's idle state alone.
     func testResetWhileTheRestoreIsPendingKeepsIdle() async {
@@ -947,14 +2163,20 @@ final class PageTranslatorTests: XCTestCase {
         }
 
         script.holdsRestore = true
-        let restoring = Task { await translator.showOriginal() }
-        await script.waitUntilRestoring()
+        var undoReturned = false
+        let restoring = Task {
+            await translator.showOriginal()
+            undoReturned = true
+        }
+        guard await waitUntil("the restore to reach the page", until: {
+            script.restoring
+        }) else { return }
 
         translator.reset()
         XCTAssertEqual(translator.state, .idle)
 
         script.releaseRestore()
-        await restoring.value
+        guard await waitUntil("the undo to finish", until: { undoReturned }) else { return }
 
         XCTAssertEqual(translator.state, .idle)
         XCTAssertEqual(script.restoreCount, 1)
@@ -973,14 +2195,20 @@ final class PageTranslatorTests: XCTestCase {
 
         script.holdsRestore = true
         script.failsRestore = true
-        let restoring = Task { await translator.showOriginal() }
-        await script.waitUntilRestoring()
+        var undoReturned = false
+        let restoring = Task {
+            await translator.showOriginal()
+            undoReturned = true
+        }
+        guard await waitUntil("the restore to reach the page", until: {
+            script.restoring
+        }) else { return }
 
         translator.reset()
         XCTAssertEqual(translator.state, .idle)
 
         script.releaseRestore()
-        await restoring.value
+        guard await waitUntil("the undo to finish", until: { undoReturned }) else { return }
 
         // Without the generation check the catch would set .translated here.
         XCTAssertEqual(translator.state, .idle)
@@ -1032,6 +2260,8 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertTrue(script.applied.isEmpty)
         // The page said why and stays as it is; the observer it started goes.
         XCTAssertEqual(script.restoreCount, 1)
+        // Nor is the rest of a page that is not translated asked for.
+        XCTAssertEqual(script.fillCount, 0)
     }
 
     // MARK: - Languages
@@ -1051,6 +2281,21 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(PageTranslationTarget(languageCode: "zh-Hant-TW").languageCode, "zh-Hant")
         XCTAssertEqual(PageTranslationTarget(languageCode: "de-AT").languageCode, "de")
         XCTAssertNil(PageTranslationTarget(languageCode: "fr").script)
+    }
+
+    /// The region decides the script before it is dropped: "zh-TW" is read as
+    /// Traditional Chinese, the way CLDR maps it, not as a bare "zh".
+    func testAChineseRegionResolvesItsScript() {
+        XCTAssertEqual(PageTranslationTarget(languageCode: "zh-TW").languageCode, "zh-Hant")
+        XCTAssertEqual(PageTranslationTarget(languageCode: "zh-HK").languageCode, "zh-Hant")
+        XCTAssertEqual(PageTranslationTarget(languageCode: "zh-MO").languageCode, "zh-Hant")
+        XCTAssertEqual(PageTranslationTarget(languageCode: "zh-CN").languageCode, "zh-Hans")
+        XCTAssertEqual(PageTranslationTarget(languageCode: "zh-SG").languageCode, "zh-Hans")
+
+        // A declared Traditional page is not taken for the Simplified target.
+        let declared = PageLanguage.detect(sample: "", declared: "zh-TW")
+        XCTAssertEqual(declared?.script, "Hant")
+        XCTAssertFalse(PageLanguage.isSame(declared!, as: PageTranslationTarget(languageCode: "zh-Hans")))
     }
 
     func testAPlainChinesePreferenceIsSimplified() {
@@ -1084,9 +2329,19 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(PageLanguage.scriptCode(of: "zh-Hant"), "Hant")
         XCTAssertEqual(PageLanguage.scriptCode(of: "zh-hant"), "Hant")
         XCTAssertEqual(PageLanguage.scriptCode(of: "zh-Hant-TW"), "Hant")
+        XCTAssertEqual(PageLanguage.scriptCode(of: "zh-Hans-TW"), "Hans")
+        // "latn" here belongs to the u-nu extension, not to the page.
+        XCTAssertNil(PageLanguage.scriptCode(of: "zh-TW-u-nu-latn"))
         XCTAssertNil(PageLanguage.scriptCode(of: "zh"))
         XCTAssertNil(PageLanguage.scriptCode(of: "de"))
         XCTAssertNil(PageLanguage.scriptCode(of: ""))
+    }
+
+    /// The extension's numbering system is not the script: Traditional
+    /// Chinese keeps its region fallback.
+    func testANumberingExtensionDoesNotChangeTheScript() {
+        XCTAssertEqual(PageLanguage.translationTarget(of: "zh-TW-u-nu-latn"), "zh-Hant")
+        XCTAssertEqual(PageLanguage.translationTarget(of: "zh-Hans-TW"), "zh-Hans")
     }
 
     /// A Traditional page goes into the Simplified target, and the session
@@ -1188,14 +2443,18 @@ final class PageTranslatorTests: XCTestCase {
             engine: engine
         )
 
-        let job = Task { await translator.translate() }
-        await script.waitUntilStarted()
+        var jobReturned = false
+        Task {
+            await translator.translate()
+            jobReturned = true
+        }
+        guard await waitUntil("the script to start", until: { script.started }) else { return }
         XCTAssertEqual(translator.state, .preparing)
         XCTAssertEqual(PageTranslator.pageAction(for: .never, state: translator.state), .showOriginal)
 
         await translator.showOriginal()
         script.release()
-        await job.value
+        guard await waitUntil("the job to return", until: { jobReturned }) else { return }
 
         XCTAssertEqual(translator.state, .idle)
         XCTAssertTrue(engine.calls.isEmpty)
@@ -1227,6 +2486,27 @@ final class PageTranslatorTests: XCTestCase {
             script.startCount == 2 && script.appliedUnits.count == 2 && translator.state == .translated
         }
         XCTAssertEqual(translator.state, .translated)
+    }
+
+    /// A page that was still loading when the reader showed the original must
+    /// not translate again when its load finishes and asks for it.
+    func testShowOriginalBeforeTheLoadFinishesKeepsAutomaticTranslationOff() async {
+        let units = [PageTextUnit(id: 1, text: "Hello")]
+        let engine = FakeEngine()
+        let (translator, script) = makeTranslator(units: units, engine: engine)
+        await translator.translate()
+        await waitUntil("the page to be translated") {
+            script.appliedUnits.count == 1 && translator.state == .translated
+        }
+        await translator.showOriginal()
+        XCTAssertEqual(translator.state, .idle)
+
+        // The load finishes now and asks for the same document.
+        await translator.autoTranslate()
+
+        XCTAssertEqual(translator.state, .idle)
+        XCTAssertEqual(script.startCount, 1)
+        XCTAssertEqual(script.appliedUnits.count, 1)
     }
 
     func testRouteChangeDuringATranslationStartsNothing() async {
@@ -1303,9 +2583,10 @@ final class PageTranslatorTests: XCTestCase {
     }
 
     /// A page change can reach the queue before the snapshot it is also in.
-    /// The live unit holds the newer text, so the snapshot must not replace it.
+    /// Its seq is higher than the read's, so the live unit holds the newer
+    /// text and the snapshot must not replace it.
     func testASnapshotDoesNotReplaceNewerQueuedText() async {
-        let script = FakeScript(units: [PageTextUnit(id: 1, text: "Hello")])
+        let script = FakeScript(units: [PageTextUnit(id: 1, text: "Hello")], seq: 1)
         script.holdsStart = true
         let engine = FakeEngine()
         let translator = makeTranslator(
@@ -1314,11 +2595,15 @@ final class PageTranslatorTests: XCTestCase {
             engine: engine
         )
 
-        let job = Task { await translator.translate() }
-        await script.waitUntilStarted()
-        translator.receive(units: [PageTextUnit(id: 1, text: "Hello again")])
+        var jobReturned = false
+        Task {
+            await translator.translate()
+            jobReturned = true
+        }
+        guard await waitUntil("the script to start", until: { script.started }) else { return }
+        translator.receive(units: [PageTextUnit(id: 1, text: "Hello again", seq: 2)])
         script.release()
-        await job.value
+        guard await waitUntil("the job to return", until: { jobReturned }) else { return }
         await waitUntil("the newer text") {
             script.appliedUnits.count == 1 && translator.state == .translated
         }
@@ -1344,12 +2629,83 @@ final class PageTranslatorTests: XCTestCase {
             engine: engine
         )
 
-        let job = Task { await translator.translate() }
-        await script.waitUntilStarted()
+        var jobReturned = false
+        Task {
+            await translator.translate()
+            jobReturned = true
+        }
+        guard await waitUntil("the script to start", until: { script.started }) else { return }
         // The reader scrolled away from unit 2 before the snapshot arrived.
         translator.drop(ids: [2])
         script.release()
-        await job.value
+        guard await waitUntil("the job to return", until: { jobReturned }) else { return }
+        await waitUntil("the rest of the page") {
+            script.appliedUnits.count == 1 && translator.state == .translated
+        }
+
+        XCTAssertEqual(engine.calls.flatMap { $0 }, ["Hello"])
+        XCTAssertEqual(script.appliedUnits.map(\.id), [1])
+    }
+
+    /// The page dropped the unit before it read itself, then saw it near again:
+    /// the read is newer than the drop, so the snapshot's unit is translated
+    /// although the drop reached the app first.
+    func testADropFromBeforeTheSnapshotDoesNotHideTheUnit() async {
+        let script = FakeScript(units: [
+            PageTextUnit(id: 1, text: "Hello"),
+            PageTextUnit(id: 2, text: "Near two", visible: false),
+        ], seq: 7)
+        script.holdsStart = true
+        let engine = FakeEngine()
+        let translator = makeTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "de"),
+            engine: engine
+        )
+
+        var jobReturned = false
+        Task {
+            await translator.translate()
+            jobReturned = true
+        }
+        guard await waitUntil("the script to start", until: { script.started }) else { return }
+        // Built before the read began: the page saw the unit near again after.
+        translator.drop(ids: [2], seq: 5)
+        script.release()
+        guard await waitUntil("the job to return", until: { jobReturned }) else { return }
+        await waitUntil("both units") {
+            script.appliedUnits.count == 2 && translator.state == .translated
+        }
+
+        XCTAssertEqual(engine.calls.flatMap { $0 }, ["Hello", "Near two"])
+        XCTAssertEqual(script.appliedUnits.map(\.id), [1, 2])
+    }
+
+    /// The page dropped the unit after it read itself: the drop is newer than
+    /// the snapshot, so the unit stays out of the page.
+    func testADropFromAfterTheSnapshotKeepsTheUnitOut() async {
+        let script = FakeScript(units: [
+            PageTextUnit(id: 1, text: "Hello"),
+            PageTextUnit(id: 2, text: "Near two", visible: false),
+        ], seq: 7)
+        script.holdsStart = true
+        let engine = FakeEngine()
+        let translator = makeTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "de"),
+            engine: engine
+        )
+
+        var jobReturned = false
+        Task {
+            await translator.translate()
+            jobReturned = true
+        }
+        guard await waitUntil("the script to start", until: { script.started }) else { return }
+        // Built after the read: the unit left the near zone since.
+        translator.drop(ids: [2], seq: 9)
+        script.release()
+        guard await waitUntil("the job to return", until: { jobReturned }) else { return }
         await waitUntil("the rest of the page") {
             script.appliedUnits.count == 1 && translator.state == .translated
         }
@@ -1364,7 +2720,7 @@ final class PageTranslatorTests: XCTestCase {
         let script = FakeScript(units: [
             PageTextUnit(id: 1, text: "Hello"),
             PageTextUnit(id: 2, text: "Near two", visible: false),
-        ])
+        ], seq: 1)
         script.holdsStart = true
         let engine = FakeEngine()
         let translator = makeTranslator(
@@ -1373,12 +2729,18 @@ final class PageTranslatorTests: XCTestCase {
             engine: engine
         )
 
-        let job = Task { await translator.translate() }
-        await script.waitUntilStarted()
+        var jobReturned = false
+        Task {
+            await translator.translate()
+            jobReturned = true
+        }
+        guard await waitUntil("the script to start", until: { script.started }) else { return }
         translator.drop(ids: [2])
-        translator.receive(units: [PageTextUnit(id: 2, text: "Near two again", visible: false)])
+        translator.receive(units: [
+            PageTextUnit(id: 2, text: "Near two again", visible: false, seq: 2),
+        ])
         script.release()
-        await job.value
+        guard await waitUntil("the job to return", until: { jobReturned }) else { return }
         await waitUntil("both units") {
             script.appliedUnits.count == 2 && translator.state == .translated
         }
@@ -1388,7 +2750,7 @@ final class PageTranslatorTests: XCTestCase {
     }
 
     func testTextSaidWhilePreparingIsTranslatedAfterTheSnapshot() async {
-        let script = FakeScript(units: [PageTextUnit(id: 1, text: "Hello")])
+        let script = FakeScript(units: [PageTextUnit(id: 1, text: "Hello")], seq: 1)
         script.holdsStart = true
         let engine = FakeEngine()
         let translator = makeTranslator(
@@ -1397,14 +2759,18 @@ final class PageTranslatorTests: XCTestCase {
             engine: engine
         )
 
-        let job = Task { await translator.translate() }
-        await script.waitUntilStarted()
+        var jobReturned = false
+        Task {
+            await translator.translate()
+            jobReturned = true
+        }
+        guard await waitUntil("the script to start", until: { script.started }) else { return }
         // The page script is already observing: this paragraph would never be
         // sent again, so dropping it would leave it in its own language.
-        translator.receive(units: [PageTextUnit(id: 2, text: "Added while preparing")])
+        translator.receive(units: [PageTextUnit(id: 2, text: "Added while preparing", seq: 2)])
         XCTAssertEqual(translator.state, .preparing)
         script.release()
-        await job.value
+        guard await waitUntil("the job to return", until: { jobReturned }) else { return }
         await waitUntil("both texts") {
             script.appliedUnits.count == 2 && translator.state == .translated
         }
@@ -1432,10 +2798,14 @@ final class PageTranslatorTests: XCTestCase {
         await translator.translate()
         XCTAssertEqual(translator.state, .preparing)
         translator.receive(units: [PageTextUnit(id: 2, text: "Added while preparing")])
+        guard let requestID = translator.request?.id else {
+            XCTFail("The job did not ask for a session")
+            return
+        }
 
         // The session host opens Apple's session: the snapshot goes now, and
         // what the page said while it opened follows through the same session.
-        let job = Task { await translator.resume(with: engine) }
+        let job = Task { await translator.resume(with: engine, requestID: requestID) }
         await waitUntil("the session handoff to write both") {
             script.appliedUnits.count == 2
         }
@@ -1452,6 +2822,96 @@ final class PageTranslatorTests: XCTestCase {
         await job.value
     }
 
+    /// The tab left the screen while the job waited for more text: Apple's
+    /// session task was cancelled and its worker went with it. The session that
+    /// comes back with the page starts one again for the text said meanwhile,
+    /// instead of leaving the job `.translated` with nothing to translate it.
+    func testACancelledSessionLeavesThePageAbleToContinue() async throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("Apple's session needs iOS 18.") }
+        let script = FakeScript(units: [PageTextUnit(id: 1, text: "Hello")])
+        let engine = FakeEngine()
+        let translator = makeTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "de"),
+            availability: { _, _ in .installed }
+        )
+
+        await translator.translate()
+        guard let requestID = translator.request?.id else {
+            XCTFail("The job did not ask for a session")
+            return
+        }
+        let session = Task { await translator.resume(with: engine, requestID: requestID) }
+        await waitUntil("the page to be translated") {
+            script.appliedUnits.count == 1 && translator.state == .translated
+        }
+
+        // The page left the screen: the session's task is cancelled, and the
+        // worker returns without ending the job.
+        session.cancel()
+        await session.value
+        XCTAssertEqual(translator.state, .translated)
+
+        // The page said more while no session was open: the job keeps it.
+        translator.receive(units: [PageTextUnit(id: 2, text: "More")])
+
+        // The page is back: the same request's session runs a new worker.
+        let again = Task { await translator.resume(with: engine, requestID: requestID) }
+        await waitUntil("the new text to be translated") {
+            script.appliedUnits.count == 2
+        }
+        XCTAssertEqual(engine.calls, [["Hello"], ["More"]])
+
+        await translator.showOriginal()
+        await again.value
+    }
+
+    /// A session Apple created for an older request must not consume the newer
+    /// job's request when it reaches the handoff late.
+    func testASessionForAnOlderRequestDoesNotConsumeTheNewerOne() async throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("Apple's session needs iOS 18.") }
+        let script = FakeScript(units: [PageTextUnit(id: 1, text: "Hello")])
+        let engine = FakeEngine()
+        let translator = makeTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "de"),
+            availability: { _, _ in .installed }
+        )
+
+        await translator.translate()
+        guard let first = translator.request else {
+            XCTFail("The first job did not ask for a session")
+            return
+        }
+
+        // The first job's document goes before its session arrives, and the
+        // next document asks for a session of its own.
+        translator.reset()
+        await translator.translate()
+        guard let second = translator.request else {
+            XCTFail("The second job did not ask for a session")
+            return
+        }
+        XCTAssertNotEqual(first.id, second.id)
+
+        // Apple hands over the session the first request opened.
+        await translator.resume(with: engine, requestID: first.id)
+
+        // The stale session left the newer request in place.
+        XCTAssertEqual(translator.request?.id, second.id)
+        XCTAssertTrue(engine.calls.isEmpty)
+
+        // The newer request's own session still runs the job.
+        let job = Task { await translator.resume(with: engine, requestID: second.id) }
+        await waitUntil("the session to write the page") {
+            script.appliedUnits.count == 1
+        }
+        XCTAssertEqual(engine.calls, [["Hello"]])
+
+        await translator.showOriginal()
+        await job.value
+    }
+
     func testDroppedUnitNeverReachesTheEngine() async {
         let script = FakeScript(units: [PageTextUnit(id: 1, text: "Hello")])
         script.holdsStart = true
@@ -1462,8 +2922,12 @@ final class PageTranslatorTests: XCTestCase {
             engine: engine
         )
 
-        let job = Task { await translator.translate() }
-        await script.waitUntilStarted()
+        var jobReturned = false
+        Task {
+            await translator.translate()
+            jobReturned = true
+        }
+        guard await waitUntil("the script to start", until: { script.started }) else { return }
         translator.receive(units: [
             PageTextUnit(id: 2, text: "Near two", visible: false),
             PageTextUnit(id: 3, text: "Near three", visible: false),
@@ -1471,7 +2935,7 @@ final class PageTranslatorTests: XCTestCase {
         // Unit 2 left the near zone before the page was translated.
         translator.drop(ids: [2])
         script.release()
-        await job.value
+        guard await waitUntil("the job to return", until: { jobReturned }) else { return }
         await waitUntil("the page to be translated") {
             script.appliedUnits.count == 2 && translator.state == .translated
         }
@@ -1489,7 +2953,7 @@ final class PageTranslatorTests: XCTestCase {
         let (translator, script) = makeTranslator(units: units, engine: engine)
 
         await translator.translate()
-        await engine.waitUntilBlocked()
+        await waitUntil("the chunk to reach the engine") { engine.blocked }
         // The page scrolls: two near units come in, then one of them is in the
         // viewport as well. It goes before the other near text.
         translator.receive(units: [
@@ -1501,8 +2965,9 @@ final class PageTranslatorTests: XCTestCase {
         await waitUntil("the promoted unit") { script.appliedUnits.count == 4 }
 
         XCTAssertEqual(engine.calls, [
-            ["Hello", "Near two"],
-            ["Near thirty", "Near forty"],
+            ["Hello"],
+            ["Near thirty"],
+            ["Near two", "Near forty"],
         ])
     }
 
@@ -1560,6 +3025,31 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(PageTranslationMessage.maxMessageUnits, 200)
     }
 
+    /// The page's own order travels with the text: a message's seq, and the
+    /// seq the snapshot's read began at. An older script sends none, which
+    /// counts as the lowest order.
+    func testReadsThePageSeqOfAMessageAndOfASnapshot() {
+        let message: [String: Any] = [
+            "type": "units",
+            "seq": 7,
+            "units": [["id": 1, "text": "Hallo"]] as [[String: Any]],
+        ]
+        XCTAssertEqual(PageTranslationMessage.units(from: message)?.map(\.seq), [7])
+
+        let older: [String: Any] = [
+            "type": "units",
+            "units": [["id": 1, "text": "Hallo"]] as [[String: Any]],
+        ]
+        XCTAssertEqual(PageTranslationMessage.units(from: older)?.map(\.seq), [0])
+
+        let answer: [String: Any] = [
+            "seq": 12,
+            "units": [["id": 1, "text": "Hallo"]] as [[String: Any]],
+        ]
+        XCTAssertEqual(PageTranslationMessage.snapshot(from: answer)?.seq, 12)
+        XCTAssertEqual(PageTranslationMessage.snapshot(from: answer)?.units.map(\.seq), [12])
+    }
+
     func testReadsTheVisibleFlagAndTheDeferredCount() {
         let answer: [String: Any] = [
             "lang": "de",
@@ -1581,9 +3071,64 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(PageTranslationMessage.snapshot(from: ["units": [Any]()])?.deferred, 0)
     }
 
+    func testReadsTheLane() {
+        let answer: [String: Any] = [
+            "units": [
+                ["id": 1, "text": "Hallo", "visible": true, "lane": "visible"],
+                ["id": 2, "text": "Welt", "visible": false, "lane": "far"],
+                ["id": 3, "text": "Ohne Angabe"],
+                ["id": 4, "text": "Nicht sichtbar", "visible": false],
+            ] as [[String: Any]],
+        ]
+
+        let units = PageTranslationMessage.snapshot(from: answer)?.units
+
+        XCTAssertEqual(units?.map(\.lane), [.visible, .far, .visible, .near])
+        // The old flag still says what it always said: on screen or not.
+        XCTAssertEqual(units?.map(\.visible), [true, false, true, false])
+    }
+
+    func testRejectsAnUnknownLane() {
+        let unknown: [String: Any] = [
+            "type": "units",
+            "units": [["id": 1, "text": "Hallo", "lane": "middle"]] as [[String: Any]],
+        ]
+        // A unit the app cannot place is malformed, like any other wrong field.
+        XCTAssertNil(PageTranslationMessage.units(from: unknown))
+        let snapshot: [String: Any] = [
+            "units": [
+                ["id": 1, "text": "Hallo", "lane": "middle"],
+                ["id": 2, "text": "Welt", "lane": "far"],
+            ] as [[String: Any]],
+        ]
+        // Only the unit it cannot place is left out: the valid sibling stays.
+        XCTAssertEqual(
+            PageTranslationMessage.snapshot(from: snapshot)?.units,
+            [PageTextUnit(id: 2, text: "Welt", lane: .far)]
+        )
+
+        let notAString: [String: Any] = [
+            "type": "units",
+            "units": [["id": 1, "text": "Hallo", "lane": 2]] as [[String: Any]],
+        ]
+        XCTAssertNil(PageTranslationMessage.units(from: notAString))
+
+        // A far unit of a message is read as one.
+        let far: [String: Any] = [
+            "type": "units",
+            "units": [["id": 1, "text": "Hallo", "visible": false, "lane": "far"]] as [[String: Any]],
+        ]
+        XCTAssertEqual(PageTranslationMessage.units(from: far), [PageTextUnit(id: 1, text: "Hallo", lane: .far)])
+    }
+
     func testReadsDropMessages() {
         let valid: [String: Any] = ["type": "drop", "ids": [4, 7]]
         XCTAssertEqual(PageTranslationMessage.drops(from: valid), [4, 7])
+        // The script's seq orders the drop against a snapshot's read; an older
+        // script did not say, which counts as 0.
+        XCTAssertEqual(PageTranslationMessage.drop(from: valid), PageTextDrop(ids: [4, 7], seq: 0))
+        let ordered: [String: Any] = ["type": "drop", "ids": [4, 7], "seq": 12]
+        XCTAssertEqual(PageTranslationMessage.drop(from: ordered), PageTextDrop(ids: [4, 7], seq: 12))
 
         XCTAssertNil(PageTranslationMessage.drops(from: ["type": "drop", "ids": [Any]()] as [String: Any]))
         XCTAssertNil(PageTranslationMessage.drops(from: ["type": "drop"] as [String: Any]))

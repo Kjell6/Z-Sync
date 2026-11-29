@@ -2775,6 +2775,16 @@
         }
       }
     },
+    "browser.translate.failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't translate this page"
+          }
+        }
+      }
+    },
     "browser.save_short": {
       "localizations": {
         "en": {

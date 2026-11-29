@@ -78,7 +78,6 @@ final class MiniBrowserModelTests: XCTestCase {
 
     func testEffectiveURLFallsBackToTypedQuery() {
         let (model, _) = makeModel(initialURL: nil)
-
         model.addressText = "dotted.example"
         XCTAssertEqual(model.effectiveURL, URL(string: "https://dotted.example"))
 
@@ -90,6 +89,19 @@ final class MiniBrowserModelTests: XCTestCase {
 
         model.addressText = "   "
         XCTAssertNil(model.effectiveURL)
+    }
+
+    /// The "can't be translated on this device" toast is only for a pair Apple
+    /// says it cannot do: an engine or timeout failure invites another try.
+    func testTranslationFailureNoticeReservesUnsupportedForThePair() {
+        let (model, _) = makeModel(initialURL: nil)
+
+        model.showTranslationFailure(.unsupportedPair, language: nil)
+        XCTAssertEqual(model.pinNotice, String(localized: "browser.translate.unsupported"))
+
+        model.showTranslationFailure(.engine, language: nil)
+        XCTAssertEqual(model.pinNotice, String(localized: "browser.translate.failed"))
+        XCTAssertNotEqual(model.pinNotice, String(localized: "browser.translate.unsupported"))
     }
 
     // MARK: - Page menu tools

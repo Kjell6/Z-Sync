@@ -87,6 +87,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -167,6 +168,7 @@ import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
+import de.kjell.zencompanion.data.SiteTranslationRule
 import de.kjell.zencompanion.data.TranslationSettings
 import de.kjell.zencompanion.data.shouldAutoTranslate
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
@@ -257,6 +259,25 @@ fun MiniBrowserScreen(
     }
     val openPages by pages.store.pages.collectAsState()
     val session = pages.active
+    // The reader covers this page the way the overview does: while it is open
+    // the download question cannot be shown, so automatic preparation waits.
+    val readerOpen = session?.let { active ->
+        val activeState by active.viewModel.state.collectAsState()
+        activeState.readerArticle != null
+    } ?: false
+    // A page that just came on screen can ask for the language pack it needs:
+    // the download question is only shown on the page the reader looks at.
+    // The site rule may have changed while this tab waited in the background,
+    // so the current document is checked again before the run resumes. The tab
+    // overview and the reader cover the page without changing the active tab,
+    // so closing either counts as the page coming on screen.
+    LaunchedEffect(session?.id, showOverview, readerOpen) {
+        if (showOverview || readerOpen) return@LaunchedEffect
+        val tab = session ?: return@LaunchedEffect
+        if (autoTranslationApplies(context, tab, tab.viewModel.state.value.currentUrl)) {
+            tab.translation.pageBecameActive()
+        }
+    }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val statusBars = WindowInsets.statusBars
@@ -390,6 +411,9 @@ fun MiniBrowserScreen(
         privateCoverHolds = false
         // Faded in as the page lifts off: covered from the start, without a cut.
         if (page.isPrivate) scope.launch { privateCoverFade.animateTo(1f, tween(220)) }
+        // Covered from this moment, before the next frame says so: a page
+        // still preparing may not claim the download question behind the deck.
+        page.onScreen = false
         showOverview = true
         pages.capture(page)
     }
@@ -422,6 +446,7 @@ fun MiniBrowserScreen(
         val card = cardPose()
         if (card == null) {
             settleFloatingPage()
+            pages.active?.onScreen = false
             showOverview = true
             overviewControls = true
             return
@@ -746,6 +771,7 @@ fun MiniBrowserScreen(
                     session = session,
                     pages = pages,
                     signedIn = signedIn,
+                    pageVisible = !showOverview,
                     pageCount = openPages.size,
                     currentSpace = currentSpace,
                     allSpaces = allSpaces,
@@ -998,6 +1024,8 @@ private fun BrowserPageScreen(
     pages: BrowserPages,
     /** Signed out the bar has no pin control. */
     signedIn: Boolean,
+    /** The page itself is on screen, not covered by the tab overview. */
+    pageVisible: Boolean,
     pageCount: Int,
     currentSpace: ZenSpaces.ZenSpace,
     allSpaces: List<ZenSpaces.ZenSpace>,
@@ -1248,37 +1276,47 @@ private fun BrowserPageScreen(
 
     // Asking for a language pack: one clear question before about 30 MB comes
     // down. Nothing of the page leaves the phone. Outside the bar's layout, so
-    // tucking the bar away does not take the question with it.
-    (translation as? PageTranslationState.NeedsDownload)?.let { download ->
-        AlertDialog(
-            onDismissRequest = { session.translation.cancelDownload() },
-            title = { Text(stringResource(R.string.browser_translate_download_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.browser_translate_download_text,
-                        translationLanguageName(download.sourceLang),
-                        translationLanguageName(download.targetLang),
-                    ),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { session.translation.confirmDownload() },
-                    shapes = ButtonDefaults.shapes(),
-                ) {
-                    Text(stringResource(R.string.browser_translate_download_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { session.translation.cancelDownload() },
-                    shapes = ButtonDefaults.shapes(),
-                ) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-        )
+    // tucking the bar away does not take the question with it. Only the page on
+    // screen asks: a background page's question would cover another page, and
+    // the tab overview covers this one until the reader comes back. The reader
+    // covers this page too, and so does a fullscreen video, so the question
+    // waits until it closes.
+    if (pageVisible &&
+        session === pages.active &&
+        state.readerArticle == null &&
+        !requests.isFullscreen
+    ) {
+        (translation as? PageTranslationState.NeedsDownload)?.let { download ->
+            AlertDialog(
+                onDismissRequest = { session.translation.cancelDownload() },
+                title = { Text(stringResource(R.string.browser_translate_download_title)) },
+                text = {
+                    Text(
+                        stringResource(
+                            R.string.browser_translate_download_text,
+                            translationLanguageName(download.sourceLang),
+                            translationLanguageName(download.targetLang),
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { session.translation.confirmDownload() },
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(stringResource(R.string.browser_translate_download_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { session.translation.cancelDownload() },
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                },
+            )
+        }
     }
 
     val navigationBarInset = dockNavigationInset()
@@ -1422,6 +1460,7 @@ private fun BrowserPageScreen(
                     pages = pages,
                     active = session,
                     requests = requests,
+                    pageVisible = pageVisible,
                     offset = { pageSwipe.value },
                     gap = pageGapPx,
                     offersNewPage = offersNewPage,
@@ -1713,10 +1752,16 @@ private fun BrowserPageScreen(
                             }
                         },
                         onTranslationRuleChange = { rule ->
+                            // An automatic request still waiting behind an undo
+                            // must not translate a site the reader just said
+                            // never to.
+                            if (rule == SiteTranslationRule.NEVER) {
+                                session.translation.forgetDeferredAutoTranslation()
+                            }
                             // A rule the reader picked acts on the open page at
                             // once, the same calls the translate row makes.
                             when (siteRuleAction(rule, translation)) {
-                                SiteRuleAction.TRANSLATE -> session.translation.translate()
+                                SiteRuleAction.TRANSLATE -> session.translation.translateFromRule()
                                 SiteRuleAction.SHOW_ORIGINAL -> session.translation.showOriginal()
                                 SiteRuleAction.NONE -> Unit
                             }
@@ -1851,6 +1896,8 @@ private fun PageStack(
     active: PageSession,
     /** The screen's page requests, shared with the long-press menu outside the stack. */
     requests: BrowserPageRequests,
+    /** The page itself is on screen, not covered by the tab overview. */
+    pageVisible: Boolean,
     offset: () -> Float,
     gap: Float,
     offersNewPage: Boolean,
@@ -1899,6 +1946,10 @@ private fun PageStack(
 
     for (session in pages.live) {
         key(session.id) {
+            // The download question is only shown on the page on screen: the
+            // active page stays composed behind the tab overview, so being the
+            // active tab is not enough while something covers it.
+            SideEffect { session.onScreen = pageVisible && session.id == active.id }
             val viewModel = session.viewModel
             val state by viewModel.state.collectAsState()
             Box(
@@ -2012,8 +2063,9 @@ private fun PageStack(
                             viewModel.onLoadingChange(false)
                             // The page's own files went with its renderer.
                             requests.pageLeft(session.id)
-                            session.webView = null
-                            session.webViewGeneration++
+                            // Still this session's view, so its document is the
+                            // one that died: the translator ends with it.
+                            pages.rendererGone(session)
                         },
                         onLinkUnavailable = viewModel::onLinkUnavailable,
                         requests = remember(session.id) { requests.forSession(session) },
@@ -2033,19 +2085,27 @@ private fun PageStack(
                         onTranslationMessage = { message ->
                             when (val parsed = parsePageTranslationMessage(message)) {
                                 is PageTranslationMessage.Units -> session.translation.receive(parsed.units)
-                                is PageTranslationMessage.Drop -> session.translation.drop(parsed.ids)
+                                is PageTranslationMessage.Drop -> session.translation.drop(parsed.ids, parsed.seq)
                                 null -> Unit
                             }
                         },
                         // A finished document may be translated on its own; a
                         // route inside it may tell the translator to look again.
+                        // A page the reader is not looking at waits for the
+                        // download question: only the page on screen can show it,
+                        // and the tab overview covers this page too.
                         onDocumentLoaded = { url ->
                             if (autoTranslationApplies(context, session, url)) {
-                                session.translation.autoTranslate()
+                                session.translation.autoTranslate(
+                                    allowDownloadPrompt = pageVisible && pages.active === session,
+                                )
                             }
                         },
                         onRouteChange = { url ->
-                            session.translation.routeChanged(autoTranslationApplies(context, session, url))
+                            session.translation.routeChanged(
+                                autoTranslationApplies(context, session, url),
+                                allowDownloadPrompt = pageVisible && pages.active === session,
+                            )
                         },
                     )
                 }

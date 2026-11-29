@@ -31,14 +31,17 @@ final class PageTranslationScriptRunner: PageTranslationScripting {
         return snapshot
     }
 
-    func apply(_ results: [PageTextResult]) async throws {
-        guard let webView, !results.isEmpty else { return }
-        _ = try await webView.callAsyncJavaScript(
+    func apply(_ results: [PageTextResult]) async throws -> Int {
+        guard let webView, !results.isEmpty else { return 0 }
+        let answer = try await webView.callAsyncJavaScript(
             "return window.__zTranslate.apply(results);",
             arguments: ["results": results.map { ["id": $0.id, "text": $0.text, "source": $0.source] }],
             in: nil,
             contentWorld: Self.world
         )
+        // The script answers how many results it wrote. A page that took none
+        // of them had already changed that text, and that is not a write.
+        return (answer as? NSNumber)?.intValue ?? 0
     }
 
     func restore() async throws {
@@ -54,6 +57,18 @@ final class PageTranslationScriptRunner: PageTranslationScripting {
         guard (active as? Bool) == true else { return }
         _ = try await webView.callAsyncJavaScript(
             "return window.__zTranslate.restore();",
+            arguments: [:],
+            in: nil,
+            contentWorld: Self.world
+        )
+    }
+
+    func fill() async throws {
+        guard let webView else { return }
+        // The answer is how many units the page posted, and those arrive as
+        // messages of their own: only the call itself matters here.
+        _ = try await webView.callAsyncJavaScript(
+            "return window.__zTranslate.fill();",
             arguments: [:],
             in: nil,
             contentWorld: Self.world
@@ -108,8 +123,8 @@ final class PageTranslationHandler: NSObject, WKScriptMessageHandler {
             guard let translator else { return }
             if let units = PageTranslationMessage.units(from: message.body) {
                 translator.receive(units: units)
-            } else if let ids = PageTranslationMessage.drops(from: message.body) {
-                translator.drop(ids: ids)
+            } else if let drop = PageTranslationMessage.drop(from: message.body) {
+                translator.drop(ids: drop.ids, seq: drop.seq)
             }
         }
     }

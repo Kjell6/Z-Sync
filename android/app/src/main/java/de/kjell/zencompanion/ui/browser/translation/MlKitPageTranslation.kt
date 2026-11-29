@@ -89,7 +89,8 @@ private class MlKitPageTextTranslating(source: String, target: String) : PageTex
 
 /** The translation models on the device; downloads only when asked. */
 private class MlKitLanguagePacks : LanguagePacks {
-    private val manager = RemoteModelManager.getInstance()
+    // Looked up on first use: ML Kit is not set up where no page is translated.
+    private val manager by lazy { RemoteModelManager.getInstance() }
 
     override suspend fun isDownloaded(lang: String): Boolean =
         // English is built in: a TranslateRemoteModel may not be made for it.
@@ -111,7 +112,7 @@ private class MlKitLanguagePacks : LanguagePacks {
 }
 
 private class MlKitLanguageDetecting : LanguageDetecting {
-    private val client = LanguageIdentification.getClient()
+    private val client by lazy { LanguageIdentification.getClient() }
 
     override suspend fun detect(sample: String): String? {
         if (sample.isBlank()) return null

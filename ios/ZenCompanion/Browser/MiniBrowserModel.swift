@@ -566,6 +566,10 @@ final class MiniBrowserModel {
     /// This document was already looked at for automatic translation: once is
     /// enough, a new commit asks again.
     @ObservationIgnored private var checkedAutoTranslation = false
+    /// Numbers committed documents. A task scheduled for one document checks
+    /// this before it acts, so a newer document's own rule decides for itself
+    /// instead of inheriting the old document's request.
+    @ObservationIgnored private var documentGeneration = 0
     private let history: BrowserHistoryStore
     /// The address last put in the history.
     @ObservationIgnored private var lastRecordedVisit: String?
@@ -601,10 +605,16 @@ final class MiniBrowserModel {
         self.allowsNormalTabs = allowsNormalTabs
         self.suggestionClient = suggestionClient
         self.suggestionDebounce = suggestionDebounce
-        translation = PageTranslator(script: translationScript)
+        translation = PageTranslator(script: translationScript, preferences: preferences)
         // A page that stays in its own language says why, in the browser's toast.
         translation.onFailure = { [weak self] failure, language in
             self?.showTranslationFailure(failure, language: language)
+        }
+        // A request queued behind an undo is replayed only while the reader's
+        // rules still allow this document.
+        translation.deferredAutoStillApplies = { [weak self] in
+            guard let self else { return false }
+            return self.translationApplies(to: self.effectiveURL)
         }
     }
 
@@ -741,7 +751,7 @@ final class MiniBrowserModel {
         self.webView = nil
         driver = nil
         translationScript.webView = nil
-        translation.reset()
+        resetTranslationDocument()
         // The next web view starts without the lists and without the zoom.
         appliedBlocking = nil
         zoomedWebView = nil
@@ -949,15 +959,30 @@ final class MiniBrowserModel {
     func translatePageIfNeeded() {
         guard !checkedAutoTranslation else { return }
         checkedAutoTranslation = true
+        let generation = documentGeneration
         guard translationApplies(to: effectiveURL) else { return }
-        Task { await translation.autoTranslate() }
+        Task { [weak self] in
+            // Another document may have committed before this ran: it decides
+            // for itself, and its rule may be to leave it alone. The rule may
+            // also have changed to Never since it was read.
+            guard let self, self.documentGeneration == generation else { return }
+            guard self.translationApplies(to: self.effectiveURL) else { return }
+            await self.translation.autoTranslate()
+        }
     }
 
     /// The page moved to another address within its own document (a SPA
     /// route). The same rules as a fresh document apply.
     func pageRouteDidChange(_ url: URL?) {
         guard translationApplies(to: url) else { return }
-        Task { await translation.routeChanged(autoApplies: true) }
+        let generation = documentGeneration
+        Task { [weak self] in
+            // The document that asked may be gone, and the current one's rule
+            // decides for itself.
+            guard let self, self.documentGeneration == generation else { return }
+            guard self.translationApplies(to: self.effectiveURL) else { return }
+            await self.translation.routeChanged(autoApplies: true)
+        }
     }
 
     /// The reader picked this site's rule in the menu. The rule is already
@@ -965,24 +990,46 @@ final class MiniBrowserModel {
     /// starts the same job a tap on "Translate page" does and "Never
     /// translate" puts the original back. "Default" leaves the page alone.
     func siteTranslationRuleChanged(_ rule: SiteTranslationRule) {
-        switch PageTranslator.pageAction(for: rule, state: translation.state) {
-        case .translate: Task { await translation.translate() }
-        case .showOriginal: Task { await translation.showOriginal() }
-        case .none: break
+        // An automatic request still waiting behind an undo must not translate
+        // a site the reader just said never to.
+        if rule == .never { translation.forgetDeferredAutoTranslation() }
+        let generation = documentGeneration
+        Task { [weak self] in
+            // The action belongs to the document it was picked on, and the
+            // rule may have changed again since: decide from the current rule
+            // and this document's current state.
+            guard let self, self.documentGeneration == generation else { return }
+            let current = self.effectiveURL?.host.map { self.siteTranslationRules.rule(for: $0) } ?? .default
+            switch PageTranslator.pageAction(for: current, state: self.translation.state) {
+            case .translate: await self.translation.translateFromRule()
+            case .showOriginal: await self.translation.showOriginal()
+            case .none: break
+            }
         }
+    }
+
+    /// The document went: its translation state and every task scheduled for it
+    /// go with it, and the next document decides for itself.
+    private func resetTranslationDocument() {
+        documentGeneration &+= 1
+        translation.reset()
     }
 
     /// Says why the page stayed as it is, in the same bottom toast as the
     /// reader's "no article".
-    private func showTranslationFailure(_ failure: PageTranslationFailure, language: String?) {
+    func showTranslationFailure(_ failure: PageTranslationFailure, language: String?) {
         let text: String
         switch failure {
         case .sameLanguage:
             text = String(format: String(localized: "browser.translate.same_language"), language ?? "")
         case .unknownLanguage:
             text = String(localized: "browser.translate.unknown_language")
-        case .unsupportedPair, .engine:
+        case .unsupportedPair:
             text = String(localized: "browser.translate.unsupported")
+        case .engine:
+            // A timeout or a page script that failed says nothing about the
+            // language pair: invite another try instead.
+            text = String(localized: "browser.translate.failed")
         }
         showNotice(text, symbol: "translate")
     }
@@ -1313,7 +1360,7 @@ final class MiniBrowserModel {
         checkedResources = 0
         blockedCount = 0
         // Whatever was translated belongs to the document this one replaced.
-        translation.reset()
+        resetTranslationDocument()
         // The new document gets its own look at the automatic rules.
         checkedAutoTranslation = false
     }

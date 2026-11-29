@@ -2,18 +2,43 @@
 import Foundation
 import NaturalLanguage
 
+/// Where a unit sits relative to the reader's viewport: the order the page is
+/// translated in. A second post of one id moves it to the lane it names.
+enum PageTextLane: String, Sendable {
+    /// On screen: the reader is looking at it.
+    case visible
+    /// Close to the viewport, so a scroll finds it translated.
+    case near
+    /// The rest of the page, translated while the reader reads.
+    case far
+}
+
 /// One piece of page text and the id the page script knows it by.
 struct PageTextUnit: Equatable, Sendable {
     let id: Int
     let text: String
-    /// In the reader's viewport, so it is translated first. The script leaves
-    /// the flag out of older answers; those units count as visible.
-    let visible: Bool
+    /// The lane the script put it in: the order native works in.
+    let lane: PageTextLane
+    /// The page script's own seq for the message that carried this text, 0 when
+    /// it did not say. It orders text against a snapshot's read, not against
+    /// when the message reached the app.
+    let seq: Int
 
-    init(id: Int, text: String, visible: Bool = true) {
+    /// In the reader's viewport, so it is translated first. True only for the
+    /// visible lane.
+    var visible: Bool { lane == .visible }
+
+    init(id: Int, text: String, lane: PageTextLane, seq: Int = 0) {
         self.id = id
         self.text = text
-        self.visible = visible
+        self.lane = lane
+        self.seq = seq
+    }
+
+    /// Older callers and answers say only whether the unit was on screen; the
+    /// rest of the page counts as near then.
+    init(id: Int, text: String, visible: Bool = true, seq: Int = 0) {
+        self.init(id: id, text: text, lane: visible ? .visible : .near, seq: seq)
     }
 }
 
@@ -28,6 +53,20 @@ struct PageTextResult: Equatable, Sendable {
     let source: String
 }
 
+/// A `drop` message: the ids the page withdrew, and the script's seq for the
+/// message that carried them (0 when an older script did not say). The seq
+/// orders the drop against a snapshot's read, not against when it reached the
+/// app.
+struct PageTextDrop: Equatable, Sendable {
+    let ids: [Int]
+    let seq: Int
+
+    init(ids: [Int], seq: Int = 0) {
+        self.ids = ids
+        self.seq = seq
+    }
+}
+
 /// What the page script answers when translation starts: the text near the
 /// viewport, visible units first, and a sample to recognise the language from.
 struct PageTextSnapshot: Equatable, Sendable {
@@ -36,82 +75,229 @@ struct PageTextSnapshot: Equatable, Sendable {
     let units: [PageTextUnit]
     /// Units the script held back for the near zone.
     let deferred: Int
+    /// The script's seq when it began the read: a message built after that has
+    /// a higher one, so the page's own order decides which text is newer.
+    let seq: Int
 
-    init(language: String?, sample: String, units: [PageTextUnit], deferred: Int = 0) {
+    init(
+        language: String?,
+        sample: String,
+        units: [PageTextUnit],
+        deferred: Int = 0,
+        seq: Int = 0
+    ) {
         self.language = language
         self.sample = sample
         self.units = units
         self.deferred = deferred
+        self.seq = seq
     }
 }
 
 /// The page text still to translate for one job, in the order it should go:
-/// what the reader sees first, then what lies near the viewport.
+/// what the reader sees first, then what lies near the viewport, then the rest
+/// of the page.
 ///
-/// Units are known by id. A unit the page posted again (new text, or a
-/// promotion from near to visible) is taken out and added at the end of its
-/// lane, so the newest text is what the engine gets.
+/// Units are known by id. A unit the page posted again (new text, or a move
+/// between lanes) is taken out and added at the end of its new lane, so the
+/// newest text is what the engine gets and the lane is where it goes next.
+/// Each lane is a map keyed by id plus a log of the order ids were queued in,
+/// and a second map says which lane an id sits in, so a replacement or a drop
+/// never scans the other lanes: merging a fresh snapshot stays linear however
+/// many units the page replaced.
 struct PageTranslationQueue: Equatable {
-    private(set) var visible: [PageTextUnit] = []
-    private(set) var near: [PageTextUnit] = []
-    /// Where each lane starts. Dequeuing moves these forward instead of
-    /// shifting every remaining unit one place, which a long near lane would
-    /// otherwise do thousands of times.
-    private var visibleHead = 0
-    private var nearHead = 0
-    /// The ids in either lane, so a bulk enqueue does not scan the lanes.
+    /// One lane: its units by id, and the order they were queued in. A slot
+    /// whose token no longer matches the id's current entry was replaced, so
+    /// the dequeue skips it instead of handing the unit out twice.
+    private struct Lane: Equatable {
+        private(set) var units: [Int: PageTextUnit] = [:]
+        private var tokens: [Int: Int] = [:]
+        private var order: [Slot] = []
+        /// Where the part of `order` the dequeue already walked starts.
+        private var head = 0
+        /// Slots whose unit was replaced or dropped before the dequeue reached
+        /// them: they are dead weight until `compact` drops them.
+        private var stale = 0
+        private var nextToken = 0
+
+        private struct Slot: Equatable {
+            let id: Int
+            let token: Int
+        }
+
+        var isEmpty: Bool { units.isEmpty }
+        var count: Int { units.count }
+        /// How long the order log still is, taken slots included: the tests use
+        /// it to see that a lane that never drains stays bounded.
+        var slotCount: Int { order.count - head }
+
+        mutating func append(_ unit: PageTextUnit) {
+            nextToken += 1
+            units[unit.id] = unit
+            tokens[unit.id] = nextToken
+            order.append(Slot(id: unit.id, token: nextToken))
+            // A page that keeps replacing one queued unit appends a slot each
+            // time the lane does not drain: keep the replaced ones from piling
+            // up behind the live ones.
+            compact()
+        }
+
+        mutating func remove(_ id: Int) {
+            // Replaced or dropped before the dequeue reached its slot: the
+            // slot stays in the log, but it is stale from now on.
+            if units.removeValue(forKey: id) != nil { stale += 1 }
+            tokens.removeValue(forKey: id)
+        }
+
+        /// Drops the dead slots from the log once there are enough of them to be
+        /// worth the copy: more than 64, and more than half of it. A lane that
+        /// drains compacts on its taken part; one that never drains, because the
+        /// page keeps replacing the same queued unit, has no taken part at all,
+        /// so its replaced slots are what is counted.
+        private mutating func compact() {
+            if stale > 64, stale > order.count / 2 {
+                // The live slots stay in their own order; everything else is a
+                // replaced slot or one already handed out.
+                order = order.filter { $0.token == tokens[$0.id] }
+                stale = 0
+                // Everything left is live and still waiting.
+                head = 0
+                return
+            }
+            guard head > 64, head > order.count / 2 else { return }
+            order.removeFirst(head)
+            head = 0
+        }
+
+        /// Takes up to `limit` units in the order they were queued.
+        mutating func take(_ limit: Int, into taken: inout [PageTextUnit]) {
+            while taken.count < limit, head < order.count {
+                let slot = order[head]
+                head += 1
+                // A replaced unit left its old place behind: the token says so.
+                guard tokens[slot.id] == slot.token, let unit = units[slot.id] else {
+                    // That slot was counted as stale when its unit was replaced
+                    // or dropped; the dequeue just walked past it.
+                    if stale > 0 { stale -= 1 }
+                    continue
+                }
+                units.removeValue(forKey: slot.id)
+                tokens.removeValue(forKey: slot.id)
+                taken.append(unit)
+            }
+            // Once the taken part is worth the move, so a drain pays for a copy
+            // only every so often.
+            compact()
+        }
+    }
+
+    private var visible = Lane()
+    private var near = Lane()
+    private var far = Lane()
+    /// The ids in any lane, so a bulk enqueue does not scan the lanes.
     private var ids: Set<Int> = []
+    /// Which lane each queued id is in, so a replacement or a drop touches one.
+    private var lanes: [Int: PageTextLane] = [:]
+    /// The page script's seq of the message that queued each id, so a snapshot
+    /// can tell text posted before its read from text posted after it.
+    private var seqs: [Int: Int] = [:]
 
     init() {}
 
     /// Something the reader can see is waiting: it is the next thing to go.
-    var hasVisible: Bool { visibleHead < visible.count }
+    var hasVisible: Bool { !visible.isEmpty }
+    /// Something close to the viewport is waiting, after the visible lane.
+    var hasNear: Bool { !near.isEmpty }
+    /// The rest of the page is waiting, after the near lane.
+    var hasFar: Bool { !far.isEmpty }
     var isEmpty: Bool { ids.isEmpty }
     var count: Int { ids.count }
+    /// The slots the lanes' order logs still hold, handed-out and replaced ones
+    /// included. The tests watch it to see that a lane that never drains stays
+    /// bounded.
+    var slotCount: Int { visible.slotCount + near.slotCount + far.slotCount }
 
-    /// Adds units at the end of their lane. A new near unit past the page
-    /// limit is dropped; a unit that was already queued stays, with new text.
-    mutating func enqueue(_ units: [PageTextUnit]) {
-        for unit in units {
-            let queued = ids.contains(unit.id)
-            if queued { takeOut(unit.id) }
-            if unit.visible {
-                visible.append(unit)
+    /// Adds units at the end of their lane. Past the page limit the newest far
+    /// units are left out first, then the newest near ones; a unit that was
+    /// already queued stays, with new text and its new lane. `seq` is the page
+    /// script's seq of the message that carried them; nil keeps each unit's own.
+    mutating func enqueue(_ units: [PageTextUnit], seq: Int? = nil) {
+        // Lane by lane, so at the limit the visible lane keeps its place and
+        // the near lane is filled before the far one.
+        for lane in [PageTextLane.visible, .near, .far] {
+            for unit in units where unit.lane == lane {
+                let queued = ids.contains(unit.id)
+                if queued { takeOut(unit.id) }
+                guard queued || lane == .visible || ids.count < PageTranslationMessage.maxSnapshotUnits else {
+                    continue
+                }
+                append(unit)
                 ids.insert(unit.id)
-            } else if queued || ids.count < PageTranslationMessage.maxSnapshotUnits {
-                near.append(unit)
-                ids.insert(unit.id)
+                lanes[unit.id] = lane
+                seqs[unit.id] = seq ?? unit.seq
             }
         }
     }
 
-    /// Units the script says left the near zone before the engine got to them.
-    mutating func drop(ids dropping: [Int]) {
-        guard !dropping.isEmpty else { return }
-        let dropped = Set(dropping)
-        compact()
-        visible.removeAll { dropped.contains($0.id) }
-        near.removeAll { dropped.contains($0.id) }
-        ids.subtract(dropped)
+    /// Adds a snapshot's units. One already queued from a message the script
+    /// built before it read the page is replaced by the snapshot's text: the
+    /// snapshot's seq is higher. One queued from a message built after the read
+    /// holds newer text and stays, whatever order the two arrived in.
+    ///
+    /// The read saw the whole page, so a queued unit it left out is no longer
+    /// near: the script held it back (or the page dropped it), and it must not
+    /// run as visible ahead of the text the read did report. Entries posted
+    /// after the read keep their place.
+    mutating func mergeSnapshot(_ units: [PageTextUnit], seq: Int) {
+        if seq > 0 {
+            let read = Set(units.map(\.id))
+            let movedOut = ids.filter { id in
+                !read.contains(id) && (seqs[id] ?? 0) < seq
+            }
+            for id in movedOut { takeOut(id) }
+        }
+        enqueue(units.filter { unit in
+            guard let queued = seqs[unit.id] else { return true }
+            return queued < seq
+        }, seq: seq)
     }
 
-    /// Up to `limit` units, the visible lane first.
+    /// Whether a drop with `seq` applies to `id`: true while the id is not
+    /// queued at all, or when the message was built after the text that queued
+    /// it. A stale drop leaves the newer text alone.
+    func dropApplies(id: Int, seq: Int) -> Bool {
+        guard let queued = seqs[id] else { return true }
+        return seq == 0 || seq > queued
+    }
+
+    /// Units the script says left the near zone before the engine got to them.
+    /// `seq` is the page's own order of that message: a drop built before a
+    /// later post of the same id must not take that newer text out of the
+    /// queue. A drop without a seq keeps the older rule and removes the id.
+    mutating func drop(ids dropping: [Int], seq: Int = 0) {
+        guard !dropping.isEmpty else { return }
+        for id in dropping where dropApplies(id: id, seq: seq) {
+            takeOut(id)
+        }
+    }
+
+    /// Up to `limit` units, all from the most urgent lane that has any left:
+    /// what the reader sees is never sent to the engine with text further
+    /// down the page, so a failure on that text cannot hold back the text on
+    /// screen. A page with nothing visible left moves on to the near lane,
+    /// then to the rest of the page.
     mutating func next(limit: Int) -> [PageTextUnit] {
         guard limit > 0 else { return [] }
         var taken: [PageTextUnit] = []
-        while taken.count < limit, visibleHead < visible.count {
-            let unit = visible[visibleHead]
-            visibleHead += 1
-            ids.remove(unit.id)
-            taken.append(unit)
+        taken.reserveCapacity(limit)
+        if hasVisible {
+            visible.take(limit, into: &taken)
+        } else if hasNear {
+            near.take(limit, into: &taken)
+        } else {
+            far.take(limit, into: &taken)
         }
-        while taken.count < limit, nearHead < near.count {
-            let unit = near[nearHead]
-            nearHead += 1
-            ids.remove(unit.id)
-            taken.append(unit)
-        }
-        compactIfNeeded()
+        for unit in taken { forget(unit.id) }
         return taken
     }
 
@@ -119,37 +305,29 @@ struct PageTranslationQueue: Equatable {
         ids.contains(id)
     }
 
+    private mutating func append(_ unit: PageTextUnit) {
+        switch unit.lane {
+        case .visible: visible.append(unit)
+        case .near: near.append(unit)
+        case .far: far.append(unit)
+        }
+    }
+
     private mutating func takeOut(_ id: Int) {
-        compact()
-        visible.removeAll { $0.id == id }
-        near.removeAll { $0.id == id }
+        guard let lane = lanes[id] else { return }
+        switch lane {
+        case .visible: visible.remove(id)
+        case .near: near.remove(id)
+        case .far: far.remove(id)
+        }
+        forget(id)
+    }
+
+    /// The id is no longer queued, wherever it was taken from.
+    private mutating func forget(_ id: Int) {
         ids.remove(id)
-    }
-
-    /// Drops the parts of the lanes already taken out, so every lane starts at
-    /// its first live unit again.
-    private mutating func compact() {
-        if visibleHead > 0 {
-            visible.removeFirst(visibleHead)
-            visibleHead = 0
-        }
-        if nearHead > 0 {
-            near.removeFirst(nearHead)
-            nearHead = 0
-        }
-    }
-
-    /// Once the taken part is worth the move, so a drain pays for a copy only
-    /// every so often.
-    private mutating func compactIfNeeded() {
-        if visibleHead > 64, visibleHead > visible.count / 2 {
-            visible.removeFirst(visibleHead)
-            visibleHead = 0
-        }
-        if nearHead > 64, nearHead > near.count / 2 {
-            near.removeFirst(nearHead)
-            nearHead = 0
-        }
+        lanes.removeValue(forKey: id)
+        seqs.removeValue(forKey: id)
     }
 }
 
@@ -200,7 +378,13 @@ typealias PageTranslationAvailability = (Locale.Language, Locale.Language) async
 @MainActor
 protocol PageTranslationScripting: AnyObject {
     func start() async throws -> PageTextSnapshot
-    func apply(_ results: [PageTextResult]) async throws
+    /// Writes the results into the page and answers how many of them the page
+    /// acknowledged writing. The script skips a result whose source the page
+    /// changed meanwhile, so a page that took none of them answers 0.
+    func apply(_ results: [PageTextResult]) async throws -> Int
+    /// Asks the page for the rest of it, at the lowest priority, once the text
+    /// around the viewport is done. Answers how many units it posted.
+    func fill() async throws
     func restore() async throws
 }
 
@@ -280,27 +464,39 @@ struct PageLanguage: Equatable, Sendable {
     }
 
     /// "zh-Hant" and "zh-hant" both give "Hant"; nil when the identifier names
-    /// no script. Read from the subtags: `Locale.Language.script` also names
-    /// the only script a language has ("Latn" for German).
+    /// no script. Only the script subtag, the one right after the language,
+    /// counts: in "zh-TW-u-nu-latn", "latn" is the extension's numbering
+    /// system, not the page's script. (Reading it there would also bypass the
+    /// Chinese region fallback.)
     static func scriptCode(of identifier: String) -> String? {
         let subtags = identifier.split(whereSeparator: { $0 == "-" || $0 == "_" })
-        for subtag in subtags.dropFirst() {
-            // A script is four letters; a region is two, a variant is not
-            // letters at all.
-            guard subtag.count == 4, subtag.allSatisfy(\.isLetter) else { continue }
-            let lowercased = subtag.lowercased()
-            return lowercased.prefix(1).uppercased() + lowercased.dropFirst()
-        }
-        return nil
+        guard subtags.count > 1 else { return nil }
+        let subtag = subtags[1]
+        // A script is four letters; a region is two, a singleton extension is
+        // one, and a variant is not letters at all.
+        guard subtag.count == 4, subtag.allSatisfy(\.isLetter) else { return nil }
+        let lowercased = subtag.lowercased()
+        return lowercased.prefix(1).uppercased() + lowercased.dropFirst()
+    }
+
+    /// The script an identifier names, resolving a Chinese region: "zh-TW",
+    /// "zh-HK" and "zh-MO" write Traditional, the other regions Simplified.
+    /// Only Chinese is resolved from the region; every other language writes
+    /// in one script, which says nothing about what to translate into.
+    static func resolvedScript(of identifier: String) -> String? {
+        if let script = scriptCode(of: identifier) { return script }
+        guard baseCode(of: identifier) == "zh" else { return nil }
+        return Locale.Language(identifier: identifier).script?.identifier ?? "Hans"
     }
 
     /// Language plus script, the identifier a translation target keeps:
     /// "de-AT" → "de", "zh-Hant" → "zh-Hant". A bare "zh" is what Apple
-    /// translates as Simplified, so that is said here.
+    /// translates as Simplified, so that is said here; a region resolves to
+    /// the script it is written in, "zh-TW" → "zh-Hant".
     static func translationTarget(of identifier: String) -> String? {
         guard let code = baseCode(of: identifier) else { return nil }
-        if let script = scriptCode(of: identifier) { return "\(code)-\(script)" }
-        return code == "zh" ? "zh-Hans" : code
+        if let script = resolvedScript(of: identifier) { return "\(code)-\(script)" }
+        return code
     }
 
     /// The page and the target in the same language: same language, and same
@@ -323,13 +519,17 @@ struct PageLanguage: Equatable, Sendable {
                let code = baseCode(of: language.rawValue) {
                 return PageLanguage(
                     code: code,
-                    script: scriptCode(of: language.rawValue),
+                    script: resolvedScript(of: language.rawValue),
                     identifier: language.rawValue
                 )
             }
         }
         if let declared, let code = baseCode(of: declared) {
-            return PageLanguage(code: code, script: scriptCode(of: declared), identifier: declared)
+            return PageLanguage(
+                code: code,
+                script: resolvedScript(of: declared),
+                identifier: declared
+            )
         }
         return nil
     }
@@ -366,30 +566,57 @@ enum PageTranslationMessage {
               message["type"] as? String == "units",
               let raw = message["units"] as? [Any],
               (1...maxMessageUnits).contains(raw.count) else { return nil }
+        let seq = sequence(from: message)
         var units: [PageTextUnit] = []
         units.reserveCapacity(raw.count)
         for value in raw {
-            guard let unit = unit(from: value) else { return nil }
+            guard let unit = unit(from: value, seq: seq) else { return nil }
             units.append(unit)
         }
         return units
     }
 
     /// One unit, or nil when any part of it is not what the script sends.
-    static func unit(from value: Any) -> PageTextUnit? {
+    static func unit(from value: Any, seq: Int = 0) -> PageTextUnit? {
         guard let entry = value as? [String: Any],
               let id = entry["id"] as? Int,
               id >= 0,
               let text = entry["text"] as? String,
               !text.isEmpty,
-              text.count <= maxTextLength else { return nil }
-        // Older scripts did not say: then the unit was on screen.
-        return PageTextUnit(id: id, text: text, visible: entry["visible"] as? Bool ?? true)
+              text.count <= maxTextLength,
+              let lane = lane(from: entry) else { return nil }
+        return PageTextUnit(id: id, text: text, lane: lane, seq: seq)
+    }
+
+    /// The page script's own ordering of what it reported: the seq of the
+    /// message, 0 when an older script did not say or said no count.
+    private static func sequence(from message: [String: Any]) -> Int {
+        guard let raw = message["seq"] as? Int, raw > 0 else { return 0 }
+        return raw
+    }
+
+    /// The lane a unit sits in. An older script says only whether it was on
+    /// screen, and then the rest of the page counts as near; a lane this app
+    /// does not know makes the unit malformed, like any other wrong field.
+    private static func lane(from entry: [String: Any]) -> PageTextLane? {
+        guard let raw = entry["lane"] else {
+            // Older scripts did not say: then the unit was on screen.
+            return (entry["visible"] as? Bool ?? true) ? .visible : .near
+        }
+        guard let name = raw as? String else { return nil }
+        return PageTextLane(rawValue: name)
     }
 
     /// The ids of a `drop` message, or nil for anything malformed. The script
     /// sends these for queued units that left the near zone.
     static func drops(from body: Any) -> [Int]? {
+        drop(from: body)?.ids
+    }
+
+    /// A `drop` message with the script's own seq, or nil for anything
+    /// malformed. The seq is what lets the snapshot merge tell a unit the page
+    /// dropped before the read from one it dropped after it.
+    static func drop(from body: Any) -> PageTextDrop? {
         guard let message = body as? [String: Any],
               message["type"] as? String == "drop",
               let raw = message["ids"] as? [Any],
@@ -400,7 +627,7 @@ enum PageTranslationMessage {
             guard let id = value as? Int, id >= 0 else { return nil }
             ids.append(id)
         }
-        return ids
+        return PageTextDrop(ids: ids, seq: sequence(from: message))
     }
 
     /// What `__zTranslate.start()` answers. A single unit that does not fit is
@@ -408,11 +635,13 @@ enum PageTranslationMessage {
     static func snapshot(from value: Any?) -> PageTextSnapshot? {
         guard let answer = value as? [String: Any],
               let raw = answer["units"] as? [Any] else { return nil }
+        let seq = sequence(from: answer)
         return PageTextSnapshot(
             language: answer["lang"] as? String,
             sample: answer["sample"] as? String ?? "",
-            units: raw.prefix(maxSnapshotUnits).compactMap(unit(from:)),
-            deferred: answer["deferred"] as? Int ?? 0
+            units: raw.prefix(maxSnapshotUnits).compactMap { unit(from: $0, seq: seq) },
+            deferred: answer["deferred"] as? Int ?? 0,
+            seq: seq
         )
     }
 }

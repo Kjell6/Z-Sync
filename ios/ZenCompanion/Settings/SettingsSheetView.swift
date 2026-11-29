@@ -594,6 +594,16 @@ private struct PagesSettingsPage: View {
 
             VStack(spacing: 0) {
                 SettingsToggleRow(
+                    title: "settings.ask_before_apps",
+                    systemImage: "square.grid.2x2",
+                    scheme: scheme,
+                    subtitle: "settings.ask_before_apps.subtitle",
+                    isOn: $model.askBeforeOpeningApps
+                )
+
+                SettingsHairline(scheme: scheme)
+
+                SettingsToggleRow(
                     title: "settings.external_browser",
                     systemImage: "safari",
                     scheme: scheme,

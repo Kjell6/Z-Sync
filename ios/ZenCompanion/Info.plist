@@ -46,6 +46,31 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>youtube</string>
+		<string>instagram</string>
+		<string>twitter</string>
+		<string>fb</string>
+		<string>barcelona</string>
+		<string>spotify</string>
+		<string>whatsapp</string>
+		<string>tg</string>
+		<string>reddit</string>
+		<string>linkedin</string>
+		<string>pinterest</string>
+		<string>tiktok</string>
+		<string>discord</string>
+		<string>twitch</string>
+		<string>nflx</string>
+		<string>soundcloud</string>
+		<string>github</string>
+		<string>zoomus</string>
+		<string>music</string>
+		<string>itms-apps</string>
+		<string>maps</string>
+		<string>comgooglemaps</string>
+	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

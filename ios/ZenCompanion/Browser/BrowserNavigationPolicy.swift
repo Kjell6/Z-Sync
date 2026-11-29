@@ -89,22 +89,110 @@ enum BrowserNavigationPolicy {
         return appNames[scheme]
     }
 
-    /// A non-web link: `mailto:`, `tel:` and their kind open at once, every
-    /// other app is asked about first. Only a tap in the main frame counts;
-    /// script, redirect and iframe navigations are dropped, as on Android.
+    /// A non-web link: `mailto:`, `tel:` and their kind open at once; every
+    /// other app opens at once too, or is asked about first when
+    /// [askBeforeApps] is on. Only a tap in the main frame counts; script,
+    /// redirect and iframe navigations are dropped, as on Android.
     ///
     /// http(s) is never handed off here: `loadsInWebView` keeps it in the web
-    /// view, so the undocumented `WKNavigationActionPolicy` `+2` is not
-    /// needed. A script, redirect or iframe load to http(s) therefore always
-    /// stays in the web view. iOS itself may still hand a link the reader
-    /// tapped to an installed app marked for that domain (a universal link),
-    /// before the page loads; this app deliberately does not cancel that with
-    /// the `+2` policy, so on iOS only a real tap can leave for an app.
-    static func externalSchemeAction(_ url: URL, tapped: Bool, mainFrame: Bool) -> ExternalSchemeAction {
+    /// view (see `webLinkAction` for the apps that own a site).
+    static func externalSchemeAction(
+        _ url: URL,
+        tapped: Bool,
+        mainFrame: Bool,
+        askBeforeApps: Bool
+    ) -> ExternalSchemeAction {
         guard !loadsInWebView(url) else { return .block }
         guard opensExternally(userTapped: tapped, isMainFrame: mainFrame),
               let scheme = url.scheme?.lowercased() else { return .block }
-        if directSchemes.contains(scheme) { return .openNow }
+        if directSchemes.contains(scheme) || !askBeforeApps { return .openNow }
         return .ask(appName: appNames[scheme])
+    }
+
+    /// What a tapped web link to another site does.
+    enum WebLinkAction: Equatable {
+        /// WebKit loads it. For a tap, iOS itself first hands it to an
+        /// installed app that owns the site (a universal link), unasked.
+        case allow
+        /// Loaded here as the app's own load, which iOS never hands to an
+        /// app: "Ask before opening apps" is on.
+        case stayInBrowser
+        /// As `stayInBrowser`, and the app named is offered in a notice when
+        /// `scheme` shows it is installed.
+        case offer(appName: String, scheme: String)
+    }
+
+    /// An app that owns a site, known by name so the reader can be asked.
+    struct KnownApp: Equatable {
+        let name: String
+        /// A scheme the app registers, asked with `canOpenURL` to see whether
+        /// it is installed. Listed in `LSApplicationQueriesSchemes`.
+        let scheme: String
+    }
+
+    /// Apps whose site links iOS hands over, and that are worth asking about.
+    /// iOS doesn't tell an app which other app owns a web address, so only
+    /// these are offered; any other stays in the browser while asking is on.
+    static let knownApps: [String: KnownApp] = {
+        let apps: [(domains: [String], app: KnownApp)] = [
+            (["youtube.com", "youtu.be"], KnownApp(name: "YouTube", scheme: "youtube")),
+            (["instagram.com"], KnownApp(name: "Instagram", scheme: "instagram")),
+            (["x.com", "twitter.com"], KnownApp(name: "X", scheme: "twitter")),
+            (["facebook.com", "fb.com", "fb.me"], KnownApp(name: "Facebook", scheme: "fb")),
+            (["threads.net", "threads.com"], KnownApp(name: "Threads", scheme: "barcelona")),
+            (["spotify.com"], KnownApp(name: "Spotify", scheme: "spotify")),
+            (["wa.me", "whatsapp.com"], KnownApp(name: "WhatsApp", scheme: "whatsapp")),
+            (["t.me", "telegram.me"], KnownApp(name: "Telegram", scheme: "tg")),
+            (["reddit.com"], KnownApp(name: "Reddit", scheme: "reddit")),
+            (["linkedin.com"], KnownApp(name: "LinkedIn", scheme: "linkedin")),
+            (["pinterest.com", "pin.it"], KnownApp(name: "Pinterest", scheme: "pinterest")),
+            (["tiktok.com"], KnownApp(name: "TikTok", scheme: "tiktok")),
+            (["discord.com", "discord.gg"], KnownApp(name: "Discord", scheme: "discord")),
+            (["twitch.tv"], KnownApp(name: "Twitch", scheme: "twitch")),
+            (["netflix.com"], KnownApp(name: "Netflix", scheme: "nflx")),
+            (["soundcloud.com"], KnownApp(name: "SoundCloud", scheme: "soundcloud")),
+            (["github.com"], KnownApp(name: "GitHub", scheme: "github")),
+            (["zoom.us"], KnownApp(name: "Zoom", scheme: "zoomus")),
+            (["music.apple.com"], KnownApp(name: "Music", scheme: "music")),
+            (["apps.apple.com"], KnownApp(name: "App Store", scheme: "itms-apps")),
+            (["maps.apple.com"], KnownApp(name: "Maps", scheme: "maps")),
+            (["maps.app.goo.gl"], KnownApp(name: "Google Maps", scheme: "comgooglemaps")),
+        ]
+        var byDomain: [String: KnownApp] = [:]
+        for entry in apps {
+            for domain in entry.domains { byDomain[domain] = entry.app }
+        }
+        return byDomain
+    }()
+
+    /// The known app for a host: its own domain or any name under it.
+    static func knownApp(forHost host: String?) -> KnownApp? {
+        guard var name = host?.lowercased() else { return nil }
+        if name.hasSuffix(".") { name.removeLast() }
+        while true {
+            if let app = knownApps[name] { return app }
+            guard let dot = name.firstIndex(of: ".") else { return nil }
+            name = String(name[name.index(after: dot)...])
+        }
+    }
+
+    /// A tapped web link while "Ask before opening apps" is on: iOS would
+    /// hand it to the app that owns its site, unasked, so it is loaded here
+    /// instead and a known app is offered. Off, or for anything but a main
+    /// frame tap to another site, WebKit and iOS go on as always.
+    ///
+    /// Loading it anew is how this avoids the undocumented
+    /// `WKNavigationActionPolicy` `+2`: iOS only hands a tap to an app, never
+    /// a load the app itself starts.
+    static func webLinkAction(from page: URL?, to target: URL, tapped: Bool, mainFrame: Bool, askBeforeApps: Bool) -> WebLinkAction {
+        guard askBeforeApps, tapped, mainFrame else { return .allow }
+        guard let scheme = target.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let targetHost = target.host, !targetHost.isEmpty
+        else { return .allow }
+        if let pageHost = page?.host, !pageHost.isEmpty, BlockList.isSameSite(pageHost, targetHost) {
+            return .allow
+        }
+        guard let app = knownApp(forHost: targetHost) else { return .stayInBrowser }
+        return .offer(appName: app.name, scheme: app.scheme)
     }
 }

@@ -46,6 +46,7 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.SitePermission
@@ -65,6 +66,9 @@ import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.grantableResources
 import de.kjell.zencompanion.ui.browser.sitePermissionsFor
 import de.kjell.zencompanion.ui.components.externalAppLabel
+import de.kjell.zencompanion.ui.components.nonBrowserApp
+import de.kjell.zencompanion.ui.components.nonBrowserAppLabel
+import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import java.io.ByteArrayInputStream
@@ -192,6 +196,11 @@ internal fun MiniBrowserWebView(
             var navigationInFlight = false
             var pageFinishedAt = 0L
             var lastTouchAt = 0L
+            // When the reader last tapped a link in the main frame. A search
+            // result often reaches its site through a hop of its own (a
+            // redirect page) that no longer carries the tap; those hops still
+            // belong to it for handing the site to its app.
+            var linkTapAt = 0L
             val popupWindows = PopupWindowBridge()
             // The window this WebView was made to show, if any. Read before the
             // WebView exists: its window starts loading the moment it is handed over.
@@ -274,6 +283,30 @@ internal fun MiniBrowserWebView(
             }
             fun askForApp(uri: Uri) {
                 externalAppRequested(externalAppLabel(ctx, uri)) { openAppNow(uri) }
+            }
+            // A tapped web link to another site whose app is installed (an
+            // app link, such as YouTube's): the app takes it at once, or, when
+            // the reader asks to be asked, the page loads here and the app is
+            // offered in a notice. True when the app took it.
+            fun handOffToApp(fromUrl: String?, uri: Uri, hasGesture: Boolean, isMainFrame: Boolean): Boolean {
+                val action = webLinkAction(
+                    fromUrl = fromUrl,
+                    toUrl = uri.toString(),
+                    hasGesture = hasGesture,
+                    isMainFrame = isMainFrame,
+                    askBeforeApps = BrowserSettings.askBeforeOpeningApps(ctx),
+                    hasApp = { nonBrowserApp(ctx, uri) != null },
+                )
+                return when (action) {
+                    BrowserLinkAction.OPEN_NOW -> openURLInApp(ctx, uri)
+                    BrowserLinkAction.ASK -> {
+                        externalAppRequested(nonBrowserAppLabel(ctx, uri)) {
+                            if (!openURLInApp(ctx, uri)) linkUnavailable()
+                        }
+                        false
+                    }
+                    else -> false
+                }
             }
             page.setOnRefreshListener {
                 // A page that never reports back must not keep the spinner going.
@@ -508,6 +541,7 @@ internal fun MiniBrowserWebView(
                             scheme = request.url.scheme,
                             hasGesture = request.hasGesture(),
                             isMainFrame = request.isForMainFrame,
+                            askBeforeApps = BrowserSettings.askBeforeOpeningApps(ctx),
                         )
                         return when (action) {
                             BrowserLinkAction.OPEN_NOW -> {
@@ -520,6 +554,13 @@ internal fun MiniBrowserWebView(
                             }
                             BrowserLinkAction.BLOCK -> true
                             BrowserLinkAction.LOAD_IN_WEBVIEW -> {
+                                val now = SystemClock.uptimeMillis()
+                                if (request.isForMainFrame && request.hasGesture()) linkTapAt = now
+                                val tapped = request.hasGesture() ||
+                                    (request.isForMainFrame && linkTapAt > 0 && now - linkTapAt < TAP_CHAIN_MS)
+                                if (handOffToApp(view.url, request.url, tapped, request.isForMainFrame)) {
+                                    return true
+                                }
                                 // A page sending the tab to another site on its
                                 // own, after it has settled and without a touch,
                                 // is a redirect the reader didn't ask for.
@@ -626,13 +667,21 @@ internal fun MiniBrowserWebView(
                             val extra = hit.extra?.trim().orEmpty()
                             if (extra.isNotEmpty() && !loadsInWebView(extra)) {
                                 val uri = Uri.parse(extra)
-                                when (browserLinkAction(uri.scheme, hasGesture = true, isMainFrame = true)) {
+                                val ask = BrowserSettings.askBeforeOpeningApps(ctx)
+                                when (browserLinkAction(uri.scheme, hasGesture = true, isMainFrame = true, askBeforeApps = ask)) {
                                     BrowserLinkAction.OPEN_NOW -> openAppNow(uri)
                                     BrowserLinkAction.ASK -> askForApp(uri)
                                     else -> Unit
                                 }
                                 return true
                             }
+                        }
+                        // A tapped `target=_blank` link to an app's site goes to
+                        // that app instead of a new window, as in the same tab.
+                        if (linkTapped && anchor != null && sameTabUrl(anchor) != null &&
+                            handOffToApp(view.url, Uri.parse(anchor), hasGesture = true, isMainFrame = true)
+                        ) {
+                            return false
                         }
                         // A real window: the page keeps its `window.opener`, and a
                         // blank popup can still be given its address afterwards.
@@ -1328,3 +1377,6 @@ private class PageZoomSlot {
         view.evaluateJavascript(PageZoomScript.source(zoom), null)
     }
 }
+
+/** How long the hops after a tapped link still count as that tap. */
+private const val TAP_CHAIN_MS = 3_000L

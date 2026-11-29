@@ -11,6 +11,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.print.PrintManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
@@ -1707,10 +1708,15 @@ private fun BrowserPageScreen(
     }
 
     hitMenu?.let { menu ->
-        // A web link another app claims (a universal link) offers that app,
-        // but only when the reader asks for it from this menu.
+        // A web link another app claims (an app link) offers that app, but
+        // only when the reader asks for it from this menu. From Android 11 on
+        // the system finds the app when asked to open it, so every web link
+        // offers it; a link no app takes says so then.
         val canOpenInApp = remember(menu.link) {
-            menu.link?.let { link -> nonBrowserApp(context, Uri.parse(link)) } != null
+            menu.link != null && (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ||
+                    nonBrowserApp(context, Uri.parse(menu.link)) != null
+                )
         }
         LinkMenu(
             menu = menu,

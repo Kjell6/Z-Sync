@@ -15,6 +15,7 @@ import de.kjell.zencompanion.ui.screens.openInAppMessage
 import de.kjell.zencompanion.ui.screens.schemeLoadsInWebView
 import de.kjell.zencompanion.ui.screens.sameTabUrl
 import de.kjell.zencompanion.ui.screens.tappedLinkUrl
+import de.kjell.zencompanion.ui.screens.webLinkAction
 import de.kjell.zencompanion.ui.screens.zsyncWebLink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,11 +31,89 @@ class BrowserLinkPolicyTests {
         scheme: String?,
         hasGesture: Boolean = true,
         isMainFrame: Boolean = true,
+        askBeforeApps: Boolean = true,
     ): BrowserLinkAction = browserLinkAction(
         scheme = scheme,
         hasGesture = hasGesture,
         isMainFrame = isMainFrame,
+        askBeforeApps = askBeforeApps,
     )
+
+    private fun webAction(
+        toUrl: String,
+        fromUrl: String? = "https://www.google.com/search?q=cats",
+        hasGesture: Boolean = true,
+        isMainFrame: Boolean = true,
+        askBeforeApps: Boolean = false,
+        hasApp: Boolean = true,
+    ): BrowserLinkAction = webLinkAction(
+        fromUrl = fromUrl,
+        toUrl = toUrl,
+        hasGesture = hasGesture,
+        isMainFrame = isMainFrame,
+        askBeforeApps = askBeforeApps,
+        hasApp = { hasApp },
+    )
+
+    /** Off, the default: a tapped link to another app's scheme opens it at once. */
+    @Test
+    fun appSchemesOpenAtOnceUnlessAskingIsOn() {
+        assertEquals(BrowserLinkAction.OPEN_NOW, action("instagram", askBeforeApps = false))
+        assertEquals(BrowserLinkAction.ASK, action("instagram", askBeforeApps = true))
+        // Mail and the dialer never ask, either way.
+        assertEquals(BrowserLinkAction.OPEN_NOW, action("mailto", askBeforeApps = true))
+        // Without a tap nothing opens, either way.
+        assertEquals(BrowserLinkAction.BLOCK, action("instagram", hasGesture = false, askBeforeApps = false))
+    }
+
+    /** A tapped link to another site with an app goes to the app, or asks first. */
+    @Test
+    fun aTappedWebLinkGoesToItsApp() {
+        assertEquals(BrowserLinkAction.OPEN_NOW, webAction("https://www.youtube.com/watch?v=1"))
+        assertEquals(BrowserLinkAction.ASK, webAction("https://www.youtube.com/watch?v=1", askBeforeApps = true))
+        // Asking needs a known app; without one the browser loads it.
+        assertEquals(
+            BrowserLinkAction.LOAD_IN_WEBVIEW,
+            webAction("https://example.com/", askBeforeApps = true, hasApp = false),
+        )
+    }
+
+    /** The page on its own, a frame, or a link within the same site stays here. */
+    @Test
+    fun onlyATapToAnotherSiteLeavesForAnApp() {
+        val video = "https://www.youtube.com/watch?v=1"
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, webAction(video, hasGesture = false))
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, webAction(video, isMainFrame = false))
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, webAction(video, fromUrl = "https://m.youtube.com/"))
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, webAction("mailto:a@example.com"))
+        // A link from a blank page has no site to stay on.
+        assertEquals(BrowserLinkAction.OPEN_NOW, webAction(video, fromUrl = null))
+    }
+
+    /** The system is only asked once everything else says the app may take the link. */
+    @Test
+    fun theSystemIsAskedLast() {
+        var asked = false
+        webLinkAction(
+            fromUrl = "https://www.youtube.com/",
+            toUrl = "https://www.youtube.com/feed",
+            hasGesture = true,
+            isMainFrame = true,
+            askBeforeApps = true,
+            hasApp = { asked = true; true },
+        )
+        assertFalse(asked)
+        // Opening at once leaves the app to the system: nothing is asked.
+        webLinkAction(
+            fromUrl = null,
+            toUrl = "https://www.youtube.com/",
+            hasGesture = true,
+            isMainFrame = true,
+            askBeforeApps = false,
+            hasApp = { asked = true; true },
+        )
+        assertFalse(asked)
+    }
 
     @Test
     fun webLinksAlwaysStayInTheWebView() {

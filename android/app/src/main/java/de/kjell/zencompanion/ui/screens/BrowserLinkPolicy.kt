@@ -3,16 +3,17 @@ package de.kjell.zencompanion.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.webkit.WebView
+import de.kjell.zencompanion.ui.browser.PopupBlocking
 import de.kjell.zencompanion.ui.browser.isPageLocalDownload
 import de.kjell.zencompanion.ui.browser.isWebDownload
 
 internal enum class BrowserLinkAction {
     LOAD_IN_WEBVIEW,
 
-    /** A tapped link whose app takes it at once, with no question: mail, dialer, messages. */
+    /** A tapped link whose app takes it at once, with no question. */
     OPEN_NOW,
 
-    /** A tapped link to another app: confirm it first, since a page chose the scheme. */
+    /** A tapped link to another app, confirmed first: "Ask before opening apps" is on. */
     ASK,
 
     /** A page tried to open another app without a tap; drop it, as Chrome does. */
@@ -63,28 +64,64 @@ internal fun isWebScheme(scheme: String?): Boolean = scheme == null || scheme.lo
 /**
  * How the WebView answers a navigation by scheme and by what the page did.
  *
- * An `http`/`https` link always loads here, tap or not: a universal link must
- * not pull the reader out of the browser. Another scheme only leaves the app
- * from a tap in the main frame — a page can start it on its own, which is
- * dropped, as is a tap inside an iframe. A tap on a mail, dialer or messages
- * scheme goes straight out; a link to any other app is confirmed first,
- * because the page picked the scheme, not the reader.
+ * An `http`/`https` link loads here; whether its app takes it instead is
+ * [webLinkAction]'s question. Another scheme only leaves the app from a tap
+ * in the main frame — a page can start it on its own, which is dropped, as is
+ * a tap inside an iframe. A tap on a mail, dialer or messages scheme goes
+ * straight out; a link to any other app opens it at once, or is confirmed
+ * first when [askBeforeApps] is on.
  */
 internal fun browserLinkAction(
     scheme: String?,
     hasGesture: Boolean,
     isMainFrame: Boolean,
+    askBeforeApps: Boolean,
 ): BrowserLinkAction {
     val normalizedScheme = scheme?.lowercase()
     if (normalizedScheme == null || normalizedScheme in WEB_SCHEMES) {
         return BrowserLinkAction.LOAD_IN_WEBVIEW
     }
     if (!hasGesture || !isMainFrame) return BrowserLinkAction.BLOCK
-    return if (normalizedScheme in DIRECT_APP_SCHEMES) {
+    return if (normalizedScheme in DIRECT_APP_SCHEMES || !askBeforeApps) {
         BrowserLinkAction.OPEN_NOW
     } else {
         BrowserLinkAction.ASK
     }
+}
+
+/**
+ * Whether a tapped web link goes to the app installed for it (an app link,
+ * such as YouTube for `youtube.com`), as Chrome and Safari hand it over.
+ * Only a tap in the main frame that leads to another site counts: a page
+ * moving on its own, a frame, or a link within the site the reader is on
+ * stays in the browser.
+ *
+ * [OPEN_NOW][BrowserLinkAction.OPEN_NOW] means "try the app": the system
+ * finds it, and the link loads here when there is none. Asking needs the app
+ * first, so [hasApp] is asked only then, and last, since it queries the system.
+ */
+internal fun webLinkAction(
+    fromUrl: String?,
+    toUrl: String,
+    hasGesture: Boolean,
+    isMainFrame: Boolean,
+    askBeforeApps: Boolean,
+    hasApp: () -> Boolean,
+): BrowserLinkAction {
+    if (!hasGesture || !isMainFrame) return BrowserLinkAction.LOAD_IN_WEBVIEW
+    val target = webHost(toUrl) ?: return BrowserLinkAction.LOAD_IN_WEBVIEW
+    val current = fromUrl?.let(::webHost)
+    if (current != null && PopupBlocking.isSameSite(current, target)) return BrowserLinkAction.LOAD_IN_WEBVIEW
+    if (!askBeforeApps) return BrowserLinkAction.OPEN_NOW
+    return if (hasApp()) BrowserLinkAction.ASK else BrowserLinkAction.LOAD_IN_WEBVIEW
+}
+
+/** The host of an `http`/`https` address, or null; plain Java, so tests run it. */
+private fun webHost(url: String): String? {
+    val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return null
+    val scheme = uri.scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") return null
+    return uri.host?.lowercase()?.takeIf { it.isNotEmpty() }
 }
 
 /**

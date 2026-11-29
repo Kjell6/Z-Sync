@@ -60,8 +60,8 @@ internal fun externalAppLabel(context: Context, uri: Uri): String? {
 
 /**
  * The package of the non-browser app that would take [uri], or null when only
- * browsers do. A web link whose app handles it is a universal link: the
- * long-press menu offers that app instead of following it on its own.
+ * browsers do. From Android 11 on, an app is only seen for the sites named in
+ * the manifest's `<queries>`, so null there can also mean "not looked for".
  */
 internal fun nonBrowserApp(context: Context, uri: Uri): String? {
     val packageManager = context.packageManager
@@ -73,19 +73,33 @@ internal fun nonBrowserApp(context: Context, uri: Uri): String? {
         ?.packageName
 }
 
+/** The name of the non-browser app that would take [uri], for "Open in YouTube?". */
+internal fun nonBrowserAppLabel(context: Context, uri: Uri): String? {
+    val appPackage = nonBrowserApp(context, uri) ?: return null
+    val packageManager = context.packageManager
+    return runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(appPackage, 0)).toString().trim()
+    }.getOrNull()?.takeIf { it.isNotEmpty() }
+}
+
 /**
  * Opens [uri] in the app that claims it, never in a browser: the reader chose
  * the app itself from the long-press menu.
  */
 internal fun openURLInApp(context: Context, uri: Uri): Boolean {
-    val appPackage = nonBrowserApp(context, uri) ?: return false
-    // Name the app on every version, so the system cannot pick a browser that
-    // also claims the link.
-    val target = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(appPackage)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        // The system itself also refuses a browser for this launch.
-        target.addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER)
+        // The system picks the app and refuses every browser, Z-Sync
+        // included, without this app having to see which apps exist: it
+        // only sees the sites named in the manifest's queries.
+        val target = Intent(Intent.ACTION_VIEW, uri)
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER)
+        if (context !is Activity) target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { context.startActivity(target) }.isSuccess
     }
+    val appPackage = nonBrowserApp(context, uri) ?: return false
+    // Name the app, so the system cannot pick a browser that also claims the link.
+    val target = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(appPackage)
     if (context !is Activity) target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     return runCatching { context.startActivity(target) }.isSuccess
 }

@@ -85,7 +85,7 @@ final class BrowserNavigationPolicyTests: XCTestCase {
         for raw in urls {
             XCTAssertEqual(
                 BrowserNavigationPolicy.externalSchemeAction(
-                    URL(string: raw)!, tapped: true, mainFrame: true
+                    URL(string: raw)!, tapped: true, mainFrame: true, askBeforeApps: true
                 ),
                 .openNow,
                 raw
@@ -110,7 +110,7 @@ final class BrowserNavigationPolicyTests: XCTestCase {
         for (raw, app) in known {
             XCTAssertEqual(
                 BrowserNavigationPolicy.externalSchemeAction(
-                    URL(string: raw)!, tapped: true, mainFrame: true
+                    URL(string: raw)!, tapped: true, mainFrame: true, askBeforeApps: true
                 ),
                 .ask(appName: app),
                 raw
@@ -119,7 +119,7 @@ final class BrowserNavigationPolicyTests: XCTestCase {
         }
         XCTAssertEqual(
             BrowserNavigationPolicy.externalSchemeAction(
-                URL(string: "someapp://open")!, tapped: true, mainFrame: true
+                URL(string: "someapp://open")!, tapped: true, mainFrame: true, askBeforeApps: true
             ),
             .ask(appName: nil)
         )
@@ -131,15 +131,15 @@ final class BrowserNavigationPolicyTests: XCTestCase {
     func testAppLinksWithoutATapInTheMainFrameStayPut() {
         let url = URL(string: "instagram://app")!
         XCTAssertEqual(
-            BrowserNavigationPolicy.externalSchemeAction(url, tapped: false, mainFrame: true),
+            BrowserNavigationPolicy.externalSchemeAction(url, tapped: false, mainFrame: true, askBeforeApps: true),
             .block
         )
         XCTAssertEqual(
-            BrowserNavigationPolicy.externalSchemeAction(url, tapped: true, mainFrame: false),
+            BrowserNavigationPolicy.externalSchemeAction(url, tapped: true, mainFrame: false, askBeforeApps: true),
             .block
         )
         XCTAssertEqual(
-            BrowserNavigationPolicy.externalSchemeAction(url, tapped: false, mainFrame: false),
+            BrowserNavigationPolicy.externalSchemeAction(url, tapped: false, mainFrame: false, askBeforeApps: true),
             .block
         )
     }
@@ -150,7 +150,7 @@ final class BrowserNavigationPolicyTests: XCTestCase {
         for raw in ["https://example.com", "http://example.com", "about:blank"] {
             XCTAssertEqual(
                 BrowserNavigationPolicy.externalSchemeAction(
-                    URL(string: raw)!, tapped: true, mainFrame: true
+                    URL(string: raw)!, tapped: true, mainFrame: true, askBeforeApps: true
                 ),
                 .block,
                 raw
@@ -184,5 +184,76 @@ final class BrowserNavigationPolicyTests: XCTestCase {
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15"
         )
         XCTAssertFalse(agent.contains("Mobile"))
+    }
+
+    /// Off, the default: a tapped link to another app opens it at once.
+    func testAppSchemesOpenAtOnceUnlessAskingIsOn() {
+        let url = URL(string: "instagram://app")!
+        XCTAssertEqual(
+            BrowserNavigationPolicy.externalSchemeAction(url, tapped: true, mainFrame: true, askBeforeApps: false),
+            .openNow
+        )
+        XCTAssertEqual(
+            BrowserNavigationPolicy.externalSchemeAction(url, tapped: false, mainFrame: true, askBeforeApps: false),
+            .block
+        )
+    }
+
+    private func webAction(
+        _ target: String,
+        from page: String? = "https://www.google.com/search?q=cats",
+        tapped: Bool = true,
+        mainFrame: Bool = true,
+        askBeforeApps: Bool = true
+    ) -> BrowserNavigationPolicy.WebLinkAction {
+        BrowserNavigationPolicy.webLinkAction(
+            from: page.flatMap(URL.init(string:)),
+            to: URL(string: target)!,
+            tapped: tapped,
+            mainFrame: mainFrame,
+            askBeforeApps: askBeforeApps
+        )
+    }
+
+    /// Off, WebKit and iOS go on as always: iOS hands the tap to its app.
+    func testWebLinksAreLeftToIOSUnlessAskingIsOn() {
+        XCTAssertEqual(webAction("https://www.youtube.com/watch?v=1", askBeforeApps: false), .allow)
+    }
+
+    /// On, a tap to a known app's site stays here and the app is offered.
+    func testAKnownAppIsOfferedWhileAskingIsOn() {
+        XCTAssertEqual(
+            webAction("https://www.youtube.com/watch?v=1"),
+            .offer(appName: "YouTube", scheme: "youtube")
+        )
+        XCTAssertEqual(webAction("https://youtu.be/abc"), .offer(appName: "YouTube", scheme: "youtube"))
+        XCTAssertEqual(webAction("https://open.spotify.com/track/1"), .offer(appName: "Spotify", scheme: "spotify"))
+        // Any other site stays in the browser: iOS doesn't say which app owns it.
+        XCTAssertEqual(webAction("https://www.example.com/"), .stayInBrowser)
+    }
+
+    /// Only a main frame tap to another site is held back.
+    func testOnlyATapToAnotherSiteIsHeldBack() {
+        let video = "https://www.youtube.com/watch?v=1"
+        XCTAssertEqual(webAction(video, tapped: false), .allow)
+        XCTAssertEqual(webAction(video, mainFrame: false), .allow)
+        XCTAssertEqual(webAction(video, from: "https://m.youtube.com/"), .allow)
+        XCTAssertEqual(webAction("mailto:a@example.com"), .allow)
+    }
+
+    /// A subdomain finds its app; a lookalike domain does not.
+    func testKnownAppsMatchWholeDomains() {
+        XCTAssertEqual(BrowserNavigationPolicy.knownApp(forHost: "m.youtube.com")?.name, "YouTube")
+        XCTAssertEqual(BrowserNavigationPolicy.knownApp(forHost: "www.youtube.com.")?.name, "YouTube")
+        XCTAssertNil(BrowserNavigationPolicy.knownApp(forHost: "notyoutube.com"))
+        XCTAssertNil(BrowserNavigationPolicy.knownApp(forHost: nil))
+    }
+
+    /// Every known app's scheme is declared, or `canOpenURL` always says no.
+    func testEveryKnownAppSchemeIsDeclared() {
+        let declared = Bundle.main.object(forInfoDictionaryKey: "LSApplicationQueriesSchemes") as? [String] ?? []
+        for app in Set(BrowserNavigationPolicy.knownApps.values.map(\.scheme)) {
+            XCTAssertTrue(declared.contains(app), app)
+        }
     }
 }

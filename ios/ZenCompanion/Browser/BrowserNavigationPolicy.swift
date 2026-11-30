@@ -156,7 +156,7 @@ enum BrowserNavigationPolicy {
             (["music.apple.com"], KnownApp(name: "Music", scheme: "music")),
             (["apps.apple.com"], KnownApp(name: "App Store", scheme: "itms-apps")),
             (["maps.apple.com"], KnownApp(name: "Maps", scheme: "maps")),
-            (["maps.app.goo.gl"], KnownApp(name: "Google Maps", scheme: "comgooglemaps")),
+            (["maps.app.goo.gl", "maps.google.com"], KnownApp(name: "Google Maps", scheme: "comgooglemaps")),
         ]
         var byDomain: [String: KnownApp] = [:]
         for entry in apps {

@@ -473,6 +473,11 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" android:host="*.maps.app.goo.gl" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" android:host="maps.google.com" />
+        </intent>
     </queries>
 
     <!-- network_security_config: Google results 302 from https://www.google.com/goto to http hosts. -->

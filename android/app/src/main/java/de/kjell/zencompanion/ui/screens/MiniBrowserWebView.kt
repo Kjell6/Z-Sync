@@ -51,6 +51,7 @@ import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.ui.browser.AppLoadClock
+import de.kjell.zencompanion.ui.browser.AppOffer
 import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.BrowserPrompt
 import de.kjell.zencompanion.ui.browser.blockedResponse
@@ -107,7 +108,7 @@ internal fun MiniBrowserWebView(
     /** The WebView is about to be destroyed. */
     onWebViewReleased: (WebView) -> Unit,
     /** A tapped new-window link: its window becomes a new page. */
-    onOpenPopup: (Message) -> Unit,
+    onOpenPopup: (message: Message, appOffer: AppOffer?) -> Unit,
     /** `window.close()`. */
     onCloseWindow: () -> Unit,
     /** A popup the page tried without a tap, at another site's address. */
@@ -288,8 +289,8 @@ internal fun MiniBrowserWebView(
             // app link, such as YouTube's): the app takes it at once, or, when
             // the reader asks to be asked, the page loads here and the app is
             // offered in a notice. True when the app took it.
-            fun handOffToApp(fromUrl: String?, uri: Uri, hasGesture: Boolean, isMainFrame: Boolean): Boolean {
-                val action = webLinkAction(
+            fun appLinkAction(fromUrl: String?, uri: Uri, hasGesture: Boolean, isMainFrame: Boolean): BrowserLinkAction =
+                webLinkAction(
                     fromUrl = fromUrl,
                     toUrl = uri.toString(),
                     hasGesture = hasGesture,
@@ -297,7 +298,8 @@ internal fun MiniBrowserWebView(
                     askBeforeApps = BrowserSettings.askBeforeOpeningApps(ctx),
                     hasApp = { nonBrowserApp(ctx, uri) != null },
                 )
-                return when (action) {
+            fun handOffToApp(fromUrl: String?, uri: Uri, hasGesture: Boolean, isMainFrame: Boolean): Boolean =
+                when (appLinkAction(fromUrl, uri, hasGesture, isMainFrame)) {
                     BrowserLinkAction.OPEN_NOW -> openURLInApp(ctx, uri)
                     BrowserLinkAction.ASK -> {
                         externalAppRequested(nonBrowserAppLabel(ctx, uri)) {
@@ -307,7 +309,6 @@ internal fun MiniBrowserWebView(
                     }
                     else -> false
                 }
-            }
             page.setOnRefreshListener {
                 // A page that never reports back must not keep the spinner going.
                 page.beginRefreshTimeout()
@@ -375,9 +376,11 @@ internal fun MiniBrowserWebView(
                         // started with the script that skipped it, so run the
                         // current one now as well.
                         view?.let { consent.sync(it, blocker, consentBundle, runNow = true) }
-                        // Older WebViews have no document-start script: hide
-                        // the spaces on the document that just started.
+                        // Older WebViews have no document-start script: run the
+                        // popup and element scripts on the document that just
+                        // started.
                         if (!cosmeticAtDocumentStart) {
+                            view?.evaluateJavascript(POPUP_WINDOW_SCRIPT, null)
                             view?.evaluateJavascript(COSMETIC_SCRIPT, null)
                         }
                         // A popup window's first document began before its
@@ -678,15 +681,28 @@ internal fun MiniBrowserWebView(
                         }
                         // A tapped `target=_blank` link to an app's site goes to
                         // that app instead of a new window, as in the same tab.
-                        if (linkTapped && anchor != null && sameTabUrl(anchor) != null &&
-                            handOffToApp(view.url, Uri.parse(anchor), hasGesture = true, isMainFrame = true)
-                        ) {
-                            return false
+                        // When the reader is asked first, the question goes on
+                        // the window's own page: on this one it would sit behind
+                        // the page that replaces it.
+                        if (linkTapped && anchor != null && sameTabUrl(anchor) != null) {
+                            val uri = Uri.parse(anchor)
+                            when (appLinkAction(view.url, uri, hasGesture = true, isMainFrame = true)) {
+                                BrowserLinkAction.ASK -> {
+                                    openPopup(resultMsg, AppOffer(nonBrowserAppLabel(ctx, uri), uri))
+                                    return true
+                                }
+                                BrowserLinkAction.OPEN_NOW -> {
+                                    // The app has it: no window to open. When it
+                                    // cannot take it, the link opens here as usual.
+                                    if (openURLInApp(ctx, uri)) return false
+                                }
+                                else -> Unit
+                            }
                         }
                         // A real window: the page keeps its `window.opener`, and a
                         // blank popup can still be given its address afterwards.
                         // The message is answered by the new page's WebView.
-                        openPopup(resultMsg)
+                        openPopup(resultMsg, null)
                         return true
                     }
 

@@ -437,7 +437,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.download, preferences)
             return
         }
-        if navigationAction.targetFrame?.isMainFrame ?? true,
+        if navigationAction.targetFrame?.isMainFrame == true,
            navigationAction.navigationType == .other,
            let url = navigationAction.request.url,
            BrowserNavigationPolicy.loadsInWebView(url),

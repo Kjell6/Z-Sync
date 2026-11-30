@@ -1927,9 +1927,9 @@ private fun PageStack(
                         takePopup = { session.pendingPopup.also { session.pendingPopup = null } },
                         onWebViewCreated = { session.webView = it },
                         onWebViewReleased = { pages.webViewReleased(session, it) },
-                        onOpenPopup = { message ->
+                        onOpenPopup = { message, appOffer ->
                             pages.capture(session)
-                            pages.open(null, openerId = session.id, popup = message)
+                            pages.open(null, openerId = session.id, popup = message, appOffer = appOffer)
                         },
                         onCloseWindow = { pages.close(session.id) },
                         onBlockedPopup = { url ->

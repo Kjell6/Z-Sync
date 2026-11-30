@@ -84,12 +84,14 @@ internal object PopupBlocking {
 
     /**
      * Whether a tapped link opened the window `window.open` reported: a popup
-     * a page rides on a tap. With no report the tap opened its own window, and
-     * a blank report is that same window too. The fragment is ignored, since a
-     * tap on `#section` opens the same page.
+     * a page rides on a tap. With no report at all the tap opened its own
+     * window, and that window opens. A report without an address is a window
+     * of unknown origin: a tap can never be shown to be that one. The
+     * fragment is ignored, since a tap on `#section` opens the same page.
      */
     fun tapOpens(target: String?, tapped: String?): Boolean {
-        if (target == null || tapped.isNullOrBlank()) return true
+        if (target == null) return true
+        if (tapped.isNullOrBlank()) return false
         return withoutFragment(target) == withoutFragment(tapped)
     }
 

@@ -121,6 +121,9 @@ class PopupBlockingTests {
         assertTrue(PopupBlocking.tapOpens("HTTPS://NEWS.example/a", "https://news.example/a"))
         // A script riding the tap to another site is not the tapped link.
         assertFalse(PopupBlocking.tapOpens("https://ads.other/pop", "https://news.example/a"))
+        // A reported window with no address is unknown, never the tapped link.
+        assertFalse(PopupBlocking.tapOpens("https://news.example/a", null))
+        assertFalse(PopupBlocking.tapOpens("https://news.example/a", "  "))
     }
 
     @Test

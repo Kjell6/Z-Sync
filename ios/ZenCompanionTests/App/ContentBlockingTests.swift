@@ -292,23 +292,28 @@ final class ContentBlockingTests: XCTestCase {
     /// use: a download the rule floor rejected never supplies their text.
     func testARejectedDownloadNeverSuppliesTheText() {
         let bundled = "[Adblock Plus 2.0]\n! Version: 202611010000\n||bundled.example^\n"
-        XCTAssertEqual(ContentBlocker.chosenText(bundled: bundled, downloaded: "<html>oops</html>"), bundled)
-        XCTAssertNil(ContentBlocker.chosenText(bundled: nil, downloaded: "<html>oops</html>"))
+        XCTAssertEqual(ContentBlocker.chosenList(bundled: bundled, downloaded: "<html>oops</html>").text, bundled)
+        XCTAssertNil(ContentBlocker.chosenList(bundled: nil, downloaded: "<html>oops</html>").text)
+        XCTAssertNil(ContentBlocker.chosenList(bundled: nil, downloaded: "<html>oops</html>").list)
         XCTAssertEqual(
-            ContentBlocker.chosenText(bundled: bundled, downloaded: "[Adblock Plus 2.0]\n||tiny.example^\n"),
+            ContentBlocker.chosenList(bundled: bundled, downloaded: "[Adblock Plus 2.0]\n||tiny.example^\n").text,
             bundled
         )
-        XCTAssertNil(ContentBlocker.chosenText(bundled: nil, downloaded: "[Adblock Plus 2.0]\n||tiny.example^\n"))
+        XCTAssertNil(ContentBlocker.chosenList(bundled: nil, downloaded: "[Adblock Plus 2.0]\n||tiny.example^\n").text)
     }
 
     func testTheChosenTextIsTheCopyItsRulesComeFrom() {
         let bundled = "[Adblock Plus 2.0]\n! Version: 202610242150\n||bundled.example^\n"
         var newer = "[Adblock Plus 2.0]\n! Version: 202612010000\n"
         for index in 0..<FilterListUpdates.minRules { newer += "||ads\(index).example^\n" }
-        XCTAssertEqual(ContentBlocker.chosenText(bundled: bundled, downloaded: newer), newer)
-        XCTAssertEqual(ContentBlocker.chosenText(bundled: nil, downloaded: newer), newer)
+        let download = ContentBlocker.chosenList(bundled: bundled, downloaded: newer)
+        XCTAssertEqual(download.text, newer)
+        // The parsed list is the one whose text came back, not a second parse.
+        XCTAssertEqual(download.list?.version, "202612010000")
+        XCTAssertEqual(ContentBlocker.chosenList(bundled: nil, downloaded: newer).text, newer)
         let older = newer.replacingOccurrences(of: "202612010000", with: "202601010000")
-        XCTAssertEqual(ContentBlocker.chosenText(bundled: bundled, downloaded: older), bundled)
+        XCTAssertEqual(ContentBlocker.chosenList(bundled: bundled, downloaded: older).text, bundled)
+        XCTAssertEqual(ContentBlocker.chosenList(bundled: bundled, downloaded: older).list?.version, "202610242150")
     }
 
     /// The list in use is never deleted before the new copy is in place: a

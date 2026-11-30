@@ -333,13 +333,18 @@ final class ContentBlocker {
         var restored: [String: WKContentRuleList] = [:]
         for list in FilterList.all {
             var identifier = preferences.string(Keys.compiled(list.id), scope: .standard)
+            var fromLegacy = false
             if identifier == nil, Self.firstList(in: list.category)?.id == list.id {
                 // Saved by a version that kept one identifier per category.
                 identifier = preferences.string(Keys.legacyCompiled(list.category), scope: .standard)
+                fromLegacy = true
             }
             guard let identifier, let ruleList = await store.lookUp(identifier) else { continue }
             restored[list.id] = ruleList
-            preferences.setString(identifier, Keys.compiled(list.id), scope: .standard)
+            // A load that finished meanwhile may have saved a newer one.
+            if fromLegacy, preferences.string(Keys.compiled(list.id), scope: .standard) == nil {
+                preferences.setString(identifier, Keys.compiled(list.id), scope: .standard)
+            }
         }
         // `loadLists` may have finished first; its lists are newer.
         if ruleLists.isEmpty { ruleLists = restored }
@@ -442,7 +447,6 @@ final class ContentBlocker {
         for list in FilterList.all {
             let read = await Task.detached(priority: .utility, operation: { Self.readList(list) }).value
             guard let parsed = read.list else { continue }
-            loaded[list.id] = parsed
             // The element rules come from the ad list only.
             if list.id == FilterList.easylist.id, let text = read.text {
                 cosmeticFilters = await Task.detached(priority: .utility) {
@@ -450,11 +454,13 @@ final class ContentBlocker {
                 }.value
             }
             // A list whose compile failed keeps the rules it had; the next
-            // daily check compiles it again.
+            // daily check compiles it again. Its parsed copy goes only with
+            // its rules, so the blocked count matches what WebKit installed.
             guard let ruleList = await Self.ruleList(for: list, parsed) else {
                 compileFailed = true
                 continue
             }
+            loaded[list.id] = parsed
             compiled[list.id] = ruleList
         }
         // Compiled after the request rules, so a rejected selector here can
@@ -484,7 +490,7 @@ final class ContentBlocker {
         var keeping = Set(ruleLists.values.compactMap(\.identifier))
         if let identifier = cosmeticRuleList?.identifier { keeping.insert(identifier) }
         guard generation == loadGeneration else { return }
-        await Self.removeStaleRuleLists(keeping: keeping)
+        await removeStaleRuleLists(keeping: keeping, generation: generation)
     }
 
     /// The list to use: the downloaded copy when it is accepted and at least as
@@ -496,19 +502,20 @@ final class ContentBlocker {
             .flatMap { Bundle.main.url(forResource: $0, withExtension: "txt") }
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         let downloadedText = try? String(contentsOf: downloadedFile(list), encoding: .utf8)
-        guard let text = chosenText(bundled: bundledText, downloaded: downloadedText) else { return (nil, nil) }
-        return (BlockList.parse(text), text)
+        return chosenList(bundled: bundledText, downloaded: downloadedText)
     }
 
-    /// The text of the copy `FilterListUpdates.chooseList` picks, by the same
-    /// rule: the download only when it parsed and both copies have a version
-    /// and it is at least as new. A rejected download never supplies the text,
-    /// so the element rules always come from the copy whose request rules are
-    /// in use.
-    nonisolated static func chosenText(bundled: String?, downloaded: String?) -> String? {
+    /// The copy `FilterListUpdates.chooseList` picks, parsed, with its text: the
+    /// download only when it was accepted and both copies have a version and it
+    /// is at least as new. A rejected download never supplies the text, so the
+    /// element rules always come from the copy whose request rules are in use.
+    nonisolated static func chosenList(bundled: String?, downloaded: String?) -> (list: BlockList?, text: String?) {
         let bundledList = bundled.map { BlockList.parse($0) }
         let downloadedList = downloaded.flatMap { FilterListUpdates.accept($0) }
-        return FilterListUpdates.usesDownload(bundled: bundledList, downloaded: downloadedList) ? downloaded : bundled
+        if FilterListUpdates.usesDownload(bundled: bundledList, downloaded: downloadedList) {
+            return (downloadedList, downloaded)
+        }
+        return (bundledList, bundled)
     }
 
     /// Looks up the compiled list for this version, compiling it when needed.
@@ -589,12 +596,14 @@ final class ContentBlocker {
     }
 
     /// Removes compiled versions of our lists that are no longer in use, so
-    /// the store doesn't grow. Identifiers of a list still in use stay.
-    private nonisolated static func removeStaleRuleLists(keeping active: Set<String>) async {
-        guard let store = WKContentRuleListStore.default() else { return }
+    /// the store doesn't grow. Identifiers of a list still in use stay. A newer
+    /// load runs its own cleanup: this one stops as soon as it starts.
+    private func removeStaleRuleLists(keeping active: Set<String>, generation: Int) async {
+        guard let store = await WKContentRuleListStore.default() else { return }
         let prefixes = FilterList.all.map { "zsync-\($0.id)-" } + ["zsync-cosmetic-"]
         for identifier in await store.availableIdentifiers()
         where prefixes.contains(where: identifier.hasPrefix) && !active.contains(identifier) {
+            guard generation == loadGeneration else { return }
             await store.remove(identifier)
         }
     }
@@ -609,9 +618,13 @@ final class ContentBlocker {
         var changed = false
         for list in lists {
             let file = downloadedFile(list)
-            // Validators only count while the file they describe is there.
+            // Validators only count while the file they describe is usable: a
+            // cache that is missing or rejected is asked for in full, so a 200
+            // can repair it.
             let state = states[list.id] ?? FilterListState()
-            let validators = FileManager.default.fileExists(atPath: file.path) ? state.validators : .none
+            let cached = try? String(contentsOf: file, encoding: .utf8)
+            let usable = cached.flatMap { FilterListUpdates.accept($0) } != nil
+            let validators = usable ? state.validators : .none
             switch await fetch(list.url, validators: validators) {
             case .notModified:
                 states[list.id] = FilterListState(etag: state.etag, lastModified: state.lastModified, checkedAt: now)

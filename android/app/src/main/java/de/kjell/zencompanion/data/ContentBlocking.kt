@@ -341,6 +341,8 @@ object ContentBlocking {
             try {
                 loadLists(app)
             } finally {
+                // A load that fails never publishes: pages keep their wait
+                // short instead of hanging on the full timeout.
                 launchLoad.countDown()
             }
             updateIfDue(app, store)
@@ -443,8 +445,12 @@ object ContentBlocking {
         for (list in lists) {
             val target = downloadedFile(context, list)
             val state = store.listState(list.id)
-            // Validators only count while the file they describe is there.
-            val validators = if (target.exists()) state.validators else FilterListValidators.NONE
+            // Validators only count while the file they describe is usable: a
+            // cache that is missing or rejected is asked for in full, so a 200
+            // can repair it.
+            val cached = if (target.exists()) runCatching { target.readText() }.getOrNull() else null
+            val usable = cached?.let { FilterListUpdates.accept(it) } != null
+            val validators = if (usable) state.validators else FilterListValidators.NONE
             when (val result = fetch(list.url, validators)) {
                 FilterListDownload.NotModified ->
                     store.saveListState(list.id, state.copy(checkedAt = now))
@@ -510,6 +516,9 @@ object ContentBlocking {
             // The element rules are swapped only once the new ones are parsed,
             // so a failed read leaves the previous ones in use.
             cosmetic?.let { cosmeticRules = it }
+            // Whatever load published, pages can stop waiting for the launch
+            // one: the lists are in memory now.
+            launchLoad.countDown()
         }
     }
 

@@ -119,6 +119,9 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         // A player's own fullscreen button then fills the screen, as it does
         // in Safari.
         configuration.preferences.isElementFullscreenEnabled = true
+        // A script's window reaches `createWebViewWith`, where the popup
+        // blocker decides and shows its notice. Off, WebKit drops it silently.
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         // A popup already carries its opener's store, which must stay.
         if let id = model.privateDataID {
             let store = PrivateBrowsing.dataStore(id)

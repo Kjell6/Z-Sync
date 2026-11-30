@@ -711,12 +711,40 @@ final class MiniBrowserModel {
         // A restored page can start without asking the navigation delegate
         // first, so its lists and scripts go on before the state comes back.
         if let url = pageURL { prepareBlocking(for: url) }
+        if let url = pageURL { addressText = BrowserInput.displayText(for: url) }
+        // Every page's first navigation starts here, so the sign-in cookies of
+        // the default store are back before its first request goes out: a
+        // site answering a missing session cookie signs the reader out for
+        // good. A private page has its own store and is never carried over.
+        guard !isPrivate else {
+            startLoading(view, history: history)
+            return
+        }
+        let cookies = BrowserSessionCookies.shared
+        guard !cookies.hasRestored else {
+            startLoading(view, history: history)
+            return
+        }
+        Task { @MainActor [weak self] in
+            await cookies.restore()
+            // A page put to sleep again in the meantime has its own web view
+            // by now, and this one must not start loading after it.
+            guard let self, self.webView === view else { return }
+            // An address the reader submitted while waiting has already
+            // started; the old page must not replace it.
+            guard view.url == nil, !view.isLoading else { return }
+            self.startLoading(view, history: history)
+        }
+    }
+
+    /// The first navigation of a woken page: its saved history when there is
+    /// one, its address otherwise.
+    private func startLoading(_ view: WKWebView, history: Any?) {
         if let history {
             view.interactionState = history
         } else if let url = pageURL {
             load(url: url)
         }
-        if let url = pageURL { addressText = BrowserInput.displayText(for: url) }
     }
 
     /// Lets the web view go and returns its history, so `wake` can bring it

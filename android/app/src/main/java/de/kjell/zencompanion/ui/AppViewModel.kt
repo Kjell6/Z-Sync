@@ -26,6 +26,9 @@ import de.kjell.zencompanion.data.WhatsNewRepository
 import de.kjell.zencompanion.favicon.FaviconLoader
 import de.kjell.zencompanion.sync.FxAClient
 import de.kjell.zencompanion.sync.FxACrypto
+import de.kjell.zencompanion.sync.SendTabProvider
+import de.kjell.zencompanion.sync.SendTabProviders
+import de.kjell.zencompanion.sync.sendTabSessionHash
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.SyncError
 import de.kjell.zencompanion.sync.SyncedActivityService
@@ -33,9 +36,14 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.screens.FxAWeb
 import de.kjell.zencompanion.ui.screens.FxAWebLogin
 import de.kjell.zencompanion.ui.screens.sameTabUrl
+import de.kjell.zencompanion.ui.sendtab.ReceivedTabs
+import de.kjell.zencompanion.ui.sendtab.SendTabReceiver
 import de.kjell.zencompanion.util.FriendlyError
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,7 +63,6 @@ data class BrowserState(
     val loading: Boolean = false,
     val loadErrorRes: Int? = null,
     val zeroSpaces: Boolean = false,
-    val showShareTip: Boolean = false,
     val syncSetupHintDismissed: Boolean = false,
     /** Reason a delete just failed, shown briefly in the status line. */
     @StringRes val deleteErrorRes: Int? = null,
@@ -201,8 +208,6 @@ interface PreferencesRepository {
     fun setKeptPageLifetime(lifetime: KeptPageLifetime)
     fun syncSetupHintDismissed(): Boolean
     fun setSyncSetupHintDismissed(dismissed: Boolean)
-    fun didShowShareExtensionTip(): Boolean
-    fun setDidShowShareExtensionTip(shown: Boolean)
     fun didRequestReview(): Boolean
     fun setDidRequestReview(requested: Boolean)
     fun didArmReviewPrompt(): Boolean
@@ -256,13 +261,6 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         onboardingPrefs().edit().putBoolean(KEY_DISMISSED_SYNC_SETUP, dismissed).apply()
     }
 
-    override fun didShowShareExtensionTip(): Boolean =
-        onboardingPrefs().getBoolean(KEY_DID_SHOW_SHARE_TIP, false)
-
-    override fun setDidShowShareExtensionTip(shown: Boolean) {
-        onboardingPrefs().edit().putBoolean(KEY_DID_SHOW_SHARE_TIP, shown).apply()
-    }
-
     override fun didRequestReview(): Boolean =
         onboardingPrefs().getBoolean(KEY_DID_REQUEST_REVIEW, false)
 
@@ -290,7 +288,6 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
 
     private companion object {
         const val KEY_DISMISSED_SYNC_SETUP = "didDismissSyncSetupHint"
-        const val KEY_DID_SHOW_SHARE_TIP = "didShowShareExtensionTip"
         const val KEY_DID_REQUEST_REVIEW = "didRequestReview"
         const val KEY_DID_ARM_REVIEW = "didArmReviewPrompt"
         const val KEY_LAST_REVIEW_AT = "lastReviewRequestedAt"
@@ -330,6 +327,8 @@ class AppViewModel(
     private val appVersion: String = BuildConfig.VERSION_NAME,
     /** Wall clock for the repeated review prompt; replaceable in tests. */
     private val now: () -> Long = System::currentTimeMillis,
+    /** Send Tab (real, or the demo stand-in); replaceable in tests. */
+    internal val sendTabProvider: SendTabProvider = SendTabProviders.create(appContext),
 ) : ViewModel() {
     // Loaded synchronously at creation so the first composed frame already
     // shows the right screen — no sign-in flash on cold start.
@@ -374,10 +373,30 @@ class AppViewModel(
     private var reloadQueued = false
     private var activityJob: Job? = null
     private var reviewJob: Job? = null
+    private var sendTabJob: Job? = null
+    private val sendTabReceiver = SendTabReceiver(sendTabProvider)
+
+    /** Tabs another device sent, handed to the browser once per arrival. */
+    // A channel, not a SharedFlow: the inbox is already drained, so tabs that
+    // arrive before the browser screen collects must wait here, not vanish.
+    private val _receivedTabs = Channel<ReceivedTabs>(Channel.UNLIMITED)
+    val receivedTabs: Flow<ReceivedTabs> = _receivedTabs.receiveAsFlow()
+
+    /**
+     * Bumped on sign-out. Every batch carries the value from the moment it was
+     * polled, so the screen can tell arrivals that belong to the account that
+     * just left and drop them instead of opening them.
+     */
+    @Volatile
+    private var receivedTabsGeneration = 0
+
+    /** True when [generation] predates the current sign-in state. */
+    internal fun isStaleReceivedTabs(generation: Int): Boolean =
+        generation != receivedTabsGeneration
+
     private var reloading = false
     private var bootstrapped = false
     private var reviewArmedThisProcess = false
-    private var reviewWaitElapsed = false
 
     // True from process start and after each trip to the background, until
     // the next open has been considered for "Open into search".
@@ -441,6 +460,12 @@ class AppViewModel(
         _session.value = snapshot
         _sessionNotice.value = null
         initialLoad()
+        // Best effort: publishing this device now means Zen lists it at once.
+        if (!snapshot.isDemo) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { sendTabProvider.registerIfNeeded() }
+            }
+        }
     }
 
     /**
@@ -474,12 +499,31 @@ class AppViewModel(
     }
 
     fun signOut() {
+        // Arrivals already polled belong to the account that is leaving: bump
+        // synchronously, before anything suspends, so the screen drops them.
+        receivedTabsGeneration++
         // A refresh or history load still in flight must not repopulate the
         // signed-out app (AccountStore's generation check backs this up).
         reloadJob?.cancel()
         activityJob?.cancel()
+        sendTabJob?.cancel()
         val account = AccountStore.load(appContext)?.takeUnless { it.isDemo }
+        // The session that is leaving, captured before the account goes: its
+        // reset must clear only this account's state, never a sign-in that
+        // lands while the reset is queued.
+        val departingSession = account?.let { sendTabSessionHash(it.sessionTokenHex) }
+        // The account goes first: a registration that started before sign-out
+        // either finishes before `reset()` takes the service mutex (and reset
+        // clears its write) or fails its post-network account check.
         AccountStore.clear(appContext)
+        // Send Tab's local state belongs to the account that is leaving. A
+        // demo account never had any, so its sign-out resets nothing: an
+        // unscoped reset could land after a real account registered.
+        if (departingSession != null) {
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching { sendTabProvider.reset(departingSession) }
+            }
+        }
         SnapshotCache.deleteCachedSnapshot(appContext)
         SnapshotCache.invalidateMemory()
         FaviconLoader.clear()
@@ -640,7 +684,6 @@ class AppViewModel(
                 zeroSpaces = false,
             )
             considerReviewPrompt()
-            maybeShowShareTip()
         } catch (e: Exception) {
             when {
                 e is CancellationException && !retryAttempted -> {
@@ -665,22 +708,6 @@ class AppViewModel(
         } finally {
             reloading = false
         }
-    }
-
-    fun dismissShareTip() {
-        _browser.value = _browser.value.copy(showShareTip = false)
-        if (reviewWaitElapsed) requestReviewIfEligible()
-    }
-
-    /// One-time share-extension tip, further delayed so the user first takes
-    /// in their spaces. Only once (SharedPreferences flag), only with spaces.
-    private suspend fun maybeShowShareTip() {
-        if (browserRepository.isDemo()) return
-        if (preferencesRepository.didShowShareExtensionTip()) return
-        if (_browser.value.snapshot.spaces.isEmpty()) return
-        preferencesRepository.setDidShowShareExtensionTip(true)
-        delay(4000)
-        _browser.value = _browser.value.copy(showShareTip = true)
     }
 
     /**
@@ -729,7 +756,6 @@ class AppViewModel(
         reviewJob?.cancel()
         reviewJob = viewModelScope.launch {
             delay(delayMs)
-            reviewWaitElapsed = true
             requestReviewIfEligible()
         }
     }
@@ -743,7 +769,6 @@ class AppViewModel(
         }
         val state = _browser.value
         if (!state.snapshot.hasSyncedTabs) return
-        if (state.showShareTip) return
         if (state.showSyncSetupHint) return
         if (state.loading) return
         if (firstAsk) preferencesRepository.setDidRequestReview(true)
@@ -921,6 +946,24 @@ class AppViewModel(
         val hasWhereToOpen = _session.value == null || _browser.value.snapshot.spaces.isNotEmpty()
         if (_preferences.value.openIntoSearch && hasWhereToOpen) {
             _searchOnOpenPending.value = true
+        }
+    }
+
+    /**
+     * Collects the tabs other devices sent, once per start or return to the
+     * foreground. Failures are silent; demo accounts have no network Send Tab.
+     * Arrivals go to [receivedTabs] for the browser to open.
+     */
+    fun receiveSentTabs() {
+        val session = _session.value ?: return
+        if (session.isDemo) return
+        if (sendTabJob?.isActive == true) return
+        val generation = receivedTabsGeneration
+        sendTabJob = viewModelScope.launch(Dispatchers.IO) {
+            val tabs = sendTabReceiver.poll()
+            // Tagged, not filtered: the screen decides, so a batch polled
+            // across a sign-out is dropped before anything opens.
+            if (tabs.isNotEmpty()) _receivedTabs.send(ReceivedTabs(generation, tabs))
         }
     }
 

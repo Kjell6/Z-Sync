@@ -208,7 +208,9 @@ final class SessionModelTests: XCTestCase {
             pages: { pages },
             history: { history },
             endAccount: {},
-            notifications: NotificationCenter()
+            notifications: NotificationCenter(),
+            account: { nil },
+            resetSendTab: { _ in }
         ).signOut()
 
         XCTAssertEqual(pages.page(page.id)?.url, address)
@@ -219,6 +221,60 @@ final class SessionModelTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: folder.appendingPathComponent("history.json").path
         ))
+    }
+
+    /// Browser stores in a folder of their own, so a sign-out test never
+    /// writes the shared ones the app uses.
+    private func temporaryBrowserStores() -> (OpenPagesStore, BrowserHistoryStore) {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let preferences = FakePreferences()
+        let pages = OpenPagesStore(
+            directory: folder.appendingPathComponent("OpenPages", isDirectory: true),
+            preferences: preferences,
+            makeModel: { MiniBrowserModel(initialURL: $0, preferences: preferences) }
+        )
+        let history = BrowserHistoryStore(fileURL: folder.appendingPathComponent("history.json"))
+        return (pages, history)
+    }
+
+    /// A demo account never wrote Send Tab state, and an unscoped reset queued
+    /// by its sign-out could wipe a real account that registers right after.
+    func testDemoSignOutDoesNotResetSendTab() async {
+        let resets = ResetRecorder()
+        let (pages, history) = temporaryBrowserStores()
+        LiveSessionSigningOut(
+            pages: { pages },
+            history: { history },
+            endAccount: {},
+            notifications: NotificationCenter(),
+            account: { [self] in snapshot(isDemo: true) },
+            resetSendTab: { session in await resets.record(session) }
+        ).signOut()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let recorded = await resets.sessions
+        XCTAssertTrue(recorded.isEmpty, "a demo sign-out must not reset Send Tab")
+    }
+
+    /// A real account's sign-out resets exactly its own session.
+    func testSignOutResetsTheDepartingSession() async {
+        let resets = ResetRecorder()
+        let account = snapshot()
+        let (pages, history) = temporaryBrowserStores()
+        LiveSessionSigningOut(
+            pages: { pages },
+            history: { history },
+            endAccount: {},
+            notifications: NotificationCenter(),
+            account: { account },
+            resetSendTab: { session in await resets.record(session) }
+        ).signOut()
+        for _ in 0..<50 where await resets.sessions.isEmpty {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let recorded = await resets.sessions
+        XCTAssertEqual(recorded, [SendTabProtocol.sessionHash(account.sessionTokenHex)])
     }
 
     func testFiveDemoTapsWithinWindowEnterDemo() {
@@ -423,4 +479,9 @@ private final class FakeSessionHaptics: HapticsPlaying {
 private final class FakeSessionSignerOut: SessionSigningOut {
     private(set) var signOutCount = 0
     func signOut() { signOutCount += 1 }
+}
+
+private actor ResetRecorder {
+    private(set) var sessions: [String] = []
+    func record(_ session: String) { sessions.append(session) }
 }

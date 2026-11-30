@@ -58,8 +58,6 @@
     <string name="sync_setup_step3_body">Pull down on the main screen to refresh. Your spaces, pinned tabs, and essentials will appear as soon as they sync.</string>
     <string name="sync_setup_note">Mozilla account sync alone doesn\'t include pinned tabs and workspaces — the sidebar sync switch is what powers this app.</string>
     <string name="sync_setup_refresh">Refresh now</string>
-    <string name="sync_tip_share_title">Pin from any app</string>
-    <string name="sync_tip_share_body">Share a link from any app and pick a space — it lands in your pinned tabs.</string>
     <string name="common_dismiss">Dismiss</string>
 
     <string name="tabs_empty">No tabs here yet.</string>
@@ -119,6 +117,19 @@
     <string name="share_failed_title">Not saved</string>
     <string name="share_no_spaces">No spaces to pin into yet. Turn on “Sync your sidebar across devices” on your desktop, then try again.</string>
     <string name="share_workspace">Space</string>
+
+    <!-- Send to Device -->
+    <string name="send_tab_title">Send to Device</string>
+    <string name="send_tab_empty">No other devices yet</string>
+    <string name="send_tab_empty_detail">Sign in to Zen or Firefox with the same account to send pages there.</string>
+    <string name="send_tab_error_title">Couldn\'t find your devices</string>
+    <string name="send_tab_retry">Retry</string>
+    <string name="send_tab_sent">Sent</string>
+    <string name="send_tab_needs_reconnect">This device needs to sign in again before it can receive pages.</string>
+    <string name="send_tab_hint_one">Opened from %1$s</string>
+    <string name="send_tab_hint_unknown">Opened from another device</string>
+    <string name="send_tab_hint_many">%1$d pages opened from %2$s</string>
+    <string name="send_tab_hint_many_other">%1$d pages opened from other devices</string>
 
     <string name="settings_title">Settings</string>
     <string name="settings_search_engine">Search Engine</string>

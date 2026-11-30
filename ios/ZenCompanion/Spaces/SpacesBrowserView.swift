@@ -322,15 +322,6 @@ struct SpacesBrowserView: View {
         }
         // Keyboard from the mini-browser sheet must not lift the space switcher.
         .ignoresSafeArea(.keyboard)
-        .overlay(alignment: .top) {
-            if isSignedIn, model.showShareTip, !model.snapshot.spaces.isEmpty {
-                ShareExtensionTip(scheme: scheme) {
-                    model.dismissShareTip()
-                }
-                .padding(.horizontal, 16)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .account:
@@ -402,6 +393,7 @@ struct SpacesBrowserView: View {
                 }
         }
         .task(id: model.isSignedIn) { await model.initialLoad() }
+        .task { await receiveSendTabs() }
         .onChange(of: account?.uid) { _, _ in
             // The sign-in sheet can replace the session under this screen.
             // The browser model follows the account; the open pages do not go
@@ -449,6 +441,9 @@ struct SpacesBrowserView: View {
             guard phase == .active else { return }
             openPages.closeExpired()
             Task { await model.sceneBecameActive() }
+            // Other devices' tabs arrive the same way: the app asks whenever
+            // it comes back, and what it finds opens in the browser.
+            Task { await receiveSendTabs() }
         }
         .onChange(of: model.searchOnOpenPending) { _, pending in
             guard pending else { return }
@@ -578,6 +573,27 @@ struct SpacesBrowserView: View {
 
     private var openPages: OpenPagesStore { .shared }
     private var pageCount: Int { openPages.pages.count }
+
+    /// Polls the account for tabs other devices sent here and opens them.
+    /// Signed out there is no account and demo mode has no server to ask;
+    /// every failure is silent, since a missing tab is not worth a message.
+    /// With no browser up, the newest arrival is shown, the way Android opens
+    /// it: the reader came back to the app to read that page.
+    private func receiveSendTabs() async {
+        guard isSignedIn, !isDemo else { return }
+        let opened = await SendTabInbox.shared.receive(pages: openPages, provider: SendTabProviders.current())
+        guard SendTabArrival.opensBrowser(opened: opened, browserIsOpen: browserSession != nil) else { return }
+        presentReceivedTab()
+    }
+
+    /// Shows the browser on the page a tab arrival already opened (the newest
+    /// one is the active open page). A sheet has to go first, like every other
+    /// way into the browser; the arrival hint rides on the browser.
+    private func presentReceivedTab() {
+        guard openPages.active != nil else { return }
+        prepareOpenPages()
+        show(BrowserTabSession(space: model.activeSpace))
+    }
 
     /// Brings the shared page store in line with this session before it opens
     /// a browser: normal saves follow the synced capability, and saving at all

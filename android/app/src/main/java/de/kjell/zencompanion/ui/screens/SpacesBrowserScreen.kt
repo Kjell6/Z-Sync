@@ -75,7 +75,6 @@ fun SpacesBrowserScreen(
     onOpenActivity: () -> Unit = {},
     pageCount: Int = 0,
     onOpenPages: () -> Unit = {},
-    onDismissShareTip: () -> Unit = {},
     onDismissSyncSetupHint: () -> Unit = {},
 ) {
     val spaces = state.snapshot.spaces
@@ -244,25 +243,6 @@ fun SpacesBrowserScreen(
                         Spacer(Modifier.homeBottomBarPadding())
                     }
                 }
-            }
-
-
-            // One-time share-extension tip, top overlay above everything.
-            androidx.compose.animation.AnimatedVisibility(
-                visible = state.showShareTip && spaces.isNotEmpty(),
-                enter = fadeIn() + androidx.compose.animation.slideInVertically(
-                    initialOffsetY = { -it },
-                ),
-                exit = fadeOut() + androidx.compose.animation.slideOutVertically(
-                    targetOffsetY = { -it },
-                ),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 8.dp, start = 16.dp, end = 16.dp)
-                    .widthIn(max = ZenLayout.MaxContentWidth),
-            ) {
-                ShareExtensionTip(onDismiss = onDismissShareTip)
             }
         }
     }

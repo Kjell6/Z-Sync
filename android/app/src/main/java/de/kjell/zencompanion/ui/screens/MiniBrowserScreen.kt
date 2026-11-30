@@ -143,6 +143,7 @@ import androidx.core.view.WindowCompat
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.util.FriendlyError
 import de.kjell.zencompanion.sync.ZenSpaces
+import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.BrowserRepository
 import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.BrowserDownloadCentre
@@ -168,6 +169,8 @@ import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
+import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
+import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
@@ -222,6 +225,8 @@ fun MiniBrowserScreen(
     currentSpace: ZenSpaces.ZenSpace,
     allSpaces: List<ZenSpaces.ZenSpace>,
     browserRepository: BrowserRepository,
+    /** Sends the current page to another device of this account. */
+    sendTabProvider: SendTabProvider,
     /** The browser goes with nothing left on screen. */
     onDismiss: () -> Unit,
     /**
@@ -746,6 +751,7 @@ fun MiniBrowserScreen(
                     currentSpace = currentSpace,
                     allSpaces = allSpaces,
                     browserRepository = browserRepository,
+                    sendTabProvider = sendTabProvider,
                     chromeAlpha = { chromeAlpha.value },
                     // A new page flies in on its own color, not on its way there.
                     colorArrives = excludedCardId != null,
@@ -998,6 +1004,8 @@ private fun BrowserPageScreen(
     currentSpace: ZenSpaces.ZenSpace,
     allSpaces: List<ZenSpaces.ZenSpace>,
     browserRepository: BrowserRepository,
+    /** Sends the current page to another device of this account. */
+    sendTabProvider: SendTabProvider,
     /** The bar's opacity: it goes as the page becomes a card. */
     chromeAlpha: () -> Float,
     /** The page's color is there at once, with no blend from the page before. */
@@ -1025,6 +1033,8 @@ private fun BrowserPageScreen(
     val pageGapPx = with(LocalDensity.current) { PageGap.toPx() }
     /** The link or image a long press is asking about. */
     var hitMenu by remember { mutableStateOf<BrowserHitMenu?>(null) }
+    /** The page being sent to another device, address and title. */
+    var sendTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     // One set for the screen: a page's file bridge and its download must match.
     val requests = rememberBrowserPageRequests(pages)
     // Keyed: a collector carried over to another page reads the old page's
@@ -1575,6 +1585,16 @@ private fun BrowserPageScreen(
                         state = state,
                         viewModel = viewModel,
                         signedIn = signedIn,
+                        canSendToDevice = SendToDeviceMenu.isVisible(
+                            signedIn = signedIn,
+                            isPrivate = session.isPrivate,
+                            url = effectiveUrl,
+                        ),
+                        onSendToDevice = {
+                            Haptics.perform(context, Haptics.Kind.SELECTION)
+                            viewModel.collapseMenu()
+                            sendTarget = effectiveUrl to state.currentTitle
+                        },
                         onClose = onDismiss,
                         pageCount = pageCount,
                         onOpenPages = onOpenOverview,
@@ -1774,6 +1794,16 @@ private fun BrowserPageScreen(
                 menu.image?.let { copyLink(context, it) }
             },
             onDismiss = { hitMenu = null },
+        )
+    }
+
+    sendTarget?.let { target ->
+        SendToDeviceSheet(
+            provider = sendTabProvider,
+            url = target.first,
+            title = target.second,
+            onDismiss = { sendTarget = null },
+            onSent = { sendTarget = null },
         )
     }
 

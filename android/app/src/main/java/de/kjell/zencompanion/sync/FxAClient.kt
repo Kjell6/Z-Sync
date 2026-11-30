@@ -17,6 +17,20 @@ import java.util.Base64
 class FxAClient(
     private val transport: SyncHttpTransport = UrlConnectionTransport(readTimeoutMs = 30_000),
 ) {
+    /**
+     * A device call refused with a protocol errno the caller acts on. errno
+     * 123 means the device record this app saved no longer exists on the
+     * account, errno 124 that the session already owns one (e.g. a create
+     * succeeded but its response was lost); everything else keeps its usual
+     * [SyncError] mapping.
+     */
+    class DeviceException(val errno: Int, message: String) : Exception(message) {
+        companion object {
+            const val UNKNOWN_DEVICE = 123
+            const val DEVICE_SESSION_CONFLICT = 124
+        }
+    }
+
     suspend fun completeWebLogin(
         email: String,
         uid: String,
@@ -129,6 +143,26 @@ class FxAClient(
         )
     }
 
+    /**
+     * A Firefox Account device call (`/account/device*`), signed with the
+     * existing session token exactly like `destroySession`. Returns the parsed
+     * JSON — an object or, for the device list, an array. No new scope: every
+     * device endpoint accepts the session token itself.
+     */
+    suspend fun deviceApi(
+        path: String,
+        method: String,
+        json: JSONObject? = null,
+        sessionTokenHex: String,
+    ): Any? = hawkAny(
+        url = URL("$authBase/${path.trimStart('/')}"),
+        method = method,
+        token = FxACrypto.unhex(sessionTokenHex),
+        tokenType = "sessionToken",
+        json = if (method == "GET") null else json,
+        deviceContext = true,
+    )
+
     private suspend fun hawkJSON(
         url: URL,
         method: String,
@@ -146,6 +180,7 @@ class FxAClient(
         token: ByteArray,
         tokenType: String,
         json: JSONObject?,
+        deviceContext: Boolean = false,
     ): Any {
         val material = FxACrypto.tokenMaterial(token, tokenType)
         val body: ByteArray = json?.toString()?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
@@ -158,7 +193,7 @@ class FxAClient(
             payloadHash = hash,
         )
         val response = sendRequest(url, method, body, mapOf("Authorization" to authorization))
-        return parseBodyOrThrow(response, sessionContext = true) ?: JSONObject()
+        return parseBodyOrThrow(response, sessionContext = true, deviceContext = deviceContext) ?: JSONObject()
     }
 
     private suspend fun tokenServerCreds(
@@ -282,12 +317,30 @@ class FxAClient(
             RawResponse(response.statusCode, response.body)
         }
 
-    internal fun parseBodyOrThrow(response: RawResponse, sessionContext: Boolean = false): Any? {  // nullable: callers coerce
+    internal fun parseBodyOrThrow(
+        response: RawResponse,
+        sessionContext: Boolean = false,
+        deviceContext: Boolean = false,
+    ): Any? {  // nullable: callers coerce
 
         val text = String(response.body, Charsets.UTF_8)
         val parsed: Any? = runCatching { org.json.JSONTokener(text).nextValue() }.getOrNull()
         if (response.code !in 200..299) {
             val obj = parsed as? JSONObject
+            // A device call can fail with a protocol errno the caller acts on:
+            // 123 (unknown device) means the saved device record is gone, 124
+            // (device session conflict) that the session already owns one.
+            val errno = obj?.optInt("errno", -1) ?: -1
+            if (deviceContext && (
+                    errno == DeviceException.UNKNOWN_DEVICE ||
+                        errno == DeviceException.DEVICE_SESSION_CONFLICT
+                    )
+            ) {
+                throw DeviceException(
+                    errno,
+                    obj?.optString("message")?.takeIf { it.isNotEmpty() } ?: "Device registration refused",
+                )
+            }
             // errno 103 = two-step authentication enabled; the caller must
             // complete TOTP (same as iOS). Throwing here keeps the rethrow in
             // syncCredentials and the FriendlyError mapping reachable.

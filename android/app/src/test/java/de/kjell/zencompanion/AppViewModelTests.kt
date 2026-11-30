@@ -15,7 +15,11 @@ import de.kjell.zencompanion.data.SnapshotCache
 import de.kjell.zencompanion.data.ToolbarPlacement
 import de.kjell.zencompanion.data.WhatsNewRepository
 import de.kjell.zencompanion.sync.SpacesSyncService
+import de.kjell.zencompanion.sync.ReceivedTab
+import de.kjell.zencompanion.sync.SendTabDevice
+import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.sync.SyncError
+import de.kjell.zencompanion.sync.sendTabSessionHash
 import de.kjell.zencompanion.sync.SyncedActivityService
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.ActivityRepository
@@ -29,6 +33,7 @@ import de.kjell.zencompanion.ui.PreferencesState
 import androidx.lifecycle.viewModelScope
 import de.kjell.zencompanion.ui.screens.FxAWebLogin
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -37,6 +42,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -81,11 +88,12 @@ class AppViewModelTests {
         SnapshotCache.invalidateMemory()
     }
 
-    private fun snapshot(uid: String = "uid-1") = AccountStore.AccountSnapshot(
+    private fun snapshot(uid: String = "uid-1", isDemo: Boolean = false) = AccountStore.AccountSnapshot(
         email = "user@example.com",
         uid = uid,
         sessionTokenHex = "aa",
         kBHex = "bb",
+        isDemo = isDemo,
     )
 
     private fun newViewModel(
@@ -97,6 +105,7 @@ class AppViewModelTests {
         appVersion: String = "1.5",
         revokeSession: suspend (String) -> Unit = {},
         now: () -> Long = { 0L },
+        sendTabProvider: SendTabProvider = NoopSendTabProvider(),
     ) = AppViewModel(
         context,
         login,
@@ -107,6 +116,7 @@ class AppViewModelTests {
         whatsNewRepository = whatsNew,
         appVersion = appVersion,
         now = now,
+        sendTabProvider = sendTabProvider,
     ).also { createdViewModels += it }
 
     @Test
@@ -208,6 +218,59 @@ class AppViewModelTests {
             pages.closeAll()
             BrowserHistory.clear()
         }
+    }
+
+    /**
+     * Sign-out clears the account before Send Tab's reset takes the service
+     * mutex: a registration already in flight either lands before the reset
+     * (which then clears it) or fails its post-network account check.
+     */
+    /**
+     * A demo account never wrote Send Tab state, and an unscoped reset queued
+     * by its sign-out could wipe a real account that registers right after.
+     */
+    @Test
+    fun demoSignOutDoesNotResetSendTab() = runTest(mainDispatcherRule.testDispatcher) {
+        AccountStore.save(context, snapshot(isDemo = true))
+        val provider = FakeSignOutSendTabProvider(context)
+        provider.stored = "a real account's state"
+        val vm = newViewModel(sendTabProvider = provider)
+
+        vm.signOut()
+        advanceUntilIdle()
+        val ran = withContext(Dispatchers.Default) {
+            withTimeoutOrNull(300) { provider.resetRan.await() }
+        }
+
+        assertNull("a demo sign-out must not reset Send Tab", ran)
+        assertEquals("a real account's state", provider.stored)
+    }
+
+    @Test
+    fun signOutClearsTheAccountBeforeSendTabReset() = runTest(mainDispatcherRule.testDispatcher) {
+        AccountStore.save(context, snapshot())
+        val provider = FakeSignOutSendTabProvider(context)
+        provider.stored = "state-from-an-earlier-poll"
+        val vm = newViewModel(sendTabProvider = provider)
+        val gate = CompletableDeferred<Unit>()
+        provider.registrationGate = gate
+
+        // The registration is out on the network when the reader signs out.
+        launch { provider.registerIfNeeded() }
+        runCurrent()
+        assertEquals(listOf("register.start"), provider.order)
+
+        vm.signOut()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        provider.resetRan.await()
+
+        assertFalse("reset ran with the account still signed in", provider.sawAccountAtReset)
+        assertEquals("the departing session was captured for the reset", sendTabSessionHash("aa"), provider.resetSession)
+        assertTrue(provider.order.contains("reset"))
+        assertTrue(provider.order.contains("register.dropped"))
+        assertFalse("a late response must not write", "register.commit" in provider.order)
+        assertNull("the final store is empty", provider.stored)
     }
 
     @Test
@@ -1118,6 +1181,86 @@ private class EmptyLegacyPlainStore : AccountStore.LegacyPlainStore {
     override fun read(key: String): String? = null
 
     override fun delete() = Unit
+}
+
+/**
+ * Send Tab stand-in for the sign-out test: a registration that is out on the
+ * network until the test releases it, and a reset that records whether the
+ * account was already gone when it ran. `stored` stands in for the service's
+ * persisted state.
+ */
+private class FakeSignOutSendTabProvider(private val context: Context) : SendTabProvider {
+    private val lock = Any()
+    private val recorded = mutableListOf<String>()
+
+    val order: List<String>
+        get() = synchronized(lock) { recorded.toList() }
+
+    @Volatile
+    var stored: String? = null
+
+    @Volatile
+    var sawAccountAtReset: Boolean = true
+
+    @Volatile
+    var resetSession: String? = null
+
+    var registrationGate: CompletableDeferred<Unit> = CompletableDeferred()
+    val resetRan = CompletableDeferred<Unit>()
+
+    private fun note(event: String) {
+        synchronized(lock) { recorded += event }
+    }
+
+    override suspend fun registerIfNeeded() {
+        note("register.start")
+        registrationGate.await()
+        // The commit after the network: only while the account is still there.
+        if (AccountStore.isSignedIn(context)) {
+            stored = "state"
+            note("register.commit")
+        } else {
+            note("register.dropped")
+        }
+    }
+
+    override suspend fun devices(): List<SendTabDevice> = emptyList()
+
+    override suspend fun send(url: String, title: String, to: SendTabDevice) = Unit
+
+    override suspend fun receive() = Unit
+
+    override suspend fun drainInbox(sessionHash: String?): List<ReceivedTab> = emptyList()
+
+    override suspend fun currentSessionHash(): String? = null
+
+    override suspend fun reset(sessionHash: String?) {
+        resetSession = sessionHash
+        sawAccountAtReset = AccountStore.isSignedIn(context)
+        // The state belongs to the session that is leaving.
+        if (stored != null && (sessionHash == null || sessionHash == sendTabSessionHash("aa"))) {
+            stored = null
+        }
+        note("reset")
+        resetRan.complete(Unit)
+    }
+}
+
+/** Send Tab with no secure storage and no network, for tests that don't care. */
+private class NoopSendTabProvider : SendTabProvider {
+    override suspend fun registerIfNeeded() = Unit
+
+    override suspend fun devices(): List<SendTabDevice> = emptyList()
+
+    override suspend fun send(url: String, title: String, to: SendTabDevice) = Unit
+
+    override suspend fun receive() = Unit
+
+    override suspend fun drainInbox(sessionHash: String?): List<ReceivedTab> = emptyList()
+
+    override suspend fun currentSessionHash(): String? = null
+
+    override suspend fun reset(sessionHash: String?) = Unit
 }
 
 /** Private pages on a WebView without profiles: see [BrowserPages]'s start. */

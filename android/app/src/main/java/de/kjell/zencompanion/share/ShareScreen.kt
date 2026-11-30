@@ -19,8 +19,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
@@ -28,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -41,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.sync.ZenSpaces
+import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.components.PinDestination
 import de.kjell.zencompanion.ui.components.PinDestinationModel
@@ -51,6 +57,8 @@ import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
 import de.kjell.zencompanion.ui.theme.ZenType
+import de.kjell.zencompanion.ui.theme.liftBorder
+import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
 import de.kjell.zencompanion.util.Haptics
 import de.kjell.zencompanion.util.PageTitle
 
@@ -88,10 +96,13 @@ fun ShareScreen(
     onSelectSaveKind: (SaveKind) -> Unit = {},
     onSave: () -> Unit,
     onCancel: () -> Unit,
+    /** Send Tab's provider; null hides the third action. */
+    sendTabProvider: SendTabProvider? = null,
 ) {
     val selectedSpace = spaces.firstOrNull { it.id == selected?.spaceId }
     val isDark = selectedSpace?.theme?.isDarkTheme ?: isSystemInDarkTheme()
     val view = LocalView.current
+    var sendToDeviceOpen by remember { mutableStateOf(false) }
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
@@ -159,10 +170,27 @@ fun ShareScreen(
                     hideFolders = saveKind == SaveKind.NORMAL,
                     saveKind = saveKind,
                     allowsNormalTabs = allowsNormalTabs,
+                    sendAvailable = sendTabProvider != null && url != null,
                     onSelectDestination = onSelectDestination,
                     onSelectSaveKind = onSelectSaveKind,
                     onSave = onSave,
+                    onSendToDevice = { sendToDeviceOpen = true },
                     onCancel = onCancel,
+                )
+            }
+
+            // A sheet over the share screen; a successful send finishes the
+            // whole share, exactly like a successful pin.
+            if (sendToDeviceOpen && sendTabProvider != null && url != null) {
+                SendToDeviceSheet(
+                    provider = sendTabProvider,
+                    url = url,
+                    title = pageTitle,
+                    onDismiss = { sendToDeviceOpen = false },
+                    onSent = {
+                        sendToDeviceOpen = false
+                        onCancel()
+                    },
                 )
             }
             }
@@ -244,9 +272,11 @@ private fun Picker(
     hideFolders: Boolean,
     saveKind: SaveKind,
     allowsNormalTabs: Boolean,
+    sendAvailable: Boolean,
     onSelectDestination: (PinDestination) -> Unit,
     onSelectSaveKind: (SaveKind) -> Unit,
     onSave: () -> Unit,
+    onSendToDevice: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val colors = LocalZenColors.current
@@ -258,6 +288,20 @@ private fun Picker(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxSize(),
     ) {
+        if (sendAvailable) {
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 16.dp),
+            ) {
+                SendToDeviceButton(
+                    onClick = onSendToDevice,
+                    enabled = !saving,
+                )
+            }
+        }
+
         Spacer(Modifier.height(20.dp).weight(0.6f))
 
         Favicon(urlString = url ?: "", size = 72.dp)
@@ -377,3 +421,35 @@ private fun Picker(
 /** Port of `headlineTitle`: real page title, otherwise the host. */
 internal fun headlineTitle(pageTitle: String, url: String?): String =
     PageTitle.headline(pageTitle, url)
+
+/**
+ * The way into the device list, beside the page and out of Pin's way: a small
+ * round chip in the sheet's corner, filled like the destination capsule.
+ */
+@Composable
+private fun SendToDeviceButton(
+    onClick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalZenColors.current
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = colors.lift,
+        border = liftBorder(),
+        modifier = modifier
+            .size(40.dp)
+            .alpha(if (enabled) 1f else 0.55f),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Outlined.Devices,
+                contentDescription = stringResource(R.string.send_tab_title),
+                tint = colors.ink,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}

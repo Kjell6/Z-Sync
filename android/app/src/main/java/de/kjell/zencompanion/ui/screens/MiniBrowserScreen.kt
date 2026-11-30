@@ -1,5 +1,6 @@
 package de.kjell.zencompanion.ui.screens
 
+import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.theme.PaperDark
 import de.kjell.zencompanion.ui.theme.PrivateInk
@@ -1820,6 +1821,14 @@ private fun PageStack(
     // A video on the whole display takes Back first. Composed here, inside the
     // screen's later part, so it outranks the browser's own back handling.
     BackHandler(enabled = requests.isFullscreen) { requests.exitFullscreen() }
+    // While that video plays, leaving the app may enter Picture in Picture.
+    LaunchedEffect(requests.isFullscreen) {
+        PictureInPicture.fullscreenChanged(requests.isFullscreen)
+    }
+    DisposableEffect(Unit) {
+        // The screen leaving ends the video's full screen with it.
+        onDispose { PictureInPicture.fullscreenChanged(false) }
+    }
     // A blank page is the bare plate, in the app's paper: the same background
     // the Settings sheet uses, not a darker version of it.
     val surface = MaterialTheme.colorScheme.surface

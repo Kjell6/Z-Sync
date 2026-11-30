@@ -345,6 +345,12 @@
     <string name="settings_clear_website_data">Clear Website Data</string>
     <string name="settings_clear_website_data_message">Removes cookies, site storage and site permissions. You will be signed out of websites. Open pages and your Zen data stay.</string>
 
+    <!-- Playback that outlasts the app's screen -->
+    <string name="browser_media_channel">Browser playback</string>
+    <string name="browser_media_channel_description">Shows what is playing in the browser and lets you stop it.</string>
+    <string name="browser_media_playing">Playing in the browser</string>
+    <string name="browser_media_pause">Pause</string>
+
     <!-- Browsing history -->
     <string name="history_title">Browsing History</string>
     <string name="history_search">Search history</string>

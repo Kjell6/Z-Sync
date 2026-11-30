@@ -107,7 +107,9 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         // A popup's configuration carries the opener's content controller. The
         // lists and scripts are swapped per site, so each page needs its own.
         configuration.userContentController = WKUserContentController()
-        configuration.allowsInlineMediaPlayback = true
+        // Inline and PiP playback, plus the page always seeing itself in front,
+        // so sound and video continue when the app is not.
+        BackgroundPlayback.apply(to: configuration)
         configuration.applicationNameForUserAgent = BrowserNavigationPolicy.safariApplicationName(
             systemVersion: UIDevice.current.systemVersion
         )

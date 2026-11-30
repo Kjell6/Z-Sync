@@ -14,6 +14,12 @@
     <!-- Passkeys in browser mode: WebView asks the password manager on behalf of the
          page's site. Normal protection, granted at install (Android 14+). -->
     <uses-permission android:name="android.permission.CREDENTIAL_MANAGER_SET_ORIGIN" />
+    <!-- Keeps a page's sound and a fullscreen video running when the reader leaves
+         the app. A foreground service may run without POST_NOTIFICATIONS; the
+         notification is simply not shown then. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- The app works without them, so stores keep offering it to devices that lack one. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -64,6 +70,7 @@
             android:launchMode="singleTask"
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.ZenCompanion">
             <intent-filter>
@@ -99,6 +106,13 @@
                     android:host="open" />
             </intent-filter>
         </activity>
+
+        <!-- Keeps a page's sound running once the app is left. Started by the
+             browser's media bridge, of the media playback type, never exported. -->
+        <service
+            android:name=".ui.browser.MediaPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- Android equivalent of the iOS Share Extension.
              No windowSoftInputMode: adjustResize + the translucent share theme

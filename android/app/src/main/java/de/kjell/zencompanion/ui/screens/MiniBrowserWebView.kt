@@ -50,8 +50,12 @@ import androidx.webkit.WebViewFeature
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.SitePermission
+import de.kjell.zencompanion.ui.browser.BackgroundPlayback
 import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.BrowserPrompt
+import de.kjell.zencompanion.ui.browser.MEDIA_BACKGROUND_SCRIPT
+import de.kjell.zencompanion.ui.browser.MEDIA_BRIDGE_NAME
+import de.kjell.zencompanion.ui.browser.MediaBridge
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.PageBlocker
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
@@ -172,6 +176,10 @@ internal fun MiniBrowserWebView(
             val webView = WebView(
                 if (isPrivate) ContextThemeWrapper(ctx, android.R.style.Theme_DeviceDefault_NoActionBar) else ctx,
             )
+            // The document-start script needs the WebView feature once; older
+            // WebViews get it when the page starts (see `onPageStarted`).
+            val mediaAtDocumentStart =
+                WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
             // Before the WebView does anything: the profile cannot change later.
             // A private page without its profile loads nothing at all.
             val canLoad = privateProfile == null || PrivateBrowsing.adopt(webView, privateProfile)
@@ -197,6 +205,13 @@ internal fun MiniBrowserWebView(
                 // Password managers fill the page through the system's autofill.
                 importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
                 requests.installPageFileBridge(this)
+                // A page keeps believing it is on screen, so its own player does
+                // not pause when the reader leaves the app, and it says whether
+                // it still has sound (see BackgroundPlayback).
+                addJavascriptInterface(MediaBridge(ctx.applicationContext, this), MEDIA_BRIDGE_NAME)
+                if (mediaAtDocumentStart) {
+                    WebViewCompat.addDocumentStartJavaScript(this, MEDIA_BACKGROUND_SCRIPT, setOf("*"))
+                }
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
@@ -243,6 +258,10 @@ internal fun MiniBrowserWebView(
                         // started with the script that skipped it, so run the
                         // current one now as well.
                         view?.let { consent.sync(it, blocker, consentBundle, runNow = true) }
+                        // Without document-start support the page keeps its
+                        // visible state from here; its own scripts may have run
+                        // already, so this is the second-best moment.
+                        if (!mediaAtDocumentStart) view?.evaluateJavascript(MEDIA_BACKGROUND_SCRIPT, null)
                         // A failed load reports its error after this, so the
                         // new page always starts without the old panel.
                         onPageStart()
@@ -616,6 +635,7 @@ internal fun MiniBrowserWebView(
         onRelease = { page ->
             val web = page.webView
             webViewReleased(web)
+            BackgroundPlayback.released(web)
             web.stopLoading()
             web.destroy()
         },

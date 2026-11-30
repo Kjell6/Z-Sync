@@ -169,6 +169,18 @@ class CosmeticFiltersTests {
         }
     }
 
+    /**
+     * One broken selector costs itself only: the selectors are joined into one
+     * list, and a browser drops the whole list a malformed one sits in.
+     */
+    @Test
+    fun aBrokenSelectorOnlyCostsItself() {
+        val filters = CosmeticFilters.parse(
+            listOf("##.keep\n##div > > span\n##> .leading\n##, .comma\n"),
+        )
+        assertEquals(listOf(".keep"), filters.generic)
+    }
+
     @Test
     fun onlyAsciiPaddingIsTrimmed() {
         // A no-break space is part of the selector, not padding the list added.

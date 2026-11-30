@@ -179,12 +179,28 @@ internal val COSMETIC_SCRIPT = """
         function add(sheet, rule) {
           try { sheet.insertRule(rule, sheet.cssRules.length); return true; } catch (e) { return false; }
         }
+        // A page that allows only its own styles (`style-src 'self'`) blocks an
+        // inline <style>, but not a stylesheet the app builds. Null when the
+        // WebView cannot build one.
+        function adopted(css) {
+          try {
+            if (typeof CSSStyleSheet !== 'function' || !document.adoptedStyleSheets) return null;
+            var sheet = new CSSStyleSheet();
+            if (typeof sheet.replaceSync !== 'function') return null;
+            sheet.replaceSync(css);
+            document.adoptedStyleSheets = document.adoptedStyleSheets.concat(sheet);
+            return sheet;
+          } catch (e) { return null; }
+        }
+        // True when the rules reached the document.
         function insert(chunks) {
           var parent = document.head || document.documentElement;
           if (!parent) {
             document.addEventListener('DOMContentLoaded', function () { insert(chunks); }, false);
-            return;
+            return true;
           }
+          var text = chunks.join('\n');
+          if (adopted(text)) return true;
           var style = styleIn(parent);
           var sheet = style.sheet || null;
           if (sheet) {
@@ -198,15 +214,17 @@ internal val COSMETIC_SCRIPT = """
                 add(sheet, selectors[j] + '{display:none!important}');
               }
             }
-            return;
+            return true;
           }
           // A strict page policy can leave the element without a sheet. Each
           // chunk is a complete rule, so the text block still applies them
           // where the policy allows a style element at all.
-          style.textContent = chunks.join('\n');
+          style.textContent = text;
+          if (style.sheet) return true;
           // No sheet either way: the page cannot take the rules, and it is
           // left as it is.
-          if (!style.sheet && style.parentNode) style.parentNode.removeChild(style);
+          if (style.parentNode) style.parentNode.removeChild(style);
+          return false;
         }
         function ask() {
           var raw = null;
@@ -219,11 +237,16 @@ internal val COSMETIC_SCRIPT = """
             window.__zenCosmeticAsking = false;
             return;
           }
-          window.__zenCosmeticApplied = true;
           var chunks = null;
           try { chunks = JSON.parse(raw); } catch (e) { return; }
-          if (!chunks || !chunks.length) return;
-          insert(chunks);
+          if (!chunks || !chunks.length) {
+            window.__zenCosmeticApplied = true;
+            return;
+          }
+          // A document that could not take the rules is not marked as applied:
+          // a later injection gets its chance.
+          if (insert(chunks)) window.__zenCosmeticApplied = true;
+          else window.__zenCosmeticAsking = false;
         }
         ask();
       } catch (e) {}

@@ -145,6 +145,15 @@ final class CosmeticFiltersTests: XCTestCase {
         }
     }
 
+    /// One broken selector costs itself only: the selectors are joined into one
+    /// list, and a browser drops the whole list a malformed one sits in.
+    func testABrokenSelectorOnlyCostsItself() {
+        let filters = CosmeticFilters.parse([
+            "##.keep\n##div > > span\n##> .leading\n##, .comma\n",
+        ])
+        XCTAssertEqual(filters.generic, [".keep"])
+    }
+
     func testOnlyAsciiPaddingIsTrimmed() {
         // A no-break space is part of the selector, not padding the list added.
         let filters = CosmeticFilters.parse(["##.ad\u{00A0}\n##\u{00A0}.keep\n"])

@@ -205,13 +205,17 @@ struct CosmeticFilters: Sendable {
         // `[data-placement="rail:style"]` is plain CSS.
         let plain = withoutQuotedValues(selector)
         for token in unsupportedTokens where plain.contains(token) { return false }
-        // A selector that ends in a combinator or a comma addresses no
-        // element: a browser drops the whole rule it sits in.
-        switch selector.last {
-        case ">", "+", "~", ",":
-            return false
-        default:
-            break
+        // A combinator or a comma at either end addresses no element, and two
+        // in a row (`.a > > .b`) is malformed too: a browser drops the whole
+        // rule such a selector sits in.
+        let trimmed = plain.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first, let last = trimmed.last,
+              !isSeparator(first), !isSeparator(last) else { return false }
+        var previous: Character?
+        for character in plain {
+            if character.isWhitespace { continue }
+            if isSeparator(character), let previous, isSeparator(previous) { return false }
+            previous = character
         }
 
         var brackets = 0
@@ -240,6 +244,11 @@ struct CosmeticFilters: Sendable {
             }
         }
         return quote == nil && brackets == 0 && parentheses == 0
+    }
+
+    /// A combinator or a comma: it belongs between two selectors.
+    private static func isSeparator(_ character: Character) -> Bool {
+        character == ">" || character == "+" || character == "~" || character == ","
     }
 
     private static func normalized(_ host: String) -> String {

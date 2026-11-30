@@ -209,6 +209,10 @@ class CosmeticFilters(
             }
         }
 
+        /** A combinator or a comma: it belongs between two selectors. */
+        private fun isSeparator(character: Char): Boolean =
+            character == '>' || character == '+' || character == '~' || character == ','
+
         /** Whether the selector is plain CSS a content blocker can inject. */
         private fun isSupported(selector: String): Boolean {
             if (selector.isEmpty()) return false
@@ -218,10 +222,16 @@ class CosmeticFilters(
             if (selector.startsWith("+") || selector.startsWith("^")) return false
             val plain = withoutQuotedValues(selector)
             if (unsupportedTokens.any { plain.contains(it) }) return false
-            // A selector that ends in a combinator or a comma addresses no
-            // element: a browser drops the whole rule it sits in.
-            when (selector.last()) {
-                '>', '+', '~', ',' -> return false
+            // A combinator or a comma at either end addresses no element, and
+            // two in a row (`div > > span`) is malformed too: a browser drops
+            // the whole rule such a selector sits in.
+            val trimmed = plain.trim()
+            if (trimmed.isEmpty() || isSeparator(trimmed.first()) || isSeparator(trimmed.last())) return false
+            var previous: Char? = null
+            for (character in plain) {
+                if (character.isWhitespace()) continue
+                if (isSeparator(character) && previous?.let(::isSeparator) == true) return false
+                previous = character
             }
 
             var brackets = 0

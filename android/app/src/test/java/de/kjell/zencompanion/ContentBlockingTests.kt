@@ -202,11 +202,18 @@ class ContentBlockingTests {
         assertTrue("the flag is set after the guard, never before", assigned > guard)
         // A page that opens while the lists are still read keeps asking.
         assertTrue(COSMETIC_SCRIPT.contains("raw === 'loading'"))
+        // A page whose policy blocks its own inline styles still takes a
+        // stylesheet the app builds, before any <style> element is tried.
+        val adopted = COSMETIC_SCRIPT.indexOf("if (adopted(text)) return true;")
+        val styleElement = COSMETIC_SCRIPT.indexOf("var style = styleIn(parent);")
+        assertTrue("the constructed stylesheet is in the script", adopted >= 0)
+        assertTrue("it is tried before the <style> element", adopted in 0 until styleElement)
+        assertTrue(COSMETIC_SCRIPT.contains("document.adoptedStyleSheets.concat(sheet)"))
         // A blocked sheet (a strict page policy) still gets the rules as a
         // text block of complete rules, never a page left marked as applied
         // with nothing in it.
-        assertTrue(COSMETIC_SCRIPT.contains("style.textContent = chunks.join('\\n')"))
-        assertTrue(COSMETIC_SCRIPT.contains("if (!style.sheet && style.parentNode)"))
+        assertTrue(COSMETIC_SCRIPT.contains("style.textContent = text"))
+        assertTrue(COSMETIC_SCRIPT.contains("if (insert(chunks)) window.__zenCosmeticApplied = true;"))
     }
 
     @Test

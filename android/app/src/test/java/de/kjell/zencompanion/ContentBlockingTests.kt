@@ -204,7 +204,7 @@ class ContentBlockingTests {
         assertTrue(COSMETIC_SCRIPT.contains("raw === 'loading'"))
         // A page whose policy blocks its own inline styles still takes a
         // stylesheet the app builds, before any <style> element is tried.
-        val adopted = COSMETIC_SCRIPT.indexOf("if (adopted(text)) return true;")
+        val adopted = COSMETIC_SCRIPT.indexOf("if (adopted(chunks)) return true;")
         val styleElement = COSMETIC_SCRIPT.indexOf("var style = styleIn(parent);")
         assertTrue("the constructed stylesheet is in the script", adopted >= 0)
         assertTrue("it is tried before the <style> element", adopted in 0 until styleElement)

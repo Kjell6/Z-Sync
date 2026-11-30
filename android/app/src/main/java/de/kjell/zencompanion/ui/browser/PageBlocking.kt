@@ -156,7 +156,7 @@ internal class CosmeticBridge(private val blocker: PageBlocker) {
 }
 
 /**
- * Builds one style element per document from the ad list's element rules and
+ * Builds one stylesheet per document from the ad list's element rules and
  * inserts each chunk on its own, so a selector the browser rejects costs its
  * chunk only. Runs in every frame; a frame with no rules gets "[]" and stops,
  * while a page that opens before the lists are read asks again for a few
@@ -179,18 +179,29 @@ internal val COSMETIC_SCRIPT = """
         function add(sheet, rule) {
           try { sheet.insertRule(rule, sheet.cssRules.length); return true; } catch (e) { return false; }
         }
+        function fill(sheet, chunks) {
+          for (var i = 0; i < chunks.length; i++) {
+            var chunk = String(chunks[i]);
+            if (add(sheet, chunk)) continue;
+            // One bad selector must not drop the rest of its chunk.
+            var body = chunk.lastIndexOf('{');
+            var selectors = (body >= 0 ? chunk.slice(0, body) : chunk).split(',\n');
+            for (var j = 0; j < selectors.length; j++) {
+              add(sheet, selectors[j] + '{display:none!important}');
+            }
+          }
+        }
         // A page that allows only its own styles (`style-src 'self'`) blocks an
-        // inline <style>, but not a stylesheet the app builds. Null when the
+        // inline <style>, but not a stylesheet the app builds. False when the
         // WebView cannot build one.
-        function adopted(css) {
+        function adopted(chunks) {
           try {
-            if (typeof CSSStyleSheet !== 'function' || !document.adoptedStyleSheets) return null;
+            if (typeof CSSStyleSheet !== 'function' || !document.adoptedStyleSheets) return false;
             var sheet = new CSSStyleSheet();
-            if (typeof sheet.replaceSync !== 'function') return null;
-            sheet.replaceSync(css);
+            fill(sheet, chunks);
             document.adoptedStyleSheets = document.adoptedStyleSheets.concat(sheet);
-            return sheet;
-          } catch (e) { return null; }
+            return true;
+          } catch (e) { return false; }
         }
         // True when the rules reached the document.
         function insert(chunks) {
@@ -199,21 +210,12 @@ internal val COSMETIC_SCRIPT = """
             document.addEventListener('DOMContentLoaded', function () { insert(chunks); }, false);
             return true;
           }
+          if (adopted(chunks)) return true;
           var text = chunks.join('\n');
-          if (adopted(text)) return true;
           var style = styleIn(parent);
           var sheet = style.sheet || null;
           if (sheet) {
-            for (var i = 0; i < chunks.length; i++) {
-              var chunk = String(chunks[i]);
-              if (add(sheet, chunk)) continue;
-              // One bad selector must not drop the rest of its chunk.
-              var body = chunk.lastIndexOf('{');
-              var selectors = (body >= 0 ? chunk.slice(0, body) : chunk).split(',\n');
-              for (var j = 0; j < selectors.length; j++) {
-                add(sheet, selectors[j] + '{display:none!important}');
-              }
-            }
+            fill(sheet, chunks);
             return true;
           }
           // A strict page policy can leave the element without a sheet. Each

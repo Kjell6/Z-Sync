@@ -287,6 +287,8 @@ internal object BackgroundPlayback {
             frames.remove(view)
             titles.remove(view)
             privatePages.remove(view)
+            if (fullscreenOwner === view) fullscreenOwner = null
+            updatePictureInPicture()
             if (!frames.anyPlaying()) {
                 main.removeCallbacks(stop)
                 stopService()
@@ -310,9 +312,39 @@ internal object BackgroundPlayback {
             frames.clear()
             titles.clear()
             privatePages.clear()
-            PictureInPicture.videoPlayingChanged(playing = false)
+            updatePictureInPicture()
             stopService()
         }
+    }
+
+    /** The page whose video is on the whole screen, if any: PiP is about it alone. */
+    private var fullscreenOwner: WebView? = null
+
+    /** A page put a view on the whole screen (`onShowCustomView`). */
+    fun fullscreenStarted(view: WebView) {
+        main.post {
+            fullscreenOwner = view
+            updatePictureInPicture()
+        }
+    }
+
+    /** The page's full screen ended. */
+    fun fullscreenEnded(view: WebView) {
+        main.post {
+            if (fullscreenOwner === view) fullscreenOwner = null
+            updatePictureInPicture()
+        }
+    }
+
+    /** A page's title changed: the notification follows while it plays. */
+    fun titleChanged(view: WebView) {
+        main.post { if (started && frames.ownerPlays(view)) refresh() }
+    }
+
+    /** PiP is armed only while the fullscreen page itself plays a video. */
+    private fun updatePictureInPicture() {
+        val owner = fullscreenOwner
+        PictureInPicture.videoPlayingChanged(owner != null && frames.ownerPlaysVideo(owner))
     }
 
     /**
@@ -322,7 +354,7 @@ internal object BackgroundPlayback {
      */
     private fun refresh() {
         val anyPlaying = frames.anyPlaying()
-        PictureInPicture.videoPlayingChanged(frames.anyVideoPlaying())
+        updatePictureInPicture()
         if (!anyPlaying) {
             main.removeCallbacks(stop)
             if (started) main.postDelayed(stop, STOP_DELAY_MS)
@@ -335,8 +367,10 @@ internal object BackgroundPlayback {
 
     private fun start(owner: WebView) {
         val app = appContext ?: return
-        val title = titles[owner].orEmpty()
         val isPrivate = privatePages.contains(owner)
+        // The page's own title, not that of the frame that plays: an embedded
+        // player reports its frame's title, the reader knows the page's.
+        val title = if (isPrivate) "" else owner.title?.takeIf { it.isNotBlank() } ?: titles[owner].orEmpty()
         // Already posting exactly this: a repeated answer needs no new intent.
         if (started && title == notifiedTitle && isPrivate == notifiedPrivate) return
         val intent = MediaPlaybackService.startIntent(app, title, isPrivate)
@@ -402,7 +436,7 @@ internal object PictureInPicture {
         fullscreen = active
     }
 
-    /** Any page has a frame playing video, from [BackgroundPlayback]. Main thread. */
+    /** The fullscreen page itself plays a video, from [BackgroundPlayback]. Main thread. */
     fun videoPlayingChanged(playing: Boolean) {
         videoPlaying = playing
     }

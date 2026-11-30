@@ -439,6 +439,7 @@ internal fun MiniBrowserWebView(
 
                     override fun onReceivedTitle(view: WebView?, title: String?) {
                         title?.let { onTitleChange(it) }
+                        view?.let { BackgroundPlayback.titleChanged(it) }
                     }
 
                     override fun onCreateWindow(
@@ -509,9 +510,13 @@ internal fun MiniBrowserWebView(
                         view ?: return
                         callback ?: return
                         requests.showFullscreen(view, callback)
+                        BackgroundPlayback.fullscreenStarted(webView)
                     }
 
-                    override fun onHideCustomView() = requests.hideFullscreen()
+                    override fun onHideCustomView() {
+                        BackgroundPlayback.fullscreenEnded(webView)
+                        requests.hideFullscreen()
+                    }
                 }
 
                 setOnLongClickListener {

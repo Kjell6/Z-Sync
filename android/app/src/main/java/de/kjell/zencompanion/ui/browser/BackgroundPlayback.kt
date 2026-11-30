@@ -85,9 +85,9 @@ internal val MEDIA_BACKGROUND_SCRIPT = """
                 // Only a player that plays stays remembered: a page that makes
                 // a new Audio per sound does not pile up finished ones. Its
                 // next play() remembers it again.
-                // Events can arrive after a quicker play()/pause() pair: each one
-                // says where the player stands now.
-                if (event.type === 'play' || event.type === 'playing') detached.add(element);
+                // Events can arrive after a quicker pause()/play() pair, so the
+                // player's own state decides, not the event's name.
+                if (!element.paused && !element.ended) detached.add(element);
                 else detached.delete(element);
                 report();
               });

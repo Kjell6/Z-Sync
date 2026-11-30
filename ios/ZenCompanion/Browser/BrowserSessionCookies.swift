@@ -146,8 +146,9 @@ final class BrowserSessionCookies: NSObject, WKHTTPCookieStoreObserver {
 
     private static var existing: BrowserSessionCookies?
 
-    /// Made by the first page that can sign in, never at launch: asking for
-    /// the default store before WebKit is up crashes the app.
+    /// Made once the first screen is up, which is where the restore starts,
+    /// never earlier: asking for the default store before WebKit is up
+    /// crashes the app.
     static var shared: BrowserSessionCookies {
         if let existing { return existing }
         let created = BrowserSessionCookies(store: .default(), vault: KeychainSessionCookieVault())
@@ -156,7 +157,8 @@ final class BrowserSessionCookies: NSObject, WKHTTPCookieStoreObserver {
     }
 
     /// The app may not come back: save what the pages left. Nothing is made
-    /// for this, so an app that never browsed writes nothing.
+    /// for this, so a launch that never browsed saves the snapshot it brought
+    /// back, unchanged.
     static func checkpointOnBackground() {
         guard let existing else { return }
         // Without the extra time iOS may suspend the app halfway through the

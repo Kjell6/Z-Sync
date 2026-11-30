@@ -11,8 +11,12 @@ struct ZenCompanionApp: App {
     var body: some Scene {
         WindowGroup {
             HomeView()
-                // Loads the switches and lists, and starts the weekly download.
-                .task { ContentBlocker.shared.start() }
+                .task {
+                    // Loads the switches and lists, and starts the weekly download.
+                    ContentBlocker.shared.start()
+                    // Brings the browser's sign-ins back before any page opens.
+                    await BrowserSessionCookies.shared.restore()
+                }
         }
     }
 }

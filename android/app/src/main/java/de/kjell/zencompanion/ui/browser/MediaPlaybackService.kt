@@ -39,11 +39,13 @@ class MediaPlaybackService : Service() {
         }
         val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
             ?: getString(R.string.app_name)
+        // A private page's title never reaches the lock screen.
+        val isPrivate = intent?.getBooleanExtra(EXTRA_PRIVATE, false) == true
         createChannel()
         ServiceCompat.startForeground(
             this,
             NOTIFICATION_ID,
-            notification(title),
+            notification(if (isPrivate) getString(R.string.app_name) else title, isPrivate),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
         )
         return START_NOT_STICKY
@@ -55,7 +57,7 @@ class MediaPlaybackService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(title: String): Notification {
+    private fun notification(title: String, isPrivate: Boolean): Notification {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.zen_video)
             .setContentTitle(title)
@@ -66,11 +68,32 @@ class MediaPlaybackService : Service() {
             .setSilent(true)
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        if (isPrivate) {
+            // A private page's title stays on the phone: the lock screen gets
+            // the app's name and nothing that names what is playing.
+            builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            builder.setPublicVersion(genericNotification())
+        } else {
+            builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        }
         // minSdk 26: an action's icon is optional there, and the system draws none.
         builder.addAction(0, getString(R.string.browser_media_pause), pausePlayback())
         return builder.build()
     }
+
+    /** What a locked phone shows over a private page's playback. */
+    private fun genericNotification(): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.zen_video)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.browser_media_playing))
+            .setContentIntent(openApp())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
 
     private fun openApp(): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
@@ -116,10 +139,13 @@ class MediaPlaybackService : Service() {
         private const val REQUEST_PAUSE = 1
         private const val ACTION_PAUSE = "de.kjell.zencompanion.action.PAUSE_PLAYBACK"
         private const val EXTRA_TITLE = "title"
+        private const val EXTRA_PRIVATE = "private"
 
         /** The start the service is given when a page begins to play. */
-        fun startIntent(context: Context, title: String): Intent =
-            Intent(context, MediaPlaybackService::class.java).putExtra(EXTRA_TITLE, title)
+        fun startIntent(context: Context, title: String, isPrivate: Boolean): Intent =
+            Intent(context, MediaPlaybackService::class.java)
+                .putExtra(EXTRA_TITLE, title)
+                .putExtra(EXTRA_PRIVATE, isPrivate)
 
         /** The stop, which matches the start with no action of its own. */
         fun intent(context: Context): Intent = Intent(context, MediaPlaybackService::class.java)

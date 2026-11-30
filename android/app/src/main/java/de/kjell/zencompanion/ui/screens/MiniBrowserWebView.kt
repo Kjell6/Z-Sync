@@ -177,7 +177,7 @@ internal fun MiniBrowserWebView(
                 if (isPrivate) ContextThemeWrapper(ctx, android.R.style.Theme_DeviceDefault_NoActionBar) else ctx,
             )
             // The document-start script needs the WebView feature once; older
-            // WebViews get it when the page starts (see `onPageStarted`).
+            // WebViews get it when the page commits (see `onPageCommitVisible`).
             val mediaAtDocumentStart =
                 WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
             // Before the WebView does anything: the profile cannot change later.
@@ -208,7 +208,7 @@ internal fun MiniBrowserWebView(
                 // A page keeps believing it is on screen, so its own player does
                 // not pause when the reader leaves the app, and it says whether
                 // it still has sound (see BackgroundPlayback).
-                addJavascriptInterface(MediaBridge(ctx.applicationContext, this), MEDIA_BRIDGE_NAME)
+                addJavascriptInterface(MediaBridge(ctx.applicationContext, this, isPrivate), MEDIA_BRIDGE_NAME)
                 if (mediaAtDocumentStart) {
                     WebViewCompat.addDocumentStartJavaScript(this, MEDIA_BACKGROUND_SCRIPT, setOf("*"))
                 }
@@ -258,10 +258,6 @@ internal fun MiniBrowserWebView(
                         // started with the script that skipped it, so run the
                         // current one now as well.
                         view?.let { consent.sync(it, blocker, consentBundle, runNow = true) }
-                        // Without document-start support the page keeps its
-                        // visible state from here; its own scripts may have run
-                        // already, so this is the second-best moment.
-                        if (!mediaAtDocumentStart) view?.evaluateJavascript(MEDIA_BACKGROUND_SCRIPT, null)
                         // A failed load reports its error after this, so the
                         // new page always starts without the old panel.
                         onPageStart()
@@ -315,6 +311,11 @@ internal fun MiniBrowserWebView(
                     override fun onPageCommitVisible(view: WebView?, url: String?) {
                         super.onPageCommitVisible(view, url)
                         onPageDrawn()
+                        // Without document-start support the page keeps its
+                        // visible state from here: the destination document has
+                        // committed, so the script belongs to the new page and
+                        // not the one that is going away.
+                        if (!mediaAtDocumentStart) view?.evaluateJavascript(MEDIA_BACKGROUND_SCRIPT, null)
                         if (!consent.atDocumentStart) consent.current?.let { view?.evaluateJavascript(it, null) }
                         if (!pageZoomSlot.atDocumentStart) view?.let(pageZoomSlot::applyNow)
                         if (!desktopViewport.atDocumentStart) view?.let(desktopViewport::applyNow)

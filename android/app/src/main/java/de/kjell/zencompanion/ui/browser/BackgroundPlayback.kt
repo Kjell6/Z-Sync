@@ -10,7 +10,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import java.lang.ref.WeakReference
 
 /** The name the page's script knows the media bridge by. */
 internal const val MEDIA_BRIDGE_NAME = "ZSyncMedia"
@@ -29,10 +28,16 @@ internal const val MEDIA_BRIDGE_NAME = "ZSyncMedia"
  * The playback events tell [BackgroundPlayback] whether a page still has sound,
  * so the app can hold a foreground service while it does. Added at document
  * start, so the page's own scripts never see a hidden document, and in every
- * frame.
+ * frame. Each frame answers for itself under its own id, so a parent that falls
+ * silent does not hide a player inside one of its frames.
+ *
+ * The script is idempotent: without document-start support it is injected once
+ * the page's document has committed, which may be after its own scripts ran.
  */
 internal val MEDIA_BACKGROUND_SCRIPT = """
     (function () {
+      if (window.__zsyncMedia) return;
+      window.__zsyncMedia = true;
       try {
         var proto = Document.prototype;
         Object.defineProperty(proto, 'hidden', {
@@ -60,31 +65,76 @@ internal val MEDIA_BACKGROUND_SCRIPT = """
         document.addEventListener(name, swallow, true);
       });
 
-      var last = null;
-      function anyPlaying() {
+      // One id per document: a frame's answer is only ever about that frame.
+      var frameId = Math.random().toString(36).slice(2);
+      var lastPlaying = null;
+      var lastVideo = null;
+      var lastTitle = null;
+      function mediaState() {
+        var state = { playing: false, video: false };
         try {
           var media = document.querySelectorAll('video,audio');
           for (var i = 0; i < media.length; i++) {
             var m = media[i];
-            if (!m.paused && !m.ended) return true;
+            if (m.paused || m.ended) continue;
+            state.playing = true;
+            if (typeof HTMLVideoElement !== 'undefined' && m instanceof HTMLVideoElement) {
+              state.video = true;
+            }
           }
         } catch (e) {}
-        return false;
+        return state;
       }
-      function report() {
-        var playing = anyPlaying();
-        if (playing === last) return;
-        last = playing;
+      function send(playing, video, title) {
         try {
           var bridge = window.$MEDIA_BRIDGE_NAME;
-          if (bridge) bridge.onMediaState(playing, String(document.title || ''));
+          if (bridge) bridge.onMediaState(frameId, playing, video, title);
         } catch (e) {}
       }
+      function report() {
+        var state = mediaState();
+        var title = String(document.title || '');
+        if (state.playing === lastPlaying && state.video === lastVideo && title === lastTitle) {
+          return;
+        }
+        lastPlaying = state.playing;
+        lastVideo = state.video;
+        lastTitle = title;
+        send(state.playing, state.video, title);
+      }
+
+      // The reader's Pause: this document and every frame under it, which gets
+      // the same message and passes it on to its own frames in turn.
+      function pauseHere() {
+        try {
+          document.querySelectorAll('video,audio').forEach(function (m) { m.pause(); });
+        } catch (e) {}
+        try {
+          for (var i = 0; i < window.frames.length; i++) {
+            window.frames[i].postMessage('__zsync_pause_all__', '*');
+          }
+        } catch (e) {}
+      }
+      window.__zsyncPauseAll = pauseHere;
+      window.addEventListener('message', function (event) {
+        if (event.data === '__zsync_pause_all__') pauseHere();
+      });
+
       // Media events do not bubble, but their capture phase passes the document.
       ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(function (name) {
         document.addEventListener(name, report, true);
       });
       document.addEventListener('DOMContentLoaded', report, true);
+      // A frame that navigates away is not playing anything any more: its id
+      // must not keep the service alive after the document is gone.
+      function leaving() {
+        lastPlaying = false;
+        lastVideo = false;
+        lastTitle = '';
+        send(false, false, '');
+      }
+      window.addEventListener('pagehide', leaving);
+      window.addEventListener('unload', leaving);
       // A player can fall silent without one of those events (a stalled stream,
       // a stopped live feed); a slow check keeps the service honest.
       setInterval(report, 5000);
@@ -92,8 +142,88 @@ internal val MEDIA_BACKGROUND_SCRIPT = """
 """.trimIndent()
 
 /**
+ * Which frames of which pages have sound.
+ *
+ * A page is one WebView, and it may hold several frames at once: the top
+ * document, an embedded player, an ad. Each frame answers only for itself, so
+ * the top document going quiet does not hide a player in a frame, and a frame
+ * that navigates away stops counting once it says so ([remove] drops a page
+ * that is gone altogether).
+ *
+ * Android-free on purpose: plain Kotlin, so a unit test can drive it. Main
+ * thread only, from [BackgroundPlayback].
+ */
+internal class PlaybackFrames<K : Any> {
+    private data class Frame(val video: Boolean)
+
+    /** Each owner's frames that are playing, with whether they play video. */
+    private val playing = LinkedHashMap<K, LinkedHashMap<String, Frame>>()
+
+    /** The owners that play, from the one that started first to the newest. */
+    private val recency = LinkedHashSet<K>()
+
+    /**
+     * One frame's answer. Only a frame that plays is kept, so a page's frames
+     * cannot pile up across the documents it loads.
+     */
+    fun update(owner: K, frameId: String, playing: Boolean, video: Boolean) {
+        if (frameId.isEmpty()) return
+        val ownerWasPlaying = this.playing[owner]?.isNotEmpty() == true
+        val frames = this.playing.getOrPut(owner) { LinkedHashMap() }
+        if (playing) {
+            val frameWasPlaying = frames.containsKey(frameId)
+            frames[frameId] = Frame(video)
+            // A frame that starts is the newest sound, even when its page
+            // already had some: the Pause action belongs to it from now on.
+            if (!ownerWasPlaying || !frameWasPlaying) {
+                recency.remove(owner)
+                recency.add(owner)
+            }
+        } else {
+            frames.remove(frameId)
+        }
+        if (frames.isEmpty()) {
+            this.playing.remove(owner)
+            recency.remove(owner)
+        }
+    }
+
+    /** The page is gone (its WebView was released): so is its sound. */
+    fun remove(owner: K) {
+        playing.remove(owner)
+        recency.remove(owner)
+    }
+
+    /** Everything was paused on purpose: nothing plays anywhere. */
+    fun clear() {
+        playing.clear()
+        recency.clear()
+    }
+
+    fun anyPlaying(): Boolean = playing.isNotEmpty()
+
+    fun anyVideoPlaying(): Boolean = playing.values.any { frames ->
+        frames.values.any { it.video }
+    }
+
+    fun ownerPlaysVideo(owner: K): Boolean = playing[owner]?.values?.any { it.video } == true
+
+    fun ownerPlays(owner: K): Boolean = playing[owner]?.isNotEmpty() == true
+
+    /** Every page with sound, for the reader's Pause. */
+    fun playingOwners(): List<K> = playing.keys.toList()
+
+    /**
+     * The page that most recently started playing: the Pause action's target
+     * and the notification's title. A page that stops hands the lead to the
+     * newest one still playing.
+     */
+    fun latestPlayingOwner(): K? = recency.lastOrNull()
+}
+
+/**
  * Holds a foreground service while a page is playing, so a video or a radio
- * keeps running once the reader leaves the app, and keeps the WebView that owns
+ * keeps running once the reader leaves the app, and keeps the WebViews that own
  * the sound for the notification's Pause action.
  *
  * Main thread only after the hop from the page's own thread in [report].
@@ -106,62 +236,117 @@ internal object BackgroundPlayback {
 
     private var appContext: Context? = null
 
-    /** The WebView whose page last reported sound, if any. */
-    private var source: WeakReference<WebView>? = null
-    private var started = false
+    private val frames = PlaybackFrames<WebView>()
 
-    private val stop = Runnable { stopService() }
+    /** The title each playing page last reported, for the notification. */
+    private val titles = HashMap<WebView, String>()
+
+    /** The pages that run on a private profile: their notification stays generic. */
+    private val privatePages = HashSet<WebView>()
+
+    private var started = false
+    private var notifiedTitle = ""
+    private var notifiedPrivate = false
+
+    private val stop = Runnable {
+        // Another frame may have started in the meantime: only go when all of
+        // them, in every live WebView, are quiet.
+        if (frames.anyPlaying()) refresh() else stopService()
+    }
 
     /**
-     * A page's answer: whether it still has something playing. The last answer
-     * wins, which is the right one when one page or one frame changes state;
-     * [STOP_DELAY_MS] rides out a pause that is only a moment between two
-     * elements of the same player.
+     * A frame's answer: whether it still has something playing, and whether it
+     * is a video. Every frame of every page counts, so one that stops while
+     * another still plays keeps the service; [STOP_DELAY_MS] rides out a pause
+     * that is only a moment between two elements of the same player.
      */
-    fun report(context: Context, view: WebView, playing: Boolean, title: String) {
+    fun report(
+        context: Context,
+        view: WebView,
+        frameId: String,
+        playing: Boolean,
+        video: Boolean,
+        title: String,
+        isPrivate: Boolean,
+    ) {
         val app = context.applicationContext
         main.post {
             appContext = app
-            if (playing) {
-                source = WeakReference(view)
-                main.removeCallbacks(stop)
-                start(title)
-            } else if (source?.get() === view) {
-                main.removeCallbacks(stop)
-                if (started) main.postDelayed(stop, STOP_DELAY_MS)
-            }
+            frames.update(view, frameId, playing, video)
+            if (isPrivate) privatePages.add(view)
+            // A private page's title is never the notification's to show.
+            if (playing) titles[view] = if (isPrivate) "" else title
+            else if (!frames.ownerPlays(view)) titles.remove(view)
+            refresh()
         }
     }
 
     /** A page's WebView is gone: its sound is too. */
     fun released(view: WebView) {
         main.post {
-            if (source?.get() !== view) return@post
-            source = null
-            main.removeCallbacks(stop)
-            stopService()
+            frames.remove(view)
+            titles.remove(view)
+            privatePages.remove(view)
+            if (!frames.anyPlaying()) {
+                main.removeCallbacks(stop)
+                stopService()
+            } else {
+                refresh()
+            }
         }
     }
 
-    /** The notification's Pause action: the page's media stops, then the service. */
+    /**
+     * The notification's Pause action: every page with sound is silenced (its
+     * own document and every frame under it), then the service goes.
+     */
     fun pauseAll() {
         main.post {
             main.removeCallbacks(stop)
-            source?.get()?.evaluateJavascript(PAUSE_ALL_SCRIPT, null)
-            source = null
+            frames.playingOwners().forEach { owner ->
+                // A page may have been destroyed between its last report and now.
+                runCatching { owner.evaluateJavascript(PAUSE_ALL_SCRIPT, null) }
+            }
+            frames.clear()
+            titles.clear()
+            privatePages.clear()
+            PictureInPicture.videoPlayingChanged(playing = false)
             stopService()
         }
     }
 
-    private fun start(title: String) {
+    /**
+     * Brings the service and the notification in line with the frames: nothing
+     * playing stops it (after the pause's grace), anything playing starts it or
+     * retitles it for the page that owns the sound.
+     */
+    private fun refresh() {
+        val anyPlaying = frames.anyPlaying()
+        PictureInPicture.videoPlayingChanged(frames.anyVideoPlaying())
+        if (!anyPlaying) {
+            main.removeCallbacks(stop)
+            if (started) main.postDelayed(stop, STOP_DELAY_MS)
+            return
+        }
+        main.removeCallbacks(stop)
+        val owner = frames.latestPlayingOwner() ?: return
+        start(owner)
+    }
+
+    private fun start(owner: WebView) {
         val app = appContext ?: return
-        if (started) return
-        val intent = MediaPlaybackService.startIntent(app, title)
+        val title = titles[owner].orEmpty()
+        val isPrivate = privatePages.contains(owner)
+        // Already posting exactly this: a repeated answer needs no new intent.
+        if (started && title == notifiedTitle && isPrivate == notifiedPrivate) return
+        val intent = MediaPlaybackService.startIntent(app, title, isPrivate)
         // Playback starts from a tap, so the app is in the foreground; a start
         // the system still refuses (a moment's lag) is no reason to crash.
         try {
             ContextCompat.startForegroundService(app, intent)
             started = true
+            notifiedTitle = title
+            notifiedPrivate = isPrivate
         } catch (e: Exception) {
             Log.w("BackgroundPlayback", "Could not start playback service", e)
         }
@@ -170,22 +355,31 @@ internal object BackgroundPlayback {
     private fun stopService() {
         val app = appContext ?: return
         started = false
+        notifiedTitle = ""
+        notifiedPrivate = false
         runCatching { app.stopService(MediaPlaybackService.intent(app)) }
     }
 }
 
-/** Stops every media element in the page, the reader's Pause. */
+/**
+ * Stops every media element in the page, the reader's Pause. A page that got
+ * the script pauses its own document and passes the message on to its frames;
+ * one without it falls back to its top document alone.
+ */
 internal const val PAUSE_ALL_SCRIPT =
-    "document.querySelectorAll('video,audio').forEach(function (m) { m.pause(); })"
+    "window.__zsyncPauseAll ? window.__zsyncPauseAll() " +
+        ": document.querySelectorAll('video,audio').forEach(function (m) { m.pause(); })"
 
 /** The page's side of [BackgroundPlayback]. Called on a WebView thread. */
 internal class MediaBridge(
     private val context: Context,
     private val view: WebView,
+    /** A private page's title never leaves the phone's lock screen. */
+    private val isPrivate: Boolean,
 ) {
     @JavascriptInterface
-    fun onMediaState(playing: Boolean, title: String) =
-        BackgroundPlayback.report(context, view, playing, title)
+    fun onMediaState(frameId: String, playing: Boolean, playingVideo: Boolean, title: String) =
+        BackgroundPlayback.report(context, view, frameId, playing, playingVideo, title, isPrivate)
 }
 
 /**
@@ -193,13 +387,23 @@ internal class MediaBridge(
  *
  * A fullscreen video already sits on the window above the app, so the system's
  * PiP window shows exactly it; the activity only has to say that leaving the
- * app is allowed to put it there. Set from the browser's own fullscreen state.
+ * app is allowed to put it there. Set from the browser's own fullscreen state,
+ * and only while some page actually plays video: a fullscreen photo or a
+ * fullscreen game must not arm it.
  */
 internal object PictureInPicture {
-    var fullscreenVideoActive by mutableStateOf(false)
-        private set
+    private var fullscreen by mutableStateOf(false)
+    private var videoPlaying by mutableStateOf(false)
+
+    /** A fullscreen page with a playing video: leaving the app may enter PiP. */
+    val fullscreenVideoActive: Boolean get() = fullscreen && videoPlaying
 
     fun fullscreenChanged(active: Boolean) {
-        fullscreenVideoActive = active
+        fullscreen = active
+    }
+
+    /** Any page has a frame playing video, from [BackgroundPlayback]. Main thread. */
+    fun videoPlayingChanged(playing: Boolean) {
+        videoPlaying = playing
     }
 }

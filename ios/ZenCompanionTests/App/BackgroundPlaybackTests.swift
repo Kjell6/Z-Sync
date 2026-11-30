@@ -7,7 +7,10 @@ import XCTest
 final class BackgroundPlaybackTests: XCTestCase {
     func testApplyTurnsOnPlaybackFlags() {
         let configuration = WKWebViewConfiguration()
-        XCTAssertFalse(configuration.allowsPictureInPictureMediaPlayback)
+        // Start from the opposite of what apply sets, whatever WebKit's defaults are.
+        configuration.allowsInlineMediaPlayback = false
+        configuration.allowsPictureInPictureMediaPlayback = false
+        configuration.allowsAirPlayForMediaPlayback = false
         BackgroundPlayback.apply(to: configuration)
         XCTAssertTrue(configuration.allowsInlineMediaPlayback)
         XCTAssertTrue(configuration.allowsPictureInPictureMediaPlayback)

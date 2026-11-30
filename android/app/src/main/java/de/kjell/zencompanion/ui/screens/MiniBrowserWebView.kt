@@ -50,9 +50,14 @@ import androidx.webkit.WebViewFeature
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.SitePermission
+import de.kjell.zencompanion.ui.browser.BackgroundPlayback
 import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.BrowserPrompt
+import de.kjell.zencompanion.ui.browser.MEDIA_BACKGROUND_SCRIPT
+import de.kjell.zencompanion.ui.browser.MEDIA_BRIDGE_NAME
+import de.kjell.zencompanion.ui.browser.MediaBridge
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
+import de.kjell.zencompanion.ui.browser.PlaybackWebView
 import de.kjell.zencompanion.ui.browser.PageBlocker
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.downloadReferrer
@@ -169,9 +174,14 @@ internal fun MiniBrowserWebView(
             // whatever the system's mode: the WebView reads it from its theme.
             // Only the site's own dark look, no forced darkening, as on iOS.
             val isPrivate = privateProfile != null
-            val webView = WebView(
+            // Keeps its window "visible" to Chromium while it plays (see PlaybackWebView).
+            val webView = PlaybackWebView(
                 if (isPrivate) ContextThemeWrapper(ctx, android.R.style.Theme_DeviceDefault_NoActionBar) else ctx,
             )
+            // The document-start script needs the WebView feature once; older
+            // WebViews get it when the page commits (see `onPageCommitVisible`).
+            val mediaAtDocumentStart =
+                WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
             // Before the WebView does anything: the profile cannot change later.
             // A private page without its profile loads nothing at all.
             val canLoad = privateProfile == null || PrivateBrowsing.adopt(webView, privateProfile)
@@ -197,6 +207,13 @@ internal fun MiniBrowserWebView(
                 // Password managers fill the page through the system's autofill.
                 importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
                 requests.installPageFileBridge(this)
+                // A page keeps believing it is on screen, so its own player does
+                // not pause when the reader leaves the app, and it says whether
+                // it still has sound (see BackgroundPlayback).
+                addJavascriptInterface(MediaBridge(ctx.applicationContext, this, isPrivate), MEDIA_BRIDGE_NAME)
+                if (mediaAtDocumentStart) {
+                    WebViewCompat.addDocumentStartJavaScript(this, MEDIA_BACKGROUND_SCRIPT, setOf("*"))
+                }
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
@@ -296,6 +313,11 @@ internal fun MiniBrowserWebView(
                     override fun onPageCommitVisible(view: WebView?, url: String?) {
                         super.onPageCommitVisible(view, url)
                         onPageDrawn()
+                        // Without document-start support the page keeps its
+                        // visible state from here: the destination document has
+                        // committed, so the script belongs to the new page and
+                        // not the one that is going away.
+                        if (!mediaAtDocumentStart) view?.evaluateJavascript(MEDIA_BACKGROUND_SCRIPT, null)
                         if (!consent.atDocumentStart) consent.current?.let { view?.evaluateJavascript(it, null) }
                         if (!pageZoomSlot.atDocumentStart) view?.let(pageZoomSlot::applyNow)
                         if (!desktopViewport.atDocumentStart) view?.let(desktopViewport::applyNow)
@@ -419,6 +441,7 @@ internal fun MiniBrowserWebView(
 
                     override fun onReceivedTitle(view: WebView?, title: String?) {
                         title?.let { onTitleChange(it) }
+                        view?.let { BackgroundPlayback.titleChanged(it) }
                     }
 
                     override fun onCreateWindow(
@@ -489,9 +512,13 @@ internal fun MiniBrowserWebView(
                         view ?: return
                         callback ?: return
                         requests.showFullscreen(view, callback)
+                        BackgroundPlayback.fullscreenStarted(webView)
                     }
 
-                    override fun onHideCustomView() = requests.hideFullscreen()
+                    override fun onHideCustomView() {
+                        BackgroundPlayback.fullscreenEnded(webView)
+                        requests.hideFullscreen()
+                    }
                 }
 
                 setOnLongClickListener {
@@ -616,6 +643,7 @@ internal fun MiniBrowserWebView(
         onRelease = { page ->
             val web = page.webView
             webViewReleased(web)
+            BackgroundPlayback.released(web)
             web.stopLoading()
             web.destroy()
         },

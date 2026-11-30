@@ -66,6 +66,9 @@ targets:
         NSLocationWhenInUseUsageDescription: Websites you allow in the browser can use your location.
         # Asked only when a long press on an image saves it to the photo library.
         NSPhotoLibraryAddUsageDescription: Images you save from a website go to your photo library.
+        # A page's sound and video continue when the app is not in front.
+        UIBackgroundModes:
+          - audio
         # Downloads land in Documents, which Files shows under On My iPhone.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

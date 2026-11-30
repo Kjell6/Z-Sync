@@ -564,7 +564,6 @@ actor SendTabService: SendTabProviding {
         }
 
         var response: Any
-        var createdWithoutID = false
         do {
             response = try await client.deviceAPI(
                 path: "account/device",
@@ -591,7 +590,6 @@ actor SendTabService: SendTabProviding {
                 // A new device reads a new command stream, so the stored
                 // index no longer applies. The inbox is untouched.
                 body.removeValue(forKey: "id")
-                createdWithoutID = true
                 response = try await client.deviceAPI(
                     path: "account/device",
                     method: "POST",
@@ -646,10 +644,10 @@ actor SendTabService: SendTabProviding {
             merged.sessionHash = session
             merged.publishedKid = currentKid
             merged.registeredAt = now()
-            // A new device reads a new command stream, so the stored cursor
-            // no longer applies. Unless the record already is this id (another
-            // registrant adopted it and advanced the cursor), keep nothing.
-            if createdWithoutID, previousDeviceID != id {
+            // Another device id reads another command stream, however it was
+            // reached (a fresh create or adopting one through recovery), so
+            // the stored cursor no longer applies. The same id keeps it.
+            if previousDeviceID != id {
                 merged.lastIndex = 0
             }
             return true

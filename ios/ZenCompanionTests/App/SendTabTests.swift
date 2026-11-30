@@ -505,6 +505,35 @@ final class SendTabTests: XCTestCase {
         XCTAssertEqual(state.inbox.map(\.index), [7], "tabs already received are kept")
     }
 
+    /// Recovery that adopts a device the account already lists (a create whose
+    /// response was lost) still switches command streams: the old device's
+    /// cursor must not carry over, or the new device's first commands are skipped.
+    func testRegisterResetsTheCursorWhenRecoveryAdoptsAnotherDevice() async throws {
+        var previous = try SendTabProtocol.freshState()
+        previous.deviceID = "gone-id"
+        previous.sessionHash = SendTabProtocol.sessionHash(sessionToken)
+        previous.publishedKid = "stale-kid"
+        previous.registeredAt = Date(timeIntervalSinceNow: -2 * 24 * 3600)
+        previous.lastIndex = 100
+        let store = MemorySendTabStateStore(previous)
+
+        let transport = FakeSyncTransport()
+        transport.stubs = [
+            .init(status: 400, body: try json(["errno": 123, "message": "Unknown device"])),
+            .init(status: 200, body: try json([["id": "replacement-id", "isCurrentDevice": true]])),
+            .init(status: 200, body: try json(["id": "replacement-id"]))
+        ]
+        let service = makeService(transport: transport, store: store)
+
+        try await service.registerIfNeeded()
+
+        XCTAssertEqual(transport.requests.count, 3)
+        XCTAssertEqual(try body(of: transport.requests[2])["id"] as? String, "replacement-id")
+        let state = try XCTUnwrap(store.load())
+        XCTAssertEqual(state.deviceID, "replacement-id")
+        XCTAssertEqual(state.lastIndex, 0, "the adopted device reads its own command stream")
+    }
+
     /// A create without an id that returns the id already stored is the same
     /// device another registrant adopted: its advanced cursor stays.
     func testRegisterKeepsTheCursorWhenTheNewDeviceIsTheStoredOne() async throws {

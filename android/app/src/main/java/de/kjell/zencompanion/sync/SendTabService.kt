@@ -221,7 +221,6 @@ class SendTabService internal constructor(
             .put("availableCommands", JSONObject().put(SendTabProtocol.COMMAND, blob))
         state.deviceId?.let { body.put("id", it) }
 
-        var createdWithoutId = false
         val response = try {
             client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
         } catch (e: CancellationException) {
@@ -239,7 +238,6 @@ class SendTabService internal constructor(
                         // A new device reads a new command stream, so the
                         // stored index no longer applies. The inbox is untouched.
                         body.remove("id")
-                        createdWithoutId = true
                         client.deviceApi("account/device", "POST", body, account.sessionTokenHex)
                     }
                 }
@@ -281,10 +279,10 @@ class SendTabService internal constructor(
         merged.sessionHash = sessionHash
         merged.kidHex = kid
         merged.registeredAtMillis = clock()
-        // A new device reads a new command stream. Unless the record already
-        // is this id (another registrant adopted it and advanced the cursor),
-        // the stored position no longer applies.
-        if (createdWithoutId && previousDeviceId != id) merged.lastIndex = 0
+        // Another device id reads another command stream, however it was
+        // reached (a fresh create or adopting one through recovery), so the
+        // stored position no longer applies. The same id keeps its cursor.
+        if (previousDeviceId != id) merged.lastIndex = 0
         saveState(merged)
     }
 

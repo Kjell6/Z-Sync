@@ -370,7 +370,7 @@ class SendTabTests {
         )
         val state = loadedState()
         assertEquals("dev-1", state.deviceId)
-        assertNotNull(state.privateKey)
+        assertEquals(32, state.privateKey!!.size)
         assertNotNull(state.publicKey)
         assertNotNull(state.authSecret)
         assertArrayEquals(state.publicKey, published.publicKey)
@@ -495,6 +495,31 @@ class SendTabTests {
         assertEquals("fresh-1", state.deviceId)
         assertEquals(0L, state.lastIndex)
         assertEquals(listOf(7L), state.inbox.map { it.index })
+    }
+
+    /**
+     * Recovery that adopts a device the account already lists (a create whose
+     * response was lost) still switches command streams: the old device's
+     * cursor must not carry over.
+     */
+    @Test
+    fun registrationResetsTheCursorWhenRecoveryAdoptsAnotherDevice() {
+        seed(lastIndex = 100, registeredAt = 0)
+        val http = FakeHttpTransport()
+        http.enqueue(
+            SyncHttpResponse(400, emptyMap(), json("errno" to 123, "message" to "Unknown device")),
+            ok(JSONArray().put(JSONObject().put("id", "replacement-1").put("isCurrentDevice", true))),
+            ok(JSONObject().put("id", "replacement-1")),
+        )
+        val service = service(http)
+
+        runBlocking { service.registerIfNeeded() }
+
+        assertEquals(3, http.requests.size)
+        assertEquals("replacement-1", JSONObject(String(http.requests[2].body!!, Charsets.UTF_8)).getString("id"))
+        val state = loadedState()
+        assertEquals("replacement-1", state.deviceId)
+        assertEquals(0L, state.lastIndex)
     }
 
     /**

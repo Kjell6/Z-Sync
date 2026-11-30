@@ -57,6 +57,7 @@ import de.kjell.zencompanion.ui.browser.MEDIA_BACKGROUND_SCRIPT
 import de.kjell.zencompanion.ui.browser.MEDIA_BRIDGE_NAME
 import de.kjell.zencompanion.ui.browser.MediaBridge
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
+import de.kjell.zencompanion.ui.browser.PlaybackWebView
 import de.kjell.zencompanion.ui.browser.PageBlocker
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.downloadReferrer
@@ -173,7 +174,8 @@ internal fun MiniBrowserWebView(
             // whatever the system's mode: the WebView reads it from its theme.
             // Only the site's own dark look, no forced darkening, as on iOS.
             val isPrivate = privateProfile != null
-            val webView = WebView(
+            // Keeps its window "visible" to Chromium while it plays (see PlaybackWebView).
+            val webView = PlaybackWebView(
                 if (isPrivate) ContextThemeWrapper(ctx, android.R.style.Theme_DeviceDefault_NoActionBar) else ctx,
             )
             // The document-start script needs the WebView feature once; older

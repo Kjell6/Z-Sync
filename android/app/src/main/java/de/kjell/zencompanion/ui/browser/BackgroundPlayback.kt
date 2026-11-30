@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.webkit.JavascriptInterface
+import android.view.View
 import android.webkit.WebView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -277,6 +278,11 @@ internal object BackgroundPlayback {
             // A private page's title is never the notification's to show.
             if (playing) titles[view] = if (isPrivate) "" else title
             else if (!frames.ownerPlays(view)) titles.remove(view)
+            // Fell silent while the app is away: Chromium may now learn the
+            // window is hidden and rest, as it would without any sound.
+            if (!frames.ownerPlays(view) && view.windowVisibility != View.VISIBLE) {
+                view.dispatchWindowVisibilityChanged(view.windowVisibility)
+            }
             refresh()
         }
     }
@@ -335,6 +341,9 @@ internal object BackgroundPlayback {
             updatePictureInPicture()
         }
     }
+
+    /** Whether a frame of this page plays right now. Main thread. */
+    fun isPlaying(view: WebView): Boolean = frames.ownerPlays(view)
 
     /** A page's title changed: the notification follows while it plays. */
     fun titleChanged(view: WebView) {
@@ -439,5 +448,21 @@ internal object PictureInPicture {
     /** The fullscreen page itself plays a video, from [BackgroundPlayback]. Main thread. */
     fun videoPlayingChanged(playing: Boolean) {
         videoPlaying = playing
+    }
+}
+
+/**
+ * The browser's WebView, which keeps playing once the app is left.
+ *
+ * Chromium suspends a WebView's media as soon as its window is hidden, whatever
+ * the page thinks of `document.visibilityState`. While a frame of this page
+ * plays, the window keeps reporting itself visible to Chromium, so the sound
+ * goes on; a silent page rests as before. [BackgroundPlayback] re-sends the
+ * real visibility when the page falls silent in the background.
+ */
+internal class PlaybackWebView(context: Context) : WebView(context) {
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        val keepPlaying = visibility != View.VISIBLE && BackgroundPlayback.isPlaying(this)
+        super.onWindowVisibilityChanged(if (keepPlaying) View.VISIBLE else visibility)
     }
 }

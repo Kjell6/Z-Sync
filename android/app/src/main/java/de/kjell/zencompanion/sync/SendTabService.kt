@@ -209,7 +209,11 @@ class SendTabService internal constructor(
         if (upToDate) return
         // The keys need a home across the request: a later registration for the
         // same session has to publish the same ones. A record that was missing
-        // part of them gets the new set written down before the POST.
+        // part of them gets the new set written down before the POST, marked
+        // as not yet published: if the POST fails, the next attempt must not
+        // read the old timestamp as "up to date" and leave the server on
+        // other keys.
+        if (generatedKeys) state.registeredAtMillis = 0
         if (stored == null || generatedKeys) saveState(state)
 
         val publicKey = state.publicKey ?: return

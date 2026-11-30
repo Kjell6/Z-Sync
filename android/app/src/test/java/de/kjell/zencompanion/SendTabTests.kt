@@ -377,6 +377,46 @@ class SendTabTests {
         assertArrayEquals(state.authSecret, published.authSecret)
     }
 
+    /**
+     * Regenerated keys are saved before the POST. If that POST fails, the
+     * record's old fresh timestamp must not make the retry a no-op: the retry
+     * publishes exactly the saved keys.
+     */
+    @Test
+    fun registrationRetriesTheRegeneratedKeysAfterAFailedPost() {
+        store.data = SendTabState(
+            privateKey = privateKey,
+            publicKey = publicKey,
+            authSecret = null,
+            deviceId = "dev-1",
+            sessionHash = sessionHash(),
+            kidHex = SendTabProtocol.kid(kB),
+            registeredAtMillis = now,
+        ).toJSON().toString()
+        val http = FakeHttpTransport()
+        http.enqueue(
+            SyncHttpResponse(500, emptyMap(), json("error" to "boom")),
+            ok(JSONObject().put("id", "dev-1")),
+        )
+        val service = service(http)
+
+        assertThrows(SyncError.Auth::class.java) {
+            runBlocking { service.registerIfNeeded() }
+        }
+        val saved = loadedState()
+        runBlocking { service.registerIfNeeded() }
+
+        assertEquals(2, http.requests.size)
+        val retry = SendTabProtocol.parseKeysBlob(
+            JSONObject(String(http.requests[1].body!!, Charsets.UTF_8))
+                .getJSONObject("availableCommands").getString(command),
+            kB,
+        )
+        assertArrayEquals(saved.publicKey, retry.publicKey)
+        assertArrayEquals(saved.authSecret, retry.authSecret)
+        assertEquals(16, saved.authSecret!!.size)
+    }
+
     /** A JSON null id in the device list is unreadable, not an id. */
     @Test
     fun registrationTreatsANullCurrentDeviceIdAsUnreadable() {

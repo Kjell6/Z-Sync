@@ -51,6 +51,7 @@ import de.kjell.zencompanion.review.PlayInAppReview
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.AppViewModel
 import de.kjell.zencompanion.ui.browser.BrowserPages
+import de.kjell.zencompanion.ui.browser.BackgroundPlayback
 import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.openURLExternally
@@ -211,6 +212,13 @@ class MainActivity : ComponentActivity() {
      * app, and nothing else does. The video already sits on the window above
      * Compose, so the PiP window shows it as it is.
      */
+    override fun onResume() {
+        super.onResume()
+        // A playback service the system refused to start in the background
+        // gets its second chance now that the app is in front.
+        BackgroundPlayback.appResumed()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Android 12 and later enter on their own, from the params below.

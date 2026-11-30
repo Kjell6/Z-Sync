@@ -410,7 +410,17 @@ internal object BackgroundPlayback {
 
     /** A page's title changed: the notification follows while it plays. */
     fun titleChanged(view: WebView) {
-        main.post { if (started && frames.ownerPlays(view)) refresh() }
+        main.post { if (frames.ownerPlays(view)) refresh() }
+    }
+
+    /**
+     * The app is in front again. A start the system refused earlier (the page
+     * began to play while the app was not allowed to start the service) is
+     * retried now; a running service is left alone, and nothing playing does
+     * nothing.
+     */
+    fun appResumed() {
+        main.post { if (!started && frames.anyPlaying()) refresh() }
     }
 
     /** PiP is armed only while the fullscreen page itself plays a video. */

@@ -33,6 +33,7 @@ import de.kjell.zencompanion.ui.PreferencesState
 import androidx.lifecycle.viewModelScope
 import de.kjell.zencompanion.ui.screens.FxAWebLogin
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -41,6 +42,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -85,11 +88,12 @@ class AppViewModelTests {
         SnapshotCache.invalidateMemory()
     }
 
-    private fun snapshot(uid: String = "uid-1") = AccountStore.AccountSnapshot(
+    private fun snapshot(uid: String = "uid-1", isDemo: Boolean = false) = AccountStore.AccountSnapshot(
         email = "user@example.com",
         uid = uid,
         sessionTokenHex = "aa",
         kBHex = "bb",
+        isDemo = isDemo,
     )
 
     private fun newViewModel(
@@ -221,6 +225,27 @@ class AppViewModelTests {
      * mutex: a registration already in flight either lands before the reset
      * (which then clears it) or fails its post-network account check.
      */
+    /**
+     * A demo account never wrote Send Tab state, and an unscoped reset queued
+     * by its sign-out could wipe a real account that registers right after.
+     */
+    @Test
+    fun demoSignOutDoesNotResetSendTab() = runTest(mainDispatcherRule.testDispatcher) {
+        AccountStore.save(context, snapshot(isDemo = true))
+        val provider = FakeSignOutSendTabProvider(context)
+        provider.stored = "a real account's state"
+        val vm = newViewModel(sendTabProvider = provider)
+
+        vm.signOut()
+        advanceUntilIdle()
+        val ran = withContext(Dispatchers.Default) {
+            withTimeoutOrNull(300) { provider.resetRan.await() }
+        }
+
+        assertNull("a demo sign-out must not reset Send Tab", ran)
+        assertEquals("a real account's state", provider.stored)
+    }
+
     @Test
     fun signOutClearsTheAccountBeforeSendTabReset() = runTest(mainDispatcherRule.testDispatcher) {
         AccountStore.save(context, snapshot())

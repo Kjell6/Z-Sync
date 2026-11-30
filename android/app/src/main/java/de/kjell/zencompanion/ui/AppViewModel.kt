@@ -528,9 +528,13 @@ class AppViewModel(
         // either finishes before `reset()` takes the service mutex (and reset
         // clears its write) or fails its post-network account check.
         AccountStore.clear(appContext)
-        // Send Tab's local state belongs to the account that is leaving.
-        CoroutineScope(Dispatchers.IO).launch {
-            runCatching { sendTabProvider.reset(departingSession) }
+        // Send Tab's local state belongs to the account that is leaving. A
+        // demo account never had any, so its sign-out resets nothing: an
+        // unscoped reset could land after a real account registered.
+        if (departingSession != null) {
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching { sendTabProvider.reset(departingSession) }
+            }
         }
         SnapshotCache.deleteCachedSnapshot(appContext)
         SnapshotCache.invalidateMemory()

@@ -233,13 +233,23 @@ struct LiveSessionSigningOut: SessionSigningOut {
     private let endAccount: @MainActor () -> Void
     /// Where the app hears of it; a test keeps the running app out of it.
     private let notifications: NotificationCenter
+    /// The account that is signing out, read before it goes.
+    private let account: @MainActor () -> AccountSnapshot?
+    /// Clears Send Tab for the departing session; a test watches it instead.
+    private let resetSendTab: @Sendable (String) async -> Void
 
     nonisolated init(
         pages: @escaping @MainActor () -> OpenPagesStore = { .shared },
         history: @escaping @MainActor () -> BrowserHistoryStore = { .shared },
         endAccount: @escaping @MainActor () -> Void = { LiveSessionSigningOut.endAccount() },
-        notifications: NotificationCenter = .default
+        notifications: NotificationCenter = .default,
+        account: @escaping @MainActor () -> AccountSnapshot? = { AccountStore.load() },
+        resetSendTab: @escaping @Sendable (String) async -> Void = { session in
+            await SendTabService.shared.reset(session: session)
+        }
     ) {
+        self.account = account
+        self.resetSendTab = resetSendTab
         self.pages = pages
         self.history = history
         self.endAccount = endAccount
@@ -250,7 +260,7 @@ struct LiveSessionSigningOut: SessionSigningOut {
         // The session that is leaving, captured before the account goes: its
         // reset must clear only this account's state, never a sign-in that
         // lands while the reset is queued.
-        let departingSession = AccountStore.load().flatMap { account in
+        let departingSession = account().flatMap { account in
             account.isDemo ? nil : SendTabProtocol.sessionHash(account.sessionTokenHex)
         }
         endAccount()
@@ -258,7 +268,12 @@ struct LiveSessionSigningOut: SessionSigningOut {
         // Reset only after the account is gone, so a registration still in
         // flight fails its account check instead of writing after the reset.
         // The device record itself goes away with the session destroy.
-        Task { await SendTabService.shared.reset(session: departingSession) }
+        // A demo account never had Send Tab state, so its sign-out resets
+        // nothing: an unscoped reset could land after a real account registered.
+        if let departingSession {
+            let reset = resetSendTab
+            Task { await reset(departingSession) }
+        }
         // The browser's pages and history stay; they are written down now so
         // nothing of them waits on a save that may not come.
         pages().writeKeptPages()

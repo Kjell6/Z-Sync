@@ -208,7 +208,9 @@ final class SessionModelTests: XCTestCase {
             pages: { pages },
             history: { history },
             endAccount: {},
-            notifications: NotificationCenter()
+            notifications: NotificationCenter(),
+            account: { nil },
+            resetSendTab: { _ in }
         ).signOut()
 
         XCTAssertEqual(pages.page(page.id)?.url, address)
@@ -219,6 +221,38 @@ final class SessionModelTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: folder.appendingPathComponent("history.json").path
         ))
+    }
+
+    /// A demo account never wrote Send Tab state, and an unscoped reset queued
+    /// by its sign-out could wipe a real account that registers right after.
+    func testDemoSignOutDoesNotResetSendTab() async {
+        let resets = ResetRecorder()
+        LiveSessionSigningOut(
+            endAccount: {},
+            notifications: NotificationCenter(),
+            account: { [self] in snapshot(isDemo: true) },
+            resetSendTab: { session in await resets.record(session) }
+        ).signOut()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let recorded = await resets.sessions
+        XCTAssertTrue(recorded.isEmpty, "a demo sign-out must not reset Send Tab")
+    }
+
+    /// A real account's sign-out resets exactly its own session.
+    func testSignOutResetsTheDepartingSession() async {
+        let resets = ResetRecorder()
+        let account = snapshot()
+        LiveSessionSigningOut(
+            endAccount: {},
+            notifications: NotificationCenter(),
+            account: { account },
+            resetSendTab: { session in await resets.record(session) }
+        ).signOut()
+        for _ in 0..<50 where await resets.sessions.isEmpty {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let recorded = await resets.sessions
+        XCTAssertEqual(recorded, [SendTabProtocol.sessionHash(account.sessionTokenHex)])
     }
 
     func testFiveDemoTapsWithinWindowEnterDemo() {
@@ -423,4 +457,9 @@ private final class FakeSessionHaptics: HapticsPlaying {
 private final class FakeSessionSignerOut: SessionSigningOut {
     private(set) var signOutCount = 0
     func signOut() { signOutCount += 1 }
+}
+
+private actor ResetRecorder {
+    private(set) var sessions: [String] = []
+    func record(_ session: String) { sessions.append(session) }
 }

@@ -223,11 +223,30 @@ final class SessionModelTests: XCTestCase {
         ))
     }
 
+    /// Browser stores in a folder of their own, so a sign-out test never
+    /// writes the shared ones the app uses.
+    private func temporaryBrowserStores() -> (OpenPagesStore, BrowserHistoryStore) {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let preferences = FakePreferences()
+        let pages = OpenPagesStore(
+            directory: folder.appendingPathComponent("OpenPages", isDirectory: true),
+            preferences: preferences,
+            makeModel: { MiniBrowserModel(initialURL: $0, preferences: preferences) }
+        )
+        let history = BrowserHistoryStore(fileURL: folder.appendingPathComponent("history.json"))
+        return (pages, history)
+    }
+
     /// A demo account never wrote Send Tab state, and an unscoped reset queued
     /// by its sign-out could wipe a real account that registers right after.
     func testDemoSignOutDoesNotResetSendTab() async {
         let resets = ResetRecorder()
+        let (pages, history) = temporaryBrowserStores()
         LiveSessionSigningOut(
+            pages: { pages },
+            history: { history },
             endAccount: {},
             notifications: NotificationCenter(),
             account: { [self] in snapshot(isDemo: true) },
@@ -242,7 +261,10 @@ final class SessionModelTests: XCTestCase {
     func testSignOutResetsTheDepartingSession() async {
         let resets = ResetRecorder()
         let account = snapshot()
+        let (pages, history) = temporaryBrowserStores()
         LiveSessionSigningOut(
+            pages: { pages },
+            history: { history },
             endAccount: {},
             notifications: NotificationCenter(),
             account: { account },

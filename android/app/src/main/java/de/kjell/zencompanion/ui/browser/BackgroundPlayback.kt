@@ -85,13 +85,25 @@ internal val MEDIA_BACKGROUND_SCRIPT = """
                 // Only a player that plays stays remembered: a page that makes
                 // a new Audio per sound does not pile up finished ones. Its
                 // next play() remembers it again.
-                if (event.type !== 'play' && event.type !== 'playing') detached.delete(element);
+                // Events can arrive after a quicker play()/pause() pair: each one
+                // says where the player stands now.
+                if (event.type === 'play' || event.type === 'playing') detached.add(element);
+                else detached.delete(element);
                 report();
               });
             });
           }
-          detached.add(this);
-          return nativePlay.apply(this, arguments);
+          var player = this;
+          detached.add(player);
+          var result = nativePlay.apply(player, arguments);
+          // A refused play() (no user gesture) fires no pause event: forget the
+          // player here. The page still gets the rejection from `result`.
+          try {
+            if (result && result.catch) {
+              result.catch(function () { if (player.paused) detached.delete(player); });
+            }
+          } catch (e) {}
+          return result;
         };
       } catch (e) {}
       function allMedia() {

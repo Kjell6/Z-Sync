@@ -861,9 +861,10 @@ final class MiniBrowserModel {
         }
     }
 
-    /// The reader tapped the notice's button: run it, notice first.
-    func runActionNotice() {
-        guard let notice = actionNotice else { return }
+    /// The reader tapped the notice's button: run it, notice first. Only the
+    /// notice the reader saw runs; one a page put in its place meanwhile does not.
+    func runActionNotice(_ shown: BrowserActionNotice) {
+        guard let notice = actionNotice, notice.id == shown.id else { return }
         dismissActionNotice()
         notice.action()
     }

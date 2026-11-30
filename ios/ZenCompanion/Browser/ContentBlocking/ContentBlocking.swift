@@ -348,9 +348,10 @@ final class ContentBlocker {
         }
         // `loadLists` may have finished first; its lists are newer.
         if ruleLists.isEmpty { ruleLists = restored }
-        if cosmeticRuleList == nil,
-           let identifier = preferences.string(Keys.compiledCosmetic, scope: .standard),
-           let ruleList = await store.lookUp(identifier) {
+        // Checked after the look-up: a load may publish while it runs.
+        if let identifier = preferences.string(Keys.compiledCosmetic, scope: .standard),
+           let ruleList = await store.lookUp(identifier),
+           cosmeticRuleList == nil {
             cosmeticRuleList = ruleList
         }
     }
@@ -465,12 +466,16 @@ final class ContentBlocker {
         }
         // Compiled after the request rules, so a rejected selector here can
         // only leave element hiding off. A failure keeps the previous rules.
+        var clearsCosmetic = false
         if let cosmeticFilters {
             if let ruleList = await Self.cosmeticRuleList(for: cosmeticFilters) {
                 compiledCosmetic = ruleList
             } else if !cosmeticFilters.generic.isEmpty || !cosmeticFilters.byDomain.isEmpty {
                 // There was something to compile, so the next check retries.
                 compileFailed = true
+            } else {
+                // A list with no element rules hides nothing: the old ones go.
+                clearsCosmetic = true
             }
         }
         // A newer load started meanwhile: its results are the ones to publish.
@@ -483,6 +488,9 @@ final class ContentBlocker {
         if let compiledCosmetic {
             cosmeticRuleList = compiledCosmetic
             preferences.setString(compiledCosmetic.identifier, Keys.compiledCosmetic, scope: .standard)
+        } else if clearsCosmetic {
+            cosmeticRuleList = nil
+            preferences.remove(Keys.compiledCosmetic, scope: .standard)
         }
         needsCompile = compileFailed
         // Old versions go only once the new ones are in use, so a failed

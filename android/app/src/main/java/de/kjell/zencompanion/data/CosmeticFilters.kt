@@ -182,8 +182,11 @@ class CosmeticFilters(
          * Only the ASCII padding a list may wrap a rule in. A no-break space
          * (U+00A0) is part of the selector, not padding, so it is kept.
          */
-        private fun trimRule(text: String): String =
-            text.trim { it == ' ' || it == '\t' || it == '\n' || it == '\u000C' || it == '\r' }
+        private fun trimRule(text: String): String = text.trim(::isPadding)
+
+        /** One of the five characters CSS counts as whitespace. */
+        private fun isPadding(character: Char): Boolean =
+            character == ' ' || character == '\t' || character == '\n' || character == '\u000C' || character == '\r'
 
         private fun isDomainCharacter(character: Char): Boolean =
             character in 'a'..'z' || character in '0'..'9' || character == '.' || character == '-' || character == '_'
@@ -225,11 +228,12 @@ class CosmeticFilters(
             // A combinator or a comma at either end addresses no element, and
             // two in a row (`div > > span`) is malformed too: a browser drops
             // the whole rule such a selector sits in.
-            val trimmed = plain.trim()
+            // CSS whitespace only: a no-break space belongs to the selector.
+            val trimmed = trimRule(plain)
             if (trimmed.isEmpty() || isSeparator(trimmed.first()) || isSeparator(trimmed.last())) return false
             var previous: Char? = null
             for (character in plain) {
-                if (character.isWhitespace()) continue
+                if (isPadding(character)) continue
                 if (isSeparator(character) && previous?.let(::isSeparator) == true) return false
                 previous = character
             }

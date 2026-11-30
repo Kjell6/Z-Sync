@@ -152,6 +152,9 @@ final class CosmeticFiltersTests: XCTestCase {
             "##.keep\n##div > > span\n##> .leading\n##, .comma\n",
         ])
         XCTAssertEqual(filters.generic, [".keep"])
+        // A no-break space is part of an identifier, not CSS whitespace.
+        let named = CosmeticFilters.parse(["##.ad > \u{00A0}\n"])
+        XCTAssertEqual(named.generic, [".ad > \u{00A0}"])
     }
 
     func testOnlyAsciiPaddingIsTrimmed() {

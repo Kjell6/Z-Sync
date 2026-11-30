@@ -398,7 +398,7 @@ struct MiniBrowserView: View {
                     BrowserActionNoticeView(
                         notice: notice,
                         scheme: barScheme,
-                        onAction: { model.runActionNotice() },
+                        onAction: { model.runActionNotice(notice) },
                         onDismiss: { model.dismissActionNotice() }
                     )
                     .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)

@@ -179,6 +179,9 @@ class CosmeticFiltersTests {
             listOf("##.keep\n##div > > span\n##> .leading\n##, .comma\n"),
         )
         assertEquals(listOf(".keep"), filters.generic)
+        // A no-break space is part of an identifier, not CSS whitespace.
+        val named = CosmeticFilters.parse(listOf("##.ad > \u00A0\n"))
+        assertEquals(listOf(".ad > \u00A0"), named.generic)
     }
 
     @Test

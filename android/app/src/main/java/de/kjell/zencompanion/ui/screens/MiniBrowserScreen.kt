@@ -1512,7 +1512,7 @@ private fun BrowserPageScreen(
                 ) {
                     BrowserActionNoticeBanner(
                         notice = shownActionNotice,
-                        onAction = viewModel::runActionNotice,
+                        onAction = { viewModel.runActionNotice(shownActionNotice) },
                         onDismiss = viewModel::dismissActionNotice,
                     )
                 }

@@ -208,12 +208,13 @@ struct CosmeticFilters: Sendable {
         // A combinator or a comma at either end addresses no element, and two
         // in a row (`.a > > .b`) is malformed too: a browser drops the whole
         // rule such a selector sits in.
-        let trimmed = plain.trimmingCharacters(in: .whitespacesAndNewlines)
+        // CSS whitespace only: a no-break space belongs to the selector.
+        let trimmed = plain.trimmingCharacters(in: padding)
         guard let first = trimmed.first, let last = trimmed.last,
               !isSeparator(first), !isSeparator(last) else { return false }
         var previous: Character?
         for character in plain {
-            if character.isWhitespace { continue }
+            if isPadding(character) { continue }
             if isSeparator(character), let previous, isSeparator(previous) { return false }
             previous = character
         }
@@ -244,6 +245,11 @@ struct CosmeticFilters: Sendable {
             }
         }
         return quote == nil && brackets == 0 && parentheses == 0
+    }
+
+    /// One of the five characters CSS counts as whitespace.
+    private static func isPadding(_ character: Character) -> Bool {
+        character == " " || character == "\t" || character == "\n" || character == "\u{0C}" || character == "\r"
     }
 
     /// A combinator or a comma: it belongs between two selectors.

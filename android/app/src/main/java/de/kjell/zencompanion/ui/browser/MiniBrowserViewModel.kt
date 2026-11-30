@@ -728,9 +728,14 @@ class MiniBrowserViewModel(
         _state.update { it.copy(actionNotice = null) }
     }
 
-    /** The notice's action button: it goes first, then the action lands. */
-    fun runActionNotice() {
+    /**
+     * The notice's action button: it goes first, then the action lands. Only
+     * the notice the reader saw runs; one a page put in its place meanwhile
+     * does not.
+     */
+    fun runActionNotice(shown: BrowserActionNotice?) {
         val notice = _state.value.actionNotice ?: return
+        if (notice !== shown) return
         dismissActionNotice()
         notice.onAction()
     }

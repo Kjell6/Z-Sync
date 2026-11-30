@@ -77,13 +77,20 @@ internal val MEDIA_BACKGROUND_SCRIPT = """
       try {
         var nativePlay = HTMLMediaElement.prototype.play;
         HTMLMediaElement.prototype.play = function () {
-          if (!detached.has(this)) {
-            detached.add(this);
+          if (!this.__zsyncWatched) {
+            this.__zsyncWatched = true;
             var element = this;
             ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(function (name) {
-              element.addEventListener(name, function () { report(); });
+              element.addEventListener(name, function (event) {
+                // Only a player that plays stays remembered: a page that makes
+                // a new Audio per sound does not pile up finished ones. Its
+                // next play() remembers it again.
+                if (event.type !== 'play' && event.type !== 'playing') detached.delete(element);
+                report();
+              });
             });
           }
+          detached.add(this);
           return nativePlay.apply(this, arguments);
         };
       } catch (e) {}

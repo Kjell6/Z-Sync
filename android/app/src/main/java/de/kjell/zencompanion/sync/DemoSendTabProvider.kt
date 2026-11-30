@@ -26,7 +26,7 @@ class DemoSendTabProvider(
 
     override suspend fun currentSessionHash(): String? = null
 
-    override suspend fun reset() = Unit
+    override suspend fun reset(sessionHash: String?) = Unit
 
     companion object {
         val DEMO_DEVICES = listOf(
@@ -73,7 +73,7 @@ object SendTabProviders {
             override suspend fun drainInbox(sessionHash: String?): List<ReceivedTab> =
                 current().drainInbox(sessionHash)
             override suspend fun currentSessionHash(): String? = current().currentSessionHash()
-            override suspend fun reset() = current().reset()
+            override suspend fun reset(sessionHash: String?) = current().reset(sessionHash)
         }
     }
 }

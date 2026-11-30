@@ -28,6 +28,7 @@ import de.kjell.zencompanion.sync.FxAClient
 import de.kjell.zencompanion.sync.FxACrypto
 import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.sync.SendTabProviders
+import de.kjell.zencompanion.sync.sendTabSessionHash
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.SyncError
 import de.kjell.zencompanion.sync.SyncedActivityService
@@ -519,13 +520,17 @@ class AppViewModel(
         activityJob?.cancel()
         sendTabJob?.cancel()
         val account = AccountStore.load(appContext)?.takeUnless { it.isDemo }
+        // The session that is leaving, captured before the account goes: its
+        // reset must clear only this account's state, never a sign-in that
+        // lands while the reset is queued.
+        val departingSession = account?.let { sendTabSessionHash(it.sessionTokenHex) }
         // The account goes first: a registration that started before sign-out
         // either finishes before `reset()` takes the service mutex (and reset
         // clears its write) or fails its post-network account check.
         AccountStore.clear(appContext)
         // Send Tab's local state belongs to the account that is leaving.
         CoroutineScope(Dispatchers.IO).launch {
-            runCatching { sendTabProvider.reset() }
+            runCatching { sendTabProvider.reset(departingSession) }
         }
         SnapshotCache.deleteCachedSnapshot(appContext)
         SnapshotCache.invalidateMemory()

@@ -322,14 +322,79 @@ class SendTabTests {
         assertEquals("/v1/account/devices", http.requests[1].url.path)
         val retried = JSONObject(String(http.requests[2].body!!, Charsets.UTF_8))
         assertEquals("existing-1", retried.getString("id"))
+        // The retry publishes exactly the keys the first create published.
+        val first = SendTabProtocol.parseKeysBlob(
+            JSONObject(String(http.requests[0].body!!, Charsets.UTF_8))
+                .getJSONObject("availableCommands").getString(command),
+            kB,
+        )
         val state = loadedState()
         assertEquals("existing-1", state.deviceId)
         val published = SendTabProtocol.parseKeysBlob(
             retried.getJSONObject("availableCommands").getString(command),
             kB,
         )
+        assertArrayEquals(first.publicKey, published.publicKey)
+        assertArrayEquals(first.authSecret, published.authSecret)
         assertArrayEquals(state.publicKey, published.publicKey)
         assertArrayEquals(state.authSecret, published.authSecret)
+    }
+
+    /**
+     * A stored record without the full key set is not "up to date": new keys
+     * are generated, published, and kept in the committed record.
+     */
+    @Test
+    fun registrationReplacesAnIncompleteKeySetAndKeepsTheNewOne() {
+        store.data = SendTabState(
+            privateKey = privateKey,
+            publicKey = publicKey,
+            authSecret = null,
+            deviceId = "dev-1",
+            sessionHash = sessionHash(),
+            kidHex = SendTabProtocol.kid(kB),
+            registeredAtMillis = now,
+        ).toJSON().toString()
+        val http = FakeHttpTransport()
+        http.enqueue(ok(JSONObject().put("id", "dev-1")))
+        val service = service(http)
+
+        runBlocking { service.registerIfNeeded() }
+
+        // A complete and fresh record would have made this a no-op.
+        assertEquals(1, http.requests.size)
+        val body = JSONObject(String(http.requests.single().body!!, Charsets.UTF_8))
+        val published = SendTabProtocol.parseKeysBlob(
+            body.getJSONObject("availableCommands").getString(command),
+            kB,
+        )
+        val state = loadedState()
+        assertEquals("dev-1", state.deviceId)
+        assertNotNull(state.privateKey)
+        assertNotNull(state.publicKey)
+        assertNotNull(state.authSecret)
+        assertArrayEquals(state.publicKey, published.publicKey)
+        assertArrayEquals(state.authSecret, published.authSecret)
+    }
+
+    /** A JSON null id in the device list is unreadable, not an id. */
+    @Test
+    fun registrationTreatsANullCurrentDeviceIdAsUnreadable() {
+        seed(lastIndex = 2, registeredAt = 0)
+        val http = FakeHttpTransport()
+        http.enqueue(
+            SyncHttpResponse(400, emptyMap(), json("errno" to 123, "message" to "Unknown device")),
+            ok(JSONArray().put(JSONObject().put("id", JSONObject.NULL).put("isCurrentDevice", true))),
+        )
+        val service = service(http)
+
+        assertThrows(SendTabException.Server::class.java) {
+            runBlocking { service.registerIfNeeded() }
+        }
+
+        // No create on a guess, and the saved record stays as it was.
+        assertEquals(2, http.requests.size)
+        assertEquals("dev-1", loadedState().deviceId)
     }
 
     /** With no record to adopt, a session conflict is rethrown, not retried. */
@@ -729,10 +794,36 @@ class SendTabTests {
         )
         val service = service(FakeHttpTransport())
 
-        runBlocking { service.reset() }
+        runBlocking { service.reset(sessionHash()) }
 
         assertNull(store.data)
         assertTrue(runBlocking { service.drainInbox(sessionHash()) }.isEmpty())
+    }
+
+    /**
+     * A sign-out's reset is queued behind the account going away. If another
+     * sign-in completes its registration first, that account's state is not
+     * the departing one's to clear.
+     */
+    @Test
+    fun resetKeepsAnotherSessionsCompletedState() {
+        seed(deviceId = "dev-b")
+        val otherSession = FxACrypto.hex(FxACrypto.sha256("session-b".toByteArray(Charsets.UTF_8)))
+        val b = loadedState()
+        b.sessionHash = otherSession
+        store.data = b.toJSON().toString()
+        val service = service(FakeHttpTransport())
+
+        runBlocking { service.reset(sessionHash()) }
+
+        val kept = loadedState()
+        assertEquals(otherSession, kept.sessionHash)
+        assertEquals("dev-b", kept.deviceId)
+
+        // The departing session's own record still goes when it is the one
+        // stored, and an unowned (interrupted) registration goes too.
+        runBlocking { service.reset(otherSession) }
+        assertNull(store.data)
     }
 
     // MARK: - Fixtures

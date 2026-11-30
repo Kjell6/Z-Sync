@@ -18,8 +18,8 @@ import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.ReceivedTab
 import de.kjell.zencompanion.sync.SendTabDevice
 import de.kjell.zencompanion.sync.SendTabProvider
-import de.kjell.zencompanion.sync.SendTabProviders
 import de.kjell.zencompanion.sync.SyncError
+import de.kjell.zencompanion.sync.sendTabSessionHash
 import de.kjell.zencompanion.sync.SyncedActivityService
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.ActivityRepository
@@ -101,7 +101,7 @@ class AppViewModelTests {
         appVersion: String = "1.5",
         revokeSession: suspend (String) -> Unit = {},
         now: () -> Long = { 0L },
-        sendTabProvider: SendTabProvider = SendTabProviders.create(context),
+        sendTabProvider: SendTabProvider = NoopSendTabProvider(),
     ) = AppViewModel(
         context,
         login,
@@ -241,6 +241,7 @@ class AppViewModelTests {
         provider.resetRan.await()
 
         assertFalse("reset ran with the account still signed in", provider.sawAccountAtReset)
+        assertEquals("the departing session was captured for the reset", sendTabSessionHash("aa"), provider.resetSession)
         assertTrue(provider.order.contains("reset"))
         assertTrue(provider.order.contains("register.dropped"))
         assertFalse("a late response must not write", "register.commit" in provider.order)
@@ -1214,6 +1215,9 @@ private class FakeSignOutSendTabProvider(private val context: Context) : SendTab
     @Volatile
     var sawAccountAtReset: Boolean = true
 
+    @Volatile
+    var resetSession: String? = null
+
     var registrationGate: CompletableDeferred<Unit> = CompletableDeferred()
     val resetRan = CompletableDeferred<Unit>()
 
@@ -1243,12 +1247,33 @@ private class FakeSignOutSendTabProvider(private val context: Context) : SendTab
 
     override suspend fun currentSessionHash(): String? = null
 
-    override suspend fun reset() {
+    override suspend fun reset(sessionHash: String?) {
+        resetSession = sessionHash
         sawAccountAtReset = AccountStore.isSignedIn(context)
-        stored = null
+        // The state belongs to the session that is leaving.
+        if (stored != null && (sessionHash == null || sessionHash == sendTabSessionHash("aa"))) {
+            stored = null
+        }
         note("reset")
         resetRan.complete(Unit)
     }
+}
+
+/** Send Tab with no secure storage and no network, for tests that don't care. */
+private class NoopSendTabProvider : SendTabProvider {
+    override suspend fun registerIfNeeded() = Unit
+
+    override suspend fun devices(): List<SendTabDevice> = emptyList()
+
+    override suspend fun send(url: String, title: String, to: SendTabDevice) = Unit
+
+    override suspend fun receive() = Unit
+
+    override suspend fun drainInbox(sessionHash: String?): List<ReceivedTab> = emptyList()
+
+    override suspend fun currentSessionHash(): String? = null
+
+    override suspend fun reset(sessionHash: String?) = Unit
 }
 
 /** Private pages on a WebView without profiles: see [BrowserPages]'s start. */

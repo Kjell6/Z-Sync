@@ -36,9 +36,17 @@ interface SendTabProvider {
     /** Hash of the session a poll would run for now; null when signed out. */
     suspend fun currentSessionHash(): String?
 
-    /** Forgets everything local, e.g. on sign-out. */
-    suspend fun reset()
+    /**
+     * Forgets what belongs to the session that signed out. Pass its hash as
+     * [sessionHash]; a record another sign-in completed in the meantime is
+     * left alone. Null clears everything.
+     */
+    suspend fun reset(sessionHash: String?)
 }
+
+/** Hash of a session token, as the Send Tab service stores and compares it. */
+fun sendTabSessionHash(sessionTokenHex: String): String =
+    FxACrypto.hex(FxACrypto.sha256(sessionTokenHex.toByteArray(Charsets.UTF_8)))
 
 /** The account details Send Tab needs; [isDemo] accounts have no network. */
 internal data class SendTabAccount(val sessionTokenHex: String, val kBHex: String)
@@ -67,6 +75,8 @@ internal interface SendTabStateStore {
 class SendTabService internal constructor(
     private val store: SendTabStateStore,
     private val account: () -> SendTabAccount?,
+    /** Read fresh for the drain's owner check: a storage failure throws. */
+    private val liveAccount: () -> SendTabAccount? = account,
     transport: SyncHttpTransport = UrlConnectionTransport(readTimeoutMs = 30_000),
     private val clock: () -> Long = System::currentTimeMillis,
     private val random: SecureRandom = SecureRandom(),
@@ -114,7 +124,15 @@ class SendTabService internal constructor(
 
     override suspend fun drainInbox(sessionHash: String?): List<ReceivedTab> = mutex.withLock {
         val state = loadState() ?: return@withLock emptyList<ReceivedTab>()
-        val live = account()?.let(::hashOf)
+        // A failed account read is not a sign-out: the inbox and the cursor
+        // stay as they are, waiting for the next poll to answer.
+        val live = try {
+            liveAccount()?.let(::hashOf)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return@withLock emptyList<ReceivedTab>()
+        }
         // A batch belongs to the poll that started it. Signed out, no poll can
         // claim it and the stale inbox is dropped as before; with a live
         // account it stays for that account's own poll.
@@ -148,7 +166,14 @@ class SendTabService internal constructor(
         account()?.let(::hashOf)
     }
 
-    override suspend fun reset() = mutex.withLock {
+    override suspend fun reset(sessionHash: String?) = mutex.withLock {
+        if (sessionHash != null) {
+            val owner = loadState()?.sessionHash
+            // A record another sign-in already completed is not the departing
+            // session's to clear. An unowned one may be its own registration,
+            // interrupted before it finished, so that still goes.
+            if (owner != null && owner != sessionHash) return@withLock
+        }
         store.clear()
     }
 
@@ -169,20 +194,23 @@ class SendTabService internal constructor(
             state.lastIndex = 0
             state.inbox.clear()
         }
-        if (state.privateKey == null || state.publicKey == null || state.authSecret == null) {
+        val missingKeys = state.privateKey == null || state.publicKey == null || state.authSecret == null
+        if (missingKeys) {
             val (privateKey, publicKey) = WebPushEce.generateKeyPair()
             state.privateKey = privateKey
             state.publicKey = publicKey
             state.authSecret = ByteArray(16).also { random.nextBytes(it) }
         }
-        val upToDate = stored != null && !newSession &&
+        val generatedKeys = missingKeys
+        val upToDate = stored != null && !newSession && !missingKeys &&
             state.deviceId != null &&
             state.kidHex == kid &&
             clock() - state.registeredAtMillis < REGISTER_INTERVAL_MS
         if (upToDate) return
         // The keys need a home across the request: a later registration for the
-        // same session has to publish the same ones.
-        if (stored == null) saveState(state)
+        // same session has to publish the same ones. A record that was missing
+        // part of them gets the new set written down before the POST.
+        if (stored == null || generatedKeys) saveState(state)
 
         val publicKey = state.publicKey ?: return
         val authSecret = state.authSecret ?: return
@@ -240,11 +268,23 @@ class SendTabService internal constructor(
             merged.lastIndex = 0
             merged.inbox.clear()
         }
+        // The record about to be committed carries the keys this request
+        // published. A record that was missing part of them (an old or torn
+        // write) must not keep dropping them on the floor.
+        if (generatedKeys) {
+            merged.privateKey = state.privateKey
+            merged.publicKey = state.publicKey
+            merged.authSecret = state.authSecret
+        }
+        val previousDeviceId = merged.deviceId
         merged.deviceId = id
         merged.sessionHash = sessionHash
         merged.kidHex = kid
         merged.registeredAtMillis = clock()
-        if (createdWithoutId) merged.lastIndex = 0
+        // A new device reads a new command stream. Unless the record already
+        // is this id (another registrant adopted it and advanced the cursor),
+        // the stored position no longer applies.
+        if (createdWithoutId && previousDeviceId != id) merged.lastIndex = 0
         saveState(merged)
     }
 
@@ -258,7 +298,10 @@ class SendTabService internal constructor(
         for (i in 0 until list.length()) {
             val device = list.optJSONObject(i) ?: continue
             if (device.optBoolean("isCurrentDevice", false)) {
-                return device.optString("id").takeIf { it.isNotEmpty() }
+                // A JSON null id is not an id: a list this app cannot read is
+                // an error, never "no device".
+                val id = device.opt("id") as? String
+                return id?.takeIf { it.isNotEmpty() }
                     ?: throw SendTabException.Server("The account's device list couldn't be read.")
             }
         }
@@ -298,6 +341,10 @@ class SendTabService internal constructor(
             var state = loadState() ?: return
             if (state.sessionHash != sessionHash) return
             if (state.privateKey == null || state.publicKey == null || state.authSecret == null) return
+            // The page belongs to the device the poll started for: a
+            // registration that replaced it in the meantime reads another
+            // command stream, so this answer is no longer ours to apply.
+            val polledForDevice = state.deviceId
             val response = client.deviceApi(
                 "account/device/commands?index=${state.lastIndex + 1}",
                 "GET",
@@ -313,6 +360,7 @@ class SendTabService internal constructor(
                 // lands once the account that asked is gone or replaced.
                 state = loadState() ?: return
                 if (state.sessionHash != sessionHash) return
+                if (state.deviceId != polledForDevice) return
                 if (account()?.let(::hashOf) != sessionHash) return
                 val privateKey = state.privateKey ?: return
                 val publicKey = state.publicKey ?: return
@@ -362,7 +410,7 @@ class SendTabService internal constructor(
 
     /** Hash of the session token that would register this device. */
     private fun hashOf(account: SendTabAccount): String =
-        FxACrypto.hex(FxACrypto.sha256(account.sessionTokenHex.toByteArray(Charsets.UTF_8)))
+        sendTabSessionHash(account.sessionTokenHex)
 
     private fun loadState(): SendTabState? = store.load()?.let(SendTabState::fromJSON)
 
@@ -378,10 +426,17 @@ class SendTabService internal constructor(
         /** Production wiring: the account's existing session plus encrypted prefs. */
         fun create(context: Context): SendTabProvider {
             val app = context.applicationContext
+            fun loadAccount(): SendTabAccount? =
+                AccountStore.load(app)
+                    ?.takeUnless { it.isDemo }
+                    ?.let { SendTabAccount(sessionTokenHex = it.sessionTokenHex, kBHex = it.kBHex) }
             return SendTabService(
                 store = PrefsSendTabStateStore.open(app),
-                account = {
-                    AccountStore.load(app)
+                account = ::loadAccount,
+                // The drain must tell "signed out" from "storage failed":
+                // only the former may drop the inbox.
+                liveAccount = {
+                    AccountStore.loadStrict(app)
                         ?.takeUnless { it.isDemo }
                         ?.let { SendTabAccount(sessionTokenHex = it.sessionTokenHex, kBHex = it.kBHex) }
                 },

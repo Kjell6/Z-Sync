@@ -105,6 +105,9 @@ class SendTabUiTests {
         val provider = FakeSendTabProvider(
             inbox = listOf(tab("https://a.example/", "Mac")),
             sessionHash = "session-before-the-poll",
+            // The sign-in changes while receive() runs: the drain must still
+            // get the session the poll was started for.
+            sessionHashAfterReceive = "session-after-the-poll",
         )
         val receiver = SendTabReceiver(provider)
 
@@ -185,6 +188,8 @@ private class FakeSendTabProvider(
     var failReceive: Boolean = false,
     var sendFailure: Exception? = null,
     var sessionHash: String? = "session-1",
+    /** Applied inside receive(), as a sign-in landing mid-poll. */
+    var sessionHashAfterReceive: String? = null,
 ) : SendTabProvider {
 
     val calls = mutableListOf<String>()
@@ -208,6 +213,7 @@ private class FakeSendTabProvider(
 
     override suspend fun receive() {
         calls += "receive"
+        sessionHashAfterReceive?.let { sessionHash = it }
         if (failReceive) throw SendTabException.Server("offline")
     }
 
@@ -219,7 +225,7 @@ private class FakeSendTabProvider(
         return inbox.also { inbox = emptyList() }
     }
 
-    override suspend fun reset() {
+    override suspend fun reset(sessionHash: String?) {
         calls += "reset"
     }
 }

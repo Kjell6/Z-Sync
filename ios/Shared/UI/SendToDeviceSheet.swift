@@ -113,7 +113,7 @@ final class SendToDeviceModel {
             switch sendTab {
             case .deviceNeedsReconnect:
                 return String(localized: "send_tab.needs_reconnect")
-            case .notSignedIn, .noDevices, .invalidURL, .server:
+            case .notSignedIn, .noDevices, .invalidURL, .storage, .server:
                 return sendTab.errorDescription ?? String(localized: "error.generic")
             }
         }

@@ -144,6 +144,20 @@ enum AccountStore {
         return try? JSONDecoder().decode(AccountSnapshot.self, from: data)
     }
 
+    /// The same fresh read, but tells "no account" from "couldn't read".
+    /// Nil only for an absent item; a Keychain failure or an undecodable
+    /// payload throws, so a caller never mistakes it for a sign-out.
+    static func loadFromKeychainOrThrow() throws -> AccountSnapshot? {
+        guard let data = secureStore.read() else {
+            if secureStore.lastReadWasTransientFailure { throw SyncError.storageUnavailable }
+            return nil
+        }
+        guard let snapshot = try? JSONDecoder().decode(AccountSnapshot.self, from: data) else {
+            throw SyncError.storageUnavailable
+        }
+        return snapshot
+    }
+
     static func connect() async throws -> SyncClient {
         let started = currentGeneration
         guard let account = load(), !account.isDemo else { throw SyncError.notSignedIn }

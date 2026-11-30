@@ -24,6 +24,13 @@ final class SendTabTests: XCTestCase {
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
+    /// The transport's own failure, or the cause a wrapper carries.
+    private func underlyingURLError(_ error: Error) -> URLError? {
+        if let url = error as? URLError { return url }
+        guard let cause = (error as NSError).userInfo[NSUnderlyingErrorKey] as? Error else { return nil }
+        return underlyingURLError(cause)
+    }
+
     private func makeService(
         transport: SyncHTTPTransport,
         store: SendTabStateStore,
@@ -305,6 +312,22 @@ final class SendTabTests: XCTestCase {
         XCTAssertEqual(transport.requests.count, 1)
     }
 
+    /// A first write that fails is a storage error: registration stops before
+    /// the POST, so this device never publishes keys it does not hold.
+    func testRegisterStopsBeforeTheRequestWhenTheFirstWriteFails() async throws {
+        let transport = FakeSyncTransport()
+        let service = makeService(transport: transport, store: FailingInsertSendTabStateStore())
+
+        do {
+            try await service.registerIfNeeded()
+            XCTFail("expected .storage")
+        } catch {
+            XCTAssertEqual(error as? SendTabError, .storage)
+        }
+
+        XCTAssertTrue(transport.requests.isEmpty, "nothing is published without a home for the keys")
+    }
+
     func testRegisterFallsBackToCurrentDeviceOnCreateFailure() async throws {
         let transport = FakeSyncTransport()
         let store = MemorySendTabStateStore()
@@ -352,6 +375,11 @@ final class SendTabTests: XCTestCase {
             XCTFail("expected the failed lookup")
         } catch {
             XCTAssertFalse(error is FxADeviceError, "the network failure is not a device verdict")
+            XCTAssertEqual(
+                underlyingURLError(error)?.code,
+                .notConnectedToInternet,
+                "the offline failure is the one the lookup threw"
+            )
         }
 
         XCTAssertEqual(transport.requests.count, 2, "no create without an answer from the account")
@@ -382,13 +410,21 @@ final class SendTabTests: XCTestCase {
         XCTAssertEqual(try body(of: transport.requests[2])["id"] as? String, "existing-id")
         let state = try XCTUnwrap(store.load())
         XCTAssertEqual(state.deviceID, "existing-id")
+        // The retry publishes exactly the keys the first create published.
+        let firstCommands = try XCTUnwrap(try body(of: transport.requests[0])["availableCommands"] as? [String: Any])
+        let firstBlob = try XCTUnwrap(firstCommands[SendTabProtocol.command] as? String)
+        let firstKeys = try SendTabProtocol.keys(fromBlob: firstBlob, kB: kB)
         let commands = try XCTUnwrap(try body(of: transport.requests[2])["availableCommands"] as? [String: Any])
         let blob = try XCTUnwrap(commands[SendTabProtocol.command] as? String)
+        let published = try SendTabProtocol.keys(fromBlob: blob, kB: kB)
+        XCTAssertEqual(published.publicKey, firstKeys.publicKey)
+        XCTAssertEqual(published.authSecret, firstKeys.authSecret)
         XCTAssertEqual(
-            try SendTabProtocol.keys(fromBlob: blob, kB: kB).publicKey,
+            published.publicKey,
             try SendTabProtocol.publicKey(for: state),
             "the retained keys are the ones published"
         )
+        XCTAssertEqual(published.authSecret, state.authSecret)
     }
 
     /// With no device to adopt, a session conflict is rethrown instead of
@@ -469,6 +505,33 @@ final class SendTabTests: XCTestCase {
         XCTAssertEqual(state.inbox.map(\.index), [7], "tabs already received are kept")
     }
 
+    /// A create without an id that returns the id already stored is the same
+    /// device another registrant adopted: its advanced cursor stays.
+    func testRegisterKeepsTheCursorWhenTheNewDeviceIsTheStoredOne() async throws {
+        var previous = try SendTabProtocol.freshState()
+        previous.deviceID = "self-id"
+        previous.sessionHash = SendTabProtocol.sessionHash(sessionToken)
+        previous.publishedKid = "stale-kid"
+        previous.registeredAt = Date(timeIntervalSinceNow: -2 * 24 * 3600)
+        previous.lastIndex = 7
+        let store = MemorySendTabStateStore(previous)
+
+        let transport = FakeSyncTransport()
+        transport.stubs = [
+            .init(status: 400, body: try json(["errno": 123, "message": "Unknown device"])),
+            .init(status: 200, body: try json([])),
+            .init(status: 200, body: try json(["id": "self-id"]))
+        ]
+        let service = makeService(transport: transport, store: store)
+
+        try await service.registerIfNeeded()
+
+        XCTAssertNil(try body(of: transport.requests[2])["id"], "a new device is created, not updated")
+        let state = try XCTUnwrap(store.load())
+        XCTAssertEqual(state.deviceID, "self-id")
+        XCTAssertEqual(state.lastIndex, 7, "the stored cursor belongs to the same device")
+    }
+
     /// The app and the ShareExtension share the state: a registration must
     /// merge into whatever the other process stored while its request was in
     /// flight, never write back the snapshot it started from.
@@ -479,10 +542,11 @@ final class SendTabTests: XCTestCase {
         previous.publishedKid = "stale-kid"
         previous.registeredAt = Date(timeIntervalSinceNow: -2 * 24 * 3600)
         previous.lastIndex = 2
-        let store = MemorySendTabStateStore(previous)
 
         let lens = RecordingSendTabStateLock()
         let transport = FakeSyncTransport()
+        let memory = MemorySendTabStateStore(previous)
+        let store = TracingSendTabStateStore(memory, trace: lens)
         let service = makeService(transport: transport, store: store, lock: lens)
         transport.responder = { _, _ in
             // The ShareExtension polls two commands while the POST is out.
@@ -496,14 +560,19 @@ final class SendTabTests: XCTestCase {
 
         try await service.registerIfNeeded()
 
-        let state = try XCTUnwrap(store.load())
+        let state = try XCTUnwrap(memory.load())
         XCTAssertEqual(state.deviceID, "self-id")
         XCTAssertEqual(state.lastIndex, 9, "the index the other writer advanced survives")
         XCTAssertEqual(state.inbox.map(\.index), [8], "the inbox the other writer filled survives")
+        // The commit's own read and write happen inside the cross-process
+        // critical section.
+        let events = lens.events
+        let enter = try XCTUnwrap(events.firstIndex(of: "lock.enter"))
+        let exit = try XCTUnwrap(events.lastIndex(of: "lock.exit"))
         XCTAssertEqual(
-            lens.events,
-            ["poll", "lock.enter", "lock.exit"],
-            "the commit re-reads the state inside the cross-process lock"
+            Array(events[(enter + 1)..<exit]),
+            ["store.load", "store.save"],
+            "the commit re-reads and writes the state inside the cross-process lock"
         )
     }
 
@@ -1006,6 +1075,51 @@ final class SendTabTests: XCTestCase {
         XCTAssertTrue(store.load()?.inbox.isEmpty == true)
     }
 
+    /// A page answers the device that asked for it. A registration that
+    /// replaced the device during the request reads another stream, so its
+    /// page is discarded rather than applied to the new device's cursor.
+    func testReceiveDiscardsAPageForAReplacedDevice() async throws {
+        var state = try SendTabProtocol.freshState()
+        state.deviceID = "self-id"
+        state.sessionHash = SendTabProtocol.sessionHash(sessionToken)
+        state.publishedKid = SendTabProtocol.kid(kB: kB)
+        state.registeredAt = Date()
+        state.lastIndex = 0
+        let store = MemorySendTabStateStore(state)
+        let keys = (
+            try P256.KeyAgreement.PrivateKey(rawRepresentation: state.privateKey),
+            state.authSecret
+        )
+        let transport = FakeSyncTransport()
+        let service = makeService(transport: transport, store: store)
+        transport.responder = { _, request in
+            if request.url.path.contains("commands") {
+                // Another registrant replaces the device while the poll is out.
+                var latest = store.load()!
+                latest.deviceID = "other-id"
+                store.save(latest)
+                return .init(status: 200, body: try! self.json(["last": true, "messages": [
+                    try! self.message(
+                        index: 1,
+                        url: "https://one.example/",
+                        title: "One",
+                        sender: "mac",
+                        key: keys.0,
+                        authSecret: keys.1
+                    )
+                ]]))
+            }
+            return .init(status: 200, body: try! self.json([["id": "mac", "name": "Zen on MacBook Pro"]]))
+        }
+
+        try await service.receive()
+
+        let stored = try XCTUnwrap(store.load())
+        XCTAssertEqual(stored.deviceID, "other-id")
+        XCTAssertEqual(stored.lastIndex, 0, "the replaced device's cursor is not moved")
+        XCTAssertTrue(stored.inbox.isEmpty, "the page belongs to a device that is gone")
+    }
+
     // MARK: - Drain
 
     func testDrainDropsTabsStoredForAnotherSession() async throws {
@@ -1068,6 +1182,33 @@ final class SendTabTests: XCTestCase {
         XCTAssertTrue(store.load()?.inbox.isEmpty == true)
     }
 
+    /// A Keychain read that fails is not a sign-out: the inbox and the cursor
+    /// wait for the next poll instead of being cleared.
+    func testDrainLeavesTheInboxWhenTheFreshAccountReadFails() async throws {
+        var state = try SendTabProtocol.freshState()
+        state.deviceID = "self-id"
+        state.sessionHash = SendTabProtocol.sessionHash(sessionToken)
+        state.publishedKid = SendTabProtocol.kid(kB: kB)
+        state.registeredAt = Date()
+        state.lastIndex = 3
+        state.inbox = [try tab(index: 3)]
+        let store = MemorySendTabStateStore(state)
+        let service = SendTabService(
+            transport: FakeSyncTransport(),
+            store: store,
+            account: { self.accountSnapshot },
+            freshAccount: { throw SyncError.storageUnavailable },
+            deviceName: { "Z-Sync on iPhone" }
+        )
+
+        let tabs = await service.drainInbox()
+
+        XCTAssertTrue(tabs.isEmpty)
+        let stored = try XCTUnwrap(store.load())
+        XCTAssertEqual(stored.inbox.map(\.index), [3], "the inbox is intact")
+        XCTAssertEqual(stored.lastIndex, 3, "the cursor is intact")
+    }
+
     // MARK: - Sign-out
 
     func testResetDropsKeysDeviceIndexAndInbox() async throws {
@@ -1084,11 +1225,36 @@ final class SendTabTests: XCTestCase {
         try await service.receive()
         XCTAssertNotNil(store.load())
 
-        await service.reset()
+        await service.reset(session: SendTabProtocol.sessionHash(sessionToken))
 
         XCTAssertNil(store.load())
         let tabs = await service.drainInbox()
         XCTAssertTrue(tabs.isEmpty)
+    }
+
+    /// Sign-out's reset is queued behind the account going away. A sign-in
+    /// that completes its registration first keeps its state: it is not the
+    /// departing session's to clear.
+    func testResetKeepsAnotherSessionsCompletedState() async throws {
+        var other = try SendTabProtocol.freshState()
+        other.deviceID = "other-id"
+        other.sessionHash = SendTabProtocol.sessionHash(String(repeating: "b2", count: 32))
+        other.publishedKid = SendTabProtocol.kid(kB: kB)
+        other.registeredAt = Date()
+        other.lastIndex = 5
+        let store = MemorySendTabStateStore(other)
+        let service = makeService(transport: FakeSyncTransport(), store: store)
+
+        await service.reset(session: SendTabProtocol.sessionHash(sessionToken))
+
+        let kept = try XCTUnwrap(store.load())
+        XCTAssertEqual(kept.sessionHash, other.sessionHash, "another account's state stays")
+        XCTAssertEqual(kept.deviceID, "other-id")
+        XCTAssertEqual(kept.lastIndex, 5)
+
+        // The departing session's own record still goes.
+        await service.reset(session: other.sessionHash)
+        XCTAssertNil(store.load())
     }
 }
 
@@ -1138,7 +1304,7 @@ final class MemorySendTabStateStore: SendTabStateStore, @unchecked Sendable {
         lock.withLock { state }
     }
 
-    func insertIfAbsent(_ state: SendTabState) -> SendTabState {
+    func insertIfAbsent(_ state: SendTabState) throws -> SendTabState {
         lock.withLock {
             if let existing = self.state { return existing }
             self.state = state
@@ -1173,7 +1339,7 @@ final class RacingSendTabStateStore: SendTabStateStore, @unchecked Sendable {
         }
     }
 
-    func insertIfAbsent(_ state: SendTabState) -> SendTabState {
+    func insertIfAbsent(_ state: SendTabState) throws -> SendTabState {
         lock.withLock {
             if let existing = self.state { return existing }
             self.state = state
@@ -1188,4 +1354,49 @@ final class RacingSendTabStateStore: SendTabStateStore, @unchecked Sendable {
     func clear() {
         lock.withLock { state = nil }
     }
+}
+
+/// A store whose reads and writes land in the same event trace as the lock,
+/// so a test can prove the commit happens inside the critical section.
+final class TracingSendTabStateStore: SendTabStateStore, @unchecked Sendable {
+    private let base: SendTabStateStore
+    private let trace: RecordingSendTabStateLock
+
+    init(_ base: SendTabStateStore, trace: RecordingSendTabStateLock) {
+        self.base = base
+        self.trace = trace
+    }
+
+    func load() -> SendTabState? {
+        trace.note("store.load")
+        return base.load()
+    }
+
+    func insertIfAbsent(_ state: SendTabState) throws -> SendTabState {
+        trace.note("store.insert")
+        return try base.insertIfAbsent(state)
+    }
+
+    func save(_ state: SendTabState) {
+        trace.note("store.save")
+        base.save(state)
+    }
+
+    func clear() {
+        trace.note("store.clear")
+        base.clear()
+    }
+}
+
+/// A store whose first write fails, as an unavailable Keychain would.
+final class FailingInsertSendTabStateStore: SendTabStateStore, @unchecked Sendable {
+    func load() -> SendTabState? { nil }
+
+    func insertIfAbsent(_ state: SendTabState) throws -> SendTabState {
+        throw SendTabError.storage
+    }
+
+    func save(_ state: SendTabState) {}
+
+    func clear() {}
 }

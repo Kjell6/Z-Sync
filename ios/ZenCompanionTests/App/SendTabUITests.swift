@@ -305,5 +305,5 @@ private actor FakeSendTabProvider: AppSendTabProviding {
         return inboxAnswer
     }
 
-    func reset() async {}
+    func reset(session: String?) async {}
 }

@@ -266,6 +266,32 @@ object AccountStore {
         return snapshot
     }
 
+    /**
+     * Like [load], but a storage read or decode failure throws
+     * [SyncError.StorageUnavailable] instead of reading as signed out. Only a
+     * confirmed absent account answers null. Send Tab's drain uses it, so a
+     * keystore hiccup cannot drop another account's arrivals.
+     */
+    internal fun loadStrict(context: Context): AccountSnapshot? {
+        cachedSnapshot?.let { return it }
+        val started = synchronized(this) { generation }
+        val store = securePrefs(context) ?: return load(context)
+        val raw = try {
+            store.read(KEY_ACCOUNT)
+        } catch (_: Exception) {
+            throw SyncError.StorageUnavailable
+        }
+        if (raw == null) {
+            // No key in the secure store: the one-time legacy import may still
+            // find one, exactly as [load] does.
+            return migrateLegacy(context, store, started)
+        }
+        val snapshot = decode(raw) ?: throw SyncError.StorageUnavailable
+        if (!cacheIfCurrent(snapshot, started)) return null
+        runCatching { legacyStore(context).delete() }
+        return snapshot
+    }
+
     private fun cacheIfCurrent(snapshot: AccountSnapshot, started: Int): Boolean =
         synchronized(this) {
             (generation == started).also { if (it) cachedSnapshot = snapshot }

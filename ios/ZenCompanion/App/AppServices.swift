@@ -247,12 +247,18 @@ struct LiveSessionSigningOut: SessionSigningOut {
     }
 
     func signOut() {
+        // The session that is leaving, captured before the account goes: its
+        // reset must clear only this account's state, never a sign-in that
+        // lands while the reset is queued.
+        let departingSession = AccountStore.load().flatMap { account in
+            account.isDemo ? nil : SendTabProtocol.sessionHash(account.sessionTokenHex)
+        }
         endAccount()
         // Send Tab belongs to the account: its keys, index and inbox go too.
         // Reset only after the account is gone, so a registration still in
         // flight fails its account check instead of writing after the reset.
         // The device record itself goes away with the session destroy.
-        Task { await SendTabService.shared.reset() }
+        Task { await SendTabService.shared.reset(session: departingSession) }
         // The browser's pages and history stay; they are written down now so
         // nothing of them waits on a save that may not come.
         pages().writeKeptPages()

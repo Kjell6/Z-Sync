@@ -49,5 +49,5 @@ actor DemoSendTabProvider: SendTabProviding {
 
     func drainInbox() async -> [ReceivedTab] { [] }
 
-    func reset() async {}
+    func reset(session: String?) async {}
 }

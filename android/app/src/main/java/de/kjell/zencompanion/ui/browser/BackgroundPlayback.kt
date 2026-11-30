@@ -71,10 +71,35 @@ internal val MEDIA_BACKGROUND_SCRIPT = """
       var lastPlaying = null;
       var lastVideo = null;
       var lastTitle = null;
+      // Players a page keeps outside its document (`new Audio(url).play()`):
+      // remembered from their first play(), so they count and pause too.
+      var detached = new Set();
+      try {
+        var nativePlay = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function () {
+          if (!detached.has(this)) {
+            detached.add(this);
+            var element = this;
+            ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(function (name) {
+              element.addEventListener(name, function () { report(); });
+            });
+          }
+          return nativePlay.apply(this, arguments);
+        };
+      } catch (e) {}
+      function allMedia() {
+        var list = [];
+        try {
+          var inDocument = document.querySelectorAll('video,audio');
+          for (var i = 0; i < inDocument.length; i++) list.push(inDocument[i]);
+        } catch (e) {}
+        detached.forEach(function (m) { if (list.indexOf(m) < 0) list.push(m); });
+        return list;
+      }
       function mediaState() {
         var state = { playing: false, video: false };
         try {
-          var media = document.querySelectorAll('video,audio');
+          var media = allMedia();
           for (var i = 0; i < media.length; i++) {
             var m = media[i];
             if (m.paused || m.ended) continue;
@@ -108,7 +133,7 @@ internal val MEDIA_BACKGROUND_SCRIPT = """
       // the same message and passes it on to its own frames in turn.
       function pauseHere() {
         try {
-          document.querySelectorAll('video,audio').forEach(function (m) { m.pause(); });
+          allMedia().forEach(function (m) { m.pause(); });
         } catch (e) {}
         try {
           for (var i = 0; i < window.frames.length; i++) {
@@ -242,6 +267,9 @@ internal object BackgroundPlayback {
     /** The title each playing page last reported, for the notification. */
     private val titles = HashMap<WebView, String>()
 
+    /** Pages that fell silent in the background, waiting to rest. */
+    private val rests = HashMap<WebView, Runnable>()
+
     /** The pages that run on a private profile: their notification stays generic. */
     private val privatePages = HashSet<WebView>()
 
@@ -278,10 +306,25 @@ internal object BackgroundPlayback {
             // A private page's title is never the notification's to show.
             if (playing) titles[view] = if (isPrivate) "" else title
             else if (!frames.ownerPlays(view)) titles.remove(view)
-            // Fell silent while the app is away: Chromium may now learn the
-            // window is hidden and rest, as it would without any sound.
-            if (!frames.ownerPlays(view) && view.windowVisibility != View.VISIBLE) {
-                view.dispatchWindowVisibilityChanged(view.windowVisibility)
+            if (frames.ownerPlays(view)) {
+                // Sound again in a page whose window is away (the next track
+                // of a playlist): Chromium must see it as visible once more.
+                rests.remove(view)?.let { main.removeCallbacks(it) }
+                if (view.windowVisibility != View.VISIBLE) {
+                    view.dispatchWindowVisibilityChanged(View.VISIBLE)
+                }
+            } else if (view.windowVisibility != View.VISIBLE && !rests.containsKey(view)) {
+                // Fell silent while the app is away: after the same grace as the
+                // service, Chromium learns the window is hidden and rests, as it
+                // would without any sound. A track that starts in between keeps it.
+                val rest = Runnable {
+                    rests.remove(view)
+                    if (!frames.ownerPlays(view) && view.windowVisibility != View.VISIBLE) {
+                        view.dispatchWindowVisibilityChanged(view.windowVisibility)
+                    }
+                }
+                rests[view] = rest
+                main.postDelayed(rest, STOP_DELAY_MS)
             }
             refresh()
         }
@@ -293,6 +336,7 @@ internal object BackgroundPlayback {
             frames.remove(view)
             titles.remove(view)
             privatePages.remove(view)
+            rests.remove(view)?.let { main.removeCallbacks(it) }
             if (fullscreenOwner === view) fullscreenOwner = null
             updatePictureInPicture()
             if (!frames.anyPlaying()) {

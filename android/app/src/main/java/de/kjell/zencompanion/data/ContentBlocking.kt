@@ -338,12 +338,15 @@ object ContentBlocking {
         _settings.value = store.load()
         _asked.value = store.asked
         scope.launch {
+            var superseded = false
             try {
-                loadLists(app)
+                superseded = !loadLists(app)
             } finally {
                 // A load that fails never publishes: pages keep their wait
-                // short instead of hanging on the full timeout.
-                launchLoad.countDown()
+                // short instead of hanging on the full timeout. A load a newer
+                // one replaced leaves the release to that one, which counts
+                // down when it publishes.
+                if (!superseded) launchLoad.countDown()
             }
             updateIfDue(app, store)
         }
@@ -468,7 +471,8 @@ object ContentBlocking {
         return changed
     }
 
-    private fun loadLists(context: Context) {
+    /** False when a newer load started meanwhile and this one published nothing. */
+    private fun loadLists(context: Context): Boolean {
         val generation = loadGeneration.incrementAndGet()
         val loaded = HashMap<String, BlockList>()
         var cosmetic: CosmeticPayload? = null
@@ -509,7 +513,7 @@ object ContentBlocking {
         // The check and the writes share one lock, so a load that starts in
         // between can't be half-overwritten by this one.
         synchronized(publishLock) {
-            if (generation != loadGeneration.get()) return
+            if (generation != loadGeneration.get()) return false
             // A list that can't be read keeps the one in memory, so blocking
             // never lapses while a new copy is prepared.
             lists = lists + loaded
@@ -520,6 +524,7 @@ object ContentBlocking {
             // one: the lists are in memory now.
             launchLoad.countDown()
         }
+        return true
     }
 
     /** Writes next to the list and renames over the old copy, atomically. */

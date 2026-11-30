@@ -213,7 +213,9 @@ class ContentBlockingTests {
         // text block of complete rules, never a page left marked as applied
         // with nothing in it.
         assertTrue(COSMETIC_SCRIPT.contains("style.textContent = text"))
-        assertTrue(COSMETIC_SCRIPT.contains("if (insert(chunks)) window.__zenCosmeticApplied = true;"))
+        assertTrue(COSMETIC_SCRIPT.contains("if (applied) window.__zenCosmeticApplied = true;"))
+        // A document that takes the rules only later is marked by that outcome.
+        assertTrue(COSMETIC_SCRIPT.contains("settle(insert(chunks) !== false)"))
     }
 
     @Test

@@ -203,12 +203,18 @@ internal val COSMETIC_SCRIPT = """
             return true;
           } catch (e) { return false; }
         }
-        // True when the rules reached the document.
+        // Marks the document by the outcome: applied, or free for a later
+        // injection to try again.
+        function settle(applied) {
+          if (applied) window.__zenCosmeticApplied = true;
+          else window.__zenCosmeticAsking = false;
+        }
+        // True when the rules reached the document, null when they wait for it.
         function insert(chunks) {
           var parent = document.head || document.documentElement;
           if (!parent) {
-            document.addEventListener('DOMContentLoaded', function () { insert(chunks); }, false);
-            return true;
+            document.addEventListener('DOMContentLoaded', function () { settle(insert(chunks) !== false); }, false);
+            return null;
           }
           if (adopted(chunks)) return true;
           var text = chunks.join('\n');
@@ -247,8 +253,8 @@ internal val COSMETIC_SCRIPT = """
           }
           // A document that could not take the rules is not marked as applied:
           // a later injection gets its chance.
-          if (insert(chunks)) window.__zenCosmeticApplied = true;
-          else window.__zenCosmeticAsking = false;
+          var result = insert(chunks);
+          if (result !== null) settle(result);
         }
         ask();
       } catch (e) {}

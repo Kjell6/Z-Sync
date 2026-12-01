@@ -42,7 +42,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ScriptHandler
+import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -130,6 +132,10 @@ internal fun MiniBrowserWebView(
     onLoadingChange: (Boolean) -> Unit,
     /** The document finished loading. */
     onPageLoaded: () -> Unit,
+    /** The main frame finished loading, once per document (automatic translation). */
+    onDocumentLoaded: (String) -> Unit = {},
+    /** The address changed inside the same document, as a single-page app does. */
+    onRouteChange: (String) -> Unit = {},
     /** The WebView drew the new page for the first time. */
     onPageDrawn: () -> Unit = {},
     /** The reader pulled the page down: reload it as the bar's button does. */
@@ -145,6 +151,12 @@ internal fun MiniBrowserWebView(
     onProgressChange: (Float) -> Unit,
     /** A fresh document started: the chrome comes back and the error panel goes. */
     onPageStarted: () -> Unit,
+    /**
+     * The main frame has a document of its own now, at first paint or at the
+     * end of a load that did not fail. A load that fails before this put
+     * nothing in the view: the page before it is still what is on screen.
+     */
+    onDocumentCommitted: () -> Unit = {},
     onLoadFailed: (BrowserPageError, String) -> Unit,
     onRendererGone: (String?) -> Unit,
     /** A link nobody can take: no app handles it, or the page never loaded. */
@@ -156,6 +168,8 @@ internal fun MiniBrowserWebView(
     onFindResult: (active: Int, total: Int) -> Unit,
     /** Decides which requests get an empty answer, and counts them. */
     blocker: PageBlocker,
+    /** One message from the page translation script, as it posted it. */
+    onTranslationMessage: (String) -> Unit = {},
     /** The autoconsent bundle; the script around it follows the switches. */
     consentBundle: String?,
     /** Passed so a change recomposes; the current value is read from [ContentBlocking]. */
@@ -170,6 +184,7 @@ internal fun MiniBrowserWebView(
     val addressFocused by rememberUpdatedState(isAddressFocused)
     val textInputChange by rememberUpdatedState(onTextInputChange)
     val onPageStart by rememberUpdatedState(onPageStarted)
+    val documentCommitted by rememberUpdatedState(onDocumentCommitted)
     val loadFailed by rememberUpdatedState(onLoadFailed)
     val rendererGone by rememberUpdatedState(onRendererGone)
     val linkUnavailable by rememberUpdatedState(onLinkUnavailable)
@@ -181,6 +196,9 @@ internal fun MiniBrowserWebView(
     val hitLongPress by rememberUpdatedState(onHitLongPress)
     val pullRefresh by rememberUpdatedState(onPullRefresh)
     val webViewReleased by rememberUpdatedState(onWebViewReleased)
+    val translationMessage by rememberUpdatedState(onTranslationMessage)
+    val documentLoaded by rememberUpdatedState(onDocumentLoaded)
+    val routeChange by rememberUpdatedState(onRouteChange)
     val consent = remember { ConsentScriptSlot(handledReload = blockingReload) }
     val pageZoomSlot = remember { PageZoomSlot() }
     val desktopViewport = remember { DesktopViewportSlot() }
@@ -216,6 +234,25 @@ internal fun MiniBrowserWebView(
             // the WebView and its scripts do: see `installPageScripts` and the
             // hand injection in the WebView client.
             val popupWindow = popup != null
+            // Whether this document has finished: a same-document address change
+            // only comes after that, so a load's own history update is no route.
+            var documentFinished = false
+            // A main-frame load is under way and its document is not in the
+            // view yet. Until it is, the previous document is what the reader
+            // sees: a load that fails is revealed as it was, translation and
+            // all, so it only ends when a new document really takes its place.
+            var awaitingDocumentCommit = false
+            // Whether the main-frame load under way reported a failure. One that
+            // did put no document in, so its finish is no commit either.
+            var mainFrameFailed = false
+            // The destination document is in the page. Called twice for one load
+            // and after a failure, it does nothing.
+            val documentTookPage = {
+                if (awaitingDocumentCommit) {
+                    awaitingDocumentCommit = false
+                    documentCommitted()
+                }
+            }
             val page = BrowserPullRefresh(ctx)
             page.onPageTouch = { lastTouchAt = SystemClock.uptimeMillis() }
             // Sites with a dark look show it in private pages, like the chrome,
@@ -385,6 +422,12 @@ internal fun MiniBrowserWebView(
                         super.onPageStarted(view, url, favicon)
                         // Its server redirects are part of reaching this page.
                         navigationInFlight = true
+                        // A new document has not finished, and cannot be a route.
+                        documentFinished = false
+                        // It is not in the page yet either: until it commits, the
+                        // view still shows the document before it.
+                        awaitingDocumentCommit = true
+                        mainFrameFailed = false
                         // A new document cannot still be reading the old one's file.
                         requests.closePageFiles()
                         // Back and forward can skip the main-frame request.
@@ -442,6 +485,17 @@ internal fun MiniBrowserWebView(
                         onCanGoBackChange(view?.canGoBack() == true)
                         onCanGoForwardChange(view?.canGoForward() == true)
                         onPageLoaded()
+                        // Older WebViews may never report the first paint: a load
+                        // that did not fail has its document in the view here.
+                        if (!mainFrameFailed) documentTookPage()
+                        // Automatic translation runs once per document, however
+                        // often this callback fires for the same load.
+                        url?.let {
+                            if (!documentFinished) {
+                                documentFinished = true
+                                documentLoaded(it)
+                            }
+                        }
 
                         // The previous page's color stays until this one has its
                         // own: resetting at the start would flash the default
@@ -466,6 +520,9 @@ internal fun MiniBrowserWebView(
                     // cookie banner and page zoom then run once the page is visible.
                     override fun onPageCommitVisible(view: WebView?, url: String?) {
                         super.onPageCommitVisible(view, url)
+                        // The destination document is in the page now: the one it
+                        // replaced, translation and all, is gone.
+                        documentTookPage()
                         onPageDrawn()
                         // Without document-start support the page keeps its
                         // visible state from here: the destination document has
@@ -485,8 +542,13 @@ internal fun MiniBrowserWebView(
 
                     override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                         super.onReceivedError(view, request, error)
-                        // A failed main-frame load is no load to wait for.
-                        if (request?.isForMainFrame == true) navigationInFlight = false
+                        // A failed main-frame load is no load to wait for, and it
+                        // put no document in either: what the view still shows
+                        // is the page before it, which then keeps its own state.
+                        if (request?.isForMainFrame == true) {
+                            navigationInFlight = false
+                            mainFrameFailed = true
+                        }
                         if (request?.isForMainFrame != true || error == null) return
                         // A failed load ends the pull's wait just like a finished one.
                         page.finishRefresh()
@@ -507,6 +569,7 @@ internal fun MiniBrowserWebView(
                             // Only the page's own certificate ends its load; a
                             // failed image or script leaves it loading.
                             navigationInFlight = false
+                            mainFrameFailed = true
                             page.finishRefresh()
                             loadFailed(BrowserPageError.INSECURE, url)
                         }
@@ -557,6 +620,9 @@ internal fun MiniBrowserWebView(
                         }
                         onCanGoBackChange(view?.canGoBack() == true)
                         onCanGoForwardChange(view?.canGoForward() == true)
+                        // A new view inside the same document: the document
+                        // already finished, so this is a route, not a load.
+                        if (documentFinished) routeChange(url)
                     }
 
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -820,6 +886,32 @@ internal fun MiniBrowserWebView(
                 }
 
                 setFindListener { active, total, _ -> onFindResult(active, total) }
+
+                // The page translation script asks for text here. Only the main
+                // frame speaks for the page, and only while it has a run: the
+                // translator drops anything else.
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                    WebViewCompat.addWebMessageListener(
+                        this,
+                        TRANSLATION_BRIDGE_NAME,
+                        setOf("*"),
+                        object : WebViewCompat.WebMessageListener {
+                            override fun onPostMessage(
+                                view: WebView,
+                                message: WebMessageCompat,
+                                sourceOrigin: Uri,
+                                isMainFrame: Boolean,
+                                replyProxy: JavaScriptReplyProxy,
+                            ) {
+                                if (!isMainFrame) return
+                                // Only text: an ArrayBuffer reply has no data
+                                // string, and reading it would throw.
+                                if (message.type != WebMessageCompat.TYPE_STRING) return
+                                message.data?.let(translationMessage)
+                            }
+                        },
+                    )
+                }
 
                 // Before the first load, which happens ahead of `update`.
                 consent.sync(this, blocker, consentBundle, runNow = false)
@@ -1147,6 +1239,9 @@ internal fun pullRefreshTint(pageColor: Color?): Color = when {
 private const val SCROLL_BRIDGE_NAME = "ZenScroll"
 private const val POPUP_BRIDGE_NAME = "ZenPopup"
 private const val COSMETIC_BRIDGE_NAME = "ZenCosmetic"
+
+/** The page translation script's `window.zTranslate`, and the listener's name. */
+private const val TRANSLATION_BRIDGE_NAME = "zTranslate"
 
 /**
  * Binds the page's scroll offset and its pull permission to the bridge once

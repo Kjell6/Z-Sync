@@ -17,7 +17,9 @@ final class MiniBrowserModelTests: XCTestCase {
         allowsNormalTabs: Bool = false,
         suggestions: RecordingSuggestionClient = RecordingSuggestionClient(),
         suggestionDebounce: Duration = .zero,
-        history: BrowserHistoryStore = .shared
+        history: BrowserHistoryStore = .shared,
+        siteTranslationRules: SiteTranslationRules = SiteTranslationRuleStore.shared,
+        translation: PageTranslator? = nil
     ) -> (MiniBrowserModel, FakePinWriter) {
         let model = MiniBrowserModel(
             initialURL: initialURL,
@@ -29,7 +31,9 @@ final class MiniBrowserModelTests: XCTestCase {
             allowsNormalTabs: allowsNormalTabs,
             suggestionClient: suggestions,
             suggestionDebounce: suggestionDebounce,
-            history: history
+            siteTranslationRules: siteTranslationRules,
+            history: history,
+            translation: translation
         )
         return (model, writer)
     }
@@ -78,7 +82,6 @@ final class MiniBrowserModelTests: XCTestCase {
 
     func testEffectiveURLFallsBackToTypedQuery() {
         let (model, _) = makeModel(initialURL: nil)
-
         model.addressText = "dotted.example"
         XCTAssertEqual(model.effectiveURL, URL(string: "https://dotted.example"))
 
@@ -90,6 +93,87 @@ final class MiniBrowserModelTests: XCTestCase {
 
         model.addressText = "   "
         XCTAssertNil(model.effectiveURL)
+    }
+
+    /// The "can't be translated on this device" toast is only for a pair Apple
+    /// says it cannot do: an engine or timeout failure invites another try.
+    func testTranslationFailureNoticeReservesUnsupportedForThePair() {
+        let (model, _) = makeModel(initialURL: nil)
+
+        model.showTranslationFailure(.unsupportedPair, language: nil)
+        XCTAssertEqual(model.pinNotice, String(localized: "browser.translate.unsupported"))
+
+        model.showTranslationFailure(.engine, language: nil)
+        XCTAssertEqual(model.pinNotice, String(localized: "browser.translate.failed"))
+        XCTAssertNotEqual(model.pinNotice, String(localized: "browser.translate.unsupported"))
+    }
+
+    /// Counts the runs a page is asked to translate, and reads a page that has
+    /// text. The rest of the script's answers are not needed here.
+    @MainActor
+    private final class CountingTranslationScript: PageTranslationScripting {
+        private(set) var prepareCount = 0
+        private(set) var begins: [Int] = []
+
+        func prepare() async throws -> PageTranslationPreparation {
+            prepareCount += 1
+            return PageTranslationPreparation(
+                language: "en",
+                sample: "This page is written in English and talks about a great many different things.",
+                count: 1
+            )
+        }
+
+        func begin(run: Int, maxInFlight: Int) async throws -> Int {
+            begins.append(run)
+            return 1
+        }
+
+        func deliver(run: Int, request: Int, items: [(index: Int, text: String?)]) async throws -> Int {
+            items.count
+        }
+
+        func restore() async throws {}
+    }
+
+    /// A background tab has no session to translate with, so a site's "Always
+    /// translate" waits for the page to come to the front instead of timing
+    /// out quietly. Android does the same.
+    func testAnAlwaysTranslatedBackgroundTabStartsWhenItComesToTheFront() async {
+        let script = CountingTranslationScript()
+        let translator = PageTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "de"),
+            preferences: FakePreferences(),
+            availability: { _, _ in .installed }
+        )
+        let domain = "MiniBrowserModelTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: domain) }
+        let rules = SiteTranslationRuleStore(defaults: defaults)
+        rules.set(.always, for: "example.com")
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/article")!,
+            siteTranslationRules: rules,
+            translation: translator
+        )
+        addTeardownBlock { await MainActor.run { translator.reset() } }
+
+        model.didLeaveScreen()
+        model.translatePageIfNeeded()
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(script.prepareCount, 0)
+
+        model.pageDidBecomeActive()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < deadline, script.prepareCount == 0 {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+
+        XCTAssertEqual(script.prepareCount, 1)
+        // The run waits for Apple's session, as any run on screen does.
+        XCTAssertEqual(translator.state, .preparing)
+        XCTAssertNotNil(translator.request)
     }
 
     // MARK: - Page menu tools

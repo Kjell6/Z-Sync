@@ -94,6 +94,32 @@ final class SettingsModel {
         }
     }
 
+    /// The language pages are translated into. The empty string is the phone's
+    /// own language, which is what a new install starts with.
+    var translationTargetLanguage: String {
+        didSet {
+            guard translationTargetLanguage != oldValue else { return }
+            preferences.setString(
+                translationTargetLanguage,
+                PreferenceKeys.translationTargetLanguage,
+                scope: .standard
+            )
+        }
+    }
+
+    /// Pages are translated as they load, without a tap unless a site says
+    /// "Always translate". Off by default; read by `MiniBrowserModel`.
+    var translatePagesAutomatically: Bool {
+        didSet {
+            guard translatePagesAutomatically != oldValue else { return }
+            preferences.setBool(
+                translatePagesAutomatically,
+                PreferenceKeys.translationAuto,
+                scope: .standard
+            )
+        }
+    }
+
     private let searchEngine: SearchEngineProviding
     private let preferences: PreferencesStoring
     private let signerOut: SessionSigningOut
@@ -119,6 +145,10 @@ final class SettingsModel {
         self.askBeforeOpeningApps = preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
         self.keptPageLifetime = KeptPageLifetime.stored(in: preferences)
         self.essentialsColumns = Self.loadEssentialsColumns(preferences)
+        self.translationTargetLanguage =
+            preferences.string(PreferenceKeys.translationTargetLanguage, scope: .standard) ?? ""
+        self.translatePagesAutomatically =
+            preferences.bool(PreferenceKeys.translationAuto, scope: .standard)
     }
 
     /// AppGroup first, standard defaults fallback, `.automatic` default.

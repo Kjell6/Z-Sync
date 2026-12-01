@@ -1,0 +1,1123 @@
+package de.kjell.zencompanion
+
+import de.kjell.zencompanion.data.SiteTranslationRule
+import de.kjell.zencompanion.ui.browser.translation.LanguageDetecting
+import de.kjell.zencompanion.ui.browser.translation.LanguagePacks
+import de.kjell.zencompanion.ui.browser.translation.PageTextTranslating
+import de.kjell.zencompanion.ui.browser.translation.PageTitleReports
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationFailure
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationMaxInFlight
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationMaxRequestTexts
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationMaxText
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationMessage
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationPrepared
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationScripting
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
+import de.kjell.zencompanion.ui.browser.translation.PageTranslator
+import de.kjell.zencompanion.ui.browser.translation.SiteRuleAction
+import de.kjell.zencompanion.ui.browser.translation.TranslationDownloadPrompts
+import de.kjell.zencompanion.ui.browser.translation.parsePageTranslationMessage
+import de.kjell.zencompanion.ui.browser.translation.parsePageTranslationPrepared
+import de.kjell.zencompanion.ui.browser.translation.siteRuleAction
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The translation state machine on its own: a fake page script, a fake engine,
+ * fake language packs and a fake detector. The WebView and ML Kit sit behind
+ * the interfaces, so nothing of either is needed here.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class PageTranslatorTests {
+
+    // MARK: - Starting a run
+
+    @Test
+    fun aTapReadsThePageAndStartsARun() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+
+        translator.translate()
+        advanceUntilIdle()
+
+        assertEquals(1, bridge.prepares)
+        assertEquals(listOf(1), bridge.begins)
+        assertEquals(PageTranslationMaxInFlight, bridge.maxInFlight)
+        assertEquals(PageTranslationState.Translating, translator.state.value)
+    }
+
+    @Test
+    fun aPageThatCannotBeReadFails() = runTest {
+        val bridge = FakeBridge().apply { prepareFails = true }
+        val translator = pageTranslator(bridge, FakeEngine())
+
+        translator.translate()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+        assertTrue(bridge.begins.isEmpty())
+        assertEquals(1, bridge.restores)
+    }
+
+    @Test
+    fun aRunThatCannotBeginFails() = runTest {
+        val bridge = FakeBridge().apply { beginFails = true }
+        val translator = pageTranslator(bridge, FakeEngine())
+
+        translator.translate()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+        assertEquals(1, bridge.restores)
+    }
+
+    // MARK: - Requests
+
+    @Test
+    fun aRequestIsDeliveredAsTranslatedItems() = runTest {
+        val bridge = FakeBridge()
+        val engine = FakeEngine()
+        val translator = pageTranslator(bridge, engine)
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.translateRequest(1, 1, listOf("Hello", "World"))
+        advanceUntilIdle()
+
+        val delivery = bridge.delivers.single()
+        assertEquals(1, delivery.run)
+        assertEquals(1, delivery.request)
+        assertEquals(listOf(0 to "T:Hello", 1 to "T:World"), delivery.items)
+    }
+
+    @Test
+    fun answersThatFinishTogetherAreDeliveredInOneWrite() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.translateRequest(1, 1, (1..5).map { "text $it" })
+        advanceUntilIdle()
+
+        // All five were already answered when the main thread got to the page.
+        assertEquals(1, bridge.delivers.size)
+        assertEquals(5, bridge.delivers.single().items.size)
+    }
+
+    @Test
+    fun anItemTheEngineCannotTranslateIsAnsweredWithNull() = runTest {
+        val bridge = FakeBridge()
+        val engine = FakeEngine(failFor = { it == "bad" })
+        val translator = pageTranslator(bridge, engine)
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.translateRequest(1, 1, listOf("good", "bad"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(0 to "T:good", 1 to null), bridge.delivers.single().items)
+    }
+
+    @Test
+    fun aWriteThePageDoesNotTakeFailsTheRunAndRestoresThePage() = runTest {
+        // The answers are the only copy: without ending the run the script
+        // would keep those units in flight and wait for them for ever.
+        val bridge = FakeBridge().apply { deliverFails = true }
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+        assertEquals(1, bridge.restores)
+    }
+
+    @Test
+    fun aWriteThePageDoesNotTakeLeavesAnAutomaticRunQuiet() = runTest {
+        val bridge = FakeBridge().apply { deliverFails = true }
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.autoTranslate()
+        advanceUntilIdle()
+
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertEquals(1, bridge.restores)
+    }
+
+    @Test
+    fun aMessageOfAnotherRunIsIgnored() = runTest {
+        val bridge = FakeBridge()
+        val engine = FakeEngine()
+        val translator = pageTranslator(bridge, engine)
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.translateRequest(99, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        assertTrue(bridge.delivers.isEmpty())
+        assertTrue(engine.calls.isEmpty())
+    }
+
+    @Test
+    fun fourEngineCallsRunAtOnceAtMost() = runTest {
+        val engine = FakeEngine(suspendEachCall = true)
+        val translator = pageTranslator(FakeBridge(), engine)
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.translateRequest(1, 1, (1..10).map { "text $it" })
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationMaxInFlight, engine.mostInFlight)
+        assertEquals(10, engine.calls.size)
+    }
+
+    // MARK: - Ready
+
+    @Test
+    fun readyStopsTheSpinner() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.translationReady(1, 3, 0)
+
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+        assertEquals(0, bridge.restores)
+    }
+
+    @Test
+    fun readyOfAnOlderRunIsIgnored() = runTest {
+        val translator = pageTranslator(FakeBridge(), FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.translationReady(2, 3, 0)
+
+        assertEquals(PageTranslationState.Translating, translator.state.value)
+    }
+
+    @Test
+    fun aReadyWithNoTranslatedTextAndFailuresShowsTheFailureAndRestores() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.translationReady(1, 0, 2)
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+        assertEquals(1, bridge.restores)
+        // The run is over: its requests are not answered any more.
+        translator.translateRequest(1, 2, listOf("late"))
+        advanceUntilIdle()
+        assertTrue(bridge.delivers.isEmpty())
+    }
+
+    @Test
+    fun anAutomaticPageThatFailsStaysQuiet() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.autoTranslate()
+        advanceUntilIdle()
+
+        translator.translationReady(1, 0, 2)
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertEquals(1, bridge.restores)
+    }
+
+    @Test
+    fun textAfterTheFirstPaintIsStillTranslated() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+        translator.translationReady(1, 1, 0)
+
+        translator.translateRequest(1, 2, listOf("Scrolled in"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(0 to "T:Scrolled in"), bridge.delivers.single().items)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    // MARK: - Show original
+
+    @Test
+    fun showOriginalRestoresThePageAndEndsTheRun() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.showOriginal()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertEquals(1, bridge.restores)
+        translator.translateRequest(1, 1, listOf("late"))
+        advanceUntilIdle()
+        assertTrue(bridge.delivers.isEmpty())
+    }
+
+    @Test
+    fun showOriginalKeepsTheOfferWhenTheUndoFails() = runTest {
+        val bridge = FakeBridge().apply { restoreFails = true }
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        translator.showOriginal()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+        assertEquals(1, bridge.restores)
+    }
+
+    @Test
+    fun aRunThatNeverWroteGoesIdleEvenWhenTheUndoFails() = runTest {
+        val bridge = FakeBridge().apply { restoreFails = true }
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.showOriginal()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    @Test
+    fun aFailedUndoAfterOneThatWorkedDoesNotClaimTextThatIsGone() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val bridge = FakeBridge().apply {
+            restoreGate = gate
+            // The first undo puts the page's own text back, the second fails.
+            failingRestores += 2
+        }
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        // Two taps of "Show original" before the first undo comes back: both
+        // record that the page may hold translated text.
+        translator.showOriginal()
+        advanceUntilIdle()
+        translator.showOriginal()
+        advanceUntilIdle()
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        // The undo that worked left nothing translated, so the one that failed
+        // finds no text to keep "Show original" for.
+        assertEquals(2, bridge.restores)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    // MARK: - A new document
+
+    @Test
+    fun aStaleUndoDoesNotClearTheUndoOfANewerWrite() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val bridge = FakeBridge().apply { restoreGate = gate }
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+        translator.translationReady(1, 1, 0)
+
+        // Show original starts an undo that is still in flight...
+        translator.showOriginal()
+        advanceUntilIdle()
+        // ...while a new run writes into the same page.
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(bridge.begins.last(), 1, listOf("World"))
+        advanceUntilIdle()
+
+        // The old undo lands after that write: the page holds the new text, so
+        // the offer has to stay.
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        bridge.restoreGate = null
+        bridge.restoreFails = true
+        translator.showOriginal()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    @Test
+    fun aNewDocumentResetsEverything() = runTest {
+        val bridge = FakeBridge()
+        val engine = FakeEngine()
+        val translator = pageTranslator(bridge, engine)
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        translator.reset()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertEquals(1, bridge.documentChanges)
+        // The old run's messages and answers go nowhere.
+        translator.translateRequest(1, 2, listOf("late"))
+        advanceUntilIdle()
+        assertEquals(1, bridge.delivers.size)
+        assertTrue(bridge.restores == 0)
+
+        // The next document gets a run of its own.
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(2, bridge.begins.size)
+        assertTrue(bridge.begins.last() > bridge.begins.first())
+    }
+
+    @Test
+    fun aResetWhileThePageIsStillBeingReadDropsTheRun() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val bridge = FakeBridge().apply { prepareGate = gate }
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.reset()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(bridge.begins.isEmpty())
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    // MARK: - Language
+
+    @Test
+    fun aPageAlreadyInTheTargetLanguageIsLeftAlone() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), detecting = FakeDetecting("de"), target = "de")
+
+        translator.translate()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.SAME_LANGUAGE), translator.state.value)
+        assertTrue(bridge.begins.isEmpty())
+    }
+
+    @Test
+    fun automaticTranslationOfASameLanguagePageStaysQuiet() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), detecting = FakeDetecting("de"), target = "de")
+
+        translator.autoTranslate()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        // The page was read and judged, not skipped: the run really compared
+        // the languages and stopped before the script started.
+        assertEquals(1, bridge.prepares)
+        assertTrue(bridge.begins.isEmpty())
+    }
+
+    @Test
+    fun anUnknownLanguageFails() = runTest {
+        val bridge = FakeBridge().apply { prepared = PageTranslationPrepared(lang = null, sample = "") }
+        val translator = pageTranslator(bridge, FakeEngine(), detecting = FakeDetecting(null))
+
+        translator.translate()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.UNKNOWN_LANGUAGE), translator.state.value)
+    }
+
+    @Test
+    fun aLanguageTheEngineDoesNotHaveFails() = runTest {
+        val bridge = FakeBridge().apply { prepared = PageTranslationPrepared("xx", "Some text") }
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            detecting = FakeDetecting("xx"),
+            supportsLanguage = { it != "xx" },
+        )
+
+        translator.translate()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.UNSUPPORTED_PAIR), translator.state.value)
+    }
+
+    @Test
+    fun aLanguageIdThatIsNotReadyYetIsAskedAgain() = runTest {
+        // The page names no language of its own, so only the detector can say
+        // what it is: without the retry the run would end as unknown.
+        val bridge = FakeBridge().apply { prepared = PageTranslationPrepared(null, "Some text") }
+        val detecting = FlakyDetecting(failures = 1, result = "en")
+        val translator = pageTranslator(bridge, FakeEngine(), detecting = detecting)
+
+        translator.translate()
+        advanceUntilIdle()
+
+        assertEquals(listOf(1), bridge.begins)
+        assertEquals(2, detecting.calls)
+    }
+
+    @Test
+    fun aLanguageIdThatKeepsFailingEndsUnknown() = runTest {
+        val bridge = FakeBridge().apply { prepared = PageTranslationPrepared(null, "Some text") }
+        val translator = pageTranslator(bridge, FakeEngine(), detecting = FlakyDetecting(failures = 2, result = "en"))
+
+        translator.translate()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.UNKNOWN_LANGUAGE), translator.state.value)
+    }
+
+    @Test
+    fun aPageThatNamesItsLanguageIsReadWithoutWaitingForTheDetector() = runTest {
+        val bridge = FakeBridge().apply { prepared = PageTranslationPrepared("nl", "Some text") }
+        val detecting = FlakyDetecting(failures = 2, result = "nl")
+        val translator = pageTranslator(bridge, FakeEngine(), detecting = detecting)
+
+        translator.translate()
+        advanceUntilIdle()
+
+        // The page's own `lang` is enough: the run starts on the first read of
+        // the text instead of waiting out a model that is not here yet.
+        assertEquals(listOf(1), bridge.begins)
+        assertEquals(1, detecting.calls)
+    }
+
+    // MARK: - Downloading the models
+
+    @Test
+    fun anAutomaticPageInTheBackgroundWaitsForItsTurn() = runTest {
+        var active = false
+        val bridge = FakeBridge()
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            packs = FakePacks(downloaded = false),
+            isActive = { active },
+        )
+
+        translator.autoTranslate()
+        advanceUntilIdle()
+        assertTrue(bridge.begins.isEmpty())
+        assertTrue(translator.state.value !is PageTranslationState.NeedsDownload)
+
+        // The tab comes on screen: now the question may be asked.
+        active = true
+        translator.pageBecameActive()
+        advanceUntilIdle()
+
+        assertEquals(
+            PageTranslationState.NeedsDownload("en", "de"),
+            translator.state.value,
+        )
+    }
+
+    @Test
+    fun anAutomaticPageCoveredByTheOverviewWaits() = runTest {
+        var visible = false
+        val translator = pageTranslator(
+            FakeBridge(),
+            FakeEngine(),
+            packs = FakePacks(downloaded = false),
+            isVisible = { visible },
+        )
+
+        translator.autoTranslate()
+        advanceUntilIdle()
+        assertTrue(translator.state.value !is PageTranslationState.NeedsDownload)
+
+        visible = true
+        translator.pageBecameActive()
+        advanceUntilIdle()
+        assertTrue(translator.state.value is PageTranslationState.NeedsDownload)
+    }
+
+    @Test
+    fun anAutomaticPageWithCachedModelsWaitsForItsTab() = runTest {
+        // Both packs are here, so nothing would ask a question: the page still
+        // must not translate while the reader is looking at another tab.
+        var active = false
+        var visible = false
+        val bridge = FakeBridge()
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            packs = FakePacks(downloaded = true),
+            isActive = { active },
+            isVisible = { visible },
+        )
+
+        translator.autoTranslate(allowDownloadPrompt = false)
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertTrue(bridge.begins.isEmpty())
+
+        // The tab comes on screen: the run starts now.
+        active = true
+        visible = true
+        translator.pageBecameActive()
+        advanceUntilIdle()
+
+        assertEquals(1, bridge.begins.size)
+        assertEquals(PageTranslationState.Translating, translator.state.value)
+    }
+
+    @Test
+    fun anAutomaticRouteInABackgroundTabWaitsForItsTab() = runTest {
+        var active = false
+        var visible = false
+        val bridge = FakeBridge()
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            packs = FakePacks(downloaded = true),
+            isActive = { active },
+            isVisible = { visible },
+        )
+
+        translator.routeChanged(autoApplies = true, allowDownloadPrompt = false)
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertTrue(bridge.begins.isEmpty())
+
+        active = true
+        visible = true
+        translator.pageBecameActive()
+        advanceUntilIdle()
+
+        assertEquals(1, bridge.begins.size)
+    }
+
+    @Test
+    fun aTapAsksForTheDownloadEvenInTheBackground() = runTest {
+        val translator = pageTranslator(
+            FakeBridge(),
+            FakeEngine(),
+            packs = FakePacks(downloaded = false),
+            isActive = { false },
+            isVisible = { false },
+        )
+
+        translator.translate()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.NeedsDownload("en", "de"), translator.state.value)
+    }
+
+    @Test
+    fun aDeclinedDownloadIsNotAskedAgainAutomaticallyButAskedOnATap() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), packs = FakePacks(downloaded = false))
+
+        translator.autoTranslate()
+        advanceUntilIdle()
+        assertTrue(translator.state.value is PageTranslationState.NeedsDownload)
+        translator.cancelDownload()
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+
+        // The automatic run was already told no for this pair: it stays quiet.
+        translator.autoTranslate()
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertTrue(translator.state.value !is PageTranslationState.NeedsDownload)
+
+        // A tap of the reader's own always asks.
+        translator.translate()
+        advanceUntilIdle()
+        assertTrue(translator.state.value is PageTranslationState.NeedsDownload)
+    }
+
+    @Test
+    fun confirmingTheDownloadStartsTheRun() = runTest {
+        val bridge = FakeBridge()
+        val packs = FakePacks(downloaded = false)
+        val translator = pageTranslator(bridge, FakeEngine(), packs = packs)
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.confirmDownload()
+        advanceUntilIdle()
+
+        assertEquals(listOf("en", "de"), packs.downloads)
+        assertEquals(1, bridge.begins.size)
+        assertEquals(PageTranslationState.Translating, translator.state.value)
+    }
+
+    @Test
+    fun aDownloadTheRunEndedDoesNotStartTheSecondPack() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val bridge = FakeBridge()
+        val packs = FakePacks(downloaded = false, downloadGate = gate)
+        val translator = pageTranslator(bridge, FakeEngine(), packs = packs)
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.confirmDownload()
+        advanceUntilIdle()
+        assertEquals(listOf("en"), packs.downloads)
+
+        // Show original ends the run while its first pack is still coming in.
+        translator.showOriginal()
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("en"), packs.downloads)
+        assertTrue(bridge.begins.isEmpty())
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    @Test
+    fun cancellingTheDownloadLeavesThePageAlone() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), packs = FakePacks(downloaded = false))
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.cancelDownload()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertEquals(1, bridge.restores)
+        assertTrue(bridge.begins.isEmpty())
+    }
+
+    // MARK: - Site rules
+
+    @Test
+    fun aPickedSiteRuleActsOnTheOpenPage() {
+        assertEquals(SiteRuleAction.TRANSLATE, siteRuleAction(SiteTranslationRule.ALWAYS, PageTranslationState.Idle))
+        assertEquals(SiteRuleAction.NONE, siteRuleAction(SiteTranslationRule.ALWAYS, PageTranslationState.Translating))
+        assertEquals(SiteRuleAction.NONE, siteRuleAction(SiteTranslationRule.ALWAYS, PageTranslationState.Translated))
+        assertEquals(
+            SiteRuleAction.SHOW_ORIGINAL,
+            siteRuleAction(SiteTranslationRule.NEVER, PageTranslationState.Translating),
+        )
+        assertEquals(SiteRuleAction.NONE, siteRuleAction(SiteTranslationRule.NEVER, PageTranslationState.Idle))
+        assertEquals(SiteRuleAction.NONE, siteRuleAction(SiteTranslationRule.DEFAULT, PageTranslationState.Idle))
+    }
+
+    @Test
+    fun anAutomaticRunStopsWhenTheSiteSaysNeverWhileItReads() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val bridge = FakeBridge().apply { prepareGate = gate }
+        var rule = SiteTranslationRule.DEFAULT
+        val translator = pageTranslator(bridge, FakeEngine(), currentSiteRule = { rule })
+
+        translator.autoTranslate()
+        advanceUntilIdle()
+        rule = SiteTranslationRule.NEVER
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertTrue(bridge.begins.isEmpty())
+    }
+
+    @Test
+    fun aTapStillTranslatesWhileTheSiteSaysNever() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), currentSiteRule = { SiteTranslationRule.NEVER })
+
+        translator.translate()
+        advanceUntilIdle()
+
+        assertEquals(listOf(1), bridge.begins)
+    }
+
+    // MARK: - Automatic translation
+
+    @Test
+    fun automaticTranslationStaysOffAfterTheOriginalWasShown() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+        translator.showOriginal()
+        advanceUntilIdle()
+
+        translator.autoTranslate()
+        advanceUntilIdle()
+
+        assertEquals(1, bridge.begins.size)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    @Test
+    fun automaticTranslationRunsOnlyFromIdle() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.autoTranslate()
+        advanceUntilIdle()
+        translator.translationReady(1, 1, 0)
+
+        translator.autoTranslate()
+        advanceUntilIdle()
+
+        assertEquals(1, bridge.begins.size)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    @Test
+    fun aRouteInsideAnIdlePageStartsAFreshRun() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+
+        translator.routeChanged(autoApplies = false)
+        advanceUntilIdle()
+        assertTrue(bridge.begins.isEmpty())
+
+        translator.routeChanged(autoApplies = true)
+        advanceUntilIdle()
+        assertEquals(1, bridge.begins.size)
+    }
+
+    // MARK: - The memo
+
+    @Test
+    fun aTranslationIsKeptAcrossRunsOfTheSamePage() = runTest {
+        val bridge = FakeBridge()
+        val engine = FakeEngine()
+        val translator = pageTranslator(bridge, engine)
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+        translator.showOriginal()
+        advanceUntilIdle()
+
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(bridge.begins.last(), 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        // The second request was answered from the memo: the engine saw the
+        // text once, but the page still got an answer of its own, in the run it
+        // asked from.
+        assertEquals(listOf("Hello"), engine.calls)
+        assertEquals(2, bridge.delivers.size)
+        assertEquals(
+            FakeBridge.Delivery(run = bridge.begins.last(), request = 1, items = listOf(0 to "T:Hello")),
+            bridge.delivers.last(),
+        )
+    }
+
+    @Test
+    fun aNewDocumentForgetsTheWordsOfTheOldOne() = runTest {
+        val bridge = FakeBridge()
+        val engine = FakeEngine()
+        val translator = pageTranslator(bridge, engine)
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        translator.reset()
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(bridge.begins.last(), 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        assertEquals(listOf("Hello", "Hello"), engine.calls)
+    }
+
+    // MARK: - Messages
+
+    @Test
+    fun parsesATranslateMessage() {
+        val parsed = parsePageTranslationMessage(
+            """{"type":"translate","run":2,"request":7,"texts":["Hello","World"]}""",
+        )
+
+        assertEquals(PageTranslationMessage.Translate(2, 7, listOf("Hello", "World")), parsed)
+    }
+
+    @Test
+    fun parsesAReadyMessage() {
+        val parsed = parsePageTranslationMessage("""{"type":"ready","run":2,"translated":4,"failed":1}""")
+
+        assertEquals(PageTranslationMessage.Ready(2, 4, 1), parsed)
+        assertEquals(PageTranslationMessage.Ready(3, 0, 0), parsePageTranslationMessage("""{"type":"ready","run":3,"translated":0,"failed":0}"""))
+    }
+
+    @Test
+    fun parsesARouteMessage() {
+        assertEquals(
+            PageTranslationMessage.Route("https://example.com/next"),
+            parsePageTranslationMessage("""{"type":"route","url":"https://example.com/next"}"""),
+        )
+    }
+
+    @Test
+    fun ignoresOtherMessagesAndBadPayloads() {
+        val tooMany = (1..PageTranslationMaxRequestTexts + 1).joinToString(",") { "\"text $it\"" }
+        val tooLong = "x".repeat(5001)
+        val bad = listOf(
+            """{"type":"units","units":[]}""",
+            """{"type":"translate","run":0,"request":1,"texts":["Hello"]}""",
+            """{"type":"translate","run":1,"request":0,"texts":["Hello"]}""",
+            """{"type":"translate","run":1,"request":1,"texts":[]}""",
+            """{"type":"translate","run":1,"request":1,"texts":[$tooMany]}""",
+            """{"type":"ready","run":1,"translated":-1,"failed":0}""",
+            """{"type":"ready","run":1}""",
+            """{"type":"route"}""",
+            """not json""",
+            """[]""",
+        )
+
+        bad.forEach { assertNull(it, parsePageTranslationMessage(it)) }
+    }
+
+    @Test
+    fun unusableTextsAreKeptAsEmptySoEveryIndexIsAnswered() {
+        val tooLong = "x".repeat(PageTranslationMaxText + 1)
+        assertEquals(
+            PageTranslationMessage.Translate(1, 1, listOf("Hallo", "", "")),
+            parsePageTranslationMessage(
+                """{"type":"translate","run":1,"request":1,"texts":["Hallo",1,"$tooLong"]}""",
+            ),
+        )
+    }
+
+    @Test
+    fun readsThePrepareAnswer() {
+        val prepared = parsePageTranslationPrepared(
+            """{"lang":"en","sample":"Some page text","count":12}""",
+        )
+
+        assertEquals(PageTranslationPrepared("en", "Some page text", 12), prepared)
+        // A page that does not declare its language is still readable.
+        assertEquals(
+            PageTranslationPrepared(null, "", 0),
+            parsePageTranslationPrepared("""{"lang":null,"sample":null}"""),
+        )
+        assertNull(parsePageTranslationPrepared("""{"lang":7,"sample":"text"}"""))
+        assertNull(parsePageTranslationPrepared("not json"))
+    }
+
+    // MARK: - Titles
+
+    @Test
+    fun aTitleIsReportedAgainOnANewDocument() {
+        val reported = mutableListOf<String>()
+        val titles = PageTitleReports { reported += it }
+
+        titles.report("Page")
+        titles.report("Page")
+        titles.documentChanged()
+        titles.report("Page")
+
+        assertEquals(listOf("Page", "Page"), reported)
+    }
+
+    @Test
+    fun aTitleReadThatFinishesAfterTheDocumentChangedIsDropped() {
+        val reported = mutableListOf<String>()
+        val titles = PageTitleReports { reported += it }
+        val since = titles.generation
+
+        titles.documentChanged()
+        titles.report("Old page", since)
+
+        assertTrue(reported.isEmpty())
+    }
+
+    // MARK: - Fakes
+
+    private fun TestScope.translationScope() = CoroutineScope(StandardTestDispatcher(testScheduler))
+
+    private fun TestScope.pageTranslator(
+        scripting: PageTranslationScripting,
+        engine: PageTextTranslating,
+        packs: LanguagePacks = FakePacks(),
+        detecting: LanguageDetecting = FakeDetecting("en"),
+        target: String = "de",
+        supportsLanguage: (String) -> Boolean = { true },
+        automaticDownloads: TranslationDownloadPrompts = TranslationDownloadPrompts(),
+        isActive: () -> Boolean = { true },
+        isVisible: () -> Boolean = { true },
+        currentSiteRule: () -> SiteTranslationRule = { SiteTranslationRule.DEFAULT },
+    ): PageTranslator = PageTranslator(
+        scope = translationScope(),
+        scripting = scripting,
+        translatorFor = { _, _ -> engine },
+        packs = packs,
+        detecting = detecting,
+        supportsLanguage = supportsLanguage,
+        targetLanguage = { target },
+        automaticDownloads = automaticDownloads,
+        isActive = isActive,
+        isVisible = isVisible,
+        currentSiteRule = currentSiteRule,
+    )
+
+    /**
+     * The page script's side of the protocol. It answers `prepare` and `begin`
+     * from what the test configured and records every `deliver`; the test posts
+     * the script's own messages by calling the translator.
+     */
+    private class FakeBridge(
+        var prepared: PageTranslationPrepared = PageTranslationPrepared("en", "Some page text"),
+    ) : PageTranslationScripting {
+        data class Delivery(
+            val run: Int,
+            val request: Int,
+            val items: List<Pair<Int, String?>>,
+        )
+
+        var prepares = 0
+        var begins = mutableListOf<Int>()
+        var maxInFlight = 0
+        val delivers = mutableListOf<Delivery>()
+        var restores = 0
+        var documentChanges = 0
+
+        var prepareFails = false
+        var beginFails = false
+        var restoreFails = false
+        var deliverFails = false
+
+        /** Undo attempts that fail, by 1-based call, on top of [restoreFails]. */
+        var failingRestores = mutableSetOf<Int>()
+
+        /** Holds the page read open, so a test can act while it runs. */
+        var prepareGate: CompletableDeferred<Unit>? = null
+
+        /** Holds the undo open, so a newer write can land while it is in flight. */
+        var restoreGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun prepare(): PageTranslationPrepared {
+            prepares++
+            prepareGate?.await()
+            if (prepareFails) error("the page is gone")
+            return prepared
+        }
+
+        override suspend fun begin(run: Int, maxInFlight: Int): Int {
+            begins += run
+            this.maxInFlight = maxInFlight
+            if (beginFails) error("the page is gone")
+            return 1
+        }
+
+        override suspend fun deliver(
+            run: Int,
+            request: Int,
+            items: List<Pair<Int, String?>>,
+        ): Int {
+            delivers += Delivery(run, request, items)
+            if (deliverFails) error("the page never took the answers")
+            return items.count { it.second != null }
+        }
+
+        override suspend fun restore(): Int {
+            val attempt = ++restores
+            restoreGate?.await()
+            if (restoreFails || attempt in failingRestores) error("the page never ran the undo")
+            return 1
+        }
+
+        override fun documentChanged() {
+            documentChanges++
+        }
+    }
+
+    /**
+     * Answers every text with "T:text"; [failFor] makes one call throw, the way
+     * a model that gives up does. [suspendEachCall] lets calls pile up, so a
+     * test can see how many the translator keeps in flight.
+     */
+    private class FakeEngine(
+        private val failFor: (String) -> Boolean = { false },
+        private val suspendEachCall: Boolean = false,
+    ) : PageTextTranslating {
+        val calls = mutableListOf<String>()
+        var closes = 0
+        var mostInFlight = 0
+        private var inFlight = 0
+
+        override suspend fun translate(text: String): String {
+            calls += text
+            inFlight++
+            mostInFlight = maxOf(mostInFlight, inFlight)
+            try {
+                if (suspendEachCall) yield()
+                if (failFor(text)) error("engine down")
+                return "T:$text"
+            } finally {
+                inFlight--
+            }
+        }
+
+        override fun close() {
+            closes++
+        }
+    }
+
+    private class FakePacks(
+        private val downloaded: Boolean = true,
+        /** Holds the first pack's download open, so a test can end the run. */
+        private val downloadGate: CompletableDeferred<Unit>? = null,
+    ) : LanguagePacks {
+        val downloads = mutableListOf<String>()
+
+        override suspend fun isDownloaded(lang: String): Boolean = downloaded
+
+        override suspend fun download(lang: String) {
+            downloads += lang
+            if (downloads.size == 1) downloadGate?.await()
+        }
+    }
+
+    private class FakeDetecting(private val result: String?) : LanguageDetecting {
+        override suspend fun detect(sample: String): String? = result
+    }
+
+    /** A detector that is not ready for its first [failures] calls. */
+    private class FlakyDetecting(
+        private val failures: Int,
+        private val result: String?,
+    ) : LanguageDetecting {
+        var calls = 0
+
+        override suspend fun detect(sample: String): String? {
+            calls++
+            if (calls <= failures) error("the model is not here yet")
+            return result
+        }
+    }
+}

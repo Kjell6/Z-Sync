@@ -1,0 +1,726 @@
+// Adapted from Leo9481's Z-Sync fork (MIT).
+import Foundation
+import Observation
+
+/// What the open page does when the reader picks a site rule.
+enum SiteRulePageAction: Equatable {
+    case none
+    case translate
+    case showOriginal
+}
+
+/// Translates the page on screen with the on-device engine, one tab at a time.
+///
+/// The page script owns the page: what to translate, in which order, how many
+/// requests at once and which answers are stale. This type is the text
+/// translator it asks plus the per-tab state machine: prepare, recognise the
+/// language, open Apple's session, answer every request, stop the spinner when
+/// the page says it is ready.
+@MainActor
+@Observable
+final class PageTranslator {
+    private(set) var state: PageTranslationState = .idle
+    /// The page's language, named for the reader, once it is known.
+    private(set) var pageLanguage: String?
+    /// The languages the session host should open a session for. A new value
+    /// asks for a new session, or re-opens the one for the same languages.
+    private(set) var request: PageTranslationRequest?
+
+    /// Every failure, so the browser can say what happened in its toast.
+    @ObservationIgnored var onFailure: ((PageTranslationFailure, String?) -> Void)?
+
+    /// How many requests the page may keep with the engine at once. Apple's
+    /// session answers one at a time, so two give the page a short queue of its
+    /// own without piling work up behind a slow paragraph.
+    static let maxInFlight = 2
+    /// Past this many texts the memo starts over, so a page that never stops
+    /// adding text cannot grow it forever.
+    static let memoLimit = 5000
+
+    @ObservationIgnored private let script: PageTranslationScripting
+    /// Only the tests hand a target in; the app takes the one from Settings
+    /// when a run starts, so a change there applies to the next page.
+    @ObservationIgnored private let target: PageTranslationTarget?
+    /// Only the tests hand an engine in; the app's comes from the session host.
+    @ObservationIgnored private let engine: PageTextTranslating?
+    @ObservationIgnored private let preferences: PreferencesStoring
+    /// Whether Apple can do this pair, asked before a session is requested.
+    @ObservationIgnored private let availability: PageTranslationAvailability
+    /// How long Apple may take to open a session before the run gives up.
+    @ObservationIgnored private let sessionTimeout: Duration
+
+    /// The run the page is translating for. Everything that arrives naming an
+    /// older run belongs to a page that no longer wants it.
+    @ObservationIgnored private var job: Job?
+    /// Numbers the runs of this tab, so every one has a token of its own.
+    @ObservationIgnored private var lastRun = 0
+    /// Ends the run when no session arrives in time.
+    @ObservationIgnored private var timeout: Task<Void, Never>?
+    /// Keeps Apple's session open for the run: the session is only valid while
+    /// the task it was handed to runs.
+    @ObservationIgnored private var sessionHold: CheckedContinuation<Void, Never>?
+    /// What was already translated for this pair of languages: the same source
+    /// text gets the same target text without asking again.
+    @ObservationIgnored private var memo: [String: String] = [:]
+    @ObservationIgnored private var memoLanguage: String?
+    @ObservationIgnored private var memoTarget: String?
+    /// The reader showed the original on this document: automatic translation
+    /// stays off until the next one.
+    @ObservationIgnored private var autoOptedOut = false
+    /// Counts documents, so an answer that arrives after a new one committed
+    /// leaves the new document's state alone.
+    @ObservationIgnored private var documentGeneration = 0
+    /// Whether anything of the run may have reached the page. Set before
+    /// results are sent: a write that fails can still have landed in part, so a
+    /// run that ends afterwards must leave the undo on offer.
+    @ObservationIgnored private var wroteToPage = false
+    /// Whether the reader is looking at this page. Apple's session is handed to
+    /// the page on screen only, so an automatic request made in a background
+    /// tab waits for the tab to come to the front instead of timing out.
+    @ObservationIgnored private var isPageOnScreen = true
+    /// Automatic translation asked for while the page was out of sight.
+    @ObservationIgnored private var autoTranslationPending = false
+    /// The document that asked for it: one that committed since decides for
+    /// itself, and its own rule check says what to do.
+    @ObservationIgnored private var autoTranslationPendingDocument = 0
+
+    private struct Job {
+        let run: Int
+        /// BCP-47 of the page's language.
+        var language: String
+        let target: String
+        /// Automatic translation: a page that stays as it is says nothing.
+        let quiet: Bool
+        /// The engine this run translates with, once Apple's session is open.
+        var engine: PageTextTranslating?
+        /// Request numbers the page already asked for in this run. A repeat is
+        /// ignored rather than answered twice.
+        var requests: Set<Int> = []
+        /// The reader dismissed Apple's download: the run ends without a toast.
+        var cancelled = false
+        /// Why the engine gave up, when it was more than a plain failure: the
+        /// page's `ready` says it instead of the generic retry message.
+        var failure: PageTranslationFailure?
+    }
+
+    init(
+        script: PageTranslationScripting,
+        target: PageTranslationTarget? = nil,
+        engine: PageTextTranslating? = nil,
+        preferences: PreferencesStoring = AppServices.preferences,
+        availability: @escaping PageTranslationAvailability = { source, target in
+            await PageTranslationAvailabilityCheck.status(from: source, to: target)
+        },
+        sessionTimeout: Duration = .seconds(15)
+    ) {
+        self.script = script
+        self.target = target
+        self.engine = engine
+        self.preferences = preferences
+        self.availability = availability
+        self.sessionTimeout = sessionTimeout
+    }
+
+    /// The language this run translates into: the one chosen in Settings.
+    private var currentTarget: PageTranslationTarget {
+        target ?? .current(preferences)
+    }
+
+    /// Apple's on-device translation needs iOS 18. On 17 the row is absent and
+    /// none of this runs.
+    static var isAvailable: Bool {
+        if #available(iOS 18.0, *) { return true }
+        return false
+    }
+
+    /// Whether the reader's rules translate a page of their own accord: a web
+    /// page, never one a site was marked "Never translate" for, and "Always
+    /// translate" even with the switch in Settings off.
+    static func shouldAutoTranslate(rule: SiteTranslationRule, autoEnabled: Bool, url: URL?) -> Bool {
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
+        guard rule != .never else { return false }
+        return rule == .always || autoEnabled
+    }
+
+    /// What the open page does when the reader picks a site rule. Only
+    /// "Always" and "Never" act on the page on screen, and only from the
+    /// states where that means something: an idle page can be translated, a
+    /// translated one can go back to its original.
+    static func pageAction(for rule: SiteTranslationRule, state: PageTranslationState) -> SiteRulePageAction {
+        switch rule {
+        case .always:
+            switch state {
+            case .idle, .failed: return .translate
+            case .preparing, .translating, .translated: return .none
+            }
+        case .never:
+            switch state {
+            // Preparing included: a run that has not written anything yet must
+            // not go on to translate a page the reader said no to.
+            case .preparing, .translating, .translated: return .showOriginal
+            case .idle, .failed: return .none
+            }
+        case .default:
+            return .none
+        }
+    }
+
+    /// A run is on its way: the row shows a spinner and a second tap cancels.
+    var isWorking: Bool {
+        state == .preparing || state == .translating
+    }
+
+    // MARK: - The row
+
+    /// Collects the page's text, recognises its language and starts a run. The
+    /// session host takes over once Apple's session arrives.
+    func translate() async {
+        await start(quiet: false)
+    }
+
+    /// The site's "Always translate" rule asked for the page, not the reader.
+    /// It starts the same run a tap does.
+    func translateFromRule() async {
+        await start(quiet: false)
+    }
+
+    /// The same on the reader's behalf rather than their tap: a page that
+    /// cannot be translated just stays as it is, without a toast.
+    func autoTranslate() async {
+        await start(quiet: true)
+    }
+
+    /// The tab came to the front. A translation the rules asked for while the
+    /// page was in the background starts here, the way Android does it: its
+    /// session could not have been opened off screen. [autoApplies] asks the
+    /// reader's rules again: they may have been changed while the page was
+    /// away, and the answer for this document is the one that counts.
+    func pageDidBecomeActive(autoApplies: @escaping @MainActor () -> Bool) {
+        guard !isPageOnScreen else { return }
+        isPageOnScreen = true
+        guard autoTranslationPending else { return }
+        autoTranslationPending = false
+        // The request belongs to the document that made it: one that committed
+        // since was dropped by `reset`, and its own rule check decides for it.
+        guard autoTranslationPendingDocument == documentGeneration else { return }
+        let document = documentGeneration
+        Task { @MainActor [weak self] in
+            // The rules are asked when the request is taken up, not when it
+            // was made: the reader may have switched automatic translation off
+            // in between, and the page may have moved on.
+            guard let self, self.documentGeneration == document, autoApplies() else { return }
+            await self.autoTranslate()
+        }
+    }
+
+    /// The tab went to the back: a run it still has ends with its session, and
+    /// an automatic request waits for the page to be looked at again.
+    func pageDidLeaveScreen() {
+        isPageOnScreen = false
+    }
+
+    private func start(quiet: Bool) async {
+        // The reader showed the original of this document: automatic
+        // translation must not put it back, even when a page that was still
+        // loading asked after the undo answered. A tap, and automatic
+        // translation on the next document, are not affected.
+        if quiet, autoOptedOut { return }
+        switch state {
+        case .idle, .failed:
+            break
+        case .preparing, .translating, .translated:
+            // Already being translated, or translated: a second tap is the
+            // row's own "show original".
+            return
+        }
+        // A background tab has no session to translate with, so the run waits
+        // for the reader to look at the page instead of asking for one that
+        // cannot arrive.
+        if quiet, !isPageOnScreen {
+            autoTranslationPending = true
+            autoTranslationPendingDocument = documentGeneration
+            return
+        }
+        // The reader asked again: the page may be translated once more.
+        if !quiet { autoOptedOut = false }
+        endRun()
+        state = .preparing
+        pageLanguage = nil
+        let run = beginRun(quiet: quiet)
+        let target = currentTarget
+
+        let preparation: PageTranslationPreparation
+        do {
+            preparation = try await script.prepare()
+        } catch {
+            await fail(.engine, run: run, quiet: quiet)
+            return
+        }
+        // Show original or a new document while the script was still reading
+        // the page: the late answer belongs to a page nobody is waiting for.
+        guard isCurrent(run) else { return }
+
+        guard let language = PageLanguage.detect(sample: preparation.sample, declared: preparation.language) else {
+            await fail(.unknownLanguage, run: run, quiet: quiet)
+            return
+        }
+        pageLanguage = PageLanguage.displayName(for: language.identifier)
+        // Same language: the page stays exactly as it is.
+        guard !PageLanguage.isSame(language, as: target) else {
+            await fail(.sameLanguage, run: run, quiet: quiet)
+            return
+        }
+        guard var started = job, started.run == run else { return }
+        started.language = language.identifier
+        job = started
+        // Nothing to translate: no session is worth opening, and the page
+        // stays as it is.
+        guard preparation.count > 0 else {
+            endRun()
+            state = .idle
+            return
+        }
+
+        if let engine {
+            // A test engine is there already: no session to wait for.
+            await startRun(engine: engine, run: run)
+            return
+        }
+
+        // Apple answers first: a pair it will never do fails here instead of
+        // leaving the spinner up until the reader gives up.
+        let status = await availability(
+            Locale.Language(identifier: language.identifier),
+            Locale.Language(identifier: target.languageCode)
+        )
+        guard isCurrent(run) else { return }
+        guard status != .unsupported else {
+            await fail(.unsupportedPair, run: run, quiet: quiet)
+            return
+        }
+        request = PageTranslationRequest(id: UUID(), source: language.identifier, target: target.languageCode)
+        startTimeout(run: run, quiet: quiet)
+    }
+
+    /// The session host hands Apple's session over. The session is only valid
+    /// while the closure that called this runs, so this stays until the run
+    /// ends and the session with it. [requestID] is the request the host opened
+    /// the session for: a session that reaches this after a newer run published
+    /// its request is not this run's, so it must not consume it.
+    ///
+    /// A session cancelled by the page leaving the screen ends its run: the
+    /// text written so far stays, and the page's own row offers the undo.
+    @available(iOS 18.0, *)
+    func resume(with engine: PageTextTranslating, requestID: UUID) async {
+        guard let job, job.engine == nil,
+              let request = self.request, requestID == request.id else { return }
+        timeout?.cancel()
+        timeout = nil
+        await startRun(engine: engine, run: job.run)
+        guard isCurrent(job.run) else { return }
+        await holdSession(for: job.run)
+    }
+
+    /// Back to the page as it was written. On this document automatic
+    /// translation stays off: the reader said no once. A run still preparing
+    /// ends here too: nothing it started may reach the page afterwards.
+    func showOriginal() async {
+        autoOptedOut = true
+        endRun()
+        // A retry on the same document starts a run of its own, numbered after
+        // this one: the state it is in is not this restore's to change.
+        let document = documentGeneration
+        let operation = lastRun
+        let restored = await restorePage()
+        // A new document while the page was restored has its own state.
+        guard document == documentGeneration, operation == lastRun else { return }
+        // The translated text is still on the page when the undo failed: say
+        // so, so the row keeps offering Show original for another try.
+        state = restored ? .idle : .translated
+    }
+
+    /// A new document: nothing on it is translated. No call into the page: the
+    /// world holding the translation went with the old document.
+    func reset() {
+        documentGeneration &+= 1
+        endRun()
+        state = .idle
+        pageLanguage = nil
+        autoOptedOut = false
+        autoTranslationPending = false
+        // The next document may use the same words differently: what this one
+        // held has no place in memory once it is gone.
+        memo.removeAll(keepingCapacity: false)
+        memoLanguage = nil
+        memoTarget = nil
+    }
+
+    /// The page moved to another address within its own document, without a
+    /// new one loading (a SPA route). A translated page needs nothing: the page
+    /// script feeds its new text to the run already going. A page that is not
+    /// translated starts only when the rules say so, and only if the reader did
+    /// not show the original on this document.
+    func routeChanged(autoApplies: Bool) async {
+        switch state {
+        case .idle, .failed: break
+        case .preparing, .translating, .translated: return
+        }
+        guard autoApplies, !autoOptedOut else { return }
+        await autoTranslate()
+    }
+
+    // MARK: - What the page asks
+
+    /// A `translate` message: the page wants these texts. Every index is
+    /// answered exactly once — with the translation, or with nil when the
+    /// engine had none — since an unanswered index holds the page's pump.
+    func receive(_ ask: PageTranslationTextRequest) {
+        guard var job, job.run == ask.run, let engine = job.engine else { return }
+        switch state {
+        case .preparing, .translating, .translated:
+            break
+        case .idle, .failed:
+            return
+        }
+        // A repeated message is answered once: the page sent it once.
+        guard job.requests.insert(ask.request).inserted else { return }
+        self.job = job
+        let run = job.run
+        Task { @MainActor [weak self] in
+            await self?.answer(ask, engine: engine, run: run)
+        }
+    }
+
+    /// The page says every unit it had on screen is answered: the spinner stops
+    /// here, and a page the engine had nothing for goes back to its own text.
+    /// A page with nothing on screen to translate is not a failure: its run
+    /// goes on for the rest of the page.
+    func receive(_ ready: PageTranslationReady) {
+        guard let job, ready.run == job.run else { return }
+        switch state {
+        case .preparing, .translating:
+            break
+        case .idle, .failed, .translated:
+            return
+        }
+        timeout?.cancel()
+        timeout = nil
+        if ready.translated > 0 {
+            state = .translated
+            return
+        }
+        if ready.failed > 0 {
+            let run = job.run
+            let quiet = job.quiet
+            // Why the engine gave up, when it said something more specific
+            // than "it failed": an unsupported pair keeps its own message.
+            let reason = job.failure ?? .engine
+            // The reader dismissed Apple's download: nothing went wrong, so
+            // the page goes back quietly with no toast.
+            if job.cancelled {
+                endRun()
+                state = .idle
+                // The undo belongs to this run on this document: a retry that
+                // started before the task runs owns the page's script now, and
+                // restoring would stop it.
+                let document = documentGeneration
+                let operation = lastRun
+                Task { @MainActor [weak self] in
+                    guard let self, self.documentGeneration == document, self.lastRun == operation else { return }
+                    _ = await self.restorePage()
+                }
+                return
+            }
+            Task { @MainActor [weak self] in
+                await self?.fail(reason, run: run, quiet: quiet)
+            }
+            return
+        }
+        // Nothing on screen needed translating (an image-only viewport, say):
+        // the spinner still stops, and the run goes on for the rest of the page
+        // the script is still pumping.
+        state = .translated
+    }
+
+    // MARK: - One request
+
+    /// Translates one request and hands the answers back as they come. The page
+    /// gets one `deliver` per group the engine finishes with, and nil for every
+    /// index the engine did not answer, so its pump never waits on one the
+    /// app forgot.
+    private func answer(_ ask: PageTranslationTextRequest, engine: PageTextTranslating, run: Int) async {
+        prepareMemo(for: run)
+        var answered = Set<Int>()
+        /// The distinct texts to ask for, and every index of the request each
+        /// one stands for: the same text is translated once, but each index
+        /// gets its own answer.
+        var order: [String] = []
+        var waiting: [String: [Int]] = [:]
+        var known: [(index: Int, text: String?)] = []
+        for (index, text) in ask.texts.enumerated() {
+            if text.isEmpty {
+                known.append((index, nil))
+                answered.insert(index)
+            } else if let done = memo[text] {
+                known.append((index, done))
+                answered.insert(index)
+            } else {
+                if waiting[text] == nil { order.append(text) }
+                waiting[text, default: []].append(index)
+            }
+        }
+        if !known.isEmpty {
+            wroteToPage = true
+            do {
+                try await deliver(known, run: run, request: ask.request)
+            } catch {
+                // The page could not take an answer: it keeps waiting for it,
+                // so the run ends and the page goes back to its own text.
+                await fail(.engine, run: run, quiet: job?.quiet ?? false)
+                return
+            }
+        }
+        guard !order.isEmpty, isCurrent(run) else { return }
+        do {
+            try await engine.translate(order) { [weak self] group in
+                // A restore, a reset or a new run while the engine worked: the
+                // late answer belongs to a page that is gone.
+                guard let self, self.isCurrent(run) else { throw PageTranslationCancelled() }
+                var items: [(index: Int, text: String?)] = []
+                for answer in group {
+                    guard order.indices.contains(answer.index) else { continue }
+                    let original = order[answer.index]
+                    // No answer for this text: leave it as the page has it.
+                    guard !answer.text.isEmpty else { continue }
+                    self.memo[original] = answer.text
+                    for index in waiting[original] ?? [] where !answered.contains(index) {
+                        answered.insert(index)
+                        items.append((index, answer.text))
+                    }
+                }
+                guard !items.isEmpty else { return }
+                // Sending is what makes the undo necessary: a write that fails
+                // can still have landed in part.
+                self.wroteToPage = true
+                try await self.deliver(items, run: run, request: ask.request)
+            }
+        } catch {
+            // A page WebKit cannot hand the answers to: no retry, the run ends
+            // so the page goes back instead of waiting on them forever.
+            if error is PageDeliveryFailed {
+                await fail(.engine, run: run, quiet: job?.quiet ?? false)
+                return
+            }
+            switch failure(for: error) {
+            // Apple's download was dismissed: the page's own `ready` says the
+            // run failed, and the browser stays quiet about it.
+            case .none: markCancelled(run: run)
+            // Kept for `ready`: an unsupported pair says so instead of the
+            // generic failure.
+            case .some(let reason): markFailure(reason, run: run)
+            }
+        }
+        // Every index is answered, the ones the engine left out with nil: the
+        // page can go on to its next request instead of waiting for them.
+        guard isCurrent(run) else { return }
+        let missing = ask.texts.indices.filter { !answered.contains($0) }
+        if !missing.isEmpty {
+            do {
+                try await deliver(missing.map { (index: $0, text: nil) }, run: run, request: ask.request)
+            } catch {
+                await fail(.engine, run: run, quiet: job?.quiet ?? false)
+                return
+            }
+        }
+        if memo.count > Self.memoLimit { memo.removeAll(keepingCapacity: true) }
+    }
+
+    /// Hands one group of answers to the page. A page that went away gets
+    /// nothing: the run it belonged to is over. A page WebKit cannot hand the
+    /// answers to throws instead: the run must end, since the page keeps
+    /// waiting for indices it will never see.
+    private func deliver(_ items: [(index: Int, text: String?)], run: Int, request: Int) async throws {
+        guard isCurrent(run), !items.isEmpty else { return }
+        do {
+            _ = try await script.deliver(run: run, request: request, items: items)
+        } catch {
+            throw PageDeliveryFailed()
+        }
+    }
+
+    /// The memo belongs to a pair of languages: what this page held in the last
+    /// one has no place in the next.
+    private func prepareMemo(for run: Int) {
+        let language = job?.language ?? ""
+        let target = job?.target ?? ""
+        guard memoLanguage != language || memoTarget != target else { return }
+        guard let job, job.run == run else { return }
+        memo.removeAll(keepingCapacity: true)
+        memoLanguage = language
+        memoTarget = target
+    }
+
+    // MARK: - The run
+
+    /// Starts a run under a token of its own. The token is what an answer is
+    /// checked against: everything from an older run is ignored.
+    private func beginRun(quiet: Bool) -> Int {
+        lastRun += 1
+        job = Job(
+            run: lastRun,
+            language: "",
+            target: currentTarget.languageCode,
+            quiet: quiet,
+            engine: engine
+        )
+        wroteToPage = false
+        return lastRun
+    }
+
+    /// Starts the page's pump for this run. The engine is in place first, so a
+    /// request the page posts while `begin` is still on its way is answered
+    /// with this run's session.
+    private func startRun(engine: PageTextTranslating, run: Int) async {
+        guard isCurrent(run) else { return }
+        job?.engine = engine
+        state = .translating
+        do {
+            try await script.begin(run: run, maxInFlight: Self.maxInFlight)
+        } catch {
+            await fail(.engine, run: run, quiet: job?.quiet ?? false)
+        }
+    }
+
+    /// Apple shows its download sheet only after the session host ran its
+    /// closure. No session by now means none is coming, so the page stops
+    /// waiting instead of spinning until the reader gives up.
+    private func startTimeout(run: Int, quiet: Bool) {
+        timeout?.cancel()
+        timeout = Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: self.sessionTimeout)
+            guard !Task.isCancelled, self.isCurrent(run), self.request != nil else { return }
+            await self.fail(.engine, run: run, quiet: quiet)
+        }
+    }
+
+    /// Keeps the session's task alive for the run: the session is only valid
+    /// while the closure that opened it runs, so this ends when the run does.
+    private func holdSession(for run: Int) async {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard isCurrent(run), sessionHold == nil else {
+                    continuation.resume()
+                    return
+                }
+                sessionHold = continuation
+            }
+        } onCancel: {
+            // The page left the screen: its session went with it. What was
+            // written stays, and the row still offers the undo.
+            Task { @MainActor [weak self] in
+                self?.sessionWasCancelled(run: run)
+            }
+        }
+    }
+
+    /// The page left the screen mid-run. The run ends without a call into the
+    /// page: nothing may write to a page that is no longer there to be seen.
+    /// A run that wrote nothing leaves nothing to undo, so the next eligible
+    /// route on this document may start a run of its own.
+    private func sessionWasCancelled(run: Int) {
+        guard isCurrent(run) else { return }
+        let wrote = wroteToPage
+        endRun()
+        switch state {
+        case .preparing, .translating, .translated:
+            state = wrote ? .translated : .idle
+        case .idle, .failed:
+            break
+        }
+    }
+
+    /// Why the engine gave up, or nil when the reader dismissed Apple's own
+    /// download view: that is not a failure and is not reported.
+    private func failure(for error: Error) -> PageTranslationFailure? {
+        if error is PageTranslationCancelled || error is CancellationError { return nil }
+        if error is PageTranslationUnsupportedPair { return .unsupportedPair }
+        return .engine
+    }
+
+    /// The reader dismissed the download: the page's own `ready` ends the run
+    /// quietly instead of the browser reporting a failure.
+    private func markCancelled(run: Int) {
+        guard var job, job.run == run else { return }
+        job.cancelled = true
+        self.job = job
+    }
+
+    /// Keeps what the engine said about this run, so the page's own `ready` can
+    /// say it instead of the generic failure. A plain engine error is what
+    /// `ready` says anyway, so it is not kept.
+    private func markFailure(_ failure: PageTranslationFailure, run: Int) {
+        guard failure != .engine, var job, job.run == run else { return }
+        job.failure = failure
+        self.job = job
+    }
+
+    /// A page that stays in its own language ends here, whatever the reason:
+    /// the run is over, the page script's observers stop, and the page goes
+    /// back to its own text. A manual try says why in the browser's toast; an
+    /// automatic one just leaves the page as the reader found it.
+    private func fail(_ failure: PageTranslationFailure, run: Int, quiet: Bool) async {
+        guard isCurrent(run) else { return }
+        // A run can write a group and then fail: the page may hold translated
+        // text that the undo has to be able to take back.
+        let wrote = wroteToPage
+        let language = pageLanguage
+        endRun()
+        state = quiet ? .idle : .failed(failure)
+        if !quiet { onFailure?(failure, language) }
+        // Nothing may have been written, and the page answers that at once; it
+        // also disconnects the observers a started script put in place.
+        //
+        // A reader who retries on this document starts a run numbered after
+        // this one: what this restore answers is not the retry's state to
+        // change, whatever it says.
+        let document = documentGeneration
+        let operation = lastRun
+        let restored = await restorePage()
+        guard document == documentGeneration, operation == lastRun else { return }
+        // The original did not come back: the row keeps offering it for another
+        // try instead of pretending the page is its own again.
+        if !restored, wrote { state = .translated }
+    }
+
+    /// Puts the page's own text back and answers whether the page said it did.
+    private func restorePage() async -> Bool {
+        do {
+            try await script.restore()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Stops the run. Later answers from it name a token no longer in hand, and
+    /// the page script ignores the ones that reach it after its own restore.
+    private func endRun() {
+        timeout?.cancel()
+        timeout = nil
+        job = nil
+        request = nil
+        wroteToPage = false
+        releaseSession()
+    }
+
+    private func releaseSession() {
+        guard let sessionHold else { return }
+        self.sessionHold = nil
+        sessionHold.resume()
+    }
+
+    private func isCurrent(_ run: Int) -> Bool {
+        job?.run == run
+    }
+}

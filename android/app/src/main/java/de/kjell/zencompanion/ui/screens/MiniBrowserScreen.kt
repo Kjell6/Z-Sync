@@ -91,6 +91,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -141,6 +142,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.webkit.WebViewFeature
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.util.FriendlyError
 import de.kjell.zencompanion.sync.ZenSpaces
@@ -159,11 +161,20 @@ import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.downloadPercent
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.downloadSummary
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationMessage
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
+import de.kjell.zencompanion.ui.browser.translation.SiteRuleAction
+import de.kjell.zencompanion.ui.browser.translation.parsePageTranslationMessage
+import de.kjell.zencompanion.ui.browser.translation.showTranslationFailure
+import de.kjell.zencompanion.ui.browser.translation.siteRuleAction
+import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.data.BrowserVisit
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
+import de.kjell.zencompanion.data.TranslationSettings
+import de.kjell.zencompanion.data.shouldAutoTranslate
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.components.nonBrowserApp
@@ -258,6 +269,25 @@ fun MiniBrowserScreen(
     }
     val openPages by pages.store.pages.collectAsState()
     val session = pages.active
+    // The reader covers this page the way the overview does: while it is open
+    // the download question cannot be shown, so automatic preparation waits.
+    val readerOpen = session?.let { active ->
+        val activeState by active.viewModel.state.collectAsState()
+        activeState.readerArticle != null
+    } ?: false
+    // A page that just came on screen can ask for the language pack it needs:
+    // the download question is only shown on the page the reader looks at.
+    // The site rule may have changed while this tab waited in the background,
+    // so the current document is checked again before the run resumes. The tab
+    // overview and the reader cover the page without changing the active tab,
+    // so closing either counts as the page coming on screen.
+    LaunchedEffect(session?.id, showOverview, readerOpen) {
+        if (showOverview || readerOpen) return@LaunchedEffect
+        val tab = session ?: return@LaunchedEffect
+        if (autoTranslationApplies(context, tab, tab.viewModel.state.value.currentUrl)) {
+            tab.translation.pageBecameActive()
+        }
+    }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val statusBars = WindowInsets.statusBars
@@ -391,6 +421,9 @@ fun MiniBrowserScreen(
         privateCoverHolds = false
         // Faded in as the page lifts off: covered from the start, without a cut.
         if (page.isPrivate) scope.launch { privateCoverFade.animateTo(1f, tween(220)) }
+        // Covered from this moment, before the next frame says so: a page
+        // still preparing may not claim the download question behind the deck.
+        page.onScreen = false
         showOverview = true
         pages.capture(page)
     }
@@ -423,6 +456,7 @@ fun MiniBrowserScreen(
         val card = cardPose()
         if (card == null) {
             settleFloatingPage()
+            pages.active?.onScreen = false
             showOverview = true
             overviewControls = true
             return
@@ -748,6 +782,7 @@ fun MiniBrowserScreen(
                     session = session,
                     pages = pages,
                     signedIn = signedIn,
+                    pageVisible = !showOverview,
                     pageCount = openPages.size,
                     currentSpace = currentSpace,
                     allSpaces = allSpaces,
@@ -1001,6 +1036,8 @@ private fun BrowserPageScreen(
     pages: BrowserPages,
     /** Signed out the bar has no pin control. */
     signedIn: Boolean,
+    /** The page itself is on screen, not covered by the tab overview. */
+    pageVisible: Boolean,
     pageCount: Int,
     currentSpace: ZenSpaces.ZenSpace,
     allSpaces: List<ZenSpaces.ZenSpace>,
@@ -1041,6 +1078,13 @@ private fun BrowserPageScreen(
     // Keyed: a collector carried over to another page reads the old page's
     // state for its first frames, and the bar would show that page's colors.
     val state by key(session.id) { viewModel.state.collectAsState() }
+    // This page's translation, as the menu and the download question show it.
+    val translation by key(session.id) { session.translation.state.collectAsState() }
+    // Without the message listener no page script can report back, so the row
+    // would only ever sit at "Translating…".
+    val translationSupported = remember {
+        WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+    }
     // The browser's downloads, not this page's: a popup that started a file
     // may be gone while the capsule still reports it here.
     val downloadTasks by BrowserDownloadCentre.tasks.collectAsState()
@@ -1095,6 +1139,14 @@ private fun BrowserPageScreen(
             session.opensWithSearch = false
             viewModel.beginAddressEdit()
         }
+    }
+
+    // A translation that could not happen says why once, then the menu goes
+    // back to its plain label so the next tap can try again.
+    LaunchedEffect(translation) {
+        val failed = translation as? PageTranslationState.Failed ?: return@LaunchedEffect
+        showTranslationFailure(context, failed.reason)
+        session.translation.clearFailure()
     }
 
     // The composer is only composed while the address is being edited, so the
@@ -1158,6 +1210,16 @@ private fun BrowserPageScreen(
     val effectiveUrl = state.failedUrl.takeIf { state.pageError != null && it.isNotEmpty() }
         ?: webView?.url
         ?: state.currentUrl.ifEmpty { session.startUrl }
+
+    // "Translate page" needs a web document to read: an empty new tab has
+    // nothing to translate, and neither has a failed load, whose error panel
+    // stands where no page is. The row stays while a translation is under way
+    // or done, so "Show original" is always there to put the page back.
+    val canTranslatePage = translationSupported && (
+        translation.isBusy ||
+            translation is PageTranslationState.Translated ||
+            (state.pageError == null && effectiveUrl.isNotEmpty() && effectiveUrl != "about:blank")
+        )
 
     /** One path for typed text, a tapped suggestion and a suggestion search. */
     fun openAddressTarget(target: String) {
@@ -1238,6 +1300,51 @@ private fun BrowserPageScreen(
                 bars.isAppearanceLightStatusBars = lightStatusBars
                 bars.isAppearanceLightNavigationBars = lightNavigationBars
             }
+        }
+    }
+
+    // Asking for a language pack: one clear question before about 30 MB comes
+    // down. Nothing of the page leaves the phone. Outside the bar's layout, so
+    // tucking the bar away does not take the question with it. Only the page on
+    // screen asks: a background page's question would cover another page, and
+    // the tab overview covers this one until the reader comes back. The reader
+    // covers this page too, and so does a fullscreen video, so the question
+    // waits until it closes.
+    if (pageVisible &&
+        session === pages.active &&
+        state.readerArticle == null &&
+        !requests.isFullscreen
+    ) {
+        (translation as? PageTranslationState.NeedsDownload)?.let { download ->
+            AlertDialog(
+                onDismissRequest = { session.translation.cancelDownload() },
+                title = { Text(stringResource(R.string.browser_translate_download_title)) },
+                text = {
+                    Text(
+                        stringResource(
+                            R.string.browser_translate_download_text,
+                            translationLanguageName(download.sourceLang),
+                            translationLanguageName(download.targetLang),
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { session.translation.confirmDownload() },
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(stringResource(R.string.browser_translate_download_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { session.translation.cancelDownload() },
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                },
+            )
         }
     }
 
@@ -1382,6 +1489,7 @@ private fun BrowserPageScreen(
                     pages = pages,
                     active = session,
                     requests = requests,
+                    pageVisible = pageVisible,
                     offset = { pageSwipe.value },
                     gap = pageGapPx,
                     offersNewPage = offersNewPage,
@@ -1628,6 +1736,7 @@ private fun BrowserPageScreen(
                         },
                         onTogglePrivate = { pages.setPrivate(session, !session.isPrivate) },
                         permissions = session.permissions,
+                        translationRules = session.translationRules,
                         onPickSuggestion = { suggestion ->
                             openAddressTarget(viewModel.selectSuggestion(suggestion))
                             finishAddressEdit()
@@ -1704,6 +1813,26 @@ private fun BrowserPageScreen(
                                 ContentBlocking.update(blockingSettings.withSite(category, host, on))
                                 // The page reloads so the new switches apply.
                                 session.blockingReload++
+                            }
+                        },
+                        translation = translation,
+                        canTranslatePage = canTranslatePage,
+                        onTranslateRow = {
+                            // The menu closes like the reader row's does.
+                            viewModel.collapseMenu()
+                            if (translation.isBusy || translation is PageTranslationState.Translated) {
+                                session.translation.showOriginal()
+                            } else {
+                                session.translation.translate()
+                            }
+                        },
+                        onTranslationRuleChange = { rule ->
+                            // A rule the reader picked acts on the open page at
+                            // once, the same calls the translate row makes.
+                            when (siteRuleAction(rule, translation)) {
+                                SiteRuleAction.TRANSLATE -> session.translation.translate()
+                                SiteRuleAction.SHOW_ORIGINAL -> session.translation.showOriginal()
+                                SiteRuleAction.NONE -> Unit
                             }
                         },
                         barColor = barColor,
@@ -1863,6 +1992,8 @@ private fun PageStack(
     active: PageSession,
     /** The screen's page requests, shared with the long-press menu outside the stack. */
     requests: BrowserPageRequests,
+    /** The page itself is on screen, not covered by the tab overview. */
+    pageVisible: Boolean,
     offset: () -> Float,
     gap: Float,
     offersNewPage: Boolean,
@@ -1873,6 +2004,7 @@ private fun PageStack(
     onHitLongPress: (BrowserHitMenu) -> Unit,
     onPullRefresh: () -> Unit,
 ) {
+    val context = LocalContext.current
     val openPages by pages.store.pages.collectAsState()
     val switchingOrder by pages.store.switchingOrder.collectAsState()
     val (previous, next) = remember(openPages, switchingOrder, active.id) { pages.store.neighbours() }
@@ -1918,6 +2050,10 @@ private fun PageStack(
 
     for (session in pages.live) {
         key(session.id) {
+            // The download question is only shown on the page on screen: the
+            // active page stays composed behind the tab overview, so being the
+            // active tab is not enough while something covers it.
+            SideEffect { session.onScreen = pageVisible && session.id == active.id }
             val viewModel = session.viewModel
             val state by viewModel.state.collectAsState()
             Box(
@@ -1964,8 +2100,19 @@ private fun PageStack(
                         pageThemeColor = state.siteThemeColor,
                         savedHistory = { pages.takeHistory(session) },
                         takePopup = { session.pendingPopup.also { session.pendingPopup = null } },
-                        onWebViewCreated = { session.webView = it },
-                        onWebViewReleased = { pages.webViewReleased(session, it) },
+                        onWebViewCreated = { view ->
+                            session.webView = view
+                            // A title the page script writes after the load
+                            // reaches the bar the same way a load-time one does.
+                            session.onLateTitle = { title ->
+                                viewModel.onCurrentTitleChange(title)
+                                pages.pageTitleChanged(session)
+                            }
+                        },
+                        onWebViewReleased = { view ->
+                            session.onLateTitle = null
+                            pages.webViewReleased(session, view)
+                        },
                         onOpenPopup = { message, appOffer ->
                             pages.capture(session)
                             pages.open(null, openerId = session.id, popup = message, appOffer = appOffer)
@@ -2029,9 +2176,18 @@ private fun PageStack(
                         },
                         onProgressChange = viewModel::onProgressChange,
                         onPageStarted = {
+                            // A load started is not a document yet: a failed one
+                            // leaves the page before it on screen when the reader
+                            // goes back, so its translation ends at the commit
+                            // (see `onDocumentCommitted`), not here.
                             viewModel.onShowingOriginalChange(session.blocker.showingOriginal)
                             viewModel.clearPageError()
                             if (session === currentActive) onActivePageStarted()
+                        },
+                        onDocumentCommitted = {
+                            // A new document took the page: the old translation
+                            // went with it.
+                            session.translation.reset()
                         },
                         onLoadFailed = viewModel::onPageLoadFailed,
                         onRendererGone = { url ->
@@ -2039,8 +2195,9 @@ private fun PageStack(
                             viewModel.onLoadingChange(false)
                             // The page's own files went with its renderer.
                             requests.pageLeft(session.id)
-                            session.webView = null
-                            session.webViewGeneration++
+                            // Still this session's view, so its document is the
+                            // one that died: the translator ends with it.
+                            pages.rendererGone(session)
                         },
                         onLinkUnavailable = viewModel::onLinkUnavailable,
                         requests = remember(session.id) { requests.forSession(session) },
@@ -2054,6 +2211,48 @@ private fun PageStack(
                         consentBundle = consentBundle,
                         blockingSettings = blockingSettings,
                         blockingReload = session.blockingReload,
+                        // The page script's work: texts to translate, the end
+                        // of the first paint, or a new address inside the same
+                        // document. Only a live run takes them, and only once
+                        // the payload checks out.
+                        onTranslationMessage = { message ->
+                            when (val parsed = parsePageTranslationMessage(message)) {
+                                is PageTranslationMessage.Translate -> session.translation.translateRequest(
+                                    parsed.run,
+                                    parsed.request,
+                                    parsed.texts,
+                                )
+                                is PageTranslationMessage.Ready -> session.translation.translationReady(
+                                    parsed.run,
+                                    parsed.translated,
+                                    parsed.failed,
+                                )
+                                is PageTranslationMessage.Route -> session.translation.routeChanged(
+                                    autoTranslationApplies(context, session, parsed.url),
+                                    allowDownloadPrompt = pageVisible && pages.active === session,
+                                )
+                                null -> Unit
+                            }
+                        },
+                        // A finished document may be translated on its own; a
+                        // route inside it may tell the translator to look again.
+                        // A page the reader is not looking at waits until its
+                        // tab comes on screen: only that page may translate on
+                        // its own, and only it can show the download question.
+                        // The tab overview and the reader cover this page too.
+                        onDocumentLoaded = { url ->
+                            if (autoTranslationApplies(context, session, url)) {
+                                session.translation.autoTranslate(
+                                    allowDownloadPrompt = pageVisible && pages.active === session,
+                                )
+                            }
+                        },
+                        onRouteChange = { url ->
+                            session.translation.routeChanged(
+                                autoTranslationApplies(context, session, url),
+                                allowDownloadPrompt = pageVisible && pages.active === session,
+                            )
+                        },
                     )
                 }
             }
@@ -2062,6 +2261,22 @@ private fun PageStack(
 }
 
 // MARK: - Page keyboard
+
+/**
+ * Whether the page now at [url] is translated without the reader asking: a web
+ * page, the site's own rule ("Always" or "Never translate") and the switch in
+ * Settings. Without the message listener the page script cannot report back,
+ * so nothing is translated at all.
+ */
+private fun autoTranslationApplies(context: Context, session: PageSession, url: String): Boolean {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
+    val host = pageHost(url) ?: return false
+    return shouldAutoTranslate(
+        rule = session.translationRules.rule(host),
+        autoEnabled = TranslationSettings.autoEnabled(context),
+        url = url,
+    )
+}
 
 /** Above the keys while a page's own field is focused: the way out of the
  *  page keyboard, since Android has no input accessory of its own. */

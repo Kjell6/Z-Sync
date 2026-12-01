@@ -45,6 +45,11 @@ reviews:
     - "!ios/AppIcon.icon/**"
     - "!ios/build/**"
     - "!**/DerivedData/**"
+    # Copies of scripts/page-translation/page-translation.js, written by its
+    # sync.sh and checked with `sync.sh --check`. Review the source once.
+    - "!ios/ZenCompanion/Browser/Translation/page-translation.js"
+    - "!android/app/src/main/assets/page-translation/page-translation.js"
+    - "!scripts/page-translation/package-lock.json"
     # Non-product content.
     - "!marketing/**"
     - "!store-listings/**"

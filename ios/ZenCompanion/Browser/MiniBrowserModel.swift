@@ -1454,9 +1454,10 @@ final class MiniBrowserModel {
         appliedBlocking = configuration
         appliedDesktopViewport = requestsDesktopSite
         blocker.apply(configuration, to: controller)
-        // `apply` clears every user script, this one included.
+        // `apply` clears every user script, these included.
         BrowserGeolocation.addScript(to: controller)
         BrowserPageShow.addScript(to: controller)
+        BackgroundPlayback.addScript(to: controller)
         controller.addUserScript(WKUserScript(
             source: BlockedResourceReport.script,
             injectionTime: .atDocumentStart,

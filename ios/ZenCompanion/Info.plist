@@ -90,6 +90,10 @@
 	<string>Websites you allow in the browser can use your microphone.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Images you save from a website go to your photo library.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>UILaunchScreen</key>

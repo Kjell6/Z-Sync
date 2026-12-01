@@ -1,10 +1,13 @@
 package de.kjell.zencompanion
 
 import de.kjell.zencompanion.util.ScreenOrientation
+import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -48,6 +51,8 @@ import de.kjell.zencompanion.review.PlayInAppReview
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.AppViewModel
 import de.kjell.zencompanion.ui.browser.BrowserPages
+import de.kjell.zencompanion.ui.browser.BackgroundPlayback
+import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.screens.MiniBrowserScreen
@@ -201,6 +206,37 @@ class MainActivity : ComponentActivity() {
         val address = incomingWebLink(intent?.action, intent?.scheme, intent?.dataString) ?: return
         appViewModel.openLinkFromAnotherApp(address)
     }
+
+    /**
+     * A fullscreen web video goes Picture in Picture when the reader leaves the
+     * app, and nothing else does. The video already sits on the window above
+     * Compose, so the PiP window shows it as it is.
+     */
+    override fun onResume() {
+        super.onResume()
+        // A playback service the system refused to start in the background
+        // gets its second chance now that the app is in front.
+        BackgroundPlayback.appResumed()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 12 and later enter on their own, from the params below.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
+        if (!PictureInPicture.fullscreenVideoActive || isInPictureInPictureMode) return
+        runCatching { enterPictureInPictureMode(pictureInPictureParams(active = true)) }
+    }
+
+    /** Tells the system, as a fullscreen video starts and ends, when leaving may enter PiP. */
+    internal fun setPictureInPictureReady(ready: Boolean) {
+        runCatching { setPictureInPictureParams(pictureInPictureParams(ready)) }
+    }
+
+    private fun pictureInPictureParams(active: Boolean): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(active)
+        return builder.build()
+    }
 }
 
 @Composable
@@ -237,6 +273,13 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // The browser's pin path follows the account, including a sign-out that
     // happened while a page stayed open.
     SideEffect { pages.setSignedIn(signedIn) }
+
+    // Android 12 and later: a fullscreen video over the page makes leaving the
+    // app enter Picture in Picture. On older versions `onUserLeaveHint` asks.
+    val pictureInPictureReady = PictureInPicture.fullscreenVideoActive
+    LaunchedEffect(pictureInPictureReady) {
+        (context as? MainActivity)?.setPictureInPictureReady(pictureInPictureReady)
+    }
 
     LaunchedEffect(Unit) {
         viewModel.reviewRequests.collect {

@@ -6,6 +6,8 @@ struct ZenCompanionApp: App {
         // Before any screen writes preferences: tells an update from a fresh
         // install, so only returning readers get release notes.
         WhatsNewStore.recordFirstLaunch()
+        // A page's audio and video keep going when the app is in the background.
+        BackgroundPlayback.configureAudioSession()
     }
 
     var body: some Scene {

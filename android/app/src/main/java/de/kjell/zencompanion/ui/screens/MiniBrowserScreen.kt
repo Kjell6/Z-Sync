@@ -2,6 +2,8 @@ package de.kjell.zencompanion.ui.screens
 
 import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
+import de.kjell.zencompanion.ui.browser.AppLoadClock
+import de.kjell.zencompanion.ui.browser.BrowserActionNotice
 import de.kjell.zencompanion.ui.theme.PaperDark
 import de.kjell.zencompanion.ui.theme.PrivateInk
 import de.kjell.zencompanion.ui.theme.ZenLayout
@@ -10,6 +12,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.print.PrintManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
@@ -163,7 +166,9 @@ import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
+import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
+import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
@@ -642,6 +647,7 @@ fun MiniBrowserScreen(
         val active = pages.active
         val view = active?.webView
         val page = if (active != null && view != null) {
+            AppLoadClock.mark(view)
             view.loadUrl(visit.url)
             pages.store.page(active.id)
         } else {
@@ -1157,7 +1163,10 @@ private fun BrowserPageScreen(
     fun openAddressTarget(target: String) {
         if (target.isEmpty()) return
         if (loadsInWebView(target)) {
-            webView?.loadUrl(target)
+            webView?.let { view ->
+                AppLoadClock.mark(view)
+                view.loadUrl(target)
+            }
         } else if (!openURLExternally(context, Uri.parse(target))) {
             // An address that names another app's scheme never reaches the
             // WebView.
@@ -1483,6 +1492,42 @@ private fun BrowserPageScreen(
                     NoticeBanner(notice = shownNotice)
                 }
 
+                // A blocked popup or redirect: a small pill with its action and
+                // a close, above the bar. Keep the last one while it animates out.
+                var shownActionNotice by remember { mutableStateOf<BrowserActionNotice?>(null) }
+                LaunchedEffect(state.actionNotice) {
+                    state.actionNotice?.let { shownActionNotice = it }
+                }
+                val actionNoticeLift = when {
+                    state.showPinBanner && downloadTasks.isNotEmpty() -> 128.dp
+                    state.showPinBanner || downloadTasks.isNotEmpty() -> 64.dp
+                    else -> 0.dp
+                }
+                // With the bar tucked away the page runs to the screen's edge,
+                // so nothing else keeps the pill off the gesture bar: it takes
+                // the navigation inset itself. With the bar shown, the bar's own
+                // height already covers it.
+                val actionNoticeInset = if (barVisible) 0.dp else navigationBarInset
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.actionNotice != null,
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            bottom = 16.dp + actionNoticeLift + actionNoticeInset,
+                            start = 20.dp,
+                            end = 20.dp,
+                        )
+                        .widthIn(max = ZenLayout.MaxContentWidth),
+                ) {
+                    BrowserActionNoticeBanner(
+                        notice = shownActionNotice,
+                        onAction = { viewModel.runActionNotice(shownActionNotice) },
+                        onDismiss = viewModel::dismissActionNotice,
+                    )
+                }
+
                 // The browser's downloads, above the bar. The capsule rides
                 // over the pin banner so the two never cover each other.
                 val capsuleLift by animateDpAsState(
@@ -1684,8 +1729,25 @@ private fun BrowserPageScreen(
     }
 
     hitMenu?.let { menu ->
+        // A web link another app claims (an app link) offers that app, but
+        // only when the reader asks for it from this menu. From Android 11 on
+        // the system finds the app when asked to open it, so every web link
+        // offers it; a link no app takes says so then.
+        val canOpenInApp = remember(menu.link) {
+            menu.link != null && (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ||
+                    nonBrowserApp(context, Uri.parse(menu.link)) != null
+                )
+        }
         LinkMenu(
             menu = menu,
+            canOpenInApp = canOpenInApp,
+            onOpenInApp = {
+                hitMenu = null
+                menu.link?.let { link ->
+                    if (!openURLInApp(context, Uri.parse(link))) viewModel.onLinkUnavailable()
+                }
+            },
             onOpenInNewPage = {
                 hitMenu = null
                 menu.link?.let { link ->
@@ -1904,11 +1966,32 @@ private fun PageStack(
                         takePopup = { session.pendingPopup.also { session.pendingPopup = null } },
                         onWebViewCreated = { session.webView = it },
                         onWebViewReleased = { pages.webViewReleased(session, it) },
-                        onOpenPopup = { message ->
+                        onOpenPopup = { message, appOffer ->
                             pages.capture(session)
-                            pages.open(null, openerId = session.id, popup = message)
+                            pages.open(null, openerId = session.id, popup = message, appOffer = appOffer)
                         },
                         onCloseWindow = { pages.close(session.id) },
+                        onBlockedPopup = { url ->
+                            // "Open anyway" opens it like a window would: a page
+                            // of its own, still opened from this one.
+                            viewModel.onPopupBlocked(url) {
+                                pages.capture(session)
+                                pages.open(url, openerId = session.id)
+                            }
+                        },
+                        onBlockedRedirect = { url ->
+                            // "Open anyway" sends this page there, as the app's
+                            // own load, so the next hop is the page's business.
+                            viewModel.onRedirectBlocked(url) {
+                                session.webView?.let { view ->
+                                    AppLoadClock.mark(view)
+                                    view.loadUrl(url)
+                                }
+                            }
+                        },
+                        onExternalAppRequested = { appLabel, open ->
+                            viewModel.onExternalAppRequested(appLabel, open)
+                        },
                         onHitLongPress = onHitLongPress,
                         onPageLoaded = { pages.pageLoaded(session) },
                         onPageDrawn = { session.paintCount++ },
@@ -2120,6 +2203,62 @@ private fun NoticeBanner(notice: MiniBrowserViewModel.Notice?) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+        }
+    }
+}
+
+/**
+ * A short notice with one action, such as a blocked popup's "Open anyway".
+ * Small and unobtrusive, like the other browser chrome notices, and generic
+ * enough for a later "Open in Instagram?".
+ */
+@Composable
+private fun BrowserActionNoticeBanner(
+    notice: BrowserActionNotice?,
+    onAction: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (notice == null) return
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 8.dp,
+        tonalElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = notice.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            TextButton(onClick = onAction) {
+                Text(
+                    text = notice.actionLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                )
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Dismiss",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }

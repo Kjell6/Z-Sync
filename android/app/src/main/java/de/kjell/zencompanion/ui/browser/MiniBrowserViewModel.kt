@@ -17,7 +17,9 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserRepository
 import de.kjell.zencompanion.ui.components.PinDestination
 import de.kjell.zencompanion.ui.screens.BrowserPageError
+import de.kjell.zencompanion.ui.screens.OPEN_IN_APP_ACTION
 import de.kjell.zencompanion.ui.screens.formatBrowserInput
+import de.kjell.zencompanion.ui.screens.openInAppMessage
 import de.kjell.zencompanion.util.FriendlyError
 import de.kjell.zencompanion.util.PageTitle
 import kotlinx.coroutines.CancellationException
@@ -72,6 +74,16 @@ data class AddressSuggestion(
 }
 
 /**
+ * A short notice with one action, held in the browser state: a blocked popup
+ * or redirect today, "Open in Instagram?" later. Generic on purpose.
+ */
+data class BrowserActionNotice(
+    val message: String,
+    val actionLabel: String,
+    val onAction: () -> Unit,
+)
+
+/**
  * Chrome and deferred-pin state for the mini browser (port of the state
  * machine that used to live inline in `MiniBrowserScreen`).
  */
@@ -111,6 +123,8 @@ class MiniBrowserViewModel(
         val saveKind: SaveKind = SaveKind.PINNED,
         /** Brief banner after a save: a pinned fallback or a failed write. */
         val notice: Notice? = null,
+        /** A brief notice with one action, such as a blocked popup's "Open anyway". */
+        val actionNotice: BrowserActionNotice? = null,
         /** Set while a panel covers the page because it couldn't load. */
         val pageError: BrowserPageError? = null,
         /** The address that failed; the address bar and the panel act on it. */
@@ -166,6 +180,7 @@ class MiniBrowserViewModel(
 
     private var pinBannerJob: Job? = null
     private var noticeJob: Job? = null
+    private var actionNoticeJob: Job? = null
     private var copyJob: Job? = null
     private var suggestionJob: Job? = null
     private var hasPendingPinSave = false
@@ -661,6 +676,68 @@ class MiniBrowserViewModel(
             delay(6_000L)
             _state.update { it.copy(notice = null) }
         }
+    }
+
+    // MARK: - Action notice
+
+    /** A popup the page tried without a tap; the reader can open it after all. */
+    fun onPopupBlocked(url: String, openAnyway: () -> Unit) {
+        showActionNotice(PopupBlocking.popupBlockedMessage(url), openAnyway)
+    }
+
+    /** A cross-site redirect the page tried on its own; the reader can allow it. */
+    fun onRedirectBlocked(url: String, loadAnyway: () -> Unit) {
+        showActionNotice(PopupBlocking.redirectBlockedMessage(url), loadAnyway)
+    }
+
+    /**
+     * A tapped link that leaves for another app: the page picked the scheme,
+     * so the reader confirms. [appLabel] names the app that answers it, or is
+     * null when none does and the link will fail once tried.
+     */
+    fun onExternalAppRequested(appLabel: String?, open: () -> Unit) {
+        showActionNotice(
+            message = openInAppMessage(appLabel),
+            onAction = open,
+            actionLabel = OPEN_IN_APP_ACTION,
+        )
+    }
+
+    /**
+     * One notice with one action, six seconds to take it. A newer notice
+     * replaces an older one, so a page can't stack them up.
+     */
+    fun showActionNotice(
+        message: String,
+        onAction: () -> Unit,
+        actionLabel: String = PopupBlocking.OPEN_ANYWAY,
+    ) {
+        val notice = BrowserActionNotice(message = message, actionLabel = actionLabel, onAction = onAction)
+        actionNoticeJob?.cancel()
+        _state.update { it.copy(actionNotice = notice) }
+        actionNoticeJob = viewModelScope.launch {
+            delay(6_000L)
+            // A newer notice that replaced this one stays.
+            _state.update { if (it.actionNotice === notice) it.copy(actionNotice = null) else it }
+        }
+    }
+
+    /** The notice's close button. */
+    fun dismissActionNotice() {
+        actionNoticeJob?.cancel()
+        _state.update { it.copy(actionNotice = null) }
+    }
+
+    /**
+     * The notice's action button: it goes first, then the action lands. Only
+     * the notice the reader saw runs; one a page put in its place meanwhile
+     * does not.
+     */
+    fun runActionNotice(shown: BrowserActionNotice?) {
+        val notice = _state.value.actionNotice ?: return
+        if (notice !== shown) return
+        dismissActionNotice()
+        notice.onAction()
     }
 
     // MARK: - Page menu

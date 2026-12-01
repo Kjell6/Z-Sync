@@ -70,6 +70,14 @@ final class SettingsModel {
         didSet { preferences.setBool(keepOnlyChosenPages, PreferenceKeys.keepOnlyChosenPages, scope: .standard) }
     }
 
+    /// A tapped link to an app's site opens that app at once (iOS's own
+    /// universal links), unless this is on: then the link stays in the
+    /// browser and a known app is offered. Off by default; read by
+    /// `MiniBrowserModel`.
+    var askBeforeOpeningApps: Bool {
+        didSet { preferences.setBool(askBeforeOpeningApps, PreferenceKeys.askBeforeOpeningApps, scope: .standard) }
+    }
+
     /// How long an open page stays once it was last used. A month by default;
     /// read by `OpenPagesStore`.
     var keptPageLifetime: KeptPageLifetime {
@@ -108,6 +116,7 @@ final class SettingsModel {
         self.toolbarPlacement = Self.loadToolbarPlacement(preferences)
         self.openIntoSearch = preferences.bool(PreferenceKeys.openIntoSearch, scope: .standard)
         self.keepOnlyChosenPages = preferences.bool(PreferenceKeys.keepOnlyChosenPages, scope: .standard)
+        self.askBeforeOpeningApps = preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
         self.keptPageLifetime = KeptPageLifetime.stored(in: preferences)
         self.essentialsColumns = Self.loadEssentialsColumns(preferences)
     }

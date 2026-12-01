@@ -22,8 +22,6 @@ struct BlockList: Sendable {
     let allowedPages: Set<String>
     /// The list's own version line, e.g. `202610242150`.
     let version: String?
-    /// The list's "Last modified" line, e.g. `24 Oct 2026 21:50 UTC`.
-    let lastModified: String?
 
     var ruleCount: Int { anywhere.count + thirdParty.count }
 
@@ -65,13 +63,11 @@ struct BlockList: Sendable {
         var allowedOn: [String: Set<String>] = [:]
         var allowedPages = Set<String>()
         var version: String?
-        var lastModified: String?
 
         text.enumerateLines { raw, _ in
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("!") {
                 if version == nil { version = headerValue(line, prefix: "! Version:") }
-                if lastModified == nil { lastModified = headerValue(line, prefix: "! Last modified:") }
                 return
             }
             guard let rule = DomainRule(line.lowercased()) else { return }
@@ -119,8 +115,7 @@ struct BlockList: Sendable {
             allowedFirstParty: allowedFirstParty,
             allowedOn: allowedOn,
             allowedPages: allowedPages,
-            version: version,
-            lastModified: lastModified
+            version: version
         )
     }
 
@@ -159,9 +154,12 @@ struct BlockList: Sendable {
         }
     }
 
+    /// `! Version: 1` and Peter Lowe's `!Version: 1` both name a value.
     private static func headerValue(_ line: String, prefix: String) -> String? {
-        guard line.lowercased().hasPrefix(prefix.lowercased()) else { return nil }
-        let value = line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+        let name = prefix.drop(while: { $0 == "!" }).trimmingCharacters(in: .whitespaces)
+        let rest = line.drop(while: { $0 == "!" }).drop(while: { $0 == " " || $0 == "\t" })
+        guard rest.lowercased().hasPrefix(name.lowercased()) else { return nil }
+        let value = rest.dropFirst(name.count).trimmingCharacters(in: .whitespaces)
         return value.isEmpty ? nil : value
     }
 
@@ -212,14 +210,29 @@ struct BlockList: Sendable {
     /// instead of reading the Public Suffix List. Both hosts of one site share
     /// their last two labels, so the rule never splits a site in two; two sites
     /// under a public suffix that isn't listed here count as one, which only
-    /// makes a rule not fire. Upgrade if that misses real trackers.
+    /// makes a rule not fire. A trailing root dot is ignored, and an IP
+    /// address is compared as a whole: it has no site labels to share.
     static func isSameSite(_ a: String, _ b: String) -> Bool {
         site(of: a) == site(of: b)
     }
 
+    /// IPv4 dotted quad: a whole address, never a site name.
+    private static func isIPv4(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.allSatisfy { part in
+            !part.isEmpty && part.count <= 3 && part.allSatisfy { $0.isNumber }
+        }
+    }
+
     private static func site(of host: String) -> String {
-        let labels = host.split(separator: ".")
-        guard labels.count > 2 else { return host }
+        // A trailing dot is the DNS root: `www.example.com.` is `www.example.com`.
+        let name = normalized(host)
+        // An address has no labels to share with another: `192.168.0.1` and
+        // `10.0.0.1` stay apart, as do two IPv6 addresses (whose host keeps
+        // its colons, with or without brackets).
+        if name.isEmpty || name.contains(":") || isIPv4(name) { return name }
+        let labels = name.split(separator: ".")
+        guard labels.count > 2 else { return name }
         let countryDomain = labels[labels.count - 1].count == 2
         let genericSecondLevel = genericSecondLevelLabels.contains(String(labels[labels.count - 2]))
         let completeSuffix = countrySecondLevelSuffixes.contains(labels.suffix(2).joined(separator: "."))

@@ -104,7 +104,7 @@ internal fun SettingsAboutSection(onOpenWhatsNew: () -> Unit) {
 }
 
 /**
- * Disclaimer and icon attribution. The disclaimer leads: it is the legal
+ * Disclaimer and attributions (icons, bundled block lists). The disclaimer leads: it is the legal
  * notice, so it sits above the attribution and reads one step larger.
  */
 @Composable
@@ -124,6 +124,12 @@ internal fun SettingsFooter() {
         )
         Text(
             text = stringResource(R.string.home_license_attribution),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = stringResource(R.string.home_blocking_attribution),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             textAlign = TextAlign.Center,

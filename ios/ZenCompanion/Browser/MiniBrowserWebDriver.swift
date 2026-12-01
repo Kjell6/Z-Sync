@@ -68,6 +68,11 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Weak: the model owns this driver and its web view.
     private weak var model: MiniBrowserModel?
     private var progressObservation: NSKeyValueObservation?
+    /// A page load (and its server redirects) is under way. Redirects while
+    /// a page loads are part of reaching it, never blocked.
+    private var navigationInFlight = false
+    /// When the page on screen finished loading.
+    private var pageFinishedAt: CFTimeInterval = 0
     private var loadingObservation: NSKeyValueObservation?
     private var urlObservation: NSKeyValueObservation?
     private var titleObservation: NSKeyValueObservation?
@@ -116,6 +121,9 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         // A player's own fullscreen button then fills the screen, as it does
         // in Safari.
         configuration.preferences.isElementFullscreenEnabled = true
+        // A script's window reaches `createWebViewWith`, where the popup
+        // blocker decides and shows its notice. Off, WebKit drops it silently.
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         // A popup already carries its opener's store, which must stay.
         if let id = model.privateDataID {
             let store = PrivateBrowsing.dataStore(id)
@@ -180,8 +188,36 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard navigationAction.targetFrame == nil else { return nil }
         let url = navigationAction.request.url
         if let url, !BrowserNavigationPolicy.loadsInWebView(url) {
-            // A popup aimed at an app: hand it over instead of dropping it.
-            handOff(url)
+            // A popup aimed at an app: never drop it silently. A tapped one
+            // is handed over or asked about as in the main frame; a popup the
+            // page made on its own asks instead of opening anything.
+            MainActor.assumeIsolated {
+                switch BrowserNavigationPolicy.externalSchemeAction(
+                    url,
+                    tapped: navigationAction.navigationType == .linkActivated,
+                    mainFrame: true,
+                    askBeforeApps: model?.asksBeforeOpeningApps ?? false
+                ) {
+                case .openNow:
+                    model?.openExternally(url)
+                case .ask(let appName):
+                    model?.confirmExternalOpen(url, appName: appName)
+                case .block:
+                    model?.confirmExternalOpen(
+                        url,
+                        appName: BrowserNavigationPolicy.appName(forScheme: url.scheme)
+                    )
+                }
+            }
+            return nil
+        }
+        if let url, PopupBlocking.blocksPopup(
+            linkTapped: navigationAction.navigationType == .linkActivated,
+            from: webView.url,
+            to: url,
+            sized: windowFeatures.width != nil || windowFeatures.height != nil
+        ) {
+            MainActor.assumeIsolated { model?.showBlockedNavigation(to: url, popup: true) }
             return nil
         }
         return MainActor.assumeIsolated {
@@ -226,7 +262,17 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
                     model.host?.openInNewPage(url, from: model)
                 }
             }
-            return UIMenu(children: [open] + suggested)
+            // A web link may also be a universal link: the app it names opens
+            // it, and the page stays when none does (see `openInApp`).
+            let openInApp = UIAction(
+                title: "Open in App",
+                image: UIImage(systemName: "arrow.up.forward.app")
+            ) { _ in
+                MainActor.assumeIsolated {
+                    self?.model?.openInApp(url)
+                }
+            }
+            return UIMenu(children: [open, openInApp] + suggested)
         })
     }
 
@@ -384,18 +430,6 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// Offers a link to the app that owns its scheme. When nothing takes it
-    /// the page stays where it is and the toast says why - silently doing
-    /// nothing reads like a broken browser.
-    private func handOff(_ url: URL) {
-        ExternalBrowser.open(url) { [weak self] opened in
-            guard !opened else { return }
-            DispatchQueue.main.async {
-                self?.model?.showNotice(String(localized: "browser.link_unavailable"))
-            }
-        }
-    }
-
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
@@ -408,6 +442,52 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.download, preferences)
             return
         }
+        if navigationAction.targetFrame?.isMainFrame == true,
+           navigationAction.navigationType == .other,
+           let url = navigationAction.request.url,
+           BrowserNavigationPolicy.loadsInWebView(url),
+           PopupBlocking.blocksRedirect(
+               from: webView.url,
+               to: url,
+               navigationInFlight: navigationInFlight,
+               pageFinishedAt: pageFinishedAt,
+               lastTouchAt: MainActor.assumeIsolated { (webView as? MiniBrowserWebView)?.lastTouchAt ?? 0 },
+               appLoadAt: MainActor.assumeIsolated { model?.appLoadAt ?? 0 },
+               now: CACurrentMediaTime()
+           ) {
+            MainActor.assumeIsolated { model?.showBlockedNavigation(to: url, popup: false) }
+            decisionHandler(.cancel, preferences)
+            return
+        }
+        if let url = navigationAction.request.url, BrowserNavigationPolicy.loadsInWebView(url) {
+            // "Ask before opening apps": a tapped link to another site is
+            // loaded anew by the app, which iOS never hands to an app, and a
+            // known app is offered instead of opening unasked.
+            let action = MainActor.assumeIsolated {
+                BrowserNavigationPolicy.webLinkAction(
+                    from: webView.url,
+                    to: url,
+                    tapped: navigationAction.navigationType == .linkActivated,
+                    mainFrame: navigationAction.targetFrame?.isMainFrame == true,
+                    askBeforeApps: model?.asksBeforeOpeningApps ?? false
+                )
+            }
+            switch action {
+            case .allow:
+                break
+            case .stayInBrowser:
+                decisionHandler(.cancel, preferences)
+                MainActor.assumeIsolated { model?.load(url: url) }
+                return
+            case .offer(let appName, let scheme):
+                decisionHandler(.cancel, preferences)
+                MainActor.assumeIsolated {
+                    model?.load(url: url)
+                    model?.offerApp(for: url, appName: appName, scheme: scheme)
+                }
+                return
+            }
+        }
         if navigationAction.targetFrame?.isMainFrame ?? true,
            let url = navigationAction.request.url,
            BrowserNavigationPolicy.loadsInWebView(url) {
@@ -419,13 +499,22 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.allow, preferences)
             return
         }
-        // Only a tap in the main frame may leave the app; a page that
-        // opens another app on its own is ignored.
-        if BrowserNavigationPolicy.opensExternally(
-            userTapped: navigationAction.navigationType == .linkActivated,
-            isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true
+        // Only a tap in the main frame may leave the app; a page that opens
+        // another app on its own is ignored. A message app goes at once, any
+        // other app too unless asking is on (see `externalSchemeAction`).
+        let askBeforeApps = MainActor.assumeIsolated { model?.asksBeforeOpeningApps ?? false }
+        switch BrowserNavigationPolicy.externalSchemeAction(
+            url,
+            tapped: navigationAction.navigationType == .linkActivated,
+            mainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
+            askBeforeApps: askBeforeApps
         ) {
-            handOff(url)
+        case .openNow:
+            model?.openExternally(url)
+        case .ask(let appName):
+            model?.confirmExternalOpen(url, appName: appName)
+        case .block:
+            break
         }
         decisionHandler(.cancel, preferences)
     }
@@ -723,6 +812,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     """
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        navigationInFlight = true
         DispatchQueue.main.async {
             self.model?.isLoading = true
         }
@@ -753,6 +843,8 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        navigationInFlight = false
+        pageFinishedAt = CACurrentMediaTime()
         // The reloaded document is laid out, but WebKit may still settle the
         // offset against the chrome's clearance; put the reader back after it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
@@ -776,6 +868,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        navigationInFlight = false
         DispatchQueue.main.async {
             self.model?.isLoading = false
             self.finishRefresh()
@@ -785,6 +878,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        navigationInFlight = false
         DispatchQueue.main.async {
             self.model?.isLoading = false
             self.finishRefresh()

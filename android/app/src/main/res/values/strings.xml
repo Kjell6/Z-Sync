@@ -14,6 +14,7 @@
     <string name="demo_exit">Exit sample data</string>
     <string name="demo_logo_hint">App icon</string>
     <string name="home_license_attribution">Icons from Zen Browser under MPL 2.0.</string>
+    <string name="home_blocking_attribution">Ad and tracker lists from EasyList under CC BY-SA 3.0. Cookie banner handling from DuckDuckGo autoconsent under MPL 2.0.</string>
 
     <string name="legal_privacy">Privacy Policy</string>
     <string name="legal_feedback">Ideas &amp; Bug Reports</string>
@@ -156,6 +157,8 @@
     <string name="settings_kept_lifetime_month">After a month</string>
     <string name="settings_open_into_search_subtitle">Opens a search tab when the app starts</string>
     <string name="settings_external_browser">Open tabs in default browser</string>
+    <string name="settings_ask_before_apps">Ask before opening apps</string>
+    <string name="settings_ask_before_apps_subtitle">When off, a tapped link to an app like YouTube opens that app right away.</string>
     <string name="settings_default_browser">Default browser</string>
     <string name="settings_default_browser_subtitle">Open links from other apps in Z-Sync</string>
     <string name="settings_default_browser_value">Z-Sync</string>
@@ -293,10 +296,10 @@
     <string name="blocking_trackers">Block trackers</string>
     <string name="blocking_cookie_banners">Block cookie banners</string>
     <string name="blocking_cookie_banners_detail">Answers \"Reject all\" for you</string>
+    <string name="blocking_cosmetic">Hide ad spaces</string>
+    <string name="blocking_cosmetic_detail">Hides the empty boxes left where ads were blocked.</string>
     <string name="blocking_off_in_settings">Off in Settings</string>
     <string name="site_settings_footer">Only for %s. To change blocking everywhere, open Settings.</string>
-    <string name="settings_content_blocking_caption">Ad and tracker lists by EasyList, updated weekly. Last update: %s. Cookie banners are handled by DuckDuckGo\'s autoconsent.</string>
-    <string name="settings_content_blocking_caption_undated">Ad and tracker lists by EasyList, updated weekly. Cookie banners are handled by DuckDuckGo\'s autoconsent.</string>
     <string name="blocking_setup_title">Block ads and trackers?</string>
     <string name="blocking_setup_body">Pages you open in Z-Sync load without ads and trackers, and cookie banners are refused for you.</string>
     <string name="blocking_setup_continue">Continue</string>

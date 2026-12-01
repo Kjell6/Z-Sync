@@ -177,6 +177,26 @@
         }
       }
     },
+    "blocking.cosmetic": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide ad spaces"
+          }
+        }
+      }
+    },
+    "blocking.cosmetic_detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hides the empty boxes left where ads were blocked."
+          }
+        }
+      }
+    },
     "blocking.off_in_settings": {
       "localizations": {
         "en": {
@@ -1304,6 +1324,16 @@
         }
       }
     },
+    "home.blocking_attribution": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ad and tracker lists from EasyList under CC BY-SA 3.0. Cookie banner handling from DuckDuckGo autoconsent under MPL 2.0."
+          }
+        }
+      }
+    },
     "home.disclaimer": {
       "localizations": {
         "en": {
@@ -1632,6 +1662,26 @@
       }
     },
     "Settings": {},
+    "settings.ask_before_apps": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask before opening apps"
+          }
+        }
+      }
+    },
+    "settings.ask_before_apps.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When off, a tapped link to an app like YouTube opens that app right away."
+          }
+        }
+      }
+    },
     "settings.clear_website_data": {
       "localizations": {
         "en": {
@@ -1648,26 +1698,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Removes cookies, site storage and site permissions. You will be signed out of websites. Open pages and your Zen data stay."
-          }
-        }
-      }
-    },
-    "settings.content_blocking.caption %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ad and tracker lists by EasyList, updated weekly. Last update: %@. Cookie banners are handled by DuckDuckGo’s autoconsent."
-          }
-        }
-      }
-    },
-    "settings.content_blocking.caption_undated": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ad and tracker lists by EasyList, updated weekly. Cookie banners are handled by DuckDuckGo’s autoconsent."
           }
         }
       }

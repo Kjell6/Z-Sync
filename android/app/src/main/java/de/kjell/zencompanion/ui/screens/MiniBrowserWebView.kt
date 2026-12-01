@@ -2,8 +2,6 @@ package de.kjell.zencompanion.ui.screens
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -12,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ContextThemeWrapper
 import android.view.View
@@ -47,22 +46,35 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.SitePermission
+import de.kjell.zencompanion.ui.browser.AppLoadClock
+import de.kjell.zencompanion.ui.browser.AppOffer
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
 import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.BrowserPrompt
+import de.kjell.zencompanion.ui.browser.blockedResponse
+import de.kjell.zencompanion.ui.browser.COSMETIC_SCRIPT
+import de.kjell.zencompanion.ui.browser.CosmeticBridge
 import de.kjell.zencompanion.ui.browser.MEDIA_BACKGROUND_SCRIPT
 import de.kjell.zencompanion.ui.browser.MEDIA_BRIDGE_NAME
 import de.kjell.zencompanion.ui.browser.MediaBridge
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.PlaybackWebView
+import de.kjell.zencompanion.ui.browser.POPUP_WINDOW_SCRIPT
 import de.kjell.zencompanion.ui.browser.PageBlocker
+import de.kjell.zencompanion.ui.browser.PopupBlocking
+import de.kjell.zencompanion.ui.browser.PopupWindowBridge
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.grantableResources
 import de.kjell.zencompanion.ui.browser.sitePermissionsFor
+import de.kjell.zencompanion.ui.components.externalAppLabel
+import de.kjell.zencompanion.ui.components.nonBrowserApp
+import de.kjell.zencompanion.ui.components.nonBrowserAppLabel
+import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import java.io.ByteArrayInputStream
@@ -101,9 +113,18 @@ internal fun MiniBrowserWebView(
     /** The WebView is about to be destroyed. */
     onWebViewReleased: (WebView) -> Unit,
     /** A tapped new-window link: its window becomes a new page. */
-    onOpenPopup: (Message) -> Unit,
+    onOpenPopup: (message: Message, appOffer: AppOffer?) -> Unit,
     /** `window.close()`. */
     onCloseWindow: () -> Unit,
+    /** A popup the page tried without a tap, at another site's address. */
+    onBlockedPopup: (String) -> Unit,
+    /** A cross-site redirect the page tried with no recent tap. */
+    onBlockedRedirect: (String) -> Unit,
+    /**
+     * A tapped link that leaves for another app: the screen asks the reader
+     * first. [appLabel] names the app that answers it, or is null when none does.
+     */
+    onExternalAppRequested: (appLabel: String?, open: () -> Unit) -> Unit,
     /** Long press on a link or an image. */
     onHitLongPress: (BrowserHitMenu) -> Unit,
     onLoadingChange: (Boolean) -> Unit,
@@ -154,12 +175,18 @@ internal fun MiniBrowserWebView(
     val linkUnavailable by rememberUpdatedState(onLinkUnavailable)
     val openPopup by rememberUpdatedState(onOpenPopup)
     val closeWindow by rememberUpdatedState(onCloseWindow)
+    val blockedPopup by rememberUpdatedState(onBlockedPopup)
+    val blockedRedirect by rememberUpdatedState(onBlockedRedirect)
+    val externalAppRequested by rememberUpdatedState(onExternalAppRequested)
     val hitLongPress by rememberUpdatedState(onHitLongPress)
     val pullRefresh by rememberUpdatedState(onPullRefresh)
     val webViewReleased by rememberUpdatedState(onWebViewReleased)
     val consent = remember { ConsentScriptSlot(handledReload = blockingReload) }
     val pageZoomSlot = remember { PageZoomSlot() }
     val desktopViewport = remember { DesktopViewportSlot() }
+    // Element hiding runs in every frame when the WebView can; otherwise once
+    // the main document starts, which is all an older WebView offers.
+    val cosmeticAtDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
     // The indicator sits on the page, so it takes the app's own ink and paper.
     val zen = LocalZenColors.current
 
@@ -169,7 +196,28 @@ internal fun MiniBrowserWebView(
             // The page a tapped link is loading. A certificate error reports only
             // its own address, and the WebView may still show the previous page.
             var mainFrameRequest: String? = null
+            // What the popup and redirect rules need from this document: a
+            // load under way, when the last one finished, and the reader's
+            // last touch. `null`/zero until they happen.
+            var navigationInFlight = false
+            var pageFinishedAt = 0L
+            var lastTouchAt = 0L
+            // When the reader last tapped a link in the main frame. A search
+            // result often reaches its site through a hop of its own (a
+            // redirect page) that no longer carries the tap; those hops still
+            // belong to it for handing the site to its app.
+            var linkTapAt = 0L
+            val popupWindows = PopupWindowBridge()
+            // The window this WebView was made to show, if any. Read before the
+            // WebView exists: its window starts loading the moment it is handed over.
+            val popup = takePopup()
+            val history = savedHistory()
+            // A popup's window is the opener's WebContents, which arrives after
+            // the WebView and its scripts do: see `installPageScripts` and the
+            // hand injection in the WebView client.
+            val popupWindow = popup != null
             val page = BrowserPullRefresh(ctx)
+            page.onPageTouch = { lastTouchAt = SystemClock.uptimeMillis() }
             // Sites with a dark look show it in private pages, like the chrome,
             // whatever the system's mode: the WebView reads it from its theme.
             // Only the site's own dark look, no forced darkening, as on iOS.
@@ -195,6 +243,82 @@ internal fun MiniBrowserWebView(
                 ),
             )
             page.webView = webView
+            // What a document of this WebView needs before its first line runs:
+            // the bridges the page scripts call, and the two scripts that must
+            // start with the document. A window opened by `window.open` gets
+            // the opener's own WebContents in `sendToTarget`, and a script
+            // registered here stays with the WebContents it was registered on:
+            // so this runs again for a popup window, once its contents are in.
+            var colorReadPending = false
+            // The colour at the page's top changes as a header scrolls away;
+            // one read per pause in the scrolling is enough.
+            val readColorAfterScroll = Runnable {
+                colorReadPending = false
+                webView.evaluateJavascript(PAGE_COLOR_SCRIPT) { result ->
+                    onSiteThemeColorChange(parseCssColor(result))
+                }
+            }
+            // A WebView scrolls its content internally, so its own
+            // `setOnScrollChangeListener` never fires. The page reports its
+            // scroll offset instead; only that int crosses the bridge. It also
+            // says whether this touch may pull the page down.
+            val scrollBridge = ScrollBridge(
+                onScroll = { scrollY, userDriven ->
+                    webView.post {
+                        onScrollChange(scrollY, userDriven)
+                        if (!colorReadPending) {
+                            colorReadPending = true
+                            webView.postDelayed(readColorAfterScroll, 250)
+                        }
+                    }
+                },
+                onPull = { allowed -> webView.post { page.pageAllowsPull = allowed } },
+            )
+            fun installPageScripts(view: WebView) {
+                requests.installPageFileBridge(view)
+                // A popup's address and features, reported just before it opens.
+                view.addJavascriptInterface(popupWindows, POPUP_BRIDGE_NAME)
+                // The element rules are asked per document, so a site's own
+                // rules and the switches are current without swapping a script.
+                view.addJavascriptInterface(CosmeticBridge(blocker), COSMETIC_BRIDGE_NAME)
+                view.addJavascriptInterface(scrollBridge, SCROLL_BRIDGE_NAME)
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    WebViewCompat.addDocumentStartJavaScript(view, POPUP_WINDOW_SCRIPT, setOf("*"))
+                    WebViewCompat.addDocumentStartJavaScript(view, COSMETIC_SCRIPT, setOf("*"))
+                }
+            }
+            // A link to another app, chosen by a tap. Mail, dialer and messages
+            // go at once; every other scheme is named and confirmed first.
+            fun openAppNow(uri: Uri) {
+                if (!openURLExternally(ctx, uri)) linkUnavailable()
+            }
+            fun askForApp(uri: Uri) {
+                externalAppRequested(externalAppLabel(ctx, uri)) { openAppNow(uri) }
+            }
+            // A tapped web link to another site whose app is installed (an
+            // app link, such as YouTube's): the app takes it at once, or, when
+            // the reader asks to be asked, the page loads here and the app is
+            // offered in a notice. True when the app took it.
+            fun appLinkAction(fromUrl: String?, uri: Uri, hasGesture: Boolean, isMainFrame: Boolean): BrowserLinkAction =
+                webLinkAction(
+                    fromUrl = fromUrl,
+                    toUrl = uri.toString(),
+                    hasGesture = hasGesture,
+                    isMainFrame = isMainFrame,
+                    askBeforeApps = BrowserSettings.askBeforeOpeningApps(ctx),
+                    hasApp = { nonBrowserApp(ctx, uri) != null },
+                )
+            fun handOffToApp(fromUrl: String?, uri: Uri, hasGesture: Boolean, isMainFrame: Boolean): Boolean =
+                when (appLinkAction(fromUrl, uri, hasGesture, isMainFrame)) {
+                    BrowserLinkAction.OPEN_NOW -> openURLInApp(ctx, uri)
+                    BrowserLinkAction.ASK -> {
+                        externalAppRequested(nonBrowserAppLabel(ctx, uri)) {
+                            if (!openURLInApp(ctx, uri)) linkUnavailable()
+                        }
+                        false
+                    }
+                    else -> false
+                }
             page.setOnRefreshListener {
                 // A page that never reports back must not keep the spinner going.
                 page.beginRefreshTimeout()
@@ -206,13 +330,20 @@ internal fun MiniBrowserWebView(
                 jar.setAcceptThirdPartyCookies(this, true)
                 // Password managers fill the page through the system's autofill.
                 importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-                requests.installPageFileBridge(this)
+                installPageScripts(this)
                 // A page keeps believing it is on screen, so its own player does
                 // not pause when the reader leaves the app, and it says whether
                 // it still has sound (see BackgroundPlayback).
                 addJavascriptInterface(MediaBridge(ctx.applicationContext, this, isPrivate), MEDIA_BRIDGE_NAME)
                 if (mediaAtDocumentStart) {
                     WebViewCompat.addDocumentStartJavaScript(this, MEDIA_BACKGROUND_SCRIPT, setOf("*"))
+                }
+                // The page is answering this touch for a few seconds after it.
+                setOnTouchListener { _, event ->
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        lastTouchAt = SystemClock.uptimeMillis()
+                    }
+                    false
                 }
                 settings.apply {
                     javaScriptEnabled = true
@@ -252,6 +383,8 @@ internal fun MiniBrowserWebView(
                 webViewClient = object : WebViewClient() {
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         super.onPageStarted(view, url, favicon)
+                        // Its server redirects are part of reaching this page.
+                        navigationInFlight = true
                         // A new document cannot still be reading the old one's file.
                         requests.closePageFiles()
                         // Back and forward can skip the main-frame request.
@@ -260,6 +393,22 @@ internal fun MiniBrowserWebView(
                         // started with the script that skipped it, so run the
                         // current one now as well.
                         view?.let { consent.sync(it, blocker, consentBundle, runNow = true) }
+                        // Older WebViews have no document-start script: run the
+                        // popup and element scripts on the document that just
+                        // started.
+                        if (!cosmeticAtDocumentStart) {
+                            view?.evaluateJavascript(POPUP_WINDOW_SCRIPT, null)
+                            view?.evaluateJavascript(COSMETIC_SCRIPT, null)
+                        }
+                        // A popup window's first document began before its
+                        // WebContents reached this WebView, so the scripts it
+                        // registered then never saw it: run them here and at
+                        // first paint too, for every document it opens. Each
+                        // one runs once per document, so this is harmless.
+                        if (popupWindow && view != null) {
+                            view.evaluateJavascript(POPUP_WINDOW_SCRIPT, null)
+                            view.evaluateJavascript(COSMETIC_SCRIPT, null)
+                        }
                         // A failed load reports its error after this, so the
                         // new page always starts without the old panel.
                         onPageStart()
@@ -271,6 +420,11 @@ internal fun MiniBrowserWebView(
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
+                        // A page just loaded may still finish its own redirect.
+                        // A fragment change finishes without a start: it is no
+                        // new document, so the settling time is not restarted.
+                        if (navigationInFlight) pageFinishedAt = SystemClock.uptimeMillis()
+                        navigationInFlight = false
                         // However the load ended, the pull's indicator is done.
                         page.finishRefresh()
                         // Whatever the document-start script did, the finished
@@ -305,7 +459,7 @@ internal fun MiniBrowserWebView(
                         // asked before the cache or the network could answer.
                         if (!canLoad) return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                         if (!blocker.shouldBlock(request.url, request.isForMainFrame)) return null
-                        return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                        return blockedResponse()
                     }
 
                     // Older WebViews can't add a script at document start; the
@@ -321,10 +475,18 @@ internal fun MiniBrowserWebView(
                         if (!consent.atDocumentStart) consent.current?.let { view?.evaluateJavascript(it, null) }
                         if (!pageZoomSlot.atDocumentStart) view?.let(pageZoomSlot::applyNow)
                         if (!desktopViewport.atDocumentStart) view?.let(desktopViewport::applyNow)
+                        // The popup window's document is really here now: its
+                        // document-start injection could not reach it.
+                        if (popupWindow && view != null) {
+                            view.evaluateJavascript(POPUP_WINDOW_SCRIPT, null)
+                            view.evaluateJavascript(COSMETIC_SCRIPT, null)
+                        }
                     }
 
                     override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                         super.onReceivedError(view, request, error)
+                        // A failed main-frame load is no load to wait for.
+                        if (request?.isForMainFrame == true) navigationInFlight = false
                         if (request?.isForMainFrame != true || error == null) return
                         // A failed load ends the pull's wait just like a finished one.
                         page.finishRefresh()
@@ -342,6 +504,9 @@ internal fun MiniBrowserWebView(
                         handler?.cancel()
                         val url = error?.url ?: return
                         if (isPageCertificateError(url, listOf(view?.url, mainFrameRequest))) {
+                            // Only the page's own certificate ends its load; a
+                            // failed image or script leaves it loading.
+                            navigationInFlight = false
                             page.finishRefresh()
                             loadFailed(BrowserPageError.INSECURE, url)
                         }
@@ -397,23 +562,53 @@ internal fun MiniBrowserWebView(
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         if (view == null || request == null) return false
                         if (request.isForMainFrame) mainFrameRequest = request.url.toString()
-                        val context = view.context
                         val action = browserLinkAction(
                             scheme = request.url.scheme,
-                            isRedirect = request.isRedirect,
                             hasGesture = request.hasGesture(),
                             isMainFrame = request.isForMainFrame,
-                            resolvedPackage = resolveHandlerPackage(context, request.url),
-                            browserPackages = browserPackages(context),
-                            ownPackage = context.packageName,
+                            askBeforeApps = BrowserSettings.askBeforeOpeningApps(ctx),
                         )
                         return when (action) {
-                            BrowserLinkAction.OPEN_EXTERNALLY -> {
-                                if (!openURLExternally(context, request.url)) linkUnavailable()
+                            BrowserLinkAction.OPEN_NOW -> {
+                                openAppNow(request.url)
+                                true
+                            }
+                            BrowserLinkAction.ASK -> {
+                                askForApp(request.url)
                                 true
                             }
                             BrowserLinkAction.BLOCK -> true
-                            BrowserLinkAction.LOAD_IN_WEBVIEW -> false
+                            BrowserLinkAction.LOAD_IN_WEBVIEW -> {
+                                val now = SystemClock.uptimeMillis()
+                                if (request.isForMainFrame && request.hasGesture()) linkTapAt = now
+                                val tapped = request.hasGesture() ||
+                                    (request.isForMainFrame && linkTapAt > 0 && now - linkTapAt < TAP_CHAIN_MS)
+                                if (handOffToApp(view.url, request.url, tapped, request.isForMainFrame)) {
+                                    return true
+                                }
+                                // A page sending the tab to another site on its
+                                // own, after it has settled and without a touch,
+                                // is a redirect the reader didn't ask for.
+                                val redirect = request.isForMainFrame &&
+                                    !request.isRedirect &&
+                                    !request.hasGesture() &&
+                                    (request.url.scheme == "http" || request.url.scheme == "https") &&
+                                    PopupBlocking.blocksRedirect(
+                                        fromUrl = view.url,
+                                        toUrl = request.url.toString(),
+                                        navigationInFlight = navigationInFlight,
+                                        pageFinishedAt = pageFinishedAt,
+                                        lastTouchAt = lastTouchAt,
+                                        appLoadAt = AppLoadClock.at(view),
+                                        now = SystemClock.uptimeMillis(),
+                                    )
+                                if (redirect) {
+                                    blockedRedirect(request.url.toString())
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
                         }
                     }
                 }
@@ -450,22 +645,87 @@ internal fun MiniBrowserWebView(
                         isUserGesture: Boolean,
                         resultMsg: Message,
                     ): Boolean {
-                        // Windows a page opens on its own are dropped.
-                        if (!isUserGesture) return false
+                        // The report decides both the address and whether the
+                        // window is sized, read from the same `window.open`.
+                        // The window's first decision consumes it.
+                        val report = popupWindows.take(SystemClock.uptimeMillis())
+                        // Windows a page opens on its own are dropped. One
+                        // that named an address still gets the notice that
+                        // opens it anyway, so the popup is not lost silently.
+                        if (!isUserGesture) {
+                            report?.url?.let { blockedPopup(it) }
+                            return false
+                        }
                         val hit = view.hitTestResult
+                        val anchor = when (hit.type) {
+                            // An anchor's `extra` is the address, an image
+                            // link's is the image source: its href is asked
+                            // for.
+                            WebView.HitTestResult.SRC_ANCHOR_TYPE -> hit.extra?.trim()?.takeIf { it.isNotEmpty() }
+                            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> focusedNodeHref(view)
+                            else -> null
+                        }
+                        // A tapped link is a window the reader asked for, but
+                        // only when the window is that very link: a script that
+                        // rides a tap to another address is a popup. A typed
+                        // `target=_blank` anchor makes no report, so it opens.
+                        val tapped = hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                            hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                        val linkTapped = tapped && PopupBlocking.tapOpens(report?.url, anchor)
+                        // A sized window is a sign-in or payment window a
+                        // button opened. Anything else, at another site, is a
+                        // popup the page opened on its own.
+                        val target = report?.url
+                        if (report != null && target != null && PopupBlocking.blocksPopup(
+                                linkTapped = linkTapped,
+                                fromUrl = view.url,
+                                toUrl = target,
+                                sized = report.sized,
+                            )
+                        ) {
+                            blockedPopup(target)
+                            return false
+                        }
                         // A popup aimed at another app's scheme goes to that app,
-                        // never into a window we cannot render.
+                        // never into a window we cannot render. A mail, dialer or
+                        // messages scheme goes at once; anything else is confirmed.
                         if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
-                            val target = hit.extra?.trim().orEmpty()
-                            if (target.isNotEmpty() && !loadsInWebView(target)) {
-                                if (!openURLExternally(view.context, Uri.parse(target))) linkUnavailable()
+                            val extra = hit.extra?.trim().orEmpty()
+                            if (extra.isNotEmpty() && !loadsInWebView(extra)) {
+                                val uri = Uri.parse(extra)
+                                val ask = BrowserSettings.askBeforeOpeningApps(ctx)
+                                when (browserLinkAction(uri.scheme, hasGesture = true, isMainFrame = true, askBeforeApps = ask)) {
+                                    BrowserLinkAction.OPEN_NOW -> openAppNow(uri)
+                                    BrowserLinkAction.ASK -> askForApp(uri)
+                                    else -> Unit
+                                }
                                 return true
+                            }
+                        }
+                        // A tapped `target=_blank` link to an app's site goes to
+                        // that app instead of a new window, as in the same tab.
+                        // When the reader is asked first, the question goes on
+                        // the window's own page: on this one it would sit behind
+                        // the page that replaces it.
+                        if (linkTapped && anchor != null && sameTabUrl(anchor) != null) {
+                            val uri = Uri.parse(anchor)
+                            when (appLinkAction(view.url, uri, hasGesture = true, isMainFrame = true)) {
+                                BrowserLinkAction.ASK -> {
+                                    openPopup(resultMsg, AppOffer(nonBrowserAppLabel(ctx, uri), uri))
+                                    return true
+                                }
+                                BrowserLinkAction.OPEN_NOW -> {
+                                    // The app has it: no window to open. When it
+                                    // cannot take it, the link opens here as usual.
+                                    if (openURLInApp(ctx, uri)) return false
+                                }
+                                else -> Unit
                             }
                         }
                         // A real window: the page keeps its `window.opener`, and a
                         // blank popup can still be given its address afterwards.
                         // The message is answered by the new page's WebView.
-                        openPopup(resultMsg)
+                        openPopup(resultMsg, null)
                         return true
                     }
 
@@ -560,49 +820,25 @@ internal fun MiniBrowserWebView(
                 }
 
                 setFindListener { active, total, _ -> onFindResult(active, total) }
-                // A WebView scrolls its content internally, so its own
-                // `setOnScrollChangeListener` never fires. The page reports its
-                // scroll offset instead; only that int crosses the bridge. It
-                // also says whether this touch may pull the page down.
-                // The colour at the page's top changes as a header scrolls
-                // away; one read per pause in the scrolling is enough.
-                var colorReadPending = false
-                val readColorAfterScroll = Runnable {
-                    colorReadPending = false
-                    evaluateJavascript(PAGE_COLOR_SCRIPT) { result ->
-                        onSiteThemeColorChange(parseCssColor(result))
-                    }
-                }
-                addJavascriptInterface(
-                    ScrollBridge(
-                        onScroll = { scrollY, userDriven ->
-                            post {
-                                onScrollChange(scrollY, userDriven)
-                                if (!colorReadPending) {
-                                    colorReadPending = true
-                                    postDelayed(readColorAfterScroll, 250)
-                                }
-                            }
-                        },
-                        onPull = { allowed -> post { page.pageAllowsPull = allowed } },
-                    ),
-                    SCROLL_BRIDGE_NAME,
-                )
 
                 // Before the first load, which happens ahead of `update`.
                 consent.sync(this, blocker, consentBundle, runNow = false)
                 val loadTarget = formatBrowserInput(initialUrl ?: "")
-                val popup = takePopup()
-                val history = savedHistory()
                 if (!canLoad) {
                     // Nothing: see above.
                 } else if (popup != null) {
                     (popup.obj as? WebView.WebViewTransport)?.webView = this
                     popup.sendToTarget()
+                    // The window's own contents are in now, and its first
+                    // document may already have started: bind the scripts to
+                    // them too, and the client injects both by hand as each of
+                    // its documents starts (the scripts run once per document).
+                    installPageScripts(this)
                 } else if (history != null && restoreState(history) != null) {
                     // Back on its own page, with its Back and Forward.
                 } else if (loadTarget.isNotEmpty()) {
                     if (isWebScheme(Uri.parse(loadTarget).scheme)) {
+                        AppLoadClock.mark(this)
                         loadUrl(loadTarget)
                     } else if (!openURLExternally(ctx, Uri.parse(loadTarget))) {
                         // A saved or shared address that names another app's scheme.
@@ -671,6 +907,9 @@ internal class BrowserPullRefresh(context: Context) : SwipeRefreshLayout(context
     @Volatile
     var pageAllowsPull = false
 
+    /** The page's own touch, for the popup and redirect rules. */
+    var onPageTouch: (() -> Unit)? = null
+
     /**
      * Whether the event being intercepted right now is the one that starts a
      * touch. Set only around the call that hands that event to the layout.
@@ -718,6 +957,7 @@ internal class BrowserPullRefresh(context: Context) : SwipeRefreshLayout(context
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             pageAllowsPull = false
             interceptingDown = true
+            onPageTouch?.invoke()
         }
         return try {
             super.onInterceptTouchEvent(ev)
@@ -735,6 +975,20 @@ internal class BrowserPullRefresh(context: Context) : SwipeRefreshLayout(context
     private companion object {
         const val REFRESH_TIMEOUT_MS = 10_000L
     }
+}
+
+/**
+ * The href of the anchor under the focus, for an image link: its hit test
+ * result names the image source in `extra`, not the address the image opens.
+ * Null when the web view can't name the node, and the caller falls back to
+ * treating the window like any other.
+ */
+private fun focusedNodeHref(view: WebView): String? {
+    // The message needs a handler on the main looper: the web view answers
+    // through it, and this runs on the main thread.
+    val message = Message.obtain(Handler(Looper.getMainLooper()))
+    view.requestFocusNodeHref(message)
+    return message.data?.getString("url")?.trim()?.takeIf { it.isNotEmpty() }
 }
 
 /**
@@ -891,6 +1145,8 @@ internal fun pullRefreshTint(pageColor: Color?): Color = when {
 }
 
 private const val SCROLL_BRIDGE_NAME = "ZenScroll"
+private const val POPUP_BRIDGE_NAME = "ZenPopup"
+private const val COSMETIC_BRIDGE_NAME = "ZenCosmetic"
 
 /**
  * Binds the page's scroll offset and its pull permission to the bridge once
@@ -977,33 +1233,6 @@ internal fun addressDisplay(url: String): String {
     val host = runCatching { Uri.parse(url).host?.removePrefix("www.") }.getOrNull()
     return if (!host.isNullOrEmpty()) host else url
 }
-
-@Suppress("DEPRECATION")
-private fun resolveHandlerPackage(context: Context, uri: Uri): String? =
-    context.packageManager
-        .resolveActivity(Intent(Intent.ACTION_VIEW, uri), PackageManager.MATCH_DEFAULT_ONLY)
-        ?.activityInfo
-        ?.packageName
-
-@Suppress("DEPRECATION")
-private fun browserPackages(context: Context): Set<String> {
-    val packageManager = context.packageManager
-    val packages = packageManager.queryIntentActivities(
-        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER),
-        0,
-    ).mapTo(mutableSetOf()) { it.activityInfo.packageName }
-    packageManager
-        .resolveActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse(BROWSER_PROBE_URL)),
-            PackageManager.MATCH_DEFAULT_ONLY,
-        )
-        ?.activityInfo
-        ?.packageName
-        ?.let(packages::add)
-    return packages
-}
-
-private const val BROWSER_PROBE_URL = "https://example.com"
 
 /**
  * The cookie banner script added to every document the WebView loads. Swapped
@@ -1192,3 +1421,6 @@ private class PageZoomSlot {
         view.evaluateJavascript(PageZoomScript.source(zoom), null)
     }
 }
+
+/** How long the hops after a tapped link still count as that tap. */
+private const val TAP_CHAIN_MS = 3_000L

@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cookie
+import androidx.compose.material.icons.outlined.HideImage
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -65,6 +66,11 @@ private fun BlockingSwitches(
     onChange: (BlockCategory, Boolean) -> Unit,
     isEnabled: (BlockCategory) -> Boolean = { true },
     showDetail: Boolean = true,
+    /** The "Hide ad spaces" switch, in Settings only, under the three. */
+    showCosmetic: Boolean = false,
+    cosmeticOn: Boolean = true,
+    cosmeticEnabled: Boolean = true,
+    onCosmeticChange: (Boolean) -> Unit = {},
 ) {
     ZenListGroup {
         for (category in BlockCategory.entries) {
@@ -84,6 +90,20 @@ private fun BlockingSwitches(
                 enabled = enabled,
             )
         }
+        if (showCosmetic) {
+            ZenSwitchListItem(
+                headline = stringResource(R.string.blocking_cosmetic),
+                supportingText = if (cosmeticEnabled) {
+                    stringResource(R.string.blocking_cosmetic_detail)
+                } else {
+                    stringResource(R.string.blocking_off_in_settings)
+                },
+                icon = Icons.Outlined.HideImage,
+                checked = cosmeticOn,
+                onCheckedChange = onCosmeticChange,
+                enabled = cosmeticEnabled,
+            )
+        }
     }
 }
 
@@ -91,29 +111,17 @@ private fun BlockingSwitches(
 @Composable
 internal fun SettingsContentBlockingBody() {
     val settings by ContentBlocking.settings.collectAsState()
-    val lastModified by ContentBlocking.lastModified.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         BlockingSwitches(
             isOn = settings::isOn,
             onChange = { category, on -> ContentBlocking.update(settings.with(category, on)) },
-        )
-        val date = lastModified?.let(::listDate)
-        Text(
-            text = if (date != null) {
-                stringResource(R.string.settings_content_blocking_caption, date)
-            } else {
-                stringResource(R.string.settings_content_blocking_caption_undated)
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
+            showCosmetic = true,
+            cosmeticOn = settings.cosmetic,
+            cosmeticEnabled = settings.ads,
+            onCosmeticChange = { ContentBlocking.update(settings.copy(cosmetic = it)) },
         )
     }
 }
-
-/** `24 Oct 2026 21:50 UTC` from the list header becomes `24 Oct 2026`. */
-internal fun listDate(lastModified: String): String? =
-    lastModified.split(' ').filter { it.isNotEmpty() }.take(3).takeIf { it.size == 3 }?.joinToString(" ")
 
 /**
  * The setup question: asked once, in front of the first browser the reader

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +28,7 @@ import de.kjell.zencompanion.data.SitePermissions
 import de.kjell.zencompanion.data.historyAddress
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserRepository
+import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.util.PageTitle
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -44,6 +46,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONTokener
 
 private const val TITLE_LOOKUP_MS = 1_000L
+
+/**
+ * A tapped link to an app's site, offered to the reader once "Ask before
+ * opening apps" is on: the window it opens shows the question, so the page
+ * that replaces the current one is where the reader sees it.
+ */
+data class AppOffer(val label: String?, val url: Uri)
 
 /** A long article takes longer to extract than a title to look up. */
 private const val READER_EXTRACTION_MS = 5_000L
@@ -266,7 +275,14 @@ class BrowserPages(
     }
 
     /** Opens a page and puts it on screen. */
-    fun open(url: String?, title: String? = null, openedFromSpace: Boolean = false, openerId: String? = null, popup: Message? = null): PageSession {
+    fun open(
+        url: String?,
+        title: String? = null,
+        openedFromSpace: Boolean = false,
+        openerId: String? = null,
+        popup: Message? = null,
+        appOffer: AppOffer? = null,
+    ): PageSession {
         leaveScreen(store.activeId.value)
         // A page opened from a private one is private too, with data of its
         // own. A popup shares its opener's: its sign-in is for that page.
@@ -278,6 +294,13 @@ class BrowserPages(
         session.pendingPopup = popup
         session.opensWithSearch = url.isNullOrEmpty() && popup == null
         sessions[page.id] = session
+        // The app was offered on the page that opened this one, where the
+        // reader could no longer see it: offer it here instead.
+        appOffer?.let { offer ->
+            session.viewModel.onExternalAppRequested(offer.label) {
+                if (!openURLInApp(context, offer.url)) session.viewModel.onLinkUnavailable()
+            }
+        }
         bringLive(session)
         syncActive()
         return session

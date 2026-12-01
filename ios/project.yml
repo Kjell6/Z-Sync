@@ -52,6 +52,31 @@ targets:
               - http
               - https
         UILaunchScreen: {}
+        # Asked with canOpenURL only while "Ask before opening apps" is on, to
+        # offer a known app for a link (BrowserNavigationPolicy.knownApps).
+        LSApplicationQueriesSchemes:
+          - youtube
+          - instagram
+          - twitter
+          - fb
+          - barcelona
+          - spotify
+          - whatsapp
+          - tg
+          - reddit
+          - linkedin
+          - pinterest
+          - tiktok
+          - discord
+          - twitch
+          - nflx
+          - soundcloud
+          - github
+          - zoomus
+          - music
+          - itms-apps
+          - maps
+          - comgooglemaps
         CFBundleDevelopmentRegion: en
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:

@@ -76,7 +76,6 @@ import de.kjell.zencompanion.ui.theme.ZenMenuCheck
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
-import java.util.Locale
 
 /** Small uppercase label above a card. */
 @Composable

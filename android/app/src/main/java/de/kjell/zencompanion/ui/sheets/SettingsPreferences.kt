@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BrowserSettings
@@ -68,13 +69,14 @@ import de.kjell.zencompanion.ui.theme.ZenMenuCheck
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
+import de.kjell.zencompanion.ui.theme.ZenType
 
-/** Small uppercase label above a card. */
+/** Small label above a card: 13.5 semibold rounded, iOS `SettingsSection`. */
 @Composable
 internal fun SettingsSectionLabel(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelLarge,
+        style = ZenType.rounded(13.5f, FontWeight.SemiBold),
         color = LocalZenColors.current.ink.copy(alpha = 0.62f),
         modifier = Modifier.padding(start = 4.dp),
     )

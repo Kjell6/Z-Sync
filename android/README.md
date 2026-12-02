@@ -70,7 +70,7 @@ android/
                  FaviconLoader (site icons, memory+disk+index,
                  coalesced, 6-way prefetch)
     ui/
-      theme/     Palette (paper/ink/coral/lift), Type (system font)
+      theme/     Palette (paper/space/ink/coral/lift), Type (Nunito + system)
       motion/    Spring catalog: response r ↔ stiffness (2π/r)², reduce-motion
       components/ ZenMark, ZenIconView, Favicon, gradient engine + noise,
                  folder fold icon, tab rows, essentials grid
@@ -111,6 +111,11 @@ android/
 
 ## Fonts & icons
 
+- `res/font/nunito.ttf` — Nunito, the bundled stand-in for iOS's SF Rounded
+  (`design: .rounded`): one variable font pinned to regular / medium /
+  semibold / bold in `ui/theme/Type.kt`. Licensed under the SIL Open Font
+  License 1.1; the full text ships in `assets/licenses/Nunito-OFL.txt`.
+  Body copy that iOS sets in SF stays on the system face.
 - `res/drawable/zen_*.xml` — vector conversions of the Zen Browser sidebar
   icon set from the iOS asset catalog (`Icons from Zen Browser under MPL 2.0`,
   same attribution string as iOS).

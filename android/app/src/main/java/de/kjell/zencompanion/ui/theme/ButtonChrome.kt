@@ -44,6 +44,9 @@ private val LiftRimWidth = 0.5.dp
  */
 private const val LiftRimAlpha = 0.05f
 
+/** The essentials grid's lighter rim, iOS `Palette.essentialRimOpacity`. */
+private const val EssentialRimAlpha = 0.07f
+
 /** Rim color shared by `liftRim` and `LiftCard`. */
 @Composable
 internal fun liftRimColor(): Color {
@@ -54,6 +57,19 @@ internal fun liftRimColor(): Color {
 /** The shared rim as a `BorderStroke`, for `Card`/`Surface` call sites. */
 @Composable
 internal fun liftBorder(): BorderStroke = BorderStroke(LiftRimWidth, liftRimColor())
+
+/**
+ * The essentials' lighter hairline (iOS `essentialRimOpacity`, 7%): flat tiles
+ * in a dense grid, where the full card rim would read as a grid of outlines.
+ */
+@Composable
+internal fun essentialRimBorder(): BorderStroke {
+    val zen = LocalZenColors.current
+    return BorderStroke(
+        LiftRimWidth,
+        (if (zen.isDark) Color.White else Color.Black).copy(alpha = EssentialRimAlpha),
+    )
+}
 
 /** Flat hairline, just above the lift fill. */
 @Composable

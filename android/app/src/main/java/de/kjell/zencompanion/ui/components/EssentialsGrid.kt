@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.sync.ZenSpaces
-import de.kjell.zencompanion.ui.theme.liftBorder
+import de.kjell.zencompanion.ui.theme.essentialRimBorder
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
@@ -120,7 +120,8 @@ private fun EssentialTile(
                 customActions = listOf(CustomAccessibilityAction(renameText) { showRename = true; true })
             },
         shape = press.shape,
-        border = liftBorder(),
+        // The dense grid keeps iOS's lighter 7% rim, not the card's.
+        border = essentialRimBorder(),
         colors = CardDefaults.cardColors(
             // Same lift color as the top-bar cards (iOS: Palette.lift) so all
             // tile backgrounds match across the screen.

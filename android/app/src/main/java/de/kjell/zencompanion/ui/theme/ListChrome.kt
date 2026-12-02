@@ -2,7 +2,11 @@ package de.kjell.zencompanion.ui.theme
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -18,11 +22,13 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -31,14 +37,24 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * The corner of one grouped card: the Settings-app radius, shared by every
+ * The corner of one grouped card: the Settings-app radius iOS uses
+ * (`groupedCornerRadius`, a 26 point continuous corner), shared by every
  * sub-page so a settings group, a history day and a downloads list all round
- * off the same way.
+ * off the same way. Compose has no continuous corner, so this is the plain
+ * 26 dp arc: same radius, same silhouette at this size.
  */
-internal val ZenListCardCorner: Dp = 24.dp
+internal val ZenListCardCorner: Dp = 26.dp
 
 /** [ZenListCardCorner] as a shape, for cards built by hand out of rows. */
 internal val ZenListCardShape: Shape = RoundedCornerShape(ZenListCardCorner)
+
+/**
+ * One settings-style row: iOS `SettingsRow` keeps a 54 point floor and 11
+ * points of breathing room above and below, so a row grows with a second line
+ * instead of squeezing it.
+ */
+private val ZenListRowMinHeight: Dp = 54.dp
+private val ZenListRowVerticalPadding: Dp = 11.dp
 
 /**
  * The app's grouped list: one rounded card per section holding native
@@ -100,10 +116,20 @@ internal fun ZenListItem(
 ) {
     val maxLines = if (singleLine) 1 else Int.MAX_VALUE
     val overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip
+    // iOS rows: 11 points of breathing room and a 54 point floor, so a
+    // subtitle line grows the row instead of squeezing it.
+    val layoutDirection = LocalLayoutDirection.current
+    val rowPadding = PaddingValues(
+        start = ListItemDefaults.ContentPadding.calculateStartPadding(layoutDirection),
+        top = ZenListRowVerticalPadding,
+        end = ListItemDefaults.ContentPadding.calculateEndPadding(layoutDirection),
+        bottom = ZenListRowVerticalPadding,
+    )
+    val rowModifier = modifier.heightIn(min = ZenListRowMinHeight)
     val label: @Composable () -> Unit = {
         Text(
             text = headline,
-            style = MaterialTheme.typography.bodyLarge,
+            style = ZenType.rounded(16, FontWeight.Medium),
             maxLines = maxLines,
             overflow = overflow,
         )
@@ -112,7 +138,7 @@ internal fun ZenListItem(
         {
             Text(
                 text = line,
-                style = MaterialTheme.typography.bodyMedium,
+                style = ZenType.rounded(12, FontWeight.Normal),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = maxLines,
                 overflow = overflow,
@@ -122,22 +148,24 @@ internal fun ZenListItem(
     if (onClick != null) {
         ListItem(
             onClick = onClick,
-            modifier = modifier,
+            modifier = rowModifier,
             enabled = enabled,
             leadingContent = leadingContent,
             trailingContent = trailingContent,
             supportingContent = supporting,
             colors = colors,
+            contentPadding = rowPadding,
             content = label,
         )
     } else {
         ListItem(
-            modifier = modifier,
+            modifier = rowModifier,
             enabled = enabled,
             leadingContent = leadingContent,
             trailingContent = trailingContent,
             supportingContent = supporting,
             colors = colors,
+            contentPadding = rowPadding,
             content = label,
         )
     }

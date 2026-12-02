@@ -1,11 +1,20 @@
 package de.kjell.zencompanion.ui.theme
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -19,7 +28,9 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import kotlin.math.max
 import kotlin.random.Random
 
@@ -50,6 +61,24 @@ private const val FogAlphaDark = 0.08f
 private const val GrainAlphaLight = 0.05f
 private const val GrainAlphaDark = 0.03f
 
+/**
+ * A strong, even defocus, the same 40 the iOS fog is blurred by
+ * (`NebelwaldBackground.blurRadius`). Below API 31 the fog is pre-softened
+ * instead; see [SoftFogStops].
+ */
+private val FogBlurRadius = 40.dp
+
+/**
+ * iOS draws the fog 120pt past the visible rect before blurring it, so the
+ * blur has fog to sample at the edges and the visible edge never fades into
+ * the base. The same bleed here.
+ */
+private val FogBleed = 120.dp
+
+/** How far the old-API bloom reaches past the normal ramp, and how much of it shows. */
+private const val SoftBloomScale = 1.14f
+private const val SoftBloomAlpha = 0.45f
+
 private const val GrainSide = 128
 private const val GrainSeed = 20_261_127L
 
@@ -58,18 +87,52 @@ private const val LightCentreX = 0.5f
 private const val LightCentreY = 0.42f
 private const val LightRadius = 0.95f
 
-
 /**
  * The whole Nebelwald backdrop, edge to edge. It paints and touches nothing:
  * every control above it keeps its own gestures.
+ *
+ * Base, fog and grain are three layers so the fog alone can be blurred (iOS
+ * `NebelwaldBackground` blurs its fog view, never the base): the base stays
+ * crisp, the fog is defocused by 40, and the grain goes on top sharp.
  */
 @Composable
 fun NebelwaldBackground(
     modifier: Modifier = Modifier,
     dark: Boolean = LocalZenColors.current.isDark,
 ) {
-    val grainBrush = rememberGrainBrush()
-    Canvas(modifier.fillMaxSize()) { drawNebelwald(dark, grainBrush) }
+    val grainBrush = rememberGrainBrush(dark)
+    Box(modifier.fillMaxSize().clipToBounds()) {
+        Box(Modifier.fillMaxSize().background(Nebelwald.base(dark)))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            BlurredFog(dark)
+        } else {
+            Canvas(Modifier.fillMaxSize()) { drawFog(dark, Rect(Offset.Zero, size), soft = true) }
+        }
+        Canvas(Modifier.fillMaxSize()) { drawGrain(dark, grainBrush) }
+    }
+}
+
+/**
+ * The fog layer, drawn past the edges by [FogBleed] and then blurred, so the
+ * blur samples fog all the way out instead of the bare base.
+ */
+@Composable
+private fun BlurredFog(dark: Boolean) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Canvas(
+            Modifier
+                .requiredSize(maxWidth + FogBleed * 2, maxHeight + FogBleed * 2)
+                .blur(FogBlurRadius, BlurredEdgeTreatment.Unbounded)
+                .offset(x = -FogBleed, y = -FogBleed),
+        ) {
+            val bleed = FogBleed.toPx()
+            drawFog(
+                dark = dark,
+                visible = Rect(bleed, bleed, size.width - bleed * 2, size.height - bleed * 2),
+                soft = false,
+            )
+        }
+    }
 }
 
 /**
@@ -77,89 +140,144 @@ fun NebelwaldBackground(
  * under: a page's plate, the strip behind the status bar. [alpha] is read in
  * the draw phase, so a backdrop that comes and goes never recomposes the
  * surface it lies on.
+ *
+ * `Modifier.drawBehind` cannot host a backdrop blur, so this variant always
+ * paints the pre-softened fog.
  */
 @Composable
 fun Modifier.nebelwaldBackground(
     dark: Boolean = LocalZenColors.current.isDark,
     alpha: () -> Float = { 1f },
 ): Modifier {
-    val grainBrush = rememberGrainBrush()
-    return drawBehind { drawNebelwald(dark, grainBrush, alpha()) }
+    val grainBrush = rememberGrainBrush(dark)
+    return drawBehind {
+        val opacity = alpha()
+        if (opacity <= 0f) return@drawBehind
+        val faded = opacity < 1f
+        if (faded) {
+            drawContext.canvas.saveLayer(Rect(Offset.Zero, size), Paint().apply { this.alpha = opacity })
+        }
+        drawRect(Nebelwald.base(dark))
+        drawFog(dark, Rect(Offset.Zero, size), soft = true)
+        drawGrain(dark, grainBrush)
+        if (faded) drawContext.canvas.restore()
+    }
 }
 
 /** One repeated shader over one cached tile, built once, never per frame. */
 @Composable
-private fun rememberGrainBrush(): ShaderBrush {
-    val grain = remember { SandGrain }
+private fun rememberGrainBrush(dark: Boolean): ShaderBrush {
+    val grain = if (dark) SandGrainDark else SandGrainLight
     return remember(grain) {
         ShaderBrush(ImageShader(grain, TileMode.Repeated, TileMode.Repeated))
     }
 }
 
-/** The backdrop itself, at [opacity]: one piece, so its own layers blend inside it. */
-private fun DrawScope.drawNebelwald(dark: Boolean, grainBrush: ShaderBrush, opacity: Float = 1f) {
-    if (opacity <= 0f) return
-    val faded = opacity < 1f
-    if (faded) {
-        drawContext.canvas.saveLayer(Rect(Offset.Zero, size), Paint().apply { alpha = opacity })
-    }
-    val width = size.width
-    val height = size.height
-    drawRect(Nebelwald.base(dark))
-
-    // The fog in one layer at its own alpha, so nothing inside it stacks.
+/** The fog itself, at its own alpha in [visible]: one piece, so its layers blend inside it. */
+private fun DrawScope.drawFog(dark: Boolean, visible: Rect, soft: Boolean) {
     drawContext.canvas.saveLayer(
         Rect(Offset.Zero, size),
         Paint().apply { alpha = if (dark) FogAlphaDark else FogAlphaLight },
     )
     drawRect(Nebelwald.Fog)
+    val center = Offset(
+        visible.left + visible.width * LightCentreX,
+        visible.top + visible.height * LightCentreY,
+    )
+    val radius = max(visible.width, visible.height) * LightRadius
     drawRect(
         Brush.radialGradient(
-            0f to Color.White,
-            0.5f to Color.White,
-            0.75f to Color(0xFFEEF5EF),
-            0.9f to Nebelwald.Light,
-            1f to Nebelwald.Fog,
-            center = Offset(width * LightCentreX, height * LightCentreY),
-            radius = max(width, height) * LightRadius,
+            *if (soft) SoftFogStops else FogStops,
+            center = center,
+            radius = radius,
         ),
     )
+    if (soft) {
+        // No backdrop blur below API 31: one wider, quieter copy of the same
+        // ramp spreads the core outward, so the fog reads defocused instead
+        // of banded at the stop edges.
+        drawRect(
+            Brush.radialGradient(
+                *SoftFogStops,
+                center = center,
+                radius = radius * SoftBloomScale,
+            ),
+            alpha = SoftBloomAlpha,
+        )
+    }
     // "Hauch an den Rändern": white middle, green only as a frame, with a
     // little more of it at the top. No corner deepening.
     drawRect(
         Brush.verticalGradient(
             0f to Nebelwald.Light.copy(alpha = 0.35f),
             1f to Nebelwald.Light.copy(alpha = 0f),
-            startY = 0f,
-            endY = height * 0.22f,
+            startY = visible.top,
+            endY = visible.top + visible.height * 0.22f,
         ),
     )
     drawContext.canvas.restore()
+}
 
+private fun DrawScope.drawGrain(dark: Boolean, grainBrush: ShaderBrush) {
     drawRect(
         brush = grainBrush,
         alpha = if (dark) GrainAlphaDark else GrainAlphaLight,
         blendMode = if (dark) BlendMode.Screen else BlendMode.Multiply,
     )
-    if (faded) drawContext.canvas.restore()
 }
+
+/**
+ * The ramp iOS fixes: white core, pale green at 0.9, fog at the rim.
+ */
+private val FogStops: Array<Pair<Float, Color>> = arrayOf(
+    0f to Color.White,
+    0.5f to Color.White,
+    0.75f to Color(0xFFEEF5EF),
+    0.9f to Nebelwald.Light,
+    1f to Nebelwald.Fog,
+)
+
+/**
+ * [FogStops] sampled every 60th of the radius: the same four keyframes, but a
+ * continuous ramp, so no layer band shows where a stop jumps. The pre-softened
+ * stand-in for the 40 blur on APIs without `RenderEffect`.
+ */
+private val SoftFogStops: Array<Pair<Float, Color>> = buildList {
+    val keys = FogStops
+    val steps = 60
+    for (step in 0..steps) {
+        val t = step.toFloat() / steps
+        var index = 0
+        while (index < keys.size - 2 && keys[index + 1].first < t) index++
+        val (fromT, fromColor) = keys[index]
+        val (toT, toColor) = keys[index + 1]
+        val span = (toT - fromT).takeIf { it > 0f } ?: 1f
+        add(t to lerp(fromColor, toColor, ((t - fromT) / span).coerceIn(0f, 1f)))
+    }
+}.toTypedArray()
 
 /**
  * A grey noise tile, one pixel per device pixel, so the grain stays sharp at
  * any density. Generated once for the process from a fixed seed: the same fog
  * every time the view comes back.
+ *
+ * Dark mode gets the inverted tile, like iOS `noiseTile(inverted: true)`: the
+ * same texture, black where light mode is white, so a `.screen` blend at 3%
+ * only lifts the dark base by a few thousandths instead of washing it out.
  */
-private fun sandGrainTile(): ImageBitmap {
+private fun sandGrainTile(inverted: Boolean): ImageBitmap {
     val random = Random(GrainSeed)
     val pixels = IntArray(GrainSide * GrainSide) {
         // Near-white: the grain must read as sand, not as dirt.
         val grey = 200 + random.nextInt(56)
-        (0xFF shl 24) or (grey shl 16) or (grey shl 8) or grey
+        val tone = if (inverted) 255 - grey else grey
+        (0xFF shl 24) or (tone shl 16) or (tone shl 8) or tone
     }
     return Bitmap.createBitmap(pixels, GrainSide, GrainSide, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
-private val SandGrain: ImageBitmap by lazy { sandGrainTile() }
+private val SandGrainLight: ImageBitmap by lazy { sandGrainTile(inverted = false) }
+private val SandGrainDark: ImageBitmap by lazy { sandGrainTile(inverted = true) }
 
 @Preview(name = "Nebelwald light", widthDp = 390, heightDp = 700)
 @Composable

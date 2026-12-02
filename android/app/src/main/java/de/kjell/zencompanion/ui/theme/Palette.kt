@@ -30,6 +30,11 @@ val CoralDark = Color(0xFFA3CCC6)
 /** The cream: text and glyphs on coral, and the dark-mode ink. Never a surface. */
 val PaperLight = Color(0xFFF3ECE6)
 val PaperDark = Color(0xFF1F1F1F)
+/** The ground under a space (iOS `Palette.paper`): the near-white a space
+ *  without its own colour shows, and the plate every theme sits on. Not the
+ *  cream above — that one is foreground only. */
+val SpaceLight = Color(0xFFF3F5F4)
+val SpaceDark = Color(0xFF111412)
 /** The normal surface for chrome and pages: clean white with a faint green tint. */
 val BackgroundLight = Color(0xFFF8FAF9)
 val BackgroundDark = Color(0xFF1A1D1B)
@@ -69,6 +74,8 @@ class ZenColors(
     val cell: Color,
     /** The hairline between the cells of one card; never a card's rim or a button's. */
     val separator: Color,
+    /** The ground under a space: its plate when themed, its page when not. */
+    val space: Color,
 ) {
     /** iOS `.opacity()` variants used across the app. */
     val ink60: Color get() = ink.copy(alpha = 0.6f)
@@ -98,6 +105,7 @@ fun zenColors(isDark: Boolean): ZenColors = if (isDark) {
         grouped = GroupedDark,
         cell = CellDark,
         separator = Color.White.copy(alpha = 0.08f),
+        space = SpaceDark,
     )
 } else {
     ZenColors(
@@ -111,6 +119,7 @@ fun zenColors(isDark: Boolean): ZenColors = if (isDark) {
         grouped = GroupedLight,
         cell = CellLight,
         separator = Color.Black.copy(alpha = 0.07f),
+        space = SpaceLight,
     )
 }
 
@@ -151,6 +160,7 @@ fun ZenTheme(
                 grouped = colors.grouped,
                 cell = colors.cell,
                 separator = colors.separator,
+                space = colors.space,
             )
         } else {
             colors
@@ -171,6 +181,7 @@ fun ZenTheme(
     val animatedGrouped by animateColorAsState(targetZen.grouped, animSpec, label = "groupedColor")
     val animatedCell by animateColorAsState(targetZen.cell, animSpec, label = "cellColor")
     val animatedSeparator by animateColorAsState(targetZen.separator, animSpec, label = "separatorColor")
+    val animatedSpace by animateColorAsState(targetZen.space, animSpec, label = "spaceColor")
 
     val zen = if (jumps) {
         targetZen
@@ -186,6 +197,7 @@ fun ZenTheme(
             grouped = animatedGrouped,
             cell = animatedCell,
             separator = animatedSeparator,
+            space = animatedSpace,
         )
     }
 
@@ -207,7 +219,8 @@ fun ZenTheme(
     } else {
         lightColorScheme(
             primary = Coral,
-            onPrimary = Color.White,
+            // iOS `onCoral`: the warm cream, not pure white.
+            onPrimary = PaperLight,
             background = BackgroundLight,
             onBackground = InkLight,
             surface = BackgroundLight,

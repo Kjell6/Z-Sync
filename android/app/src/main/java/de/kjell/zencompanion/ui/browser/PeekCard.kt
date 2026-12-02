@@ -658,7 +658,8 @@ private object PeekRequests : PageRequests {
     override fun askPermission(kinds: List<SitePermission>, host: String, done: (Boolean) -> Unit) =
         done(false)
 
-    override fun httpLogin(prompt: BrowserPrompt.HttpLogin) = Unit
+    /** No sign-in dialog over the card: the request is cancelled, not left open. */
+    override fun httpLogin(prompt: BrowserPrompt.HttpLogin) = prompt.dismiss()
 
     /** No browser downloads behind the card: the file is not saved. */
     override fun download(view: WebView, download: BrowserDownload) = Unit
@@ -679,7 +680,9 @@ private object PeekRequests : PageRequests {
         return true
     }
 
-    override fun showFullscreen(view: View, callback: WebChromeClient.CustomViewCallback) = Unit
+    /** No fullscreen inside the card: the video stays inline in the page. */
+    override fun showFullscreen(view: View, callback: WebChromeClient.CustomViewCallback) =
+        callback.onCustomViewHidden()
 
     override fun hideFullscreen() = Unit
 }

@@ -955,6 +955,25 @@ class PageTranslatorTests {
         )
     }
 
+    /**
+     * "Always translate" picked in the site's settings translates the open page,
+     * but the rule carries the site, not the tab: set back to Default, the next
+     * page stays as it is.
+     */
+    @Test
+    fun aRuleFromTheSiteSettingsDoesNotRememberTheSite() = runTest {
+        val host = "example.com"
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), site = { host }, siteHost = { host })
+        translator.translateFromRule()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        assertEquals(1, bridge.delivers.size)
+        assertNull(translator.autoTrigger(SiteTranslationRule.DEFAULT, autoEnabled = false, url = "https://$host/next"))
+    }
+
     /** A run the page wrote nothing for leaves the next document alone. */
     @Test
     fun aRunThatNeverWroteDoesNotRememberTheSite() = runTest {

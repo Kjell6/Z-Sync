@@ -113,6 +113,10 @@ final class PageTranslator {
     /// still runs in this document. A tab that comes back starts a fresh run
     /// over it: the script's lazy requests would otherwise go unanswered.
     @ObservationIgnored private var orphanedRun: Int?
+    /// The tab came back while its run's session was still being cancelled:
+    /// that cancellation, landing late, resumes the page at once, since the
+    /// return already happened and found nothing to resume.
+    @ObservationIgnored private var resumesWhenCancelled = false
     /// The site this tab translated, and the language its page was in. A new
     /// document of the same site is translated again without a tap, the way
     /// Safari keeps translating within a site. Nothing is written down, so a
@@ -288,17 +292,12 @@ final class PageTranslator {
         // number the page replaces the old run with; the cache answers what was
         // already written at once, and Show original stays until it tells.
         if orphanedRun != nil, state == .translated, job == nil {
-            let document = documentGeneration
-            Task { @MainActor [weak self] in
-                // The page may have gone again, or a new run taken over, while
-                // this waited: the orphan is then still this tab's to resume.
-                guard let self, self.documentGeneration == document, self.isPageOnScreen,
-                      self.orphanedRun != nil, self.state == .translated, self.job == nil else { return }
-                self.orphanedRun = nil
-                await self.start(quiet: true, resuming: true)
-            }
+            resumeOrphanedRun()
             return
         }
+        // A run still in hand on return may yet see its session's
+        // cancellation from leaving; that late cancellation picks the page up.
+        resumesWhenCancelled = job != nil
         guard autoTranslationPending else { return }
         autoTranslationPending = false
         let manual = pendingRunIsManual
@@ -337,6 +336,7 @@ final class PageTranslator {
     /// an automatic request waits for the page to be looked at again.
     func pageDidLeaveScreen() {
         isPageOnScreen = false
+        resumesWhenCancelled = false
     }
 
     /// The reader opened find on this page. A match can be anywhere on it, so
@@ -902,7 +902,30 @@ final class PageTranslator {
         case .idle, .failed:
             break
         }
-        if wrote, state == .translated { orphanedRun = run }
+        if wrote, state == .translated {
+            orphanedRun = run
+            // The cancellation can land after the tab already came back, when
+            // pageDidBecomeActive found nothing to resume: the page is in front
+            // of the reader, so it is picked up now instead of at the next
+            // return.
+            if isPageOnScreen, resumesWhenCancelled { resumeOrphanedRun() }
+        }
+    }
+
+    /// Starts a fresh quiet run over a script run whose session was cancelled
+    /// after it wrote, under a number the page replaces the old run with. The
+    /// cache answers what was already written at once.
+    private func resumeOrphanedRun() {
+        resumesWhenCancelled = false
+        let document = documentGeneration
+        Task { @MainActor [weak self] in
+            // The page may have gone again, or a new run taken over, while
+            // this waited: the orphan is then still this tab's to resume.
+            guard let self, self.documentGeneration == document, self.isPageOnScreen,
+                  self.orphanedRun != nil, self.state == .translated, self.job == nil else { return }
+            self.orphanedRun = nil
+            await self.start(quiet: true, resuming: true)
+        }
     }
 
     /// Ends a run the reader cancelled after the page already said it was

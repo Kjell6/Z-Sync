@@ -680,6 +680,60 @@ final class PageTranslatorTests: XCTestCase {
         await second.value
     }
 
+    /// The cancellation can land after the tab already came back, when its
+    /// return found nothing to resume yet: the page is on screen, so the fresh
+    /// run starts then, and the page's next request is answered.
+    func testASessionCancelledAfterTheTabCameBackResumesThePage() async throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("Apple's session needs iOS 18.") }
+        let host = "example.com"
+        let script = FakeScript()
+        let engine = FakeEngine()
+        let translator = makeTranslator(
+            script: script,
+            site: { host },
+            host: { host },
+            availability: { _, _ in .installed }
+        )
+
+        await translator.translate()
+        guard let firstRequest = translator.request?.id else {
+            XCTFail("The run did not ask for a session")
+            return
+        }
+        let session = Task { await translator.resume(with: engine, requestID: firstRequest) }
+        guard await waitUntil("the pump to start", until: { script.begins.count == 1 }) else { return }
+        let firstRun = script.currentRun ?? 0
+        translator.receive(PageTranslationTextRequest(run: firstRun, request: 1, texts: ["One"]))
+        guard await waitUntil("the first write", until: { script.deliveries.count == 1 }) else { return }
+        translator.receive(PageTranslationReady(run: firstRun, translated: 1, failed: 0))
+
+        // The tab leaves and comes back before the session's cancellation lands.
+        translator.pageDidLeaveScreen()
+        translator.pageDidBecomeActive { .rules }
+        session.cancel()
+
+        guard await waitUntil("the fresh run's session", timeout: .seconds(5), until: {
+            translator.request != nil && translator.request?.id != firstRequest
+        }) else {
+            translator.reset()
+            return
+        }
+        guard let secondRequest = translator.request?.id else { return }
+        let second = Task { await translator.resume(with: engine, requestID: secondRequest) }
+        guard await waitUntil("the pump to start again", until: { script.begins.count == 2 }) else { return }
+        let secondRun = script.currentRun ?? 0
+        XCTAssertNotEqual(secondRun, firstRun)
+
+        translator.receive(PageTranslationTextRequest(run: secondRun, request: 1, texts: ["Two"]))
+        guard await waitUntil("the next request's answer", until: { script.deliveries.count == 2 }) else { return }
+        XCTAssertEqual(script.deliveries.last?.run, secondRun)
+        XCTAssertEqual(script.deliveries.last?.text, "T:Two")
+
+        translator.reset()
+        await session.value
+        await second.value
+    }
+
     // MARK: - Answering the page
 
     func testEveryIndexOfARequestIsAnswered() async {

@@ -1856,7 +1856,7 @@ private fun BrowserPageScreen(
                                 // A rule the reader picked acts on the open page
                                 // at once, the same calls the translate row makes.
                                 when (siteRuleAction(rule, translation)) {
-                                    SiteRuleAction.TRANSLATE -> session.translation.translate()
+                                    SiteRuleAction.TRANSLATE -> session.translation.translateFromRule()
                                     SiteRuleAction.SHOW_ORIGINAL -> session.translation.showOriginal()
                                     SiteRuleAction.NONE -> Unit
                                 }

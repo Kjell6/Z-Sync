@@ -302,6 +302,8 @@ class PageTranslator(
         val trigger: PageTranslationTrigger,
         val target: String,
         val scope: CoroutineScope,
+        /** Whether a write of this run makes the tab remember the site. */
+        val remembers: Boolean,
     ) {
         var source: String = ""
 
@@ -309,10 +311,21 @@ class PageTranslator(
         var wrote: Boolean = false
     }
 
-    /** The reader asked for the page in their language, or the site's "Always translate" rule did. */
+    /** The reader asked for the page in their language. */
     fun translate() {
         if (_state.value.isBusy) return
         start(auto = false)
+    }
+
+    /**
+     * The reader set the site to "Always translate" from its settings: the
+     * open page is translated at once, like a tap, but the tab does not
+     * remember the site for that. The rule itself carries the site from now
+     * on, and once the reader sets it back the next page stays as it is.
+     */
+    fun translateFromRule() {
+        if (_state.value.isBusy) return
+        start(auto = false, remembers = false)
     }
 
     /**
@@ -372,6 +385,7 @@ class PageTranslator(
         auto: Boolean,
         allowDownloadPrompt: Boolean = true,
         trigger: PageTranslationTrigger = PageTranslationTrigger.RULES,
+        remembers: Boolean = !auto || trigger == PageTranslationTrigger.REMEMBERED_SITE,
     ) {
         waitingForScreen = false
         activeSinceStart = false
@@ -392,6 +406,7 @@ class PageTranslator(
             trigger = trigger,
             target = target,
             scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job])),
+            remembers = remembers,
         )
         this.job = job
         scope.launch { prepare(current, job, allowDownloadPrompt) }
@@ -817,7 +832,7 @@ class PageTranslator(
         // the settings switch or the site's own "Always translate" rule started
         // leaves the next document alone, so turning automatic translation off
         // stops it too.
-        if (job.quiet && job.trigger != PageTranslationTrigger.REMEMBERED_SITE) return
+        if (!job.remembers) return
         val pageHost = siteHost()?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return
         rememberedSite = pageHost
         rememberedSource = job.source

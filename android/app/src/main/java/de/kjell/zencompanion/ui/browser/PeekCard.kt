@@ -272,6 +272,10 @@ fun SpacePeekOverlay(
     val density = LocalDensity.current
     val downClosePx = with(density) { 120.dp.toPx() }
     val upOpenPx = with(density) { 80.dp.toPx() }
+    // The drag's range is dp too: clamped in raw pixels, a slow upward drag
+    // could never reach the open threshold on a dense screen.
+    val upClampPx = with(density) { 140.dp.toPx() }
+    val downClampPx = with(density) { 400.dp.toPx() }
     val densityContext = context
 
     BoxWithConstraints(
@@ -463,7 +467,9 @@ fun SpacePeekOverlay(
                         }
                         .draggable(
                             state = rememberDraggableState { delta ->
-                                if (exit == null && shown) dragY = (dragY + delta).coerceIn(-140f, 400f)
+                                if (exit == null && shown) {
+                                    dragY = (dragY + delta).coerceIn(-upClampPx, downClampPx)
+                                }
                             },
                             orientation = Orientation.Vertical,
                             onDragStopped = { velocity ->

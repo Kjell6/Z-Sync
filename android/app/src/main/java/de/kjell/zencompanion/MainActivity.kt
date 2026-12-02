@@ -392,6 +392,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             pages.startPeek(url, title)
         } else {
             // Back before the last browser has slid away: its pages go first.
+            // A preview left behind another way (a link from another app, a
+            // sent tab, the + button) goes too: the browser is what is wanted.
+            pages.endPeek()
             finishLeaving()
             pages.updateSpaces(spaces, currentSpace.id)
             pages.open(url, title, openedFromSpace)
@@ -465,7 +468,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             val tabs = batch.tabs
             // Back before the pages land. A pending departure ends the browser
             // session, and doing it after the pages opened would close the
-            // batch that just arrived.
+            // batch that just arrived. A preview up over the spaces goes too:
+            // the pages that arrived are what the reader is here for.
+            pages.endPeek()
             finishLeaving()
             tabs.forEach { tab -> pages.open(tab.url, tab.title) }
             sendHint = SendTabHints.forTabs(tabs)
@@ -510,6 +515,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onOpenBrowser = { url, title -> openBrowser(url, title, openedFromSpace = url != null) },
             pageCount = openPages.size,
             onOpenPages = {
+                // The overview is the browser: a preview up over the spaces goes.
+                pages.endPeek()
                 finishLeaving()
                 activeBrowserLaunch = BrowserLaunch(null, null, overview = true)
             },

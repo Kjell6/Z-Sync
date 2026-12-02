@@ -347,11 +347,13 @@ class BrowserPages(
         openerId: String? = null,
         popup: Message? = null,
         appOffer: AppOffer? = null,
+        /** A private preview kept as a page stays on the profile it browsed on. */
+        profile: String? = null,
     ): PageSession {
         leaveScreen(store.activeId.value)
         // A page opened from a private one is private too, with data of its
         // own. A popup shares its opener's: its sign-in is for that page.
-        val privateProfile = openerId?.let(store::page)?.privateProfile?.let {
+        val privateProfile = profile ?: openerId?.let(store::page)?.privateProfile?.let {
             if (popup != null) it else PrivateBrowsing.newProfile()
         }
         val page = store.open(url.orEmpty(), title.orEmpty(), openedFromSpace, openerId, privateProfile)
@@ -421,7 +423,24 @@ class BrowserPages(
         peek = null
         peekOrigin = null
         session.webView?.pausePage()
-        return open(url, title, openedFromSpace = false)
+        // A private preview keeps its own profile, so the page it becomes still
+        // has the sign-ins it browsed with. A public one stays public.
+        val page = open(url, title, openedFromSpace = false, profile = session.privateProfile)
+        // The preview stayed out of history; now that it is a page, it is one
+        // visit, recorded once (its own load is that same visit).
+        recordFirstVisit(page, url, title.orEmpty())
+        return page
+    }
+
+    /**
+     * A preview that becomes a page: its address goes into history now, and its
+     * own first load does not record it a second time.
+     */
+    private fun recordFirstVisit(session: PageSession, url: String, title: String) {
+        if (session.isPrivate) return
+        val address = historyAddress(url) ?: return
+        session.lastVisit = address
+        BrowserHistory.record(address, title)
     }
 
     /**
@@ -632,7 +651,9 @@ class BrowserPages(
     }
 
     private fun recordVisit(session: PageSession) {
-        if (session.isPrivate) return
+        // A preview is not a page: it writes no history until it becomes one
+        // (see openPeekAsPage).
+        if (session.isPrivate || peek === session) return
         val state = session.viewModel.state.value
         val address = historyAddress(session.webView?.url) ?: return
         // A failed load also ends in `onPageFinished`.

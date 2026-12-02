@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
@@ -51,6 +52,8 @@ import de.kjell.zencompanion.ui.AppViewModel
 import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
 import de.kjell.zencompanion.ui.browser.PictureInPicture
+import de.kjell.zencompanion.ui.browser.SpacePeekOverlay
+import de.kjell.zencompanion.ui.browser.SpacePeekScrim
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.screens.MiniBrowserScreen
@@ -260,6 +263,18 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     /** The short line after tabs arrived from another device. */
     var sendHint by remember { mutableStateOf<de.kjell.zencompanion.ui.sendtab.SendTabHint?>(null) }
 
+    // A preview from the spaces: whether its card and scrim have come in, and
+    // a bump that asks for their close animation (a tap on the scrim or Back).
+    val peek = pages.peek
+    var peekShown by remember { mutableStateOf(false) }
+    var peekCloseRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(peek) {
+        if (peek == null) {
+            peekShown = false
+            peekCloseRequest = 0
+        }
+    }
+
     // The browser's pin path follows the account, including a sign-out that
     // happened while a page stayed open.
     SideEffect { pages.setSignedIn(signedIn) }
@@ -363,6 +378,11 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             !DefaultBrowser.isDefault(context)
         ) {
             openURLExternally(context, url)
+        } else if (url != null && openedFromSpace && preferences.peekSpaceTabs && blockingAsked) {
+            // "Preview tabs from spaces": the tab floats over the spaces
+            // instead of opening, until the reader opens or closes it.
+            pages.updateSpaces(spaces, currentSpace.id)
+            pages.startPeek(url, title)
         } else {
             // Back before the last browser has slid away: its pages go first.
             finishLeaving()
@@ -545,6 +565,39 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             }
         }
 
+        // Over the spaces, under the browser card: the gaps beside the card's
+        // rounded corners are dimmed too, while the card keeps its own margins.
+        if (peek != null) {
+            SpacePeekScrim(
+                shown = peekShown,
+                onTap = { peekCloseRequest += 1 },
+            )
+        }
+
+        // The top layer while a preview is up: the page and the glass controls
+        // float over the spaces. Main has no drawer strip, so the card keeps
+        // its 12dp margins on both sides.
+        if (peek != null) {
+            SpacePeekOverlay(
+                peek = peek,
+                stripWidth = 0.dp,
+                closeRequest = peekCloseRequest,
+                openLabelRes = R.string.browser_open_as_page,
+                onPeekLink = { },
+                onShown = { peekShown = true },
+                onDismissing = { peekShown = false },
+                onClose = { pages.endPeek() },
+                onOpen = {
+                    val url = peek.webView?.url
+                        ?: peek.viewModel.state.value.currentUrl.ifEmpty { peek.startUrl }
+                    val title = peek.viewModel.state.value.currentTitle
+                    if (pages.openPeekAsPage() != null) {
+                        activeBrowserLaunch = BrowserLaunch(url, title, overview = false)
+                    }
+                },
+            )
+        }
+
         // Above the page and the overview, never in the way of a touch.
         sendHint?.let { hint ->
             SendTabHintBanner(
@@ -557,6 +610,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             )
         }
     }
+
+    // Back with a preview up closes the preview first.
+    BackHandler(enabled = peek != null) { peekCloseRequest += 1 }
 
     if (showActivity && signedIn) {
         SyncedActivitySheet(
@@ -590,6 +646,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onSetToolbarPlacement = { viewModel.setToolbarPlacement(it) },
             onSetOpenIntoSearch = { viewModel.setOpenIntoSearch(it) },
             onSetKeepOnlyChosenPages = { viewModel.setKeepOnlyChosenPages(it) },
+            onSetPeekSpaceTabs = { viewModel.setPeekSpaceTabs(it) },
             onSetKeptPageLifetime = { viewModel.setKeptPageLifetime(it) },
             onClearWebsiteData = { de.kjell.zencompanion.ui.browser.clearBrowserWebsiteData(context) },
             onSignOut = {

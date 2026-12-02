@@ -9,7 +9,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -132,6 +134,31 @@ class PageSession(
         open.forEach(BrowserPrompt::dismiss)
     }
 
+    /**
+     * A popup (`target=_blank`, `window.open`) opened inside a preview loads
+     * into the preview itself: it has no second page to become.
+     */
+    fun openPopupInPlace(message: Message) {
+        val view = webView ?: return
+        val hit = view.hitTestResult
+        val target = hit?.extra?.trim().orEmpty()
+        if (hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE && target.isNotEmpty()) {
+            view.loadUrl(target)
+            return
+        }
+        // A script's window.open has no link to read. The message gets a
+        // throwaway WebView that hands its first address back to this page.
+        val shim = WebView(view.context)
+        shim.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view2: WebView?, request: WebResourceRequest?): Boolean {
+                request?.url?.toString()?.let(view::loadUrl)
+                return true
+            }
+        }
+        (message.obj as? WebView.WebViewTransport)?.webView = shim
+        message.sendToTarget()
+    }
+
     init {
         viewModel.documentTitle = documentTitle@{
             val view = webView ?: return@documentTitle null
@@ -200,6 +227,15 @@ class BrowserPages(
     var active by mutableStateOf<PageSession?>(null)
         private set
 
+    /**
+     * A tab from a space, floating over the spaces as a preview instead of
+     * opening. It is not an open page: it never enters [store], never appears
+     * in the tab switcher and is never saved, so it either goes or becomes a
+     * real page.
+     */
+    var peek by mutableStateOf<PageSession?>(null)
+        private set
+
     private var spaces: List<ZenSpaces.ZenSpace> = emptyList()
     private var currentSpaceId: String = ""
 
@@ -239,6 +275,7 @@ class BrowserPages(
         this.spaces = spaces
         this.currentSpaceId = currentSpaceId
         sessions.values.forEach { it.viewModel.updateSpaces(spaces, currentSpaceId) }
+        peek?.viewModel?.updateSpaces(spaces, currentSpaceId)
     }
 
     fun session(id: String): PageSession? {
@@ -304,6 +341,53 @@ class BrowserPages(
         bringLive(session)
         syncActive()
         return session
+    }
+
+    /**
+     * Shows [url] as a preview over the spaces. A preview already up goes. It
+     * loads right away, so opening it as a page needs no second request.
+     */
+    fun startPeek(url: String, title: String? = null) {
+        endPeek()
+        val id = "peek-${System.nanoTime()}"
+        val viewModel = MiniBrowserViewModel(
+            repository = repository,
+            initialUrl = url,
+            initialTitle = title,
+            spaces = spaces,
+            currentSpaceId = currentSpaceId,
+            isSignedIn = { signedIn },
+        )
+        val session = PageSession(id, viewModel, url)
+        session.opensWithSearch = false
+        peek = session
+    }
+
+    /**
+     * Lets the preview go: its WebView is released and nothing stays behind.
+     * No history is saved, no page is kept and nothing is persisted.
+     */
+    fun endPeek() {
+        val session = peek ?: return
+        peek = null
+        session.viewModel.commitPendingPinSave()
+        session.webView?.pausePage()
+    }
+
+    /**
+     * Opens the preview as a real page. It joins the pages at the front and
+     * the browser puts it on screen. The preview's WebView is released and the
+     * page loads its current address again, so it is always a page the store
+     * knows and can keep.
+     */
+    fun openPeekAsPage(): PageSession? {
+        val session = peek ?: return null
+        val url = session.webView?.url
+            ?: session.viewModel.state.value.currentUrl.ifEmpty { session.startUrl }
+        val title = session.viewModel.state.value.currentTitle
+        peek = null
+        session.webView?.pausePage()
+        return open(url, title, openedFromSpace = false)
     }
 
     fun activate(id: String) {

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
@@ -205,6 +206,7 @@ internal fun SettingsSearchBody(
 internal fun SettingsPagesBody(
     preferences: PreferencesState,
     onSetKeepOnlyChosenPages: (Boolean) -> Unit,
+    onSetPeekSpaceTabs: (Boolean) -> Unit,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
     onSetAlwaysOpenExternally: (Boolean) -> Unit,
 ) {
@@ -260,6 +262,16 @@ internal fun SettingsPagesBody(
                 }
             }
         }
+    }
+
+    ZenListGroup {
+        ZenSwitchListItem(
+            headline = stringResource(R.string.settings_peek_space_tabs),
+            supportingText = stringResource(R.string.settings_peek_space_tabs_subtitle),
+            icon = Icons.Outlined.Layers,
+            checked = preferences.peekSpaceTabs,
+            onCheckedChange = onSetPeekSpaceTabs,
+        )
     }
 
     ZenListGroup {

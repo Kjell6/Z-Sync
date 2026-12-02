@@ -157,6 +157,8 @@
     <string name="settings_kept_lifetime_month">After a month</string>
     <string name="settings_open_into_search_subtitle">Opens a search tab when the app starts</string>
     <string name="settings_external_browser">Open tabs in default browser</string>
+    <string name="settings_peek_space_tabs">Preview tabs from spaces</string>
+    <string name="settings_peek_space_tabs_subtitle">Tabs you open from a space float above it. Open them as a page only when you need them.</string>
     <string name="settings_ask_before_apps">Ask before opening apps</string>
     <string name="settings_ask_before_apps_subtitle">When off, a tapped link to an app like YouTube opens that app right away.</string>
     <string name="settings_default_browser">Default browser</string>
@@ -216,6 +218,8 @@
     <string name="browser_connection_insecure">Connection is not secure</string>
 
     <string name="browser_more">More</string>
+    <string name="browser_open_as_page">Open as page</string>
+    <string name="browser_close_preview">Close preview</string>
     <string name="browser_close_menu">Close menu</string>
     <plurals name="browser_page_count">
         <item quantity="one">%d open page</item>

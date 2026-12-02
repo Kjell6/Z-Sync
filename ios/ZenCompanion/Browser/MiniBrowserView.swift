@@ -775,7 +775,7 @@ struct MiniBrowserView: View {
             reveal: overviewReveal,
             aheadReveal: aheadReveal,
             topInset: pageFrame.minY,
-            pageBottomInset: pageBottomClearance,
+            pageBottomInset: 0,
             bottomClearance: MiniBrowserChromeMetrics.overviewDockHeight + MiniBrowserChromeMetrics.overviewDockLift
                 + chromeBottomPadding + 10,
             onOpenSettings: onOpenSettings,
@@ -804,10 +804,6 @@ struct MiniBrowserView: View {
             floatingPageShape
                 .fill(sheetBackground)
                 .shadow(color: .black.opacity(0.26), radius: 20, x: -4.4, y: 0)
-                // Only the page's content lies under the card. The strip the
-                // bar floats over is not part of it, and a page-coloured tail
-                // under every card read as a band beneath the picture.
-                .padding(.bottom, pageBottomClearance)
                 .opacity(Double(overviewReveal))
         }
     }
@@ -863,10 +859,7 @@ struct MiniBrowserView: View {
         let neighbours = pages.neighbours
         return MiniBrowserRepresentable(
             model: model,
-            // The page's own edge ends above the chrome; see `webPane`. WebKit's
-            // obscured insets are not used: the strip they carve out was drawn
-            // at a second, larger scale.
-            bottomClearance: 0,
+            bottomClearance: pageBottomClearance,
             pullToRefreshAllowed: pullToRefreshAllowed,
             previous: peeking ? neighbours.previous.map(peek) : nil,
             next: peeking ? neighbours.next.map(peek) : nil,
@@ -878,21 +871,13 @@ struct MiniBrowserView: View {
             clipsTop: pageFloats
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // The page ends above the floating chrome instead of running under it.
-        // Keeping the page full height and asking WebKit to carve the strip out
-        // with `obscuredContentInsets` made it paint that strip at a second,
-        // larger scale: the page read as drawn twice below the pill, and the
-        // pill's glass went murky over the copy. Ending the page's own edge
-        // there lays the page out in one piece, and the bar floats over the
-        // browser's own backdrop.
-        .padding(.bottom, pageBottomClearance)
     }
 
     /// Height the page has to keep clear at the bottom. Exactly the floating
     /// chrome while it is up, zero once it tucks away, computed from the same
-    /// metrics the chrome draws with. The page's bottom edge stops above the
-    /// bar, so cookie banners and sticky CTAs lay out in the visible strip and
-    /// the last line can always be scrolled clear of the glass.
+    /// metrics the chrome draws with. The page stays full-bleed behind the
+    /// glass; only its layout viewport ends above the bar, so cookie banners
+    /// and sticky CTAs lay out in the visible strip instead of under it.
     private var pageBottomClearance: CGFloat {
         // Nothing to keep clear of while the chrome is away, the find bar's
         // turn included.
@@ -1056,18 +1041,14 @@ private extension MiniBrowserView {
         let deck = PageDeckGeometry(
             screen: screenSize,
             count: CGFloat(pages.pages.count),
-            topInset: pageFrame.minY,
-            bottomInset: pageBottomClearance
+            topInset: pageFrame.minY
         )
         let place = CGFloat(activeDeckIndex)
         let card = deck.frame(index: place, focus: place)
         let scale = card.width / screenSize.width
         return PageCardPose(
             x: card.midX - screenSize.width / 2,
-            // The page's own content, not the whole layer, meets the card's
-            // bottom: the strip the floating chrome sits over is not part of
-            // the picture a card holds.
-            y: card.maxY - screenSize.height + pageBottomClearance * scale,
+            y: card.maxY - screenSize.height,
             scale: scale,
             corner: PageDeckGeometry.cornerRadius / scale
         )
@@ -1448,15 +1429,14 @@ private extension MiniBrowserView {
         let deck = PageDeckGeometry(
             screen: screenSize,
             count: CGFloat(count),
-            topInset: pageFrame.minY,
-            bottomInset: pageBottomClearance
+            topInset: pageFrame.minY
         )
         let last = CGFloat(max(0, count - 1))
         let card = deck.frame(index: last, focus: last - 1)
         let scale = card.width / screenSize.width
         return PageCardPose(
             x: card.midX - screenSize.width / 2,
-            y: card.maxY - screenSize.height + pageBottomClearance * scale,
+            y: card.maxY - screenSize.height,
             scale: scale,
             corner: PageDeckGeometry.cornerRadius / scale
         )

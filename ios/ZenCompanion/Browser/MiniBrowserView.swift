@@ -775,7 +775,6 @@ struct MiniBrowserView: View {
             reveal: overviewReveal,
             aheadReveal: aheadReveal,
             topInset: pageFrame.minY,
-            pageBottomInset: 0,
             bottomClearance: MiniBrowserChromeMetrics.overviewDockHeight + MiniBrowserChromeMetrics.overviewDockLift
                 + chromeBottomPadding + 10,
             onOpenSettings: onOpenSettings,

@@ -1403,6 +1403,93 @@ class PageTranslatorTests {
         assertTrue(packs.downloads.isEmpty())
     }
 
+    /** The same takeover, while the packs are checked: the later check catches it. */
+    @Test
+    fun aTakeoverDuringThePackCheckKeepsTheLanguageCheck() = runTest {
+        val host = "example.com"
+        var active = false
+        val detecting = MutableDetecting("en")
+        val bridge = FakeBridge()
+        val packs = FakePacks(downloaded = true)
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            packs = packs,
+            detecting = detecting,
+            isActive = { active },
+            site = { host },
+            siteHost = { host },
+        )
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+        translator.reset(host = host)
+
+        detecting.result = "fr"
+        val gate = CompletableDeferred<Unit>()
+        packs.checkGate = gate
+        translator.autoTranslate(allowDownloadPrompt = false, trigger = PageTranslationTrigger.RULES)
+        advanceUntilIdle()
+        assertTrue(packs.checking)
+
+        active = true
+        translator.pageBecameActive(PageTranslationTrigger.REMEMBERED_SITE)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertEquals(1, bridge.begins.size)
+        assertTrue(packs.downloads.isEmpty())
+    }
+
+    /**
+     * The reverse: the tab's memory started a run and the site's rule asks
+     * for the page when its tab comes on screen. The rule translates it, but
+     * the tab keeps the language the reader translated the site in.
+     */
+    @Test
+    fun aRuleTakeoverDoesNotReplaceTheRememberedLanguage() = runTest {
+        val host = "example.com"
+        var active = false
+        val detecting = MutableDetecting("en")
+        val gate = CompletableDeferred<Unit>()
+        val bridge = FakeBridge()
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            detecting = detecting,
+            isActive = { active },
+            site = { host },
+            siteHost = { host },
+        )
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+        translator.reset(host = host)
+
+        detecting.result = "fr"
+        bridge.prepareGate = gate
+        translator.autoTranslate(allowDownloadPrompt = false, trigger = PageTranslationTrigger.REMEMBERED_SITE)
+        advanceUntilIdle()
+        active = true
+        translator.pageBecameActive(PageTranslationTrigger.RULES)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(2, bridge.begins.size)
+        translator.translateRequest(bridge.begins.last(), 1, listOf("Bonjour"))
+        advanceUntilIdle()
+
+        // Back to an English page of the site with no rule asking: the tab's
+        // memory still carries English.
+        translator.reset(host = host)
+        detecting.result = "en"
+        translator.autoTranslate(trigger = PageTranslationTrigger.REMEMBERED_SITE)
+        advanceUntilIdle()
+        assertEquals(3, bridge.begins.size)
+    }
+
     // MARK: - The site cache
 
     @Test
@@ -1938,7 +2025,19 @@ class PageTranslatorTests {
     ) : LanguagePacks {
         val downloads = mutableListOf<String>()
 
-        override suspend fun isDownloaded(lang: String): Boolean = downloaded
+        /** Holds the next check open, so a test can change things meanwhile. */
+        var checkGate: CompletableDeferred<Unit>? = null
+        var checking = false
+
+        override suspend fun isDownloaded(lang: String): Boolean {
+            checkGate?.let { gate ->
+                checkGate = null
+                checking = true
+                gate.await()
+                checking = false
+            }
+            return downloaded
+        }
 
         override suspend fun download(lang: String) {
             downloads += lang

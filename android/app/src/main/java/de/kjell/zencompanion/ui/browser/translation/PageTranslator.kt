@@ -871,6 +871,10 @@ class PageTranslator(
         // leaves the next document alone, so turning automatic translation off
         // stops it too.
         if (!job.remembers) return
+        // An automatic run the site's rule took over while it was being read
+        // translates under that rule, not under the tab's memory: its page
+        // must not replace the language the reader translated the site in.
+        if (job.quiet && triggerNow(job) != PageTranslationTrigger.REMEMBERED_SITE) return
         val pageHost = siteHost()?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return
         rememberedSite = pageHost
         rememberedSource = job.source

@@ -115,10 +115,12 @@
  *   unique within the run and increasing. Native must answer every index.
  * { type: "ready", run, translated, failed }. Posted exactly once per run, when
  *   every unit that was visible at begin() has been answered: written, failed,
- *   or stale because the page changed its text or removed it. With nothing
- *   visible it is posted at once with 0 and 0. Far units never hold it up, so a
- *   lazy run whose visible work is done posts it while the page is still
- *   untranslated further down.
+ *   or stale because the page changed its text or removed it. A unit that
+ *   scrolled out of the front set before it was sent leaves the question too:
+ *   a lazy run waits for the reader to scroll back. With nothing visible it is
+ *   posted at once with 0 and 0. Far units never hold it up, so a lazy run
+ *   whose visible work is done posts it while the page is still untranslated
+ *   further down.
  * { type: "route", url }. The tab's URL changed during the run (SPA routing).
  *
  * Pump
@@ -2378,6 +2380,14 @@
         } else {
           drop.push(id);
         }
+        return;
+      }
+      if (unit.flow === "pending" && !hotIds.has(id)) {
+        // On screen when the run began, but scrolled out of the front set
+        // before it was sent. A lazy run leaves it for when the reader
+        // scrolls back, and waiting for it here would hold "ready" — and the
+        // menu's spinner — until then, on a page that already looks done.
+        drop.push(id);
         return;
       }
       waiting = true;

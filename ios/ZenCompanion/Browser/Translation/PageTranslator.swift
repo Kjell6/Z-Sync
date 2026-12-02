@@ -436,6 +436,12 @@ final class PageTranslator {
         pageLanguage = nil
         let run = beginRun(quiet: quiet, remembers: remembers)
         let target = currentTarget
+        // The wait starts now, not only once a session is asked for: a page
+        // script that never answers, or an availability check that never comes
+        // back, would otherwise leave the row on "Cancel translation" with no
+        // session coming and nothing to end the run. A manual try then says
+        // why in the browser's toast instead of doing nothing at all.
+        startTimeout(run: run, quiet: quiet)
 
         let preparation: PageTranslationPreparation
         do {
@@ -476,8 +482,16 @@ final class PageTranslator {
         // stays as it is. A page the cancelled run already wrote stays
         // translated: the return of its tab is not an undo.
         guard preparation.count > 0 else {
-            endRun()
-            state = (origin == .orphan || documentMayNeedUndo) ? .translated : .idle
+            if quiet || origin == .orphan || documentMayNeedUndo {
+                endRun()
+                state = (origin == .orphan || documentMayNeedUndo) ? .translated : .idle
+                return
+            }
+            // The reader tapped on a page the script found no text on (an
+            // image, a file viewer, a page whose text is all excluded): the
+            // run cannot start, so it says so in the browser's notice instead
+            // of closing the menu on a page that did not change.
+            await fail(.engine, run: run, quiet: false)
             return
         }
 
@@ -522,7 +536,6 @@ final class PageTranslator {
             return
         }
         request = PageTranslationRequest(id: UUID(), source: language.identifier, target: target.languageCode)
-        startTimeout(run: run, quiet: quiet)
     }
 
     /// The session host hands Apple's session over. The session is only valid
@@ -876,6 +889,9 @@ final class PageTranslator {
     /// with this run's session.
     private func startRun(engine: PageTextTranslating, run: Int) async {
         guard isCurrent(run) else { return }
+        // The session is here: nothing is waiting on Apple any more.
+        timeout?.cancel()
+        timeout = nil
         job?.engine = engine
         state = .translating
         do {
@@ -915,12 +931,17 @@ final class PageTranslator {
     /// Apple shows its download sheet only after the session host ran its
     /// closure. No session by now means none is coming, so the page stops
     /// waiting instead of spinning until the reader gives up.
+    ///
+    /// It is started when the run starts, so it also covers a page script that
+    /// never answers and an availability check that never comes back: until
+    /// the run reaches `translating` nothing else would end it.
     private func startTimeout(run: Int, quiet: Bool) {
         timeout?.cancel()
         timeout = Task { @MainActor [weak self] in
             guard let self else { return }
             try? await Task.sleep(for: self.sessionTimeout)
-            guard !Task.isCancelled, self.isCurrent(run), self.request != nil else { return }
+            guard !Task.isCancelled, self.isCurrent(run),
+                  self.request != nil || self.state == .preparing else { return }
             await self.fail(.engine, run: run, quiet: quiet)
         }
     }

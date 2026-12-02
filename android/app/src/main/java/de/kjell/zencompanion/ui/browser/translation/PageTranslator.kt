@@ -238,10 +238,15 @@ class PageTranslator(
     /**
      * The page's requests still to be delivered, by request id, with the run
      * each belongs to. The page script is not trusted to keep its own budget:
-     * a page of its own could ask for more than [PageTranslationMaxInFlight]
-     * requests at once or repeat an id, and every answer is a write of its own.
+     * a page of its own could repeat an id, and every answer is a write of its
+     * own. A request over the budget is made to wait for a slot, never dropped:
+     * the page has already counted it as open, so an answer that never comes
+     * would leave its units in flight for ever.
      */
     private val requestsInFlight = HashMap<Int, Int>()
+
+    /** How many page requests this side works on at once; see [requestsInFlight]. */
+    private val requestSlots = Semaphore(PageTranslationMaxInFlight)
 
     /** The reader asked for the original: automatic translation stays off this document. */
     private var optedOut = false
@@ -694,14 +699,19 @@ class PageTranslator(
         if (run != this.run || texts.isEmpty()) return
         val job = this.job ?: return
         val current = run
-        // The page is not trusted with its own budget: at most
-        // [PageTranslationMaxInFlight] requests may be outstanding at once, and
-        // an id already in flight is not the page's to ask again.
-        if (requestsInFlight.size >= PageTranslationMaxInFlight) return
+        // The same request id twice is not the page's to ask: every index of a
+        // request is answered once, and a second send would answer them again.
         if (requestsInFlight.put(request, current) != null) return
         job.scope.launch {
             try {
-                translateRequest(current, job, request, texts)
+                // The page frees a request slot inside its own `deliver`, this
+                // side only once that call has returned, so a request can look
+                // over budget here while the page already counts it as open.
+                // Waiting for a slot answers it a moment later; dropping it
+                // would leave its units in flight for ever — the page's
+                // `ready` would never come and the menu would sit on "Cancel
+                // translation" while the page looks translated.
+                requestSlots.withPermit { translateRequest(current, job, request, texts) }
             } finally {
                 // Only this run's slot: a newer run may have taken the same id.
                 if (requestsInFlight[request] == current) requestsInFlight.remove(request)

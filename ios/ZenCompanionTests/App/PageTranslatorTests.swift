@@ -646,8 +646,44 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertNil(translator.request)
     }
 
-    func testAnAutomaticRunWithoutASessionStaysQuiet() async {
+    /// A tap on a page the script finds no text on (an image, a file viewer,
+    /// every word excluded) cannot start a run: it says so in the browser's
+    /// notice instead of closing the menu on a page that did not change.
+    func testAManualPageWithNothingToTranslateSaysSo() async {
         let script = FakeScript()
+        script.count = 0
+        let translator = makeTranslator(script: script)
+        var reported: [PageTranslationFailure] = []
+        translator.onFailure = { failure, _ in reported.append(failure) }
+
+        await translator.translate()
+
+        XCTAssertEqual(translator.state, .failed(.engine))
+        XCTAssertEqual(reported, [.engine])
+        XCTAssertNil(translator.request)
+        XCTAssertTrue(script.begins.isEmpty)
+    }
+
+    /// A page script that never answers leaves the run preparing with no
+    /// session to wait for: the timeout ends it with the same notice instead
+    /// of leaving the row on "Cancel translation" for ever.
+    func testAPreparationThatNeverAnswersFailsInsteadOfSpinning() async {
+        let script = FakeScript()
+        script.holdsPrepare = true
+        let translator = makeTranslator(script: script, sessionTimeout: .milliseconds(20))
+        var reported: [PageTranslationFailure] = []
+        translator.onFailure = { failure, _ in reported.append(failure) }
+        let tapped = Task { await translator.translate() }
+        guard await waitUntil("the page to be read", until: { script.prepareEntered }) else { return }
+        guard await waitUntil("the read to time out", until: { translator.state == .failed(.engine) }) else { return }
+
+        XCTAssertEqual(reported, [.engine])
+        XCTAssertNil(translator.request)
+        script.release()
+        await tapped.value
+    }
+
+    func testAnAutomaticRunWithoutASessionStaysQuiet() async {        let script = FakeScript()
         let translator = makeTranslator(
             script: script,
             availability: { _, _ in .installed },
@@ -1518,8 +1554,30 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(script.restores, 0)
     }
 
-    func testReadyWithOnlyFailuresShowsTheErrorAndRestores() async {
-        let (translator, script, _, run) = await started(texts: ["One", "Two"])
+    /// A lazy batch that arrives while the reader scrolls is answered under the
+    /// run already going, and Show original takes back everything it wrote —
+    /// the first paint and the scrolled-in text alike.
+    func testShowOriginalPutsBackWhatTheLazyBatchWrote() async {
+        let (translator, script, _, run) = await started(texts: ["One"])
+        translator.receive(PageTranslationTextRequest(run: run, request: 1, texts: ["One"]))
+        guard await waitUntil("the first answer", until: { script.deliveries.count == 1 }) else { return }
+        translator.receive(PageTranslationReady(run: run, translated: 1, failed: 0))
+        XCTAssertEqual(translator.state, .translated)
+
+        translator.receive(PageTranslationTextRequest(run: run, request: 2, texts: ["Scrolled in"]))
+        guard await waitUntil("the lazy answer", until: { script.deliveries.count == 2 }) else { return }
+        XCTAssertEqual(script.answers(request: 2), [0: "T:Scrolled in"])
+        // The menu keeps offering Show original, not the busy row.
+        XCTAssertEqual(translator.state, .translated)
+
+        await translator.showOriginal()
+
+        XCTAssertEqual(script.restores, 1)
+        XCTAssertEqual(translator.state, .idle)
+        XCTAssertNil(translator.request)
+    }
+
+    func testReadyWithOnlyFailuresShowsTheErrorAndRestores() async {        let (translator, script, _, run) = await started(texts: ["One", "Two"])
         var reported: [PageTranslationFailure] = []
         translator.onFailure = { failure, _ in reported.append(failure) }
 

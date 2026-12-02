@@ -167,7 +167,7 @@ class PageTranslatorTests {
     }
 
     @Test
-    fun aThirdRequestAndARepeatedIdAreIgnored() = runTest {
+    fun aRepeatedRequestIdIsIgnoredButOneOverTheBudgetWaits() = runTest {
         val bridge = FakeBridge()
         val engine = FakeEngine()
         val translator = pageTranslator(bridge, engine)
@@ -179,15 +179,18 @@ class PageTranslatorTests {
         bridge.deliverGates[1] = first
         bridge.deliverGates[2] = second
 
-        // The first request holds its slot while its delivery waits, and a
-        // repeated id is the page asking for more than its budget even with
-        // a slot to spare: only the original text reaches the engine.
+        // A repeated id is the page asking for the same work twice: only the
+        // original text reaches the engine.
         translator.translateRequest(1, 1, listOf("one"))
         translator.translateRequest(1, 1, listOf("again"))
         advanceUntilIdle()
         assertEquals(listOf("one"), engine.calls)
 
-        // Both slots are taken now: a third request is over the budget.
+        // Both slots are taken now. The page counts a third request as open as
+        // soon as it frees one of its own, a moment before this side does, so
+        // it has to wait for a slot instead of being dropped: a request that
+        // is never answered leaves its units in flight for ever and the menu
+        // on "Cancel translation" for the rest of the page's life.
         translator.translateRequest(1, 2, listOf("two"))
         translator.translateRequest(1, 3, listOf("three"))
         advanceUntilIdle()
@@ -195,21 +198,21 @@ class PageTranslatorTests {
         assertTrue(bridge.delivers.isEmpty())
         assertEquals(listOf("one", "two"), engine.calls)
 
-        // The first request finishes: its slot lets a new one in, while the
-        // second is still outstanding.
+        // The first request finishes: its slot lets the waiting one in, while
+        // the second is still outstanding.
         first.complete(Unit)
         advanceUntilIdle()
-        assertEquals(listOf(1), bridge.delivers.map { it.request })
+        assertEquals(listOf(1, 3), bridge.delivers.map { it.request })
 
         translator.translateRequest(1, 4, listOf("four"))
         advanceUntilIdle()
-        assertEquals(listOf(1, 4), bridge.delivers.map { it.request })
+        assertEquals(listOf(1, 3, 4), bridge.delivers.map { it.request })
 
         second.complete(Unit)
         advanceUntilIdle()
-        assertEquals(listOf(1, 4, 2), bridge.delivers.map { it.request })
-        // The ignored ids never reached the engine.
-        assertEquals(listOf("one", "two", "four"), engine.calls)
+        assertEquals(listOf(1, 3, 4, 2), bridge.delivers.map { it.request })
+        // The repeated id never reached the engine.
+        assertEquals(listOf("one", "two", "three", "four"), engine.calls)
     }
 
     @Test
@@ -314,6 +317,35 @@ class PageTranslatorTests {
 
         assertEquals(listOf(0 to "T:Scrolled in"), bridge.delivers.single().items)
         assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
+    @Test
+    fun showOriginalRestoresWhatWasTranslatedWhileScrolling() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+        // The first paint is done and the menu offers "Show original".
+        translator.translateRequest(1, 1, listOf("On screen"))
+        advanceUntilIdle()
+        translator.translationReady(1, 1, 0)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+
+        // A lazy batch while scrolling writes more text into the page.
+        translator.translateRequest(1, 2, listOf("Scrolled in"))
+        advanceUntilIdle()
+        assertEquals(2, bridge.delivers.size)
+
+        // Show original is the page's own undo: it takes back every write of
+        // the run, including the one from the lazy batch.
+        translator.showOriginal()
+        advanceUntilIdle()
+
+        assertEquals(1, bridge.restores)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        translator.translateRequest(1, 3, listOf("late"))
+        advanceUntilIdle()
+        assertEquals(2, bridge.delivers.size)
     }
 
     // MARK: - Show original

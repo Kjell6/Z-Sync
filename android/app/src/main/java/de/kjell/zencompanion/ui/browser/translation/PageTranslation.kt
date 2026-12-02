@@ -125,9 +125,11 @@ sealed interface PageTranslationMessage {
     ) : PageTranslationMessage
 
     /**
-     * Every unit that was visible when the run began has been answered.
-     * [translated] and [failed] count those units; a page whose visible text
-     * all failed to translate is not a translated page.
+     * Every unit that was visible when the run began has been answered, or has
+     * left the question (the page changed or removed it, or the reader
+     * scrolled it away before it was sent). [translated] and [failed] count
+     * those units; a page whose visible text all failed to translate is not a
+     * translated page.
      */
     data class Ready(
         val run: Int,

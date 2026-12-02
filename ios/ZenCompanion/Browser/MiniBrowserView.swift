@@ -852,7 +852,10 @@ struct MiniBrowserView: View {
         let neighbours = pages.neighbours
         return MiniBrowserRepresentable(
             model: model,
-            bottomClearance: pageBottomClearance,
+            // The page's own edge ends above the chrome; see `webPane`. WebKit's
+            // obscured insets are not used: the strip they carve out was drawn
+            // at a second, larger scale.
+            bottomClearance: 0,
             pullToRefreshAllowed: pullToRefreshAllowed,
             previous: peeking ? neighbours.previous.map(peek) : nil,
             next: peeking ? neighbours.next.map(peek) : nil,
@@ -864,13 +867,21 @@ struct MiniBrowserView: View {
             clipsTop: pageFloats
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The page ends above the floating chrome instead of running under it.
+        // Keeping the page full height and asking WebKit to carve the strip out
+        // with `obscuredContentInsets` made it paint that strip at a second,
+        // larger scale: the page read as drawn twice below the pill, and the
+        // pill's glass went murky over the copy. Ending the page's own edge
+        // there lays the page out in one piece, and the bar floats over the
+        // browser's own backdrop.
+        .padding(.bottom, pageBottomClearance)
     }
 
     /// Height the page has to keep clear at the bottom. Exactly the floating
     /// chrome while it is up, zero once it tucks away, computed from the same
-    /// metrics the chrome draws with. The page stays full-bleed behind the
-    /// glass; only its layout viewport ends above the bar, so cookie banners
-    /// and sticky CTAs lay out in the visible strip instead of under it.
+    /// metrics the chrome draws with. The page's bottom edge stops above the
+    /// bar, so cookie banners and sticky CTAs lay out in the visible strip and
+    /// the last line can always be scrolled clear of the glass.
     private var pageBottomClearance: CGFloat {
         // Nothing to keep clear of while the chrome is away, the find bar's
         // turn included.

@@ -457,7 +457,7 @@ class PageTranslator(
         // Within a site: only a page in the language the reader translated is
         // translated again. A page of the same site in another language is left
         // alone, as Safari leaves it.
-        if (job.trigger == PageTranslationTrigger.REMEMBERED_SITE && source != rememberedSource) {
+        if (triggerNow(job) == PageTranslationTrigger.REMEMBERED_SITE && source != rememberedSource) {
             fail(current, PageTranslationFailure.SAME_LANGUAGE, quiet = true)
             return
         }
@@ -488,6 +488,14 @@ class PageTranslator(
         // in the background. The run was only waiting for its screen, so it
         // ends quietly instead of translating or asking for a download.
         if (job.quiet && activeSinceStart && screenTrigger == null) {
+            _state.value = PageTranslationState.Idle
+            endRun()
+            return
+        }
+        // What asks for the page now may have changed from a rule to the
+        // site this tab remembers while the packs were checked: that only
+        // carries a page in the language the reader translated.
+        if (triggerNow(job) == PageTranslationTrigger.REMEMBERED_SITE && source != rememberedSource) {
             _state.value = PageTranslationState.Idle
             endRun()
             return
@@ -848,6 +856,14 @@ class PageTranslator(
      * a write the page confirmed calls this: a run that never wrote leaves the
      * tab's next document alone.
      */
+    /**
+     * What asks for [job]'s page now: an automatic run that came on screen
+     * while it was being read answers to what the tab asked for then, which
+     * may no longer be the rule that started it.
+     */
+    private fun triggerNow(job: TranslationRun): PageTranslationTrigger =
+        if (job.quiet && activeSinceStart) screenTrigger ?: job.trigger else job.trigger
+
     private fun rememberPage(job: TranslationRun) {
         // Only a translation the reader asked for, or one continuing a site
         // this tab already translated, makes the tab remember the site. A run

@@ -1358,6 +1358,51 @@ class PageTranslatorTests {
         assertEquals(PageTranslationState.Idle, translator.state.value)
     }
 
+    /**
+     * A rule started a French page of a site the tab remembers in English; the
+     * reader set the site back to Default while the packs were checked, so on
+     * return only the tab's memory asks for the page, and it only carries
+     * English.
+     */
+    @Test
+    fun aRuleRunThatTheMemoryTakesOverKeepsTheLanguageCheck() = runTest {
+        val host = "example.com"
+        var active = false
+        val detecting = MutableDetecting("en")
+        val gate = CompletableDeferred<Unit>()
+        val bridge = FakeBridge()
+        val packs = FakePacks(downloaded = true)
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            packs = packs,
+            detecting = detecting,
+            isActive = { active },
+            site = { host },
+            siteHost = { host },
+        )
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+        translator.reset(host = host)
+
+        detecting.result = "fr"
+        bridge.prepareGate = gate
+        translator.autoTranslate(allowDownloadPrompt = false, trigger = PageTranslationTrigger.RULES)
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Preparing, translator.state.value)
+
+        active = true
+        translator.pageBecameActive(PageTranslationTrigger.REMEMBERED_SITE)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertEquals(1, bridge.begins.size)
+        assertTrue(packs.downloads.isEmpty())
+    }
+
     // MARK: - The site cache
 
     @Test

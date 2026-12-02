@@ -581,10 +581,12 @@ final class PageTranslator {
     func resetForRestoredDocument(host: String?) async {
         reset(host: host)
         let document = documentGeneration
+        let operation = lastRun
         let restored = await restorePage()
         // A document that committed while the page was restored has its own
-        // state to answer for.
-        guard document == documentGeneration else { return }
+        // state to answer for, and so does a run the reader or a route started
+        // meanwhile: the undo's answer must not write over it.
+        guard document == documentGeneration, operation == lastRun else { return }
         // The document may still hold the translated text it went away with:
         // Show original is offered again for another try.
         state = restored ? .idle : .translated

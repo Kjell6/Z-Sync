@@ -1664,6 +1664,26 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(translator.state, .idle)
     }
 
+    /// A run the reader starts while a cached document's undo is still on its
+    /// way keeps its own state: the undo's answer does not write over it.
+    func testARunStartedDuringACachedDocumentsUndoKeepsItsState() async {
+        let script = FakeScript()
+        let translator = makeTranslator(script: script, availability: { _, _ in .installed })
+
+        script.holdsRestore = true
+        let restore = Task { await translator.resetForRestoredDocument(host: "example.com") }
+        guard await waitUntil("the undo to be asked for", until: { script.restores == 1 }) else { return }
+
+        await translator.translate()
+        XCTAssertEqual(translator.state, .preparing)
+
+        script.releaseRestore()
+        await restore.value
+
+        XCTAssertEqual(translator.state, .preparing)
+        translator.reset()
+    }
+
     // MARK: - The tab in front
 
     /// A tab woken beside the one in front starts out of sight: its automatic

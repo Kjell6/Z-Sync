@@ -201,6 +201,12 @@ struct MiniBrowserChrome<NavBar: View>: View {
         // Chrome, not content: the rows have fixed 44pt metrics, so type stops
         // at the first accessibility size instead of overflowing the bar.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        // The chrome is drawn for the page on screen, and only for it, so its
+        // own appearance — and a switch of tabs — is what tells a page it is
+        // the one in front now.
+        .onChange(of: ObjectIdentifier(model), initial: true) {
+            model.pageDidBecomeActive()
+        }
     }
 
     // MARK: - Suggestions
@@ -385,7 +391,14 @@ struct MiniBrowserChrome<NavBar: View>: View {
     private func siteSettingsPage(host: String) -> some View {
         VStack(spacing: 8) {
             siteSettingsHeader(host: host)
-            SiteSettingsControls(host: host, permissions: model.sitePermissions, scheme: scheme) {
+            SiteSettingsControls(
+                host: host,
+                permissions: model.sitePermissions,
+                rules: model.siteTranslationRules,
+                canTranslate: model.canTranslatePage,
+                scheme: scheme,
+                onTranslationRuleChange: { model.siteTranslationRuleChanged($0) }
+            ) {
                 model.blockingSettingsDidChange()
             }
         }
@@ -453,6 +466,10 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 rowDivider
                 readerRow
                 rowDivider
+                if model.canTranslatePage {
+                    translateRow
+                    rowDivider
+                }
                 desktopRow
                 rowDivider
                 zoomRow
@@ -711,6 +728,51 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
         .buttonStyle(CardPressStyle())
         .disabled(model.effectiveURL == nil || model.readerLoading)
+    }
+
+    /// Translates the page on the device, and back. Same shape as the others.
+    /// A second tap while it works takes the page back as it was written. The
+    /// action belongs to the document on screen at the tap: the model drops it
+    /// if another one commits before it runs.
+    private var translateRow: some View {
+        Button {
+            model.translationRowTapped()
+            withAnimation(motion) {
+                model.collapseMenu()
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "translate")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 24)
+                    .foregroundStyle(Color.primary)
+                Text(translateLabel)
+                    .zenFont(16, weight: .medium, design: .rounded)
+                    .foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
+                if model.translation.isWorking {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if model.translation.state == .translated {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(ink)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardPressStyle())
+    }
+
+    private var translateLabel: LocalizedStringKey {
+        switch model.translation.state {
+        // A tap while it works cancels the run and puts the page back, so the
+        // row says what it does rather than what is happening.
+        case .preparing, .translating: "browser.translate.cancel"
+        case .translated: "browser.translate.original"
+        case .idle, .failed: "browser.translate.page"
+        }
     }
 
     private var desktopRow: some View {

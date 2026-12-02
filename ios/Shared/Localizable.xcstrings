@@ -2835,6 +2835,86 @@
         }
       }
     },
+    "browser.translate.cancel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel translation"
+          }
+        }
+      }
+    },
+    "browser.translate.page": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate page"
+          }
+        }
+      }
+    },
+    "browser.translate.original": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show original"
+          }
+        }
+      }
+    },
+    "browser.translate.working": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translating…"
+          }
+        }
+      }
+    },
+    "browser.translate.same_language": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page is already in %@."
+          }
+        }
+      }
+    },
+    "browser.translate.unknown_language": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't detect the page language."
+          }
+        }
+      }
+    },
+    "browser.translate.unsupported": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This language can't be translated on this device."
+          }
+        }
+      }
+    },
+    "browser.translate.failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't translate this page"
+          }
+        }
+      }
+    },
     "browser.save_short": {
       "localizations": {
         "en": {
@@ -3123,6 +3203,96 @@
           "stringUnit": {
             "state": "translated",
             "value": "Zoom Out"
+          }
+        }
+      }
+    },
+    "settings.translation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translation"
+          }
+        }
+      }
+    },
+    "settings.translation.target": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate into"
+          }
+        }
+      }
+    },
+    "settings.translation.phone_language": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phone language (%@)"
+          }
+        }
+      }
+    },
+    "settings.translation.auto": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate pages automatically"
+          }
+        }
+      }
+    },
+    "settings.translation.footer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pages are translated on this device. Page text never leaves your phone. Apple may ask to download a language once."
+          }
+        }
+      }
+    },
+    "browser.translate.site": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translate this site"
+          }
+        }
+      }
+    },
+    "browser.translate.site.default": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        }
+      }
+    },
+    "browser.translate.site.always": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always translate"
+          }
+        }
+      }
+    },
+    "browser.translate.site.never": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never translate"
           }
         }
       }

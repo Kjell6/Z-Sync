@@ -486,6 +486,7 @@ struct MiniBrowserView: View {
             .presentationBackground(pages.active == nil ? Palette.background(scheme) : barBackground)
             .modifier(BrowserDialogPresenter(model: model))
             .modifier(BrowserHistoryPresenter(isPresented: $historyShown, onOpen: openVisit))
+            .modifier(PageTranslationTask(translator: model.translation))
             .confirmationDialog(
                 Text("kept.close_all_title"),
                 isPresented: $confirmCloseAll,

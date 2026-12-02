@@ -124,6 +124,14 @@ targets:
         MARKETING_VERSION: "1.7"
         CURRENT_PROJECT_VERSION: "7"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # On-device page translation is iOS 18; the app still runs on 17, so
+        # both the framework and its SwiftUI overlay are linked weakly.
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-weak_framework"
+          - "Translation"
+          - "-weak_framework"
+          - "_Translation_SwiftUI"
     dependencies:
       - target: ShareExtension
         embed: true
@@ -200,6 +208,14 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.kjell.zencompanion.tests
         GENERATE_INFOPLIST_FILE: true
+        # The tests import Apple's Translation, which the app links weakly so
+        # it still builds and runs on iOS 17: the tests do the same.
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-weak_framework"
+          - "Translation"
+          - "-weak_framework"
+          - "_Translation_SwiftUI"
 schemes:
   ZenCompanion:
     build:

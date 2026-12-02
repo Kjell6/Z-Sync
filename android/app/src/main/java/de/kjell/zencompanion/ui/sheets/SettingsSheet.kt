@@ -39,6 +39,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,7 +121,11 @@ fun SettingsSheet(
     onDone: () -> Unit,
 ) {
     var showSignOutDialog by remember { mutableStateOf(false) }
-    var page by remember { mutableStateOf(SettingsPage.MAIN) }
+    // Saved: a theme flip or a rotation recreates the activity, and the sheet
+    // must come back on the page it was showing, not at its root.
+    var page by rememberSaveable(stateSaver = SettingsPageSaver) {
+        mutableStateOf(SettingsPage.MAIN)
+    }
 
     BackHandler(enabled = page != SettingsPage.MAIN) {
         page = page.parent
@@ -592,6 +598,12 @@ private enum class SettingsPage {
     val parent: SettingsPage
         get() = if (this == ADD_ENGINE) SEARCH else MAIN
 }
+
+/** The current route survives a configuration change as its name. */
+private val SettingsPageSaver: Saver<SettingsPage, String> = Saver(
+    save = { it.name },
+    restore = { name -> SettingsPage.entries.firstOrNull { it.name == name } ?: SettingsPage.MAIN },
+)
 
 /**
  * The frame of a Browser sub-screen: back, title, done, then the page's own

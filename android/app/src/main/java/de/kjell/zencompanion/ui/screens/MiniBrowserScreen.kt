@@ -232,6 +232,18 @@ private const val CardFilledScreen = 0.985f
 private val PageGap = 12.dp
 
 /**
+ * Whether the first frame shows a page rather than the deck, which decides
+ * whether the page's chrome is drawn and where the deck stands.
+ *
+ * The deck's own saved state is what decides it, not how the browser was
+ * opened: a recreated activity (a system theme flip, a font-size change) asks
+ * for its launch destination's "overview first" again while the restored
+ * state may already sit on a page. Starting from the launch request alone
+ * left the page's chrome invisible until the deck was left and re-entered.
+ */
+internal fun showsPageOnFirstFrame(overviewShowing: Boolean): Boolean = !overviewShowing
+
+/**
  * The browser: the page on screen with its chrome, and the overview of the open pages over it.
  * The pages themselves live in [pages]; closing this screen does not end them.
  */
@@ -331,19 +343,20 @@ fun MiniBrowserScreen(
     val topBand = statusBars.getTop(density).toFloat()
     var screen by remember { mutableStateOf(Size.Zero) }
 
+    val startsOnPage = showsPageOnFirstFrame(showOverview)
     /**
      * How far the deck has come in: 0 is only the page, 1 is the whole deck.
      * The pull writes it in the event that moved the finger ([DragValue]), so
      * the deck follows the finger with no coroutine in between.
      */
-    val overviewReveal = remember { DragValue(if (startsInOverview) 1f else 0f) }
+    val overviewReveal = remember { DragValue(if (startsOnPage) 0f else 1f) }
     /**
      * The whole browser, deck, cards and dock in one. From home there is no
      * page to shrink into its card, so the overview comes and goes as one
      * layer instead of a backdrop fading under cards that stand there.
      */
     // Recreated on a page picked from the deck, the page simply stays.
-    val screenFade = remember { Animatable(if (startsInOverview && showOverview) 0f else 1f) }
+    val screenFade = remember { Animatable(if (startsOnPage) 1f else 0f) }
     /** The deck's cards above the page's own, once it has landed. */
     val aheadReveal = remember { Animatable(1f) }
     /** The live page between full screen and its card, moved by the finger itself. */
@@ -352,7 +365,10 @@ fun MiniBrowserScreen(
     val poseScale = remember { DragValue(1f) }
     /** How much of the strip under the page has been cut away. */
     val poseBandCut = remember { DragValue(0f) }
-    val chromeAlpha = remember { DragValue(if (startsInOverview) 0f else 1f) }
+    // A page on screen wears its chrome from the first frame, including after the
+    // activity is recreated (theme flip, rotation): only a deck that is actually
+    // showing has none to show.
+    val chromeAlpha = remember { DragValue(if (startsOnPage) 1f else 0f) }
     /** How far the tapped card has grown back into its page. */
     val cardExpansion = remember { Animatable(0f) }
     var overviewControls by remember { mutableStateOf(showOverview) }

@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -76,7 +77,6 @@ import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
 import de.kjell.zencompanion.ui.theme.ZenType
-import java.util.Locale
 
 /** Small label above a card: 13.5 semibold rounded, iOS `SettingsSection`. */
 @Composable
@@ -145,7 +145,8 @@ internal fun SettingsTranslationBody() {
     var language by remember { mutableStateOf(TranslationSettings.targetLanguage(context)) }
     var auto by remember { mutableStateOf(TranslationSettings.autoEnabled(context)) }
     var choosingLanguage by remember { mutableStateOf(false) }
-    val phoneLanguage = Locale.getDefault().language
+    // The phone's own language, read observably so a locale change recomposes.
+    val phoneLanguage = LocalConfiguration.current.locales[0].language
     // Every model ML Kit has, named the same way on every phone.
     val languages = remember {
         TranslateLanguage.getAllLanguages().sortedBy(::translationLanguageEnglishName)

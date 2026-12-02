@@ -2,30 +2,25 @@ package de.kjell.zencompanion.ui.screens
 
 import android.os.Build
 import android.view.RoundedCorner
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -36,14 +31,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -56,6 +55,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.motion.springStiffness
 import de.kjell.zencompanion.util.Haptics
@@ -95,11 +95,6 @@ object DrawerMotion {
     /** How dark the card gets once open (Lens: about half as bright). */
     const val MaxDim = 0.47f
     /**
-     * A drag starting this close to the drawer's inner edge (the edge next to
-     * the visible strip of browser) always closes it, never pages the spaces.
-     */
-    val CloseEdgeZone: Dp = 30.dp
-    /**
      * Overscroll past the space nearest the browser strip that closes the
      * drawer when the finger lifts, even without a flick.
      */
@@ -113,14 +108,6 @@ object DrawerMotion {
         } else {
             minOf(widthPx * WidthShare, maxTravelPx).coerceAtLeast(0f)
         }
-
-    /**
-     * Whether a drag that starts [startXPx] from the screen's leading edge
-     * belongs to the close gesture rather than the pager: the strip of browser
-     * that stays, or the [edgePx] of spaces beside it.
-     */
-    fun startsCloseDrag(startXPx: Float, stripPx: Float, edgePx: Float): Boolean =
-        startXPx <= stripPx + edgePx
 
     /**
      * Whether a drag released past the last space closes the drawer: dragged
@@ -174,9 +161,14 @@ class SpacesDrawerState internal constructor(
     /** Where a release would take the drawer right now, while a finger moves it. */
     private var releaseOpens: Boolean? = null
 
-    // Bounded: a fast flick close to the target would swing a critically
-    // damped spring past it once; at a bound the glide ends on the target.
-    private val position = Animatable(if (initiallyOpen) 1f else 0f).apply { updateBounds(0f, 1f) }
+    /**
+     * Where the drawer stands, 0 closed to 1 open. A finger writes it in the
+     * event that carried the movement ([DragValue.snap]), so the card is where
+     * the finger is on the next frame. Bounded: a fast flick close to the
+     * target would swing a critically damped spring past it once; at a bound
+     * the glide ends on the target.
+     */
+    private val position = DragValue(if (initiallyOpen) 1f else 0f, min = 0f, max = 1f)
 
     /** Where the drawer rests: open shows the spaces. */
     var isOpen by mutableStateOf(initiallyOpen)
@@ -217,13 +209,14 @@ class SpacesDrawerState internal constructor(
             releaseOpens = opens
             onCrossing()
         }
-        scope.launch { position.snapTo(target) }
+        // The finger's position, in this frame: no coroutine between the two.
+        position.snap(target)
     }
 
     /** The finger lets go with [velocityPx] (px/s, positive toward open). */
     fun endTracking(velocityPx: Float) {
         if (!isTracking) return
-        val open = DrawerMotion.settlesOpen(isOpen, position.value, velocityPx, flickVelocityPx)
+        val open = DrawerMotion.settlesOpen(isOpen, progress, velocityPx, flickVelocityPx)
         settle(open, velocityPx)
     }
 
@@ -333,62 +326,85 @@ fun Modifier.drawerCard(drawer: SpacesDrawerState, cornerRadius: Dp): Modifier =
 
 /**
  * Lies over the strip of browser card that stays while the spaces are open:
- * a tap or a drag to the right brings the browser back. The drag also covers
- * the first [edgeWidth] of the spaces beside the strip, so a drag starting
- * there closes the drawer instead of paging — it never reaches the pager.
- * Place it in the host as a sibling above the card, not inside it: the card
- * moves, this does not, so the finger is read on the screen.
+ * a tap or a drag to the right brings the browser back.
+ *
+ * It covers the strip and nothing else. A finger on the spaces beside it
+ * belongs to the spaces: an overlay wide enough to sit over their first
+ * thirty points takes the whole gesture at hit-test time, so a drag to the
+ * left that starts there turns no page — and closes nothing either. Read
+ * from the spaces instead, a drag to the right on the first space still
+ * brings the browser back with the finger, because the pager's overscroll
+ * feeds the drawer (`rememberDrawerClosePan`), exactly as iOS's close pan
+ * takes the overflow of the spaces' own scroll view.
+ *
+ * One pointer handler sees the whole surface, so a tap and a drag can never
+ * race for the same finger. Place it in the host as a sibling above the card,
+ * not inside it: the card moves, this does not, so the finger is read on the
+ * screen.
  */
 @Composable
 fun DrawerReturnStrip(
     drawer: SpacesDrawerState,
     stripWidth: Dp,
     modifier: Modifier = Modifier,
-    /** How far past the strip a drag still belongs to the close gesture. */
-    edgeWidth: Dp = DrawerMotion.CloseEdgeZone,
 ) {
     if (!drawer.isOpen) return
-    val density = LocalDensity.current
-    val stripPx = with(density) { stripWidth.toPx() }
-    val edgePx = with(density) { edgeWidth.toPx() }
     Box(
         modifier
             .fillMaxHeight()
-            .width(stripWidth + edgeWidth)
-            .pointerInput(drawer, stripPx, edgePx) {
-                val tracker = VelocityTracker()
-                var dragged = 0f
-                var closing = false
-                detectHorizontalDragGestures(
-                    onDragStart = { start ->
-                        closing = DrawerMotion.startsCloseDrag(start.x, stripPx, edgePx)
-                        tracker.resetTracking()
-                        dragged = 0f
-                    },
-                    onDragEnd = { drawer.endTracking(-tracker.calculateVelocity().x) },
-                    onDragCancel = { drawer.endTracking(0f) },
-                ) { change, amount ->
-                    if (!closing) return@detectHorizontalDragGestures
-                    dragged += amount
-                    tracker.addPosition(change.uptimeMillis, change.position)
-                    drawer.track(-dragged.coerceAtLeast(0f))
+            .width(stripWidth)
+            .pointerInput(drawer) {
+                try {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val tracker = VelocityTracker()
+                        // Past the slop the finger belongs to the close
+                        // gesture, or to nothing: either way the tap is gone.
+                        var claimed = false
+                        var cancelled = false
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                cancelled = true
+                                break
+                            }
+                            if (!change.pressed) break
+                            val moved = change.position - down.position
+                            if (!claimed) {
+                                if (moved.getDistance() <= viewConfiguration.touchSlop) continue
+                                // Only sideways: a vertical drag stays with
+                                // whatever scrolls underneath.
+                                if (abs(moved.x) <= abs(moved.y)) {
+                                    cancelled = true
+                                    break
+                                }
+                                claimed = true
+                                tracker.addPosition(down.uptimeMillis, down.position)
+                            }
+                            change.consume()
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            // Back toward the browser is a drag to the right.
+                            drawer.track(-(change.position.x - down.position.x).coerceAtLeast(0f))
+                        }
+                        if (claimed) {
+                            drawer.endTracking(if (cancelled) 0f else -tracker.calculateVelocity().x)
+                        } else if (!cancelled) {
+                            drawer.close()
+                        }
+                    }
+                } finally {
+                    // A drag the system takes away (a second finger, a sheet,
+                    // the screen turning) gets no end event: settle from
+                    // where it was, as iOS's DrawerDragCancellation does.
+                    if (drawer.isTracking) drawer.endTracking(0f)
                 }
+            }
+            .semantics {
+                contentDescription = "Back to browser"
+                role = Role.Button
+                onClick { drawer.close(); true }
             },
-    ) {
-        // Only the visible strip taps back; the edge of the spaces is drag-only,
-        // so a tap on a space there does not close the drawer.
-        Box(
-            Modifier
-                .fillMaxHeight()
-                .width(stripWidth)
-                .pointerInput(drawer) { detectTapGestures { drawer.close() } }
-                .semantics {
-                    contentDescription = "Back to browser"
-                    role = Role.Button
-                    onClick { drawer.close(); true }
-                },
-        )
-    }
+    )
 }
 
 /**
@@ -398,7 +414,10 @@ fun DrawerReturnStrip(
  * motion. The mirror of [DrawerGrip], which lies on the overview's right edge.
  *
  * The grip itself never moves, so the finger is read in local coordinates.
- * A system bar or a cutout at the start edge keeps it clear.
+ * A system bar or a cutout at the start edge keeps it clear. The system's own
+ * back swipe owns that edge, so the grip asks for it back only where iOS has
+ * the same edge gesture (the leading-edge swipe that closes the drawer); the
+ * exclusion is the nail-sized grip, not the screen.
  */
 @Composable
 fun DrawerBackHandle(drawer: SpacesDrawerState, modifier: Modifier = Modifier) {
@@ -411,22 +430,46 @@ fun DrawerBackHandle(drawer: SpacesDrawerState, modifier: Modifier = Modifier) {
             .size(width = 32.dp, height = 120.dp)
             // It shows with the spaces, under the last stretch of the finger.
             .graphicsLayer { alpha = ((drawer.progress - 0.5f) * 2f).coerceIn(0f, 1f) }
-            .pointerInput(drawer) { detectTapGestures { drawer.close() } }
+            .systemGestureExclusion()
             .pointerInput(drawer) {
-                val tracker = VelocityTracker()
-                var dragged = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        tracker.resetTracking()
-                        dragged = 0f
-                    },
-                    onDragEnd = { drawer.endTracking(-tracker.calculateVelocity().x) },
-                    onDragCancel = { drawer.endTracking(0f) },
-                ) { change, amount ->
-                    // To the right is back toward the browser.
-                    dragged = (dragged + amount).coerceAtLeast(0f)
-                    tracker.addPosition(change.uptimeMillis, change.position)
-                    drawer.track(-dragged)
+                try {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val tracker = VelocityTracker()
+                        var claimed = false
+                        var cancelled = false
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                cancelled = true
+                                break
+                            }
+                            if (!change.pressed) break
+                            val moved = change.position - down.position
+                            if (!claimed) {
+                                if (moved.getDistance() <= viewConfiguration.touchSlop) continue
+                                // To the left is the pager's, and a vertical
+                                // drag is not ours either: leave both alone.
+                                if (moved.x <= 0f || abs(moved.x) <= abs(moved.y)) {
+                                    cancelled = true
+                                    break
+                                }
+                                claimed = true
+                                tracker.addPosition(down.uptimeMillis, down.position)
+                            }
+                            change.consume()
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            // To the right is back toward the browser.
+                            drawer.track(-(change.position.x - down.position.x).coerceAtLeast(0f))
+                        }
+                        if (claimed) {
+                            drawer.endTracking(if (cancelled) 0f else -tracker.calculateVelocity().x)
+                        } else if (!cancelled) {
+                            drawer.close()
+                        }
+                    }
+                } finally {
+                    if (drawer.isTracking) drawer.endTracking(0f)
                 }
             }
             .semantics {
@@ -452,7 +495,9 @@ fun DrawerBackHandle(drawer: SpacesDrawerState, modifier: Modifier = Modifier) {
  * to the left: the overview follows the finger as a card.
  *
  * The grip moves with the card, so the finger is read in root coordinates
- * (`localToRoot`), where the card's own movement does not show.
+ * (`localToRoot`), where the card's own movement does not show. One pointer
+ * handler decides tap or drag on the slop, so the two can never both see the
+ * same finger.
  */
 @Composable
 fun DrawerGrip(drawer: SpacesDrawerState, modifier: Modifier = Modifier) {
@@ -462,24 +507,48 @@ fun DrawerGrip(drawer: SpacesDrawerState, modifier: Modifier = Modifier) {
             .size(width = 32.dp, height = 120.dp)
             .onPlaced { coordinates = it }
             .graphicsLayer { alpha = (1f - drawer.progress * 2f).coerceIn(0f, 1f) }
-            .pointerInput(drawer) { detectTapGestures { if (!drawer.isOpen) drawer.open() } }
             .pointerInput(drawer) {
-                val tracker = VelocityTracker()
-                var startX = 0f
-                fun rootX(change: PointerInputChange): Float =
-                    coordinates?.localToRoot(change.position)?.x ?: change.position.x
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        tracker.resetTracking()
-                        startX = coordinates?.localToRoot(offset)?.x ?: offset.x
-                    },
-                    onDragEnd = { drawer.endTracking(-tracker.calculateVelocity().x) },
-                    onDragCancel = { drawer.endTracking(0f) },
-                ) { change, _ ->
-                    if (drawer.isOpen) return@detectHorizontalDragGestures
-                    val x = rootX(change)
-                    tracker.addPosition(change.uptimeMillis, Offset(x, 0f))
-                    drawer.track((startX - x).coerceAtLeast(0f))
+                fun rootX(position: Offset): Float =
+                    coordinates?.localToRoot(position)?.x ?: position.x
+                try {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (drawer.isOpen) return@awaitEachGesture
+                        val startX = rootX(down.position)
+                        val tracker = VelocityTracker()
+                        var claimed = false
+                        var cancelled = false
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                cancelled = true
+                                break
+                            }
+                            if (!change.pressed) break
+                            val moved = change.position - down.position
+                            if (!claimed) {
+                                if (moved.getDistance() <= viewConfiguration.touchSlop) continue
+                                if (abs(moved.x) <= abs(moved.y)) {
+                                    cancelled = true
+                                    break
+                                }
+                                claimed = true
+                                tracker.addPosition(down.uptimeMillis, Offset(startX, 0f))
+                            }
+                            change.consume()
+                            tracker.addPosition(change.uptimeMillis, Offset(rootX(change.position), 0f))
+                            // To the left opens the drawer; the card follows
+                            // the finger from the first pixel of travel.
+                            drawer.track((startX - rootX(change.position)).coerceAtLeast(0f))
+                        }
+                        if (claimed) {
+                            drawer.endTracking(if (cancelled) 0f else -tracker.calculateVelocity().x)
+                        } else if (!cancelled) {
+                            drawer.open()
+                        }
+                    }
+                } finally {
+                    if (drawer.isTracking) drawer.endTracking(0f)
                 }
             }
             .semantics {

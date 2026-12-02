@@ -174,6 +174,7 @@ import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
+import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
@@ -290,8 +291,12 @@ fun MiniBrowserScreen(
     val topBand = statusBars.getTop(density).toFloat()
     var screen by remember { mutableStateOf(Size.Zero) }
 
-    /** How far the deck has come in: 0 is only the page, 1 is the whole deck. */
-    val overviewReveal = remember { Animatable(if (startsInOverview) 1f else 0f) }
+    /**
+     * How far the deck has come in: 0 is only the page, 1 is the whole deck.
+     * The pull writes it in the event that moved the finger ([DragValue]), so
+     * the deck follows the finger with no coroutine in between.
+     */
+    val overviewReveal = remember { DragValue(if (startsInOverview) 1f else 0f) }
     /**
      * The whole browser, deck, cards and dock in one. From home there is no
      * page to shrink into its card, so the overview comes and goes as one
@@ -301,13 +306,13 @@ fun MiniBrowserScreen(
     val screenFade = remember { Animatable(if (startsInOverview && showOverview) 0f else 1f) }
     /** The deck's cards above the page's own, once it has landed. */
     val aheadReveal = remember { Animatable(1f) }
-    /** The live page between full screen and its card. */
-    val poseX = remember { Animatable(0f) }
-    val poseY = remember { Animatable(0f) }
-    val poseScale = remember { Animatable(1f) }
+    /** The live page between full screen and its card, moved by the finger itself. */
+    val poseX = remember { DragValue(0f) }
+    val poseY = remember { DragValue(0f) }
+    val poseScale = remember { DragValue(1f) }
     /** How much of the strip under the page has been cut away. */
-    val poseBandCut = remember { Animatable(0f) }
-    val chromeAlpha = remember { Animatable(if (startsInOverview) 0f else 1f) }
+    val poseBandCut = remember { DragValue(0f) }
+    val chromeAlpha = remember { DragValue(if (startsInOverview) 0f else 1f) }
     /** How far the tapped card has grown back into its page. */
     val cardExpansion = remember { Animatable(0f) }
     var overviewControls by remember { mutableStateOf(showOverview) }
@@ -373,13 +378,13 @@ fun MiniBrowserScreen(
 
     fun settleFloatingPage() {
         scope.launch {
-            poseX.snapTo(0f)
-            poseY.snapTo(0f)
-            poseScale.snapTo(1f)
-            poseBandCut.snapTo(0f)
-            overviewReveal.snapTo(1f)
+            poseX.snap(0f)
+            poseY.snap(0f)
+            poseScale.snap(1f)
+            poseBandCut.snap(0f)
+            overviewReveal.snap(1f)
             aheadReveal.snapTo(1f)
-            chromeAlpha.snapTo(0f)
+            chromeAlpha.snap(0f)
         }
         hiddenCardId = null
         pageFloats = false
@@ -424,14 +429,14 @@ fun MiniBrowserScreen(
         val progress = (-translation.y / travel).coerceIn(0f, 1f)
         val eased = 1f - (1f - progress).pow(1.7f)
         val appearing = ((progress - 0.03f) / 0.52f).coerceIn(0f, 1f)
-        scope.launch {
-            poseX.snapTo(translation.x * 0.6f)
-            poseY.snapTo(min(0f, translation.y))
-            poseScale.snapTo(1f - (1f - card.scale) * eased)
-            poseBandCut.snapTo(bottomBand * eased)
-            overviewReveal.snapTo(appearing * appearing * (3f - 2f * appearing))
-            chromeAlpha.snapTo(1f - ((progress - 0.1f) / 0.3f).coerceIn(0f, 1f))
-        }
+        // All of these in this frame: a launch per pointer event queued them
+        // behind each other, and the page trailed the finger.
+        poseX.snap(translation.x * 0.6f)
+        poseY.snap(min(0f, translation.y))
+        poseScale.snap(1f - (1f - card.scale) * eased)
+        poseBandCut.snap(bottomBand * eased)
+        overviewReveal.snap(appearing * appearing * (3f - 2f * appearing))
+        chromeAlpha.snap(1f - ((progress - 0.1f) / 0.3f).coerceIn(0f, 1f))
         val passed = progress > PullCommitPoint
         if (passed != pullPassedPoint) {
             pullPassedPoint = passed
@@ -465,10 +470,10 @@ fun MiniBrowserScreen(
             hiddenCardId = null
             pageFloats = false
             committingPull = false
-            poseX.snapTo(0f)
-            poseY.snapTo(0f)
-            poseScale.snapTo(1f)
-            poseBandCut.snapTo(0f)
+            poseX.snap(0f)
+            poseY.snap(0f)
+            poseScale.snap(1f)
+            poseBandCut.snap(0f)
             aheadReveal.animateTo(1f, spring(stiffness = 400f, visibilityThreshold = 0.002f))
         }
     }
@@ -522,7 +527,7 @@ fun MiniBrowserScreen(
             // Only ever without a page: nothing stays behind the deck, so all of it goes.
             screenFade.animateTo(0f, tween(200))
             showOverview = false
-            chromeAlpha.snapTo(1f)
+            chromeAlpha.snap(1f)
         }
     }
 
@@ -541,13 +546,13 @@ fun MiniBrowserScreen(
         showOverview = true
         transition {
             cardExpansion.snapTo(0f)
-            poseX.snapTo(0f)
-            poseY.snapTo(0f)
-            poseScale.snapTo(1f)
-            poseBandCut.snapTo(0f)
+            poseX.snap(0f)
+            poseY.snap(0f)
+            poseScale.snap(1f)
+            poseBandCut.snap(0f)
             aheadReveal.snapTo(1f)
-            overviewReveal.snapTo(0f)
-            chromeAlpha.snapTo(0f)
+            overviewReveal.snap(0f)
+            chromeAlpha.snap(0f)
             overviewReveal.animateTo(1f, tween(220))
         }
     }
@@ -566,14 +571,14 @@ fun MiniBrowserScreen(
         committingPull = false
         overviewControls = false
         transition {
-            overviewReveal.snapTo(0f)
+            overviewReveal.snap(0f)
             aheadReveal.snapTo(1f)
             cardExpansion.snapTo(0f)
-            poseX.snapTo(0f)
-            poseY.snapTo(0f)
-            poseScale.snapTo(1f)
-            poseBandCut.snapTo(0f)
-            chromeAlpha.snapTo(1f)
+            poseX.snap(0f)
+            poseY.snap(0f)
+            poseScale.snap(1f)
+            poseBandCut.snap(0f)
+            chromeAlpha.snap(1f)
         }
         showOverview = false
     }
@@ -681,11 +686,11 @@ fun MiniBrowserScreen(
         floatCardScale = scale
         pageFloats = true
         transition {
-            poseX.snapTo(card.center.x - screen.width / 2f)
-            poseY.snapTo(card.bottom + bottomBand * scale - screen.height)
-            poseScale.snapTo(scale)
-            poseBandCut.snapTo(bottomBand)
-            chromeAlpha.snapTo(0f)
+            poseX.snap(card.center.x - screen.width / 2f)
+            poseY.snap(card.bottom + bottomBand * scale - screen.height)
+            poseScale.snap(scale)
+            poseBandCut.snap(bottomBand)
+            chromeAlpha.snap(0f)
             // Building the WebView holds the main thread; the move starts after it.
             var waited = 0
             while (arriving.webView == null && waited++ < 40) withFrameNanos { }
@@ -1174,7 +1179,10 @@ private fun BrowserPageScreen(
     val webView = session.webView
     val blocker = session.blocker
     val scope = rememberCoroutineScope()
-    val pageSwipe = remember { Animatable(0f) }
+    // Written by the finger in the event that moved it, so the page follows
+    // the bar with no coroutine in between. The spring on release takes it
+    // over from wherever the finger let go.
+    val pageSwipe = remember { DragValue(0f) }
     // At the end of a swipe the plate already shows the new page's color.
     var colorJumps by remember { mutableStateOf(false) }
     val shownSession by rememberUpdatedState(session)
@@ -1284,7 +1292,7 @@ private fun BrowserPageScreen(
                 // The page that slid in stays; closing alone would pick by list.
                 previous?.let { pages.activate(it.id) }
                 pages.close(session.id)
-                pageSwipe.snapTo(0f)
+                pageSwipe.snap(0f)
                 withFrameNanos { }
                 withFrameNanos { }
                 colorJumps = false
@@ -1497,21 +1505,18 @@ private fun BrowserPageScreen(
         onPullChange = onPullChange,
         onPullEnd = onPullEnd,
         onDrag = { amount ->
-            scope.launch {
-                val next = pageSwipe.value + amount
-                val hasTarget = if (next < 0) nextPage != null || offersNewPage else previousPage != null
-                // Page and finger move as one. With nothing that way the page
-                // gives a little and comes back.
-                pageSwipe.snapTo(if (hasTarget) next else pageSwipe.value + amount * 0.2f)
-            }
+            val next = pageSwipe.value + amount
+            val hasTarget = if (next < 0) nextPage != null || offersNewPage else previousPage != null
+            // Page and finger move as one. With nothing that way the page
+            // gives a little and comes back.
+            pageSwipe.snap(if (hasTarget) next else pageSwipe.value + amount * 0.2f)
         },
         onEnd = { velocity ->
             pages.finishSwitching()
             scope.launch {
                 val span = paneWidth + pageGapPx
                 val moved = pageSwipe.value
-                val thrown = abs(velocity) > 1200f && (velocity < 0) == (moved < 0)
-                val leaving = abs(moved) > span * 0.5f || thrown
+                val leaving = PageSwipeMotion.leaves(moved, velocity, span)
                 val target = if (moved < 0) nextPage else previousPage
                 if (leaving && (target != null || (moved < 0 && offersNewPage))) {
                     Haptics.perform(context, Haptics.Kind.SELECTION)
@@ -1534,7 +1539,7 @@ private fun BrowserPageScreen(
                         while (shownSession.id != arriving) withFrameNanos { }
                         withFrameNanos { }
                     }
-                    pageSwipe.snapTo(0f)
+                    pageSwipe.snap(0f)
                     withFrameNanos { }
                     withFrameNanos { }
                     colorJumps = false
@@ -1564,7 +1569,7 @@ private fun BrowserPageScreen(
                 val arriving = pages.open(null).id
                 while (shownSession.id != arriving) withFrameNanos { }
                 withFrameNanos { }
-                pageSwipe.snapTo(0f)
+                pageSwipe.snap(0f)
                 withFrameNanos { }
                 withFrameNanos { }
                 colorJumps = false

@@ -165,23 +165,6 @@ class DrawerMotionTests {
         assertEquals(0f, DrawerMotion.startVelocity(-500f, 0f, towardOpen = false), 0f)
     }
 
-    // MARK: - close edge zone
-
-    @Test
-    fun closeEdgeZoneIsThirtyDp() {
-        assertEquals(30f, DrawerMotion.CloseEdgeZone.value, eps)
-    }
-
-    @Test
-    fun dragsInTheStripOrTheEdgeZoneClose() {
-        // 150px strip of browser, 90px of spaces beside it (30dp at 3x).
-        assertTrue(DrawerMotion.startsCloseDrag(startXPx = 0f, stripPx = 150f, edgePx = 90f))
-        assertTrue(DrawerMotion.startsCloseDrag(startXPx = 150f, stripPx = 150f, edgePx = 90f))
-        assertTrue(DrawerMotion.startsCloseDrag(startXPx = 240f, stripPx = 150f, edgePx = 90f))
-        // One pixel further in is the pager's.
-        assertFalse(DrawerMotion.startsCloseDrag(startXPx = 241f, stripPx = 150f, edgePx = 90f))
-    }
-
     // MARK: - overscroll past the last space
 
     @Test

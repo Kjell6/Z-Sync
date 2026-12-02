@@ -18,6 +18,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -70,6 +71,8 @@ internal fun SpacesPager(
     // revert `selectedIndex`, cancel this effect, leave the pager on the old
     // page, and flash the destination theme over it.
     var programmaticTarget by remember { mutableStateOf<Int?>(null) }
+    // The pager's own width, so a width change can line the pages up again.
+    var pagerWidth by remember { mutableIntStateOf(0) }
 
     // Pager -> selection: report only the SETTLED page. `currentPage` also
     // changes while a scroll animation crosses an intermediate page (1 -> 3
@@ -125,10 +128,27 @@ internal fun SpacesPager(
         }
     }
 
+    // A new width (a rotation, a fold, full-screen spaces coming on) puts every
+    // page back through measure, and an offset measured against the old width
+    // is a page out: iOS rebuilds the pager on a width change for exactly that
+    // reason (`SpacesBrowserView`). The same reset here is an instant jump to
+    // the space that is selected, so the pages line up with the new width
+    // before anything is drawn, and a swipe in flight does not carry on with
+    // the old page size.
+    LaunchedEffect(pagerWidth) {
+        if (pagerWidth <= 0 || pagerState.pageCount == 0) return@LaunchedEffect
+        val page = selectedIndex.coerceIn(0, pagerState.pageCount - 1)
+        if (pagerState.currentPage != page || abs(pagerState.currentPageOffsetFraction) > 0.001f) {
+            pagerState.scrollToPage(page)
+        }
+    }
+
     HorizontalPager(
         state = pagerState,
         beyondViewportPageCount = 1,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { pagerWidth = it.width },
     ) { index ->
         val spaceEssentials = essentialsBySpace[spaces[index].id].orEmpty()
         val prevSharesEssentials = index > 0 &&

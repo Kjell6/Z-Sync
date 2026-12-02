@@ -726,6 +726,34 @@ internal class PagePullEnd(
     val cancelled: Boolean,
 )
 
+/**
+ * When a swipe on the address bar turns the page, as plain numbers so it can
+ * be tested without a gesture. Mirrors the iOS `swipeGesture`: iOS compares
+ * SwiftUI's predicted end translation against half the bar; the same question
+ * is asked here from the finger's speed, so the rule reads the same on every
+ * screen density (`1200 px/s` did not).
+ */
+internal object PageSwipeMotion {
+    /**
+     * The coast a released swipe is projected through, in seconds — the half
+     * second SwiftUI's predicted end translation assumes.
+     */
+    const val CoastSeconds = 0.5f
+
+    /**
+     * Whether a swipe that has moved [movedPx] and is let go at [velocityPx]
+     * turns the page: it passed half the page, or would have passed it with
+     * the coast the finger's speed carries.
+     */
+    fun leaves(movedPx: Float, velocityPx: Float, spanPx: Float): Boolean {
+        if (spanPx <= 0f) return false
+        val half = spanPx * 0.5f
+        if (abs(movedPx) > half) return true
+        val projected = movedPx + velocityPx * CoastSeconds
+        return abs(projected) > half && (projected < 0f) == (movedPx < 0f)
+    }
+}
+
 /** A neighbour's bar: what it shows when it is the real one. No address means the new page past the last one. */
 internal data class PeekBar(
     val url: String?,

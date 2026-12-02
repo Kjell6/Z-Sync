@@ -496,4 +496,26 @@ final class OpenPagesTests: XCTestCase {
         PrivateBrowsing.discard(id)
         try await Task.sleep(for: .milliseconds(500))
     }
+
+    /// A private link preview shares its opener's store: the store is in use
+    /// while the preview is up, and goes with the preview.
+    func testAPrivatePreviewKeepsItsStoreUntilItEnds() {
+        let pages = store(preferences: choosing())
+        let opener = pages.open(url: a)
+        let id = UUID()
+        opener.model.makePrivate(id)
+        _ = PrivateBrowsing.dataStore(id)
+        addTeardownBlock { PrivateBrowsing.discard(id) }
+
+        pages.startPeek(url: b, title: nil, origin: .link(from: opener.model))
+        XCTAssertEqual(pages.peek?.privateDataID, id, "The preview shares the opener's store")
+
+        // The opener closes while the card is up: its store is still needed.
+        pages.endBrowserSession()
+        XCTAssertTrue(pages.pages.isEmpty)
+        XCTAssertTrue(PrivateBrowsing.holds(id))
+
+        pages.endPeek()
+        XCTAssertFalse(PrivateBrowsing.holds(id), "The store went with the preview")
+    }
 }

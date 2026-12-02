@@ -31,6 +31,12 @@ enum PrivateBrowsing {
         stayed = ids
     }
 
+    /// A store is still held for a page, or for a preview sharing it. Its data
+    /// is only gone once nothing holds it.
+    static func holds(_ id: UUID) -> Bool {
+        stores[id] != nil
+    }
+
     /// No open page uses the store any more: everything in it goes.
     static func discard(_ id: UUID) {
         stayed.remove(id)
@@ -471,11 +477,14 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
                 && target.map { PageTitle.sameDocument(peekedLink.url, $0) } == true
             if isRelease, stillPeeking || age < 0.6 {
                 self.peekedLink = nil
+                // The press is over: a preview's own press guard goes with it.
+                MainActor.assumeIsolated { model?.peekingLink = nil }
                 decisionHandler(.cancel, preferences)
                 return
             }
-            if !stillPeeking, age >= 0.6 {
+            if age >= 0.6, !stillPeeking {
                 self.peekedLink = nil
+                MainActor.assumeIsolated { model?.peekingLink = nil }
             }
         }
         if navigationAction.targetFrame?.isMainFrame == true,

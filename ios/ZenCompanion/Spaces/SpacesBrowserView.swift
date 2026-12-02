@@ -727,6 +727,8 @@ struct SpacesBrowserView: View {
     /// page" has already taken it down, and this call does nothing then.
     private func show(_ session: BrowserTabSession) {
         openPages.endPeek()
+        // The card's own fade state starts from nothing for the next peek.
+        resetPeekChrome()
         if ContentBlocker.shared.asked {
             presentCover { browserSession = session }
         } else {

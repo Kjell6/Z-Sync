@@ -523,12 +523,13 @@ struct MiniBrowserView: View {
                 activePageChanged()
             }
             .onDisappear {
+                // A link's preview floats over this browser only: it goes with
+                // the cover first, so the page it shares data with is closed
+                // after it.
+                pages.endLinkPeek()
                 // The cover can go without the close button, for one with the
                 // session. Whatever is still open ends the same way.
                 if pages.activeID != nil { pages.endBrowserSession() }
-                // A link's preview floats over this browser only: it goes with
-                // the cover, never left awake behind the next session.
-                pages.endLinkPeek()
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
                 let overlap = Self.keyboardOverlap(from: note)

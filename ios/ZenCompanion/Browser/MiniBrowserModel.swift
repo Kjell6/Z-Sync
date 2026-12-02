@@ -523,8 +523,9 @@ final class MiniBrowserModel {
     private(set) var pinNoticeSymbol = "pin.slash.fill"
     /// A notice with a button, for something the page tried on its own.
     var actionNotice: BrowserActionNotice?
-    /// The link this page is previewing in a card over it, while that card is
-    /// up: the press that raised the card must not follow its link here too.
+    /// The link the press on this page is still looking at: a card over it, or
+    /// the link loaded in place inside a preview. Its lift must not follow the
+    /// link again, however long the finger stays down.
     @ObservationIgnored var peekingLink: URL?
 
     // MARK: Page translation

@@ -345,7 +345,10 @@ final class OpenPagesStore: MiniBrowserPageHost {
         peek = nil
         peekOrigin = nil
         model.didLeaveScreen()
+        // A press inside the preview is over with it.
+        model.peekingLink = nil
         model.sleep()
+        discardPreviewData(model)
     }
 
     /// A preview is going: the press that raised its card over a page is over,
@@ -375,7 +378,9 @@ final class OpenPagesStore: MiniBrowserPageHost {
             OpenPage(model: model, openedFromSpace: false, lastUsedAt: now()),
             after: nil
         )
-        // It is a page now: the address it was showing counts as a visit.
+        // It is a page now: no press is pending on it, and the address it was
+        // showing counts as a visit.
+        model.peekingLink = nil
         model.recordVisitOnceAsPage()
         return page
     }
@@ -591,16 +596,27 @@ final class OpenPagesStore: MiniBrowserPageHost {
     }
 
     private var privateDataIDs: Set<UUID> {
-        Set(pages.compactMap(\.model.privateDataID))
+        var ids = Set(pages.compactMap(\.model.privateDataID))
+        // A preview shares its opener's store and is not a page yet: while it
+        // is up, that store is in use even when the opener has gone.
+        if let id = peek?.privateDataID { ids.insert(id) }
+        return ids
     }
 
     /// Private pages that went take their website data with them, unless a
-    /// popup of theirs still has it open.
+    /// popup of theirs, or a preview, still has it open.
     private func discardPrivateData(of gone: [OpenPage]) {
         let inUse = privateDataIDs
         for id in Set(gone.compactMap(\.model.privateDataID)) where !inUse.contains(id) {
             PrivateBrowsing.discard(id)
         }
+    }
+
+    /// An ending preview takes its private store with it when no page shows
+    /// that store any more; a preview of a normal page keeps nothing.
+    private func discardPreviewData(_ model: MiniBrowserModel) {
+        guard let id = model.privateDataID, !privateDataIDs.contains(id) else { return }
+        PrivateBrowsing.discard(id)
     }
 
     private func saveIfItStays(_ page: OpenPage) {
@@ -652,6 +668,9 @@ final class OpenPagesStore: MiniBrowserPageHost {
     /// inside the preview it loads there, so the reader can go on browsing it.
     func peekLink(_ url: URL, from model: MiniBrowserModel) {
         if peek === model {
+            // Loaded now, on the press: the lift that ends it must not load
+            // the same link a second time.
+            model.peekingLink = url
             model.load(url: url)
             return
         }

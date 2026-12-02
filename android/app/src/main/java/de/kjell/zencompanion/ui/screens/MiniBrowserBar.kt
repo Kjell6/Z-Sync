@@ -696,6 +696,64 @@ internal fun pageBottomBand(navigationInset: Dp): Dp =
 internal val CollapsedBarHeightBase: Dp =
     TopGap + BarHeight + RowGap + DockSide
 
+// MARK: - Page bottom fade
+
+/** How tall the dissolve at the page's bottom edge is. The same 92 iOS uses. */
+internal val PageBottomFadeHeight: Dp = 92.dp
+
+/**
+ * The page's last stretch, ramped into the chrome's colour so the page dissolves
+ * into the bar and dock instead of ending on a hard line behind them (iOS
+ * `PageBottomFade`). Weak until close to the edge: a page's last line stays
+ * readable, and only the strip right above the chrome is covered.
+ *
+ * A scrim, not a blur: Android has no backdrop blur for a page. The WebView is
+ * an Android view outside the Compose layer tree, and a `RenderEffect` only
+ * sees the node's own content, so there is nothing to sample the page from.
+ * iOS blurs two layers of ultra-thin material; this paints their shape in the
+ * chrome's own colour, which is what the wall below the ramp is anyway.
+ *
+ * Paints no background of its own and takes no touches.
+ */
+@Composable
+internal fun PageBottomFade(
+    /** Read while drawing, so the ramp follows a page swipe without recomposing. */
+    color: () -> Color,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(PageBottomFadeHeight)
+            .drawBehind {
+                val wall = color()
+                drawRect(
+                    Brush.verticalGradient(
+                        *PageBottomFadeStops.map { (at, alpha) -> at to wall.copy(alpha = alpha) }
+                            .toTypedArray(),
+                        startY = 0f,
+                        endY = size.height,
+                    ),
+                )
+            }
+            .clearAndSetSemantics { },
+    )
+}
+
+/**
+ * How much of the chrome's colour each step of the ramp carries. Eased in, so
+ * the first half of the band barely shows and the page is only covered where
+ * it meets the chrome.
+ */
+private val PageBottomFadeStops: Array<Pair<Float, Float>> = arrayOf(
+    0f to 0f,
+    0.25f to 0.04f,
+    0.5f to 0.16f,
+    0.72f to 0.45f,
+    0.88f to 0.8f,
+    1f to 1f,
+)
+
 // MARK: - Swipe between pages
 
 /** What the address bar needs for the swipe between pages. */

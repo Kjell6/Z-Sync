@@ -232,6 +232,10 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     val pages = remember { BrowserPages.shared(context, viewModel.browserRepository) }
     /** The short line after tabs arrived from another device. */
     var sendHint by remember { mutableStateOf<de.kjell.zencompanion.ui.sendtab.SendTabHint?>(null) }
+    // The open pages, observed rather than read off the flow: the cold start
+    // asks whether any are open, and a page that arrives later must not be
+    // able to change where the app launches.
+    val openPages by pages.store.pages.collectAsState()
     val incomingLink by viewModel.incomingLink.collectAsState()
     // "Open app to" is where the app already is on the first frame, instead of
     // coming in after the start: the spaces open, or the page is showing. A
@@ -253,7 +257,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // overview of the open pages.
     val drawer = rememberSpacesDrawerState(
         initiallyOpen = !launchIntoSearch && !launchIntoLastPage &&
-            (pages.store.pages.value.isEmpty() || launchIntoSpaces),
+            (openPages.isEmpty() || launchIntoSpaces),
     )
 
     // The browser's pin path follows the account, including a sign-out that

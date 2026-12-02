@@ -1743,6 +1743,25 @@ private fun BrowserPageScreen(
                         ),
                 )
 
+                // The page's last stretch dissolves into the chrome's colour
+                // (iOS `PageBottomFade`), so the page does not stop on a hard
+                // line against the bar. Away with the chrome (a tucked-down bar
+                // leaves the page running to the screen's edge) and with the
+                // page as it becomes a card, as on iOS.
+                val pageFade by animateFloatAsState(
+                    targetValue = if (barVisible) 1f else 0f,
+                    animationSpec = tween(if (rememberReducedMotion()) 0 else 300),
+                    label = "pageBottomFade",
+                )
+                if (pageFade > 0f) {
+                    PageBottomFade(
+                        color = livePageColor,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .graphicsLayer { alpha = pageFade * chromeAlpha() },
+                    )
+                }
+
                 if (state.findVisible) {
                     ZenTheme(darkTheme = barIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
                     MiniBrowserFindBar(

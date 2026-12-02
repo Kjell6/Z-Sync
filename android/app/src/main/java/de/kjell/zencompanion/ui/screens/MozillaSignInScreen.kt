@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -453,6 +454,9 @@ fun MozillaSignInScreen(
     var unverifiedHint by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    // Read through the composition's resources, so a configuration change
+    // (font scale, locale) re-reads the line instead of a stale context.
+    val resources = LocalResources.current
     val cancelText = stringResource(R.string.common_cancel)
     val confirmText = stringResource(R.string.signin_confirm)
     val unverifiedText = stringResource(R.string.signin_unverified_hint)
@@ -471,7 +475,7 @@ fun MozillaSignInScreen(
             .onFailure { e ->
                 finishing = false
                 // One friendly line; HTTP bodies and server detail stay in the log.
-                error = context.getString(FriendlyError.messageRes(e))
+                error = resources.getString(FriendlyError.messageRes(e))
             }
     }
 

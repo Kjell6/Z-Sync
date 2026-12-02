@@ -871,6 +871,7 @@ test("evaluating the script twice keeps one instance", function () {
   assert.deepEqual(Object.keys(first).sort(), [
     "begin",
     "deliver",
+    "eager",
     "prepare",
     "restore"
   ]);
@@ -1261,33 +1262,39 @@ test("visible work comes first, then near work by distance, then the far page", 
   const started = start(page, { keep: true });
 
   // Visible units in document order, then near ones closest first. The far
-  // paragraph waits for a free slot.
+  // paragraph waits: a run starts lazy.
   assert.deepEqual(textsOf(started.units), ["One", "Four", "Two", "Five"]);
   assert.equal(started.visible, 2);
   assert.equal(started.count, 5);
   assert.equal(requestsOf(page).length, 1);
 
-  // Answering the request lets the pump ask for the far unit.
+  // Eager sends the far unit as soon as a slot is free.
+  assert.equal(page.api.eager(), 1);
   failAll(page, requestsOf(page)[0]);
   assert.deepEqual(requestsOf(page)[1].texts, ["Three"]);
 });
 
 test("the near zone reaches further below the viewport than above", function () {
   const page = setup(
-    "<p id=\"above\">Above</p><p id=\"here\">Here</p><p id=\"below\">Below</p>"
+    "<p id=\"above\">Above</p>" +
+      "<p id=\"close\">Close</p>" +
+      "<p id=\"here\">Here</p>" +
+      "<p id=\"below\">Below</p>"
   );
   const doc = page.doc;
   const height = page.window.innerHeight;
-  // 1.5 screens above: outside the zone. 2.5 screens below: inside it.
-  setRect(doc.getElementById("above"), -1.5 * height);
+  // 2.5 screens above: outside the zone. 1.4 screens above: inside it, because
+  // the zone reaches 1.5 viewports up. 2.5 screens below: inside it as well.
+  setRect(doc.getElementById("above"), -2.5 * height);
+  setRect(doc.getElementById("close"), -1.4 * height);
   setRect(doc.getElementById("here"), 100);
   setRect(doc.getElementById("below"), 2.5 * height);
 
   const started = start(page);
 
-  assert.deepEqual(textsOf(started.units), ["Here", "Below"]);
+  assert.deepEqual(textsOf(started.units), ["Here", "Close", "Below"]);
   assert.equal(started.visible, 1);
-  assert.equal(started.count, 3);
+  assert.equal(started.count, 4);
 });
 
 test("the near observer margin matches the height-based near zone", function () {
@@ -1301,7 +1308,7 @@ test("the near observer margin matches the height-based near zone", function () 
   assert.equal(observer.options.root, null);
   assert.equal(
     observer.options.rootMargin,
-    Math.round(height) +
+    Math.round(height * 1.5) +
       "px " +
       Math.round(width / 2) +
       "px " +
@@ -1327,8 +1334,8 @@ test("the near zone uses the observer's rounded horizontal margin", function () 
   const started = start(page);
 
   // One request slot: the near target goes out with the visible paragraph. If
-  // it were far, only "Here" would be in the first request and "Target" would
-  // wait for the background request.
+  // the rounded margin were smaller, it would be far, and a lazy run would not
+  // ask for it at all.
   assert.deepEqual(textsOf(started.units), ["Here", "Target"]);
   assert.equal(started.visible, 1);
 });
@@ -1356,33 +1363,32 @@ test("a viewport change rebuilds the near observer", async function () {
   assert.equal(before.disconnected, true);
   assert.equal(
     rebuilt.options.rootMargin,
-    "2000px " + page.window.innerWidth / 2 + "px 6000px " + page.window.innerWidth / 2 + "px"
+    "3000px " + page.window.innerWidth / 2 + "px 6000px " + page.window.innerWidth / 2 + "px"
   );
   assert.ok(rebuilt.elements.has(anchor));
 });
 
-test("a unit scrolled into the viewport is asked for before the rest", function () {
+test("a unit scrolled into the near zone is asked for before the rest", function () {
   let body = "";
   for (let i = 0; i < 8; i++) {
     body += "<p id=\"p" + i + "\">W" + i + "</p>";
   }
   const page = setup(body);
   const doc = page.doc;
-  // Doc order and distance disagree: p7 is closest to the viewport, p0 the
-  // farthest. Everything is off screen, so the first request is background work.
   for (let i = 0; i < 8; i++) {
     setRect(doc.getElementById("p" + i), 12000 + (7 - i) * 1000);
   }
 
   const started = start(page, { keep: true });
-  assert.deepEqual(textsOf(started.units), ["W7", "W6", "W5", "W4", "W3", "W2"]);
+  // A lazy run sends nothing while the whole page is far away.
+  assert.deepEqual(started.units, []);
+  assert.equal(requestsOf(page).length, 0);
 
-  // The farthest unit scrolls into the viewport.
+  // Scrolling one paragraph into view is what starts it off; the paragraphs
+  // that are still off screen stay pending.
   setRect(doc.getElementById("p0"), 100);
   page.observers[1].trigger([doc.getElementById("p0")]);
-
-  failAll(page, requestsOf(page)[0]);
-  assert.deepEqual(requestsOf(page)[1].texts, ["W0"]);
+  assert.deepEqual(requestsOf(page)[0].texts, ["W0"]);
 });
 
 test("a pending unit moved into the viewport is classified again", async function () {
@@ -1398,15 +1404,112 @@ test("a pending unit moved into the viewport is classified again", async functio
   }
 
   const started = start(page, { keep: true });
-  assert.deepEqual(textsOf(started.units), ["W7", "W6", "W5", "W4", "W3", "W2"]);
+  assert.deepEqual(started.units, []);
 
   // The page moves the farthest paragraph's text into the visible one, leaving
   // its words alone: the source did not change, but its place did.
   doc.getElementById("near").appendChild(doc.getElementById("p0").firstChild);
   await delay(500);
 
-  failAll(page, requestsOf(page)[0]);
-  assert.deepEqual(requestsOf(page)[1].texts, ["W0"]);
+  assert.deepEqual(requestsOf(page)[0].texts, ["W0"]);
+});
+
+test("a far unit scrolled into the near zone is sent", function () {
+  const page = setup("<p id=\"here\">Here</p><p id=\"later\">Later</p>");
+  const doc = page.doc;
+  const height = page.window.innerHeight;
+  setRect(doc.getElementById("here"), 100);
+  setRect(doc.getElementById("later"), 5000);
+
+  const started = start(page, { maxInFlight: 2 });
+  assert.deepEqual(textsOf(started.units), ["Here"]);
+
+  // Two and a half viewports down is in the near zone, though still off screen.
+  // The observer reports the move, and the free slot lets the lazy run ask for
+  // the paragraph.
+  setRect(doc.getElementById("later"), 2.5 * height);
+  page.observers[0].trigger([doc.getElementById("later")]);
+
+  assert.deepEqual(requestsOf(page)[0].texts, ["Later"]);
+});
+
+test("a lazy run sends no far work once the near work is done", async function () {
+  const page = setup(
+    "<p id=\"near\">Near</p>" +
+      "<p id=\"far1\">Far one</p>" +
+      "<p id=\"far2\">Far two</p>"
+  );
+  const doc = page.doc;
+  setRect(doc.getElementById("near"), 100);
+  setRect(doc.getElementById("far1"), 9000);
+  setRect(doc.getElementById("far2"), 12000);
+
+  const started = start(page, { maxInFlight: 4, keep: true });
+  assert.deepEqual(textsOf(started.units), ["Near"]);
+  assert.equal(translate(page, started.units, shout), 1);
+  await delay(500);
+
+  // The visible text is answered and nothing more is sent: the far units stay
+  // pending, however much room the request budget would give them.
+  assert.equal(requestsOf(page).length, 1);
+  assert.equal(doc.getElementById("near").textContent, "NEAR");
+  const ready = readyOf(page);
+  assert.equal(ready.length, 1);
+  assert.equal(ready[0].translated, 1);
+  assert.equal(ready[0].failed, 0);
+  // The page below is untouched.
+  assert.equal(doc.getElementById("far1").textContent, "Far one");
+});
+
+test("eager makes the rest of the page go out", async function () {
+  const page = setup(
+    "<p id=\"near\">Near</p>" +
+      "<p id=\"far1\">Far one</p>" +
+      "<p id=\"far2\">Far two</p>"
+  );
+  const doc = page.doc;
+  setRect(doc.getElementById("near"), 100);
+  setRect(doc.getElementById("far1"), 9000);
+  setRect(doc.getElementById("far2"), 12000);
+
+  const started = start(page, { maxInFlight: 4, keep: true });
+  assert.equal(translate(page, started.units, shout), 1);
+  await delay(500);
+  assert.equal(requestsOf(page).length, 1);
+
+  // Find-in-page asks for the whole page to be translated.
+  assert.equal(page.api.eager(), 1);
+  const requests = requestsOf(page);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1].texts, ["Far one", "Far two"]);
+});
+
+test("eager answers 0 when no run is active", function () {
+  const page = setup("<p>Hello</p>");
+  assert.equal(page.api.eager(), 0);
+
+  start(page);
+  assert.equal(page.api.eager(), 1);
+  // Already eager: 1 again, and nothing worse happens.
+  assert.equal(page.api.eager(), 1);
+
+  page.api.restore();
+  assert.equal(page.api.eager(), 0);
+});
+
+test("begin after eager starts a lazy run again", function () {
+  const page = setup("<p id=\"far\">Far</p>");
+  setRect(page.doc.getElementById("far"), 9000);
+
+  start(page, { maxInFlight: 1 });
+  assert.deepEqual(requestsOf(page), []);
+  assert.equal(page.api.eager(), 1);
+  assert.equal(requestsOf(page).length, 1);
+
+  // A new run is lazy again: the far unit waits for the reader.
+  const again = start(page, { maxInFlight: 1 });
+  assert.deepEqual(textsOf(again.units), []);
+  assert.deepEqual(requestsOf(page), []);
 });
 
 test("a text change while a unit is in flight queues it again", async function () {
@@ -1504,8 +1607,8 @@ test("ready is posted at once when nothing is visible", function () {
   assert.deepEqual(readyOf(page), [
     { type: "ready", run: started.run, translated: 0, failed: 0 }
   ]);
-  // The off-screen text is still offered as background work.
-  assert.deepEqual(textsOf(started.units), ["Hello"]);
+  // A lazy run leaves the off-screen text alone until it comes near.
+  assert.deepEqual(textsOf(started.units), []);
 });
 
 test("a visible unit that becomes stale leaves ready without a failure", async function () {
@@ -1628,14 +1731,14 @@ test("requests stop at maxInFlight", function () {
   start(page, { maxInFlight: 2, keep: true });
   let requests = requestsOf(page);
   assert.equal(requests.length, 2);
-  assert.deepEqual(requests.map((message) => message.texts.length), [6, 16]);
+  assert.deepEqual(requests.map((message) => message.texts.length), [8, 8]);
 
   // Answering one request frees its slot for the next one.
   failAll(page, requests[0]);
   requests = requestsOf(page);
   assert.equal(requests.length, 3);
-  assert.deepEqual(requests.map((message) => message.texts.length), [6, 16, 16]);
-  assert.equal(requests[2].texts[0], "Words 22");
+  assert.deepEqual(requests.map((message) => message.texts.length), [8, 8, 8]);
+  assert.equal(requests[2].texts[0], "Words 16");
 });
 
 test("only one far-only request is outstanding at a time", async function () {
@@ -1649,6 +1752,8 @@ test("only one far-only request is outstanding at a time", async function () {
   }
 
   start(page, { maxInFlight: 3, keep: true });
+  // Far work only flows in an eager run.
+  assert.equal(page.api.eager(), 1);
   assert.equal(requestsOf(page).length, 1);
   const far = requestsOf(page)[0];
 
@@ -1658,7 +1763,13 @@ test("only one far-only request is outstanding at a time", async function () {
   assert.equal(requestsOf(page).length, 1);
 
   // Completing it lets exactly one more background request start.
-  page.api.deliver(far.run, far.request, [[3, "X"], [4, "X"], [5, "X"]]);
+  page.api.deliver(far.run, far.request, [
+    [3, "X"],
+    [4, "X"],
+    [5, "X"],
+    [6, "X"],
+    [7, "X"]
+  ]);
   assert.equal(requestsOf(page).length, 2);
   page.api.deliver(requestsOf(page)[1].run, requestsOf(page)[1].request, []);
   assert.equal(requestsOf(page).length, 2);
@@ -1674,19 +1785,31 @@ test("only one far-only request is outstanding at a time", async function () {
 
 test("work that scrolls into view takes a free request slot at once", function () {
   let body = "";
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     body += "<p id=\"p" + i + "\">W" + i + "</p>";
   }
   const page = setup(body);
   const doc = page.doc;
-  // Everything off screen, nearest first: W7 is closest, W0 the farthest.
-  for (let i = 0; i < 8; i++) {
-    setRect(doc.getElementById("p" + i), 12000 + (7 - i) * 1000);
+  // Everything off screen, nearest first: W11 is closest, W0 the farthest.
+  for (let i = 0; i < 12; i++) {
+    setRect(doc.getElementById("p" + i), 12000 + (11 - i) * 1000);
   }
 
   const started = start(page, { maxInFlight: 2, keep: true });
-  // One background request holds six units; the other two wait behind it.
-  assert.deepEqual(textsOf(started.units), ["W7", "W6", "W5", "W4", "W3", "W2"]);
+  assert.deepEqual(started.units, []);
+  // Eager translation: one background request holds eight units, the other
+  // slot stays free for on-screen work.
+  assert.equal(page.api.eager(), 1);
+  assert.deepEqual(requestsOf(page)[0].texts, [
+    "W11",
+    "W10",
+    "W9",
+    "W8",
+    "W7",
+    "W6",
+    "W5",
+    "W4"
+  ]);
   assert.equal(requestsOf(page).length, 1);
 
   // The farthest paragraph scrolls into view without a DOM change. The second
@@ -1699,7 +1822,63 @@ test("work that scrolls into view takes a free request slot at once", function (
   assert.deepEqual(after[1].texts, ["W0"]);
 });
 
-test("a request holds at most 16 units and about 4000 characters", function () {
+test("a long paragraph goes alone", function () {
+  const page = setup(
+    "<p id=\"long\">" + longText(600, "a") + "</p>" +
+      "<p id=\"short\">Short</p>"
+  );
+  start(page, { maxInFlight: 2, keep: true });
+
+  const requests = requestsOf(page);
+  assert.equal(requests.length, 2);
+  // The paragraph alone is over the character budget, so it is still taken,
+  // and the label next to it goes in the next request.
+  assert.equal(requests[0].texts.length, 1);
+  assert.equal(requests[0].texts[0].length, 600);
+  assert.deepEqual(requests[1].texts, ["Short"]);
+});
+
+test("short units are grouped up to eight per request", function () {
+  let body = "";
+  for (let i = 0; i < 10; i++) {
+    body += "<p>S" + i + "</p>";
+  }
+  const page = setup(body);
+  start(page, { maxInFlight: 4, keep: true });
+
+  assert.deepEqual(
+    requestsOf(page).map(function (message) {
+      return message.texts.length;
+    }),
+    [8, 2]
+  );
+});
+
+test("a request stops at about 400 characters", function () {
+  let body = "";
+  for (let i = 0; i < 6; i++) {
+    body += "<p>" + longText(90, String.fromCharCode(97 + i)) + "</p>";
+  }
+  const page = setup(body);
+  start(page, { maxInFlight: 8, keep: true });
+
+  const requests = requestsOf(page);
+  // Four units fit in 360 characters; the fifth would pass 400.
+  assert.deepEqual(
+    requests.map(function (message) {
+      return message.texts.length;
+    }),
+    [4, 2]
+  );
+  requests.forEach(function (message) {
+    const chars = message.texts.reduce(function (sum, text) {
+      return sum + text.length;
+    }, 0);
+    assert.ok(chars <= 400, String(chars));
+  });
+});
+
+test("a request holds at most 8 units and about 400 characters", function () {
   let body = "";
   for (let i = 0; i < 3; i++) {
     body += "<p id=\"p" + i + "\">" + longText(3000, "a") + " " + i + "</p>";
@@ -1709,21 +1888,6 @@ test("a request holds at most 16 units and about 4000 characters", function () {
   assert.equal(started.units.length, 3);
   requestsOf(page).forEach(function (message) {
     assert.equal(message.texts.length, 1);
-  });
-
-  let many = "";
-  for (let i = 0; i < 40; i++) {
-    many += "<p>Short " + i + "</p>";
-  }
-  const other = setup(many);
-  start(other, { maxInFlight: 8, keep: true });
-  const sizes = requestsOf(other).map((message) => message.texts.length);
-  assert.deepEqual(sizes, [6, 16, 16, 2]);
-  requestsOf(other).forEach(function (message) {
-    const chars = message.texts.reduce(function (sum, text) {
-      return sum + text.length;
-    }, 0);
-    assert.ok(chars <= 4100, String(chars));
   });
 });
 
@@ -1775,6 +1939,7 @@ test("a long page is not re-sorted for every request", function () {
   };
 
   start(page, { maxInFlight: 4, keep: true });
+  assert.equal(page.api.eager(), 1);
   // Background work goes out in distance order.
   assert.deepEqual(requestsOf(page)[0].texts, [
     "Words 0",
@@ -1782,7 +1947,9 @@ test("a long page is not re-sorted for every request", function () {
     "Words 2",
     "Words 3",
     "Words 4",
-    "Words 5"
+    "Words 5",
+    "Words 6",
+    "Words 7"
   ]);
 
   // Answering request after request must reuse the cached order.
@@ -1791,26 +1958,29 @@ test("a long page is not re-sorted for every request", function () {
     assert.ok(request, "expected request " + i);
     failAll(page, request);
   }
-  assert.equal(requestsOf(page)[1].texts[0], "Words 6");
-  assert.equal(requestsOf(page)[2].texts[0], "Words 22");
+  assert.equal(requestsOf(page)[1].texts[0], "Words 8");
+  assert.equal(requestsOf(page)[2].texts[0], "Words 16");
   // One sort for the whole page, not one per request.
   assert.ok(sorts.length <= 3, "sorted " + sorts.length + " times");
 });
 
 test("background work added before the read cursor is still selected", async function () {
   let body = "";
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     body += "<p id=\"p" + i + "\">W" + i + "</p>";
   }
   const page = setup(body);
   const doc = page.doc;
-  // Off screen, nearest first: W7 is closest, W0 the farthest.
-  for (let i = 0; i < 8; i++) {
-    setRect(doc.getElementById("p" + i), 12000 + (7 - i) * 1000);
+  // Off screen, nearest first: W11 is closest, W0 the farthest.
+  for (let i = 0; i < 12; i++) {
+    setRect(doc.getElementById("p" + i), 12000 + (11 - i) * 1000);
   }
 
   const started = start(page, { keep: true });
-  assert.deepEqual(textsOf(started.units), ["W7", "W6", "W5", "W4", "W3", "W2"]);
+  assert.deepEqual(started.units, []);
+  assert.equal(page.api.eager(), 1);
+  // The first background request holds W11..W4 and stops after eight units.
+  assert.equal(requestsOf(page)[0].texts.length, 8);
 
   // A paragraph nearer than everything still waiting appears after the first
   // background request stopped reading. The order is rebuilt, so its beginning
@@ -1823,7 +1993,13 @@ test("background work added before the read cursor is still selected", async fun
   await delay(500);
 
   failAll(page, requestsOf(page)[0]);
-  assert.deepEqual(requestsOf(page)[1].texts, ["Extra", "W1", "W0"]);
+  assert.deepEqual(requestsOf(page)[1].texts, [
+    "Extra",
+    "W3",
+    "W2",
+    "W1",
+    "W0"
+  ]);
 });
 
 test("restore stops the pump", async function () {
@@ -2287,23 +2463,33 @@ test("the page putting the original text back offers the unit again", async func
 
 test("an ineligible revision is not requested", async function () {
   let body = "";
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 10; i++) {
     body += '<img id="i' + i + '" alt="W' + i + '">';
   }
   const page = setup(body);
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 10; i++) {
     setRect(page.doc.getElementById("i" + i), 20000 + i * 1000);
   }
 
-  const started = start(page, { maxInFlight: 2, keep: true });
-  assert.equal(started.units.length, 6);
+  start(page, { maxInFlight: 2, keep: true });
+  assert.equal(page.api.eager(), 1);
+  assert.deepEqual(requestsOf(page)[0].texts, [
+    "W0",
+    "W1",
+    "W2",
+    "W3",
+    "W4",
+    "W5",
+    "W6",
+    "W7"
+  ]);
 
   // The alt becomes far too long while the unit waits in the background.
   const image = page.doc.getElementById("i6");
   image.setAttribute("alt", longText(5001, "w"));
   await delay(500);
   failAll(page, requestsOf(page)[0]);
-  assert.deepEqual(requestsOf(page)[1].texts, ["W7"]);
+  assert.deepEqual(requestsOf(page)[1].texts, ["W8", "W9"]);
 
   // Valid text that returns is offered again once the background slot is free.
   image.setAttribute("alt", "W6");
@@ -2483,34 +2669,43 @@ test("a pending paragraph that becomes blank is offered again when its text retu
 
 test("a pending paragraph that becomes digits-only is offered again when its text returns", async function () {
   let body = "";
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     body += '<p id="p' + i + '">W' + i + "</p>";
   }
   const page = setup(body);
   const doc = page.doc;
-  // Everything off screen, nearest first: W7 is closest, W0 the farthest.
-  for (let i = 0; i < 8; i++) {
-    setRect(doc.getElementById("p" + i), 12000 + (7 - i) * 1000);
+  // Everything off screen, nearest first: W11 is closest, W0 the farthest.
+  for (let i = 0; i < 12; i++) {
+    setRect(doc.getElementById("p" + i), 12000 + (11 - i) * 1000);
   }
 
   const started = start(page, { maxInFlight: 2, keep: true });
-  assert.deepEqual(textsOf(started.units), ["W7", "W6", "W5", "W4", "W3", "W2"]);
+  assert.equal(page.api.eager(), 1);
+  assert.deepEqual(requestsOf(page)[0].texts, [
+    "W11",
+    "W10",
+    "W9",
+    "W8",
+    "W7",
+    "W6",
+    "W5",
+    "W4"
+  ]);
   assert.equal(requestsOf(page).length, 1);
 
-  // W0 and W1 wait behind the background request. W0 turns into digits only,
-  // so the background read skips its order entry and moves the cursor past it.
+  // W3..W0 wait behind the background request. W0 turns into digits only, so
+  // the background read skips its order entry and moves the cursor past it.
   doc.getElementById("p0").firstChild.nodeValue = "123";
   await delay(500);
-  assert.equal(translate(page, started.units, shout), 6);
-  const second = requestsOf(page)[1];
-  assert.deepEqual(second.texts, ["W1"]);
+  failAll(page, requestsOf(page)[0]);
+  assert.deepEqual(requestsOf(page)[1].texts, ["W3", "W2", "W1"]);
 
   // The text comes back: it is pending work again even though its text, anchor
   // and order entry did not change. The cached background order is invalidated,
   // so it goes out as soon as the far slot is free.
   doc.getElementById("p0").firstChild.nodeValue = "W0";
   await delay(500);
-  failAll(page, second);
+  failAll(page, requestsOf(page)[1]);
   const requests = requestsOf(page);
   assert.equal(requests.length, 3);
   assert.deepEqual(requests[2].texts, ["W0"]);

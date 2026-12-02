@@ -524,7 +524,7 @@ final class MiniBrowserModel {
     /// a private page translates like any other and writes nothing down.
     let translation: PageTranslator
     /// The page side of the translation, fed the live web view.
-    @ObservationIgnored private let translationScript = PageTranslationScriptRunner()
+    @ObservationIgnored private let translationScript: PageTranslationScriptRunner
 
     // MARK: Content blocking
     /// Ads and trackers blocked on the current page (close, not exact, on iOS).
@@ -606,6 +606,8 @@ final class MiniBrowserModel {
         /// own script, so the browser and the translator share the web view.
         translation: PageTranslator? = nil
     ) {
+        let translationScript = PageTranslationScriptRunner()
+        self.translationScript = translationScript
         self.history = history
         self.initialURL = initialURL
         self.sitePermissions = sitePermissions
@@ -622,6 +624,18 @@ final class MiniBrowserModel {
         self.suggestionClient = suggestionClient
         self.suggestionDebounce = suggestionDebounce
         self.translation = translation ?? PageTranslator(script: translationScript, preferences: preferences)
+        // The tab remembers the site it translated, private page or not: the
+        // memory is in memory only, and goes with the tab.
+        self.translation.host = { [weak self] in self?.translationScript.site }
+        if translation == nil {
+            // The site's cache is shared by every normal page. A private page
+            // names no site, so what it reads never reaches that cache; the
+            // page can turn private after it opened, so this is asked each time.
+            self.translation.site = { [weak self] in
+                guard let self, !self.isPrivate else { return nil }
+                return self.translationScript.site
+            }
+        }
         // A page that stays in its own language says why, in the browser's toast.
         self.translation.onFailure = { [weak self] failure, language in
             self?.showTranslationFailure(failure, language: language)
@@ -800,6 +814,7 @@ final class MiniBrowserModel {
         // The questions went with the page; dropping them answers WebKit.
         dialogs = []
         findBarShown = false
+        translation.findInPageClosed()
         sleptWithBackHistory = canGoBack
         canGoBack = false
         canGoForward = false
@@ -1098,49 +1113,58 @@ final class MiniBrowserModel {
     }
 
     /// The reader's rules for this address: the switch in Settings and the
-    /// site's own answer.
-    private func translationApplies(to url: URL?) -> Bool {
-        guard PageTranslator.isAvailable else { return false }
+    /// site's own answer, or the site this tab translated already (the way
+    /// Safari keeps translating within a site). Nil when nothing translates
+    /// this page without a tap.
+    private func autoTranslation(to url: URL?) -> PageTranslationTrigger? {
+        guard PageTranslator.isAvailable else { return nil }
         let rule = url?.host.map { siteTranslationRules.rule(for: $0) } ?? .default
-        return PageTranslator.shouldAutoTranslate(rule: rule, autoEnabled: translationAutoEnabled, url: url)
+        return translation.autoTranslation(rule: rule, autoEnabled: translationAutoEnabled, url: url)
     }
 
-    /// The document has settled: the reader's rules decide whether it is
-    /// translated without a tap. Asked once per document.
+    /// The reader's rules for this address: the switch in Settings, the site's
+    /// own answer, or the site this tab translated already.
+    private func translationApplies(to url: URL?) -> Bool {
+        autoTranslation(to: url) != nil
+    }
+
+    /// The document has settled: the reader's rules, or the site this tab
+    /// translated already, decide whether it is translated without a tap.
+    /// Asked once per document.
     func translatePageIfNeeded() {
         guard !checkedAutoTranslation else { return }
         checkedAutoTranslation = true
         let generation = documentGeneration
-        guard translationApplies(to: effectiveURL) else { return }
+        guard autoTranslation(to: effectiveURL) != nil else { return }
         Task { [weak self] in
             // Another document may have committed before this ran: it decides
             // for itself, and its rule may be to leave it alone. The rule may
             // also have changed to Never since it was read.
             guard let self, self.documentGeneration == generation else { return }
-            guard self.translationApplies(to: self.effectiveURL) else { return }
-            await self.translation.autoTranslate()
+            guard let trigger = self.autoTranslation(to: self.effectiveURL) else { return }
+            await self.translation.autoTranslate(trigger: trigger)
         }
     }
 
     /// The page moved to another address within its own document (a SPA
     /// route). The same rules as a fresh document apply.
     func pageRouteDidChange(_ url: URL?) {
-        guard translationApplies(to: url) else { return }
+        guard autoTranslation(to: url) != nil else { return }
         let generation = documentGeneration
         Task { [weak self] in
             // The document that asked may be gone, and the current one's rule
             // decides for itself.
             guard let self, self.documentGeneration == generation else { return }
-            guard self.translationApplies(to: self.effectiveURL) else { return }
-            await self.translation.routeChanged(autoApplies: true)
+            await self.translation.routeChanged(trigger: self.autoTranslation(to: self.effectiveURL))
         }
     }
 
     /// The page came to the front: it is the tab on screen now. A document the
-    /// reader's rules asked to translate while it was in the background starts
-    /// its run here, which is what Android does with "Always translate" too.
-    /// The rules are asked again first: they may have been changed while the
-    /// page was away, and this document's answer is the one that counts.
+    /// reader's rules, or the site this tab translated, asked to translate
+    /// while it was in the background starts its run here, which is what
+    /// Android does with "Always translate" too. The rules are asked again
+    /// first: they may have been changed while the page was away, and this
+    /// document's answer is the one that counts.
     func pageDidBecomeActive() {
         translation.pageDidBecomeActive { [weak self] in
             guard let self else { return false }
@@ -1189,10 +1213,12 @@ final class MiniBrowserModel {
     }
 
     /// The document went: its translation state and every task scheduled for it
-    /// go with it, and the next document decides for itself.
-    private func resetTranslationDocument() {
+    /// go with it, and the next document decides for itself. [host] is the site
+    /// the new document is on: leaving the site ends the tab's memory of
+    /// translating it.
+    private func resetTranslationDocument(host: String? = nil) {
         documentGeneration &+= 1
-        translation.reset()
+        translation.reset(host: host)
     }
 
     /// Says why the page stayed as it is, in the same bottom toast as the
@@ -1248,10 +1274,14 @@ final class MiniBrowserModel {
         webView.isFindInteractionEnabled = true
         webView.findInteraction?.presentFindNavigator(showingReplace: false)
         findBarShown = true
+        // A match can be anywhere on the page: a run that is going translates
+        // all of it now, so the reader does not scroll to text still waiting.
+        translation.findInPageOpened()
         guard let miniWebView = webView as? MiniBrowserWebView else { return }
         miniWebView.findBarDidClose = { [weak self] in
             guard let self, self.findBarShown else { return }
             self.findBarShown = false
+            self.translation.findInPageClosed()
         }
         // The find bar and the pull-to-refresh control share the top of the
         // page; the control waits until the bar is gone.
@@ -1539,7 +1569,8 @@ final class MiniBrowserModel {
         checkedResources = 0
         blockedCount = 0
         // Whatever was translated belongs to the document this one replaced.
-        resetTranslationDocument()
+        // Its site, when it is another one, ends the tab's memory of the last.
+        resetTranslationDocument(host: webView?.url?.host ?? currentURL?.host)
         // The new document gets its own look at the automatic rules.
         checkedAutoTranslation = false
     }

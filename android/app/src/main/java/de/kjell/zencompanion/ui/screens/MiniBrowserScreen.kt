@@ -163,6 +163,7 @@ import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.downloadSummary
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationMessage
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationTrigger
 import de.kjell.zencompanion.ui.browser.translation.SiteRuleAction
 import de.kjell.zencompanion.ui.browser.translation.parsePageTranslationMessage
 import de.kjell.zencompanion.ui.browser.translation.showTranslationFailure
@@ -174,7 +175,6 @@ import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.TranslationSettings
-import de.kjell.zencompanion.data.shouldAutoTranslate
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.components.nonBrowserApp
@@ -284,7 +284,7 @@ fun MiniBrowserScreen(
     LaunchedEffect(session?.id, showOverview, readerOpen) {
         if (showOverview || readerOpen) return@LaunchedEffect
         val tab = session ?: return@LaunchedEffect
-        if (autoTranslationApplies(context, tab, tab.viewModel.state.value.currentUrl)) {
+        if (autoTranslationTrigger(context, tab, tab.viewModel.state.value.currentUrl) != null) {
             tab.translation.pageBecameActive()
         }
     }
@@ -1774,7 +1774,12 @@ private fun BrowserPageScreen(
                                 viewModel.confirmCopied()
                             }
                         },
-                        onFind = { viewModel.openFind() },
+                        onFind = {
+                            viewModel.openFind()
+                            // A match can be anywhere on the page: a run that
+                            // is going translates all of it now.
+                            session.translation.findInPageOpened()
+                        },
                         onShare = { shareUrl(context, effectiveUrl, state.currentTitle) },
                         onOpenExternal = { openURLExternally(context, effectiveUrl) },
                         onPin = {
@@ -2186,8 +2191,9 @@ private fun PageStack(
                         },
                         onDocumentCommitted = {
                             // A new document took the page: the old translation
-                            // went with it.
-                            session.translation.reset()
+                            // went with it. A document of another site ends the
+                            // tab's memory of translating the last one too.
+                            session.translation.reset(host = session.webView?.url?.let { pageHost(it) })
                         },
                         onLoadFailed = viewModel::onPageLoadFailed,
                         onRendererGone = { url ->
@@ -2228,7 +2234,7 @@ private fun PageStack(
                                     parsed.failed,
                                 )
                                 is PageTranslationMessage.Route -> session.translation.routeChanged(
-                                    autoTranslationApplies(context, session, parsed.url),
+                                    autoTranslationTrigger(context, session, parsed.url),
                                     allowDownloadPrompt = pageVisible && pages.active === session,
                                 )
                                 null -> Unit
@@ -2241,15 +2247,16 @@ private fun PageStack(
                         // its own, and only it can show the download question.
                         // The tab overview and the reader cover this page too.
                         onDocumentLoaded = { url ->
-                            if (autoTranslationApplies(context, session, url)) {
+                            autoTranslationTrigger(context, session, url)?.let { trigger ->
                                 session.translation.autoTranslate(
                                     allowDownloadPrompt = pageVisible && pages.active === session,
+                                    trigger = trigger,
                                 )
                             }
                         },
                         onRouteChange = { url ->
                             session.translation.routeChanged(
-                                autoTranslationApplies(context, session, url),
+                                autoTranslationTrigger(context, session, url),
                                 allowDownloadPrompt = pageVisible && pages.active === session,
                             )
                         },
@@ -2263,15 +2270,20 @@ private fun PageStack(
 // MARK: - Page keyboard
 
 /**
- * Whether the page now at [url] is translated without the reader asking: a web
- * page, the site's own rule ("Always" or "Never translate") and the switch in
- * Settings. Without the message listener the page script cannot report back,
- * so nothing is translated at all.
+ * What translates the page now at [url] without the reader asking, if anything
+ * does: a web page, the site's own rule ("Always" or "Never translate"), the
+ * switch in Settings, or the site this tab translated already. Without the
+ * message listener the page script cannot report back, so nothing is translated
+ * at all.
  */
-private fun autoTranslationApplies(context: Context, session: PageSession, url: String): Boolean {
-    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
-    val host = pageHost(url) ?: return false
-    return shouldAutoTranslate(
+private fun autoTranslationTrigger(
+    context: Context,
+    session: PageSession,
+    url: String,
+): PageTranslationTrigger? {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return null
+    val host = pageHost(url) ?: return null
+    return session.translation.autoTrigger(
         rule = session.translationRules.rule(host),
         autoEnabled = TranslationSettings.autoEnabled(context),
         url = url,

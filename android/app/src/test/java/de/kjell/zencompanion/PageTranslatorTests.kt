@@ -5,7 +5,9 @@ import de.kjell.zencompanion.ui.browser.translation.LanguageDetecting
 import de.kjell.zencompanion.ui.browser.translation.LanguagePacks
 import de.kjell.zencompanion.ui.browser.translation.PageTextTranslating
 import de.kjell.zencompanion.ui.browser.translation.PageTitleReports
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationCache
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationFailure
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationMaxEngineCalls
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationMaxInFlight
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationMaxRequestTexts
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationMaxText
@@ -13,6 +15,7 @@ import de.kjell.zencompanion.ui.browser.translation.PageTranslationMessage
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationPrepared
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationScripting
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationTrigger
 import de.kjell.zencompanion.ui.browser.translation.PageTranslator
 import de.kjell.zencompanion.ui.browser.translation.SiteRuleAction
 import de.kjell.zencompanion.ui.browser.translation.TranslationDownloadPrompts
@@ -53,6 +56,9 @@ class PageTranslatorTests {
 
         assertEquals(1, bridge.prepares)
         assertEquals(listOf(1), bridge.begins)
+        // Two requests at most, as iOS and Firefox do: ML Kit works one text
+        // after another, so a bigger queue only delays what is on screen.
+        assertEquals(2, PageTranslationMaxInFlight)
         assertEquals(PageTranslationMaxInFlight, bridge.maxInFlight)
         assertEquals(PageTranslationState.Translating, translator.state.value)
     }
@@ -185,7 +191,9 @@ class PageTranslatorTests {
         translator.translateRequest(1, 1, (1..10).map { "text $it" })
         advanceUntilIdle()
 
-        assertEquals(PageTranslationMaxInFlight, engine.mostInFlight)
+        // The translator keeps its own queue of four in front of ML Kit; the
+        // page only ever has two requests outstanding.
+        assertEquals(PageTranslationMaxEngineCalls, engine.mostInFlight)
         assertEquals(10, engine.calls.size)
     }
 
@@ -608,7 +616,7 @@ class PageTranslatorTests {
             isVisible = { visible },
         )
 
-        translator.routeChanged(autoApplies = true, allowDownloadPrompt = false)
+        translator.routeChanged(trigger = PageTranslationTrigger.RULES, allowDownloadPrompt = false)
         advanceUntilIdle()
         assertEquals(PageTranslationState.Idle, translator.state.value)
         assertTrue(bridge.begins.isEmpty())
@@ -797,16 +805,177 @@ class PageTranslatorTests {
         val bridge = FakeBridge()
         val translator = pageTranslator(bridge, FakeEngine())
 
-        translator.routeChanged(autoApplies = false)
+        translator.routeChanged(trigger = null)
         advanceUntilIdle()
         assertTrue(bridge.begins.isEmpty())
 
-        translator.routeChanged(autoApplies = true)
+        translator.routeChanged(trigger = PageTranslationTrigger.RULES)
         advanceUntilIdle()
         assertEquals(1, bridge.begins.size)
     }
 
-    // MARK: - The memo
+    // MARK: - Within a site
+
+    /** A reload, Back or a link after a translation translates itself, as Safari does. */
+    @Test
+    fun aNewDocumentOfTheTranslatedSiteStartsOnItsOwn() = runTest {
+        val host = "nl.wikipedia.org"
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), site = { host }, siteHost = { host })
+
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Translating, translator.state.value)
+
+        translator.reset(host = host)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        // The site's rule is Default and the switch in Settings is off: only the
+        // page the reader translated makes this run one of its own.
+        assertEquals(
+            PageTranslationTrigger.REMEMBERED_SITE,
+            translator.autoTrigger(
+                SiteTranslationRule.DEFAULT,
+                autoEnabled = false,
+                url = "https://nl.wikipedia.org/wiki/Amsterdam",
+            ),
+        )
+
+        translator.autoTranslate(trigger = PageTranslationTrigger.REMEMBERED_SITE)
+        advanceUntilIdle()
+
+        assertEquals(2, bridge.begins.size)
+        assertEquals(PageTranslationState.Translating, translator.state.value)
+    }
+
+    /** A site rule of its own still wins over the tab's memory of a site. */
+    @Test
+    fun theSitesOwnRulesBeatTheTabsMemory() = runTest {
+        val host = "example.com"
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), site = { host }, siteHost = { host })
+        translator.translate()
+        advanceUntilIdle()
+        translator.reset(host = host)
+
+        assertEquals(
+            PageTranslationTrigger.RULES,
+            translator.autoTrigger(SiteTranslationRule.ALWAYS, autoEnabled = false, url = "https://example.com/next"),
+        )
+        assertNull(translator.autoTrigger(SiteTranslationRule.NEVER, autoEnabled = true, url = "https://example.com/next"))
+    }
+
+    /** The site's other languages are not the tab's to translate on its own. */
+    @Test
+    fun aPageOfTheSameSiteInAnotherLanguageStaysAlone() = runTest {
+        val host = "example.com"
+        val bridge = FakeBridge()
+        val detecting = MutableDetecting("en")
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            detecting = detecting,
+            site = { host },
+            siteHost = { host },
+        )
+        translator.translate()
+        advanceUntilIdle()
+        translator.reset(host = host)
+
+        detecting.result = "fr"
+        translator.autoTranslate(trigger = PageTranslationTrigger.REMEMBERED_SITE)
+        advanceUntilIdle()
+
+        // Read and judged, then left alone without a word.
+        assertEquals(2, bridge.prepares)
+        assertEquals(1, bridge.begins.size)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    /** A subdomain is another site: nl. and de.wikipedia.org are not one site. */
+    @Test
+    fun anotherSubdomainIsAnotherSite() = runTest {
+        val bridge = FakeBridge()
+        var host = "nl.wikipedia.org"
+        val translator = pageTranslator(bridge, FakeEngine(), site = { host }, siteHost = { host })
+        translator.translate()
+        advanceUntilIdle()
+
+        host = "de.wikipedia.org"
+        translator.reset(host = host)
+        assertNull(translator.autoTrigger(SiteTranslationRule.DEFAULT, autoEnabled = false, url = "https://$host/wiki/Berlin"))
+        translator.autoTranslate(trigger = PageTranslationTrigger.REMEMBERED_SITE)
+        advanceUntilIdle()
+        assertEquals(1, bridge.begins.size)
+
+        // Leaving the site ended its memory: coming back is a new visit.
+        host = "nl.wikipedia.org"
+        translator.reset(host = host)
+        assertNull(translator.autoTrigger(SiteTranslationRule.DEFAULT, autoEnabled = false, url = "https://$host/wiki/Utrecht"))
+        translator.autoTranslate(trigger = PageTranslationTrigger.REMEMBERED_SITE)
+        advanceUntilIdle()
+        assertEquals(1, bridge.begins.size)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    /** Show original is the reader saying no to this site's pages, not just this one. */
+    @Test
+    fun showingTheOriginalEndsTheSitesMemory() = runTest {
+        val host = "example.com"
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), site = { host }, siteHost = { host })
+        translator.translate()
+        advanceUntilIdle()
+        translator.showOriginal()
+        advanceUntilIdle()
+
+        translator.reset(host = host)
+        assertNull(translator.autoTrigger(SiteTranslationRule.DEFAULT, autoEnabled = false, url = "https://$host/next"))
+        translator.autoTranslate(trigger = PageTranslationTrigger.REMEMBERED_SITE)
+        advanceUntilIdle()
+
+        assertEquals(1, bridge.begins.size)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    /** The same run has to keep its reason when it waits for its tab. */
+    @Test
+    fun aRememberedSiteStillChecksTheLanguageAfterWaitingForTheTab() = runTest {
+        val host = "example.com"
+        val bridge = FakeBridge()
+        var active = false
+        // The page is English while it waits, and French once it comes on screen:
+        // the run that resumes still has to be the site's own, not the rules'.
+        val detecting = ScriptedDetecting("en", "en", "fr")
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            detecting = detecting,
+            isActive = { active },
+            site = { host },
+            siteHost = { host },
+        )
+        translator.translate()
+        advanceUntilIdle()
+        assertEquals(1, bridge.begins.size)
+        translator.reset(host = host)
+
+        translator.autoTranslate(allowDownloadPrompt = false, trigger = PageTranslationTrigger.REMEMBERED_SITE)
+        advanceUntilIdle()
+        // Read, then put on hold: only the active tab may translate itself.
+        assertEquals(2, bridge.prepares)
+        assertEquals(1, bridge.begins.size)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+
+        active = true
+        translator.pageBecameActive()
+        advanceUntilIdle()
+
+        assertEquals(3, bridge.prepares)
+        assertEquals(1, bridge.begins.size)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    // MARK: - The site cache
 
     @Test
     fun aTranslationIsKeptAcrossRunsOfTheSamePage() = runTest {
@@ -825,7 +994,7 @@ class PageTranslatorTests {
         translator.translateRequest(bridge.begins.last(), 1, listOf("Hello"))
         advanceUntilIdle()
 
-        // The second request was answered from the memo: the engine saw the
+        // The second request was answered from the cache: the engine saw the
         // text once, but the page still got an answer of its own, in the run it
         // asked from.
         assertEquals(listOf("Hello"), engine.calls)
@@ -836,8 +1005,9 @@ class PageTranslatorTests {
         )
     }
 
+    /** Back, a reload and the site's next page read what the last document learned. */
     @Test
-    fun aNewDocumentForgetsTheWordsOfTheOldOne() = runTest {
+    fun aNewDocumentKeepsTheSitesTranslations() = runTest {
         val bridge = FakeBridge()
         val engine = FakeEngine()
         val translator = pageTranslator(bridge, engine)
@@ -852,7 +1022,209 @@ class PageTranslatorTests {
         translator.translateRequest(bridge.begins.last(), 1, listOf("Hello"))
         advanceUntilIdle()
 
+        // A new document no longer clears it: the site paid once for the word.
+        assertEquals(listOf("Hello"), engine.calls)
+        assertEquals(listOf(0 to "T:Hello"), bridge.delivers.last().items)
+    }
+
+    /** Every tab reads and writes the same cache, so another tab of the site is free too. */
+    @Test
+    fun anotherTabsTranslatorReadsTheSameCache() = runTest {
+        val cache = PageTranslationCache()
+        val engine = FakeEngine()
+        val first = pageTranslator(FakeBridge(), engine, cache = cache)
+        first.translate()
+        advanceUntilIdle()
+        first.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        val other = FakeBridge()
+        val second = pageTranslator(other, engine, cache = cache)
+        second.translate()
+        advanceUntilIdle()
+        second.translateRequest(other.begins.last(), 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        assertEquals(listOf("Hello"), engine.calls)
+        assertEquals(listOf(0 to "T:Hello"), other.delivers.single().items)
+    }
+
+    @Test
+    fun anotherSiteIsNotAnsweredFromTheCache() = runTest {
+        var host = "example.com"
+        val bridge = FakeBridge()
+        val engine = FakeEngine()
+        val translator = pageTranslator(bridge, engine, site = { host })
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        translator.reset()
+        host = "other.example"
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(bridge.begins.last(), 1, listOf("Hello"))
+        advanceUntilIdle()
+
         assertEquals(listOf("Hello", "Hello"), engine.calls)
+    }
+
+    @Test
+    fun anotherLanguagePairIsNotAnsweredFromTheCache() = runTest {
+        val cache = PageTranslationCache()
+        val engine = FakeEngine()
+        val first = pageTranslator(FakeBridge(), engine, cache = cache)
+        first.translate()
+        advanceUntilIdle()
+        first.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        val other = FakeBridge()
+        val second = pageTranslator(other, engine, target = "fr", cache = cache)
+        second.translate()
+        advanceUntilIdle()
+        second.translateRequest(other.begins.last(), 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        assertEquals(listOf("Hello", "Hello"), engine.calls)
+    }
+
+    @Test
+    fun aBlankAnswerIsNotCached() = runTest {
+        val bridge = FakeBridge()
+        val engine = FakeEngine(answer = { "" })
+        val translator = pageTranslator(bridge, engine)
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+        assertEquals(listOf(0 to null), bridge.delivers.single().items)
+
+        translator.showOriginal()
+        advanceUntilIdle()
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(bridge.begins.last(), 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        // No answer was kept, so the second run asks the engine again.
+        assertEquals(listOf("Hello", "Hello"), engine.calls)
+    }
+
+    @Test
+    fun theCacheKeepsTheSitesAndThePairApart() {
+        val cache = PageTranslationCache()
+        cache.store("example.com", "en", "de", "Hello", "T:Hello")
+
+        assertEquals("T:Hello", cache.translation("Example.com", "en", "de", "Hello"))
+        assertNull(cache.translation("other.example", "en", "de", "Hello"))
+        assertNull(cache.translation("example.com", "en", "fr", "Hello"))
+        // Nothing is kept for a page that names no site.
+        cache.store(null, "en", "de", "Hello", "T:Hello")
+        assertNull(cache.translation(null, "en", "de", "Hello"))
+        assertEquals(1, cache.size)
+    }
+
+    @Test
+    fun theCacheDropsTheLeastRecentlyUsedEntry() {
+        val cache = PageTranslationCache(limit = 2)
+        cache.store("example.com", "en", "de", "a", "T:a")
+        cache.store("example.com", "en", "de", "b", "T:b")
+        // Reading "a" makes "b" the answer that goes next.
+        assertEquals("T:a", cache.translation("example.com", "en", "de", "a"))
+        cache.store("example.com", "en", "de", "c", "T:c")
+
+        assertEquals(2, cache.size)
+        assertNull(cache.translation("example.com", "en", "de", "b"))
+        assertEquals("T:a", cache.translation("example.com", "en", "de", "a"))
+        assertEquals("T:c", cache.translation("example.com", "en", "de", "c"))
+    }
+
+    @Test
+    fun aSitesAnswersExpireTenMinutesAfterItsLastUse() {
+        var clock = 0L
+        val cache = PageTranslationCache(now = { clock })
+        cache.store("example.com", "en", "de", "Hello", "T:Hello")
+
+        // A site in use keeps its answers: each read starts the ten minutes
+        // again, so a reader moving through the site never pays twice.
+        clock += 9 * 60 * 1000
+        assertEquals("T:Hello", cache.translation("example.com", "en", "de", "Hello"))
+        clock += 9 * 60 * 1000
+        assertEquals("T:Hello", cache.translation("example.com", "en", "de", "Hello"))
+
+        clock += 11 * 60 * 1000
+        assertNull(cache.translation("example.com", "en", "de", "Hello"))
+        assertEquals(0, cache.size)
+    }
+
+    @Test
+    fun anExpiredSiteLeavesAnotherSitesAnswers() {
+        var clock = 0L
+        val cache = PageTranslationCache(now = { clock })
+        cache.store("example.com", "en", "de", "Hello", "T:Hello")
+        clock += 11 * 60 * 1000
+        cache.store("other.example", "en", "de", "World", "T:World")
+
+        assertNull(cache.translation("example.com", "en", "de", "Hello"))
+        assertEquals("T:World", cache.translation("other.example", "en", "de", "World"))
+        assertEquals(1, cache.size)
+    }
+
+    // MARK: - Find on page
+
+    @Test
+    fun findOpenedDuringARunMakesTheWholePageEager() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.findInPageOpened()
+        advanceUntilIdle()
+
+        assertEquals(1, bridge.eagers)
+        assertEquals(PageTranslationState.Translating, translator.state.value)
+    }
+
+    /** The find bar may be open before the reader starts translating. */
+    @Test
+    fun aFindBarAlreadyOpenMakesTheNewRunEager() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), isFinding = { true })
+
+        translator.translate()
+        advanceUntilIdle()
+
+        assertEquals(1, bridge.begins.size)
+        assertEquals(1, bridge.eagers)
+    }
+
+    @Test
+    fun findOpenedOnAnIdlePageAsksForNothing() = runTest {
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine())
+
+        translator.findInPageOpened()
+        advanceUntilIdle()
+
+        assertEquals(0, bridge.eagers)
+    }
+
+    /** Eager work is a convenience: a page that will not go eager is no reason to end a run. */
+    @Test
+    fun anEagerPageThatFailsLeavesTheRunGoing() = runTest {
+        val bridge = FakeBridge().apply { eagerFails = true }
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.findInPageOpened()
+        advanceUntilIdle()
+
+        assertEquals(1, bridge.eagers)
+        assertEquals(PageTranslationState.Translating, translator.state.value)
     }
 
     // MARK: - Messages
@@ -971,6 +1343,10 @@ class PageTranslatorTests {
         isActive: () -> Boolean = { true },
         isVisible: () -> Boolean = { true },
         currentSiteRule: () -> SiteTranslationRule = { SiteTranslationRule.DEFAULT },
+        site: () -> String? = { "example.com" },
+        siteHost: () -> String? = site,
+        cache: PageTranslationCache = PageTranslationCache(),
+        isFinding: () -> Boolean = { false },
     ): PageTranslator = PageTranslator(
         scope = translationScope(),
         scripting = scripting,
@@ -983,6 +1359,10 @@ class PageTranslatorTests {
         isActive = isActive,
         isVisible = isVisible,
         currentSiteRule = currentSiteRule,
+        site = site,
+        siteHost = siteHost,
+        cache = cache,
+        isFinding = isFinding,
     )
 
     /**
@@ -1005,11 +1385,14 @@ class PageTranslatorTests {
         val delivers = mutableListOf<Delivery>()
         var restores = 0
         var documentChanges = 0
+        /** How often the app asked for the whole page instead of the on-screen part. */
+        var eagers = 0
 
         var prepareFails = false
         var beginFails = false
         var restoreFails = false
         var deliverFails = false
+        var eagerFails = false
 
         /** Undo attempts that fail, by 1-based call, on top of [restoreFails]. */
         var failingRestores = mutableSetOf<Int>()
@@ -1051,19 +1434,27 @@ class PageTranslatorTests {
             return 1
         }
 
+        override suspend fun eager(): Int {
+            eagers++
+            if (eagerFails) error("the page cannot go eager")
+            return 1
+        }
+
         override fun documentChanged() {
             documentChanges++
         }
     }
 
     /**
-     * Answers every text with "T:text"; [failFor] makes one call throw, the way
-     * a model that gives up does. [suspendEachCall] lets calls pile up, so a
-     * test can see how many the translator keeps in flight.
+     * Answers every text with "T:text" unless [answer] says otherwise;
+     * [failFor] makes one call throw, the way a model that gives up does.
+     * [suspendEachCall] lets calls pile up, so a test can see how many the
+     * translator keeps in flight.
      */
     private class FakeEngine(
         private val failFor: (String) -> Boolean = { false },
         private val suspendEachCall: Boolean = false,
+        private val answer: (String) -> String = { "T:$it" },
     ) : PageTextTranslating {
         val calls = mutableListOf<String>()
         var closes = 0
@@ -1077,7 +1468,7 @@ class PageTranslatorTests {
             try {
                 if (suspendEachCall) yield()
                 if (failFor(text)) error("engine down")
-                return "T:$text"
+                return answer(text)
             } finally {
                 inFlight--
             }
@@ -1105,6 +1496,19 @@ class PageTranslatorTests {
 
     private class FakeDetecting(private val result: String?) : LanguageDetecting {
         override suspend fun detect(sample: String): String? = result
+    }
+
+    /** Says what the test last put in it, so one translator can meet two pages. */
+    private class MutableDetecting(var result: String?) : LanguageDetecting {
+        override suspend fun detect(sample: String): String? = result
+    }
+
+    /** Says its results in turn, then keeps the last one. */
+    private class ScriptedDetecting(vararg results: String?) : LanguageDetecting {
+        private val queue = results.toMutableList()
+
+        override suspend fun detect(sample: String): String? =
+            if (queue.size > 1) queue.removeAt(0) else queue.firstOrNull()
     }
 
     /** A detector that is not ready for its first [failures] calls. */

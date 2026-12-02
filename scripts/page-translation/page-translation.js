@@ -80,7 +80,8 @@
  *   is how many requests may be outstanding at once. Installs the mutation
  *   observer and the viewport observers and starts the pump. visible is the
  *   number of units on screen right now. Calling begin while a run is active
- *   replaces it: every result of the old run is ignored.
+ *   replaces it: every result of the old run is ignored. A new run starts lazy,
+ *   whatever the previous one did.
  *
  * deliver(run, request, items) -> number written. items is an array of
  *   [index, text|null] pairs for the "translate" message with that request id;
@@ -93,18 +94,27 @@
  *   are parsed tolerantly, and a block whose markers cannot be mapped falls
  *   back to runs.
  *
+ * eager() -> 1 or 0. Switches the current run from lazy to eager translation:
+ *   the rest of the page is translated too instead of only what is visible or
+ *   near. Native calls it when the reader opens find-in-page, so a search finds
+ *   translated text everywhere, as Firefox does. Answers 1 when a run was
+ *   switched or already was eager, 0 when no run is active (an answer from an
+ *   old run is harmless). Eager lasts until the run ends.
+ *
  * restore() -> number of units restored. Ends the run, disconnects every
  *   observer, and puts the page's own text back.
  *
  * Messages (all while a run is active)
  * ------------------------------------
- * { type: "translate", run, request, texts }. One request: 1..16 indexable
- *   texts, at most ~4000 characters in total, each at most 5000. request ids are
+ * { type: "translate", run, request, texts }. One request: 1..8 indexable
+ *   texts, at most ~400 characters in total, each at most 5000. request ids are
  *   unique within the run and increasing. Native must answer every index.
  * { type: "ready", run, translated, failed }. Posted exactly once per run, when
  *   every unit that was visible at begin() has been answered: written, failed,
  *   or stale because the page changed its text or removed it. With nothing
- *   visible it is posted at once with 0 and 0.
+ *   visible it is posted at once with 0 and 0. Far units never hold it up, so a
+ *   lazy run whose visible work is done posts it while the page is still
+ *   untranslated further down.
  * { type: "route", url }. The tab's URL changed during the run (SPA routing).
  *
  * Pump
@@ -113,16 +123,27 @@
  * or failed. A unit whose text changes is pending again; its late answer is
  * ignored because the source no longer matches. Priorities come from
  * IntersectionObserver state and are never reported to native: visible anchors
- * in document order, then the near zone (one viewport above, three below, half a
- * viewport sideways) by distance, then the rest of the page by distance. At most
- * maxInFlight requests are outstanding, but at most one of them may carry
- * nothing but far work, so on-screen work never waits behind background work.
- * Background work is read from a cached order with a cursor, so a stable page
- * never rescans the units earlier requests already sent.
- * The first request of a run holds at most 6 units for a fast first paint; later
- * ones hold up to 16 units or ~4000 characters. A request is complete when all
- * its indices are answered, and the pump then continues. Failed units are not
- * retried until their text changes. The unit cap of 20000 stays.
+ * in document order, then the near zone (one and a half viewports above, three
+ * below, half a viewport sideways) by distance, then the rest of the page by
+ * distance.
+ *
+ * A run starts lazy, the way Firefox translates: only visible and near work is
+ * sent. A unit further down the page waits until the reader scrolls it into the
+ * near zone, at which point the observer reprioritises it and the pump picks it
+ * up; a unit that leaves the near zone again simply stays pending. Requests
+ * already on their way finish. eager() switches the run to the old behaviour,
+ * where the rest of the page is translated as well. Then at most maxInFlight
+ * requests are outstanding, but at most one of them may carry nothing but far
+ * work, so on-screen work never waits behind background work. Background work
+ * is read from a cached order with a cursor, so a stable page never rescans the
+ * units earlier requests already sent.
+ *
+ * Every request, first or not, holds at most 8 units and about 400 characters,
+ * so new text on screen never waits behind a big batch. The first unit is taken
+ * even when it alone is longer, so a real paragraph goes alone while short
+ * labels and links are grouped. A request is complete when all its indices are
+ * answered, and the pump then continues. Failed units are not retried until
+ * their text changes. The unit cap of 20000 stays.
  */
 (function () {
   "use strict";
@@ -139,15 +160,16 @@
   // A marked block stays well below that once markers and collapsed
   // whitespace are counted; past this it is sent as runs instead.
   var MAX_MARKED = 4000;
-  // One request holds up to 16 units or about this many characters. The first
-  // request of a run is smaller, so the top of the page paints quickly.
-  var REQUEST_CHARS = 4000;
-  var FIRST_REQUEST_UNITS = 6;
-  var REQUEST_UNITS = 16;
+  // One request holds at most this many units and about this many characters,
+  // so a paragraph that comes on screen never waits behind a big batch. The
+  // first unit is taken even when it alone is longer: a real paragraph goes
+  // alone, while short labels and links are grouped.
+  var REQUEST_CHARS = 400;
+  var REQUEST_UNITS = 8;
   var LETTER = /\p{L}/u;
   // Near zone margins, in viewport fractions. Asymmetric on purpose: a reader
   // scrolls down, so the page below the viewport is where the next work is.
-  var NEAR_ABOVE = 1.0;
+  var NEAR_ABOVE = 1.5;
   var NEAR_BELOW = 3.0;
   var NEAR_WIDTH = 0.5;
   // The observer uses the same asymmetric zone as zoneOfRect(), in pixels:
@@ -212,14 +234,14 @@
   //
   // run is null when no run is active. It carries the run number native chose,
   // the request budget, the units that were visible when it began (with the
-  // text they had then, which is what "ready" waits for), and the request
-  // counter. requests holds every request that still waits for an answer.
+  // text they had then, which is what "ready" waits for), the request counter
+  // and whether far work may be sent (eager). requests holds every request that
+  // still waits for an answer.
   var run = null;
   var lastRun = 0;
   var requests = new Map();
   var openRequests = 0;
   var openFar = 0;
-  var firstRequest = true;
   var pumping = false;
 
   // Pending work, indexed so no request ever walks the page: pendingIds holds
@@ -1976,7 +1998,8 @@
   // request, with the exact text that request carries), done or failed. The
   // pump sends requests while the run has room, always from the highest
   // priority that is pending: visible units in document order, then the near
-  // zone by distance, then the rest of the page by distance.
+  // zone by distance, then the rest of the page by distance. A lazy run stops
+  // when nothing is visible or near; eager() lets far work in as well.
   //
   // No request ever walks the page: pending units are indexed by id, the ones
   // that are on screen or near live in a small set of their own, and the rest
@@ -2074,10 +2097,11 @@
   /**
    * Builds and posts one request, or returns false when there is nothing to
    * send. On-screen and near work is read from the tracked front set, so a long
-   * page does not re-sort itself for every request.
+   * page does not re-sort itself for every request. A lazy run never sends far
+   * work: the rest of the page waits for the reader to scroll to it, or for
+   * eager().
    */
   function sendRequest() {
-    var limit = firstRequest ? FIRST_REQUEST_UNITS : REQUEST_UNITS;
     var selected = [];
     var chars = 0;
     var farOnly = false;
@@ -2091,7 +2115,7 @@
       }
     });
     hot.sort(comparePending);
-    for (i = 0; i < hot.length && selected.length < limit; i++) {
+    for (i = 0; i < hot.length && selected.length < REQUEST_UNITS; i++) {
       if (selected.length && chars + hot[i].text.length > REQUEST_CHARS) {
         break;
       }
@@ -2100,8 +2124,9 @@
     }
 
     if (!selected.length) {
-      // Nothing on screen or near: background work, one request at a time.
-      if (openFar > 0) {
+      // Nothing on screen or near: a lazy run has nothing to do, an eager one
+      // sends background work, one request at a time.
+      if (!run.eager || openFar > 0) {
         return false;
       }
       farOnly = true;
@@ -2111,7 +2136,7 @@
       // Read on from where the last background request stopped: a stable page
       // must not rescan the entries earlier requests already sent.
       var at = pendingCursor;
-      for (; at < pendingOrder.length && selected.length < limit; at++) {
+      for (; at < pendingOrder.length && selected.length < REQUEST_UNITS; at++) {
         var unit = pendingOrder[at];
         if (unit.flow !== "pending" || registry.get(unit.id) !== unit) {
           continue;
@@ -2148,7 +2173,6 @@
     if (farOnly) {
       openFar++;
     }
-    firstRequest = false;
     post({ type: "translate", run: run.id, request: request, texts: texts });
     return true;
   }
@@ -2454,7 +2478,9 @@
       classifyAnchor(entries[i].target);
     }
     // Work that just scrolled into view has priority now: a free request slot
-    // must be filled without waiting for the background request in flight.
+    // must be filled without waiting for the background request in flight. In a
+    // lazy run this is also what starts translating a paragraph at all, so the
+    // pump must run even when nothing else changed.
     pump();
   }
 
@@ -2623,7 +2649,6 @@
     requests = new Map();
     openRequests = 0;
     openFar = 0;
-    firstRequest = true;
     anchorIds = new Map();
     unitAnchor = new Map();
     hotIds = new Set();
@@ -3552,8 +3577,9 @@
 
   /**
    * Starts a run: the page is scanned again, changed units become pending work,
-   * the observers go up, and the pump sends its first requests. A run that is
-   * still active is replaced, and its answers are ignored from then on.
+   * the observers go up, and the pump sends its first requests. The run starts
+   * lazy, so those are the visible and near units only. A run that is still
+   * active is replaced, and its answers are ignored from then on.
    */
   function begin(options) {
     var settings = options || {};
@@ -3579,6 +3605,8 @@
       maxInFlight: budget,
       visible: watching,
       ready: false,
+      // A run starts lazy: far work waits for the reader or for eager().
+      eager: false,
       nextRequest: 1
     };
 
@@ -3610,6 +3638,23 @@
 
     pump();
     return { visible: watching.size };
+  }
+
+  /**
+   * Lets the current run translate far work too. Native calls this when the
+   * reader opens find-in-page, so a search finds translated text everywhere.
+   * Answers 1 when a run is active (switched now or already eager) and 0 when
+   * there is none; a call for an old run is harmless. The run goes back to
+   * lazy when the next one begins.
+   */
+  function eager() {
+    var current = run;
+    if (!current) {
+      return 0;
+    }
+    current.eager = true;
+    pump();
+    return 1;
   }
 
   /**
@@ -3710,6 +3755,7 @@
       prepare: prepare,
       begin: begin,
       deliver: deliver,
+      eager: eager,
       restore: restore
     },
     enumerable: false,

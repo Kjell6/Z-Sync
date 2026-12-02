@@ -131,6 +131,19 @@ class WebViewPageTranslationScripting(
     }
 
     /**
+     * Makes the run in progress translate the whole page. A page written before
+     * `eager` existed has none to call, and one that never translated has no
+     * script: both answer 0 and leave their run lazy.
+     */
+    override suspend fun eager(): Int {
+        val view = webView() ?: return 0
+        val raw = view.evaluate(
+            "window.__zTranslate && window.__zTranslate.eager ? window.__zTranslate.eager() : 0",
+        ) ?: return 0
+        return raw.trim().toIntOrNull() ?: 0
+    }
+
+    /**
      * Puts the page's own text back and answers how many units it restored. The
      * script answers with a number, so an undo the page never ran — a posted
      * call whose answer the timeout cut off — is a failure the translator can
@@ -198,6 +211,9 @@ class PageTranslationFactory(private val context: Context) {
     /** One for every page, so a pair of packs is asked about once per run. */
     private val automaticDownloads = TranslationDownloadPrompts()
 
+    /** The only cache: every tab reads and writes it, so a site is paid for once. */
+    private val cache = PageTranslationCache()
+
     fun translator(
         scope: CoroutineScope,
         webView: () -> WebView?,
@@ -205,6 +221,9 @@ class PageTranslationFactory(private val context: Context) {
         isActive: () -> Boolean = { true },
         isVisible: () -> Boolean = { true },
         currentSiteRule: () -> SiteTranslationRule = { SiteTranslationRule.DEFAULT },
+        site: () -> String? = { null },
+        siteHost: () -> String? = site,
+        isFinding: () -> Boolean = { false },
     ): PageTranslator =
         PageTranslator(
             scope = scope,
@@ -216,6 +235,10 @@ class PageTranslationFactory(private val context: Context) {
             isActive = isActive,
             isVisible = isVisible,
             currentSiteRule = currentSiteRule,
+            site = site,
+            siteHost = siteHost,
+            cache = cache,
+            isFinding = isFinding,
             automaticDownloads = automaticDownloads,
         )
 }

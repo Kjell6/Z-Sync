@@ -2,6 +2,7 @@
 package de.kjell.zencompanion.ui.browser.translation
 
 import de.kjell.zencompanion.data.SiteTranslationRule
+import de.kjell.zencompanion.data.shouldAutoTranslate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -16,6 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.net.URI
+import java.util.Locale
 
 /**
  * The on-device engine, one text at a time. A blank answer means the engine had
@@ -51,6 +54,13 @@ interface PageTranslationScripting {
      * text could not be translated. Answers how many the page wrote.
      */
     suspend fun deliver(run: Int, request: Int, items: List<Pair<Int, String?>>): Int
+
+    /**
+     * Makes the run in progress translate the whole page, instead of only the
+     * text on screen and near it. Answers 1 when a run was there to make eager,
+     * 0 when there was none.
+     */
+    suspend fun eager(): Int = 0
 
     /** Ends the run, stops the page's observers and puts its own text back. */
     suspend fun restore(): Int
@@ -124,6 +134,23 @@ fun siteRuleAction(rule: SiteTranslationRule, state: PageTranslationState): Site
     }
 
 /**
+ * What translates a page without the reader's tap: the reader's rules, or the
+ * site this tab translated already.
+ * iOS port: `PageTranslationTrigger` in `Browser/Translation/PageTranslator.swift`.
+ */
+enum class PageTranslationTrigger {
+    /** The site's "Always translate" rule or the switch in Settings. */
+    RULES,
+
+    /**
+     * The reader translated a page of this site in this tab, so the site's next
+     * document is translated too, the way Safari keeps translating within a
+     * site. Only that page's language is translated again.
+     */
+    REMEMBERED_SITE,
+}
+
+/**
  * How long a language id call may fail before the model is asked again. Play
  * services cannot answer while the unbundled model is still being installed.
  */
@@ -171,6 +198,24 @@ class PageTranslator(
      * site "Never translate" while this page was still being read.
      */
     private val currentSiteRule: () -> SiteTranslationRule = { SiteTranslationRule.DEFAULT },
+    /** The address the page shows now, for the cache's site key and its rules. */
+    private val site: () -> String? = { null },
+    /**
+     * The page's host, private or not: the tab remembers the site it translated,
+     * and a private tab keeps that in memory like anything else of its own.
+     */
+    private val siteHost: () -> String? = { site() },
+    /**
+     * Where this page's translations are kept. The app passes one cache shared
+     * by every tab, so Back, a reload and the site's next page cost nothing;
+     * a test gets its own unless it asks otherwise.
+     */
+    private val cache: PageTranslationCache = PageTranslationCache(),
+    /**
+     * Whether the reader has find open on this page. Its matches can be
+     * anywhere, so a run started while it is open translates the whole page.
+     */
+    private val isFinding: () -> Boolean = { false },
     /** Shared by a page's translators, so a pair is asked about once per run. */
     private val automaticDownloads: TranslationDownloadPrompts = TranslationDownloadPrompts(),
 ) {
@@ -188,13 +233,7 @@ class PageTranslator(
     private var enginePair: Pair<String, String>? = null
 
     /** How many engine calls may be in flight on this tab at once. */
-    private val engineCalls = Semaphore(PageTranslationMaxInFlight)
-
-    /** Original text to its translation, this page only: private pages keep nothing. */
-    private val memo = LinkedHashMap<String, String>()
-
-    /** The pair [memo] holds answers for: another target needs its own. */
-    private var memoPair: Pair<String, String>? = null
+    private val engineCalls = Semaphore(PageTranslationMaxEngineCalls)
 
     /** The reader asked for the original: automatic translation stays off this document. */
     private var optedOut = false
@@ -230,9 +269,23 @@ class PageTranslator(
      */
     private var activeSinceStart = false
 
+    /** What asked for the run that waits for the screen. */
+    private var waitingTrigger = PageTranslationTrigger.RULES
+
+    /**
+     * The site this tab translated, and the language its page was in. A new
+     * document of the same site is translated again without a tap, the way
+     * Safari keeps translating within a site. Nothing is written down, so a
+     * private tab keeps it as any other does, and it goes with the tab.
+     */
+    var rememberedSite: String? = null
+        private set
+    private var rememberedSource: String? = null
+
     /** One page's run: what it translates into, and the requests it may still answer. */
     private class TranslationRun(
         val quiet: Boolean,
+        val trigger: PageTranslationTrigger,
         val target: String,
         val scope: CoroutineScope,
     ) {
@@ -256,12 +309,30 @@ class PageTranslator(
      * [allowDownloadPrompt] is false for a page the reader is not looking at:
      * nothing is translated there until the tab comes on screen, and the
      * download question can only be shown there either. Such a page waits for
-     * [pageBecameActive] instead of going on.
+     * [pageBecameActive] instead of going on. [trigger] says what asked for the
+     * run: a site this tab translated is only translated in the language the
+     * reader translated it in.
      */
-    fun autoTranslate(allowDownloadPrompt: Boolean = true) {
+    fun autoTranslate(
+        allowDownloadPrompt: Boolean = true,
+        trigger: PageTranslationTrigger = PageTranslationTrigger.RULES,
+    ) {
         if (_state.value != PageTranslationState.Idle) return
         if (optedOut) return
-        start(auto = true, allowDownloadPrompt)
+        start(auto = true, allowDownloadPrompt, trigger)
+    }
+
+    /**
+     * What translates the page at [url] without the reader asking, if anything
+     * does: the reader's rules, or the site this tab translated already. A site
+     * marked "Never translate" is never translated by itself, and a page that
+     * is not a web page is never one of these.
+     */
+    fun autoTrigger(rule: SiteTranslationRule, autoEnabled: Boolean, url: String): PageTranslationTrigger? {
+        if (shouldAutoTranslate(rule, autoEnabled, url)) return PageTranslationTrigger.RULES
+        if (rule == SiteTranslationRule.NEVER) return null
+        val host = runCatching { URI(url.trim()).host?.lowercase(Locale.ROOT) }.getOrNull() ?: return null
+        return if (host == rememberedSite) PageTranslationTrigger.REMEMBERED_SITE else null
     }
 
     /**
@@ -273,10 +344,14 @@ class PageTranslator(
         activeSinceStart = true
         if (!waitingForScreen) return
         waitingForScreen = false
-        autoTranslate()
+        autoTranslate(trigger = waitingTrigger)
     }
 
-    private fun start(auto: Boolean, allowDownloadPrompt: Boolean = true) {
+    private fun start(
+        auto: Boolean,
+        allowDownloadPrompt: Boolean = true,
+        trigger: PageTranslationTrigger = PageTranslationTrigger.RULES,
+    ) {
         waitingForScreen = false
         activeSinceStart = false
         val target = translationLanguageCode(targetLanguage())
@@ -293,6 +368,7 @@ class PageTranslator(
         _state.value = PageTranslationState.Preparing
         val job = TranslationRun(
             quiet = auto,
+            trigger = trigger,
             target = target,
             scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job])),
         )
@@ -330,6 +406,13 @@ class PageTranslator(
             fail(current, PageTranslationFailure.SAME_LANGUAGE, job.quiet)
             return
         }
+        // Within a site: only a page in the language the reader translated is
+        // translated again. A page of the same site in another language is left
+        // alone, as Safari leaves it.
+        if (job.trigger == PageTranslationTrigger.REMEMBERED_SITE && source != rememberedSource) {
+            fail(current, PageTranslationFailure.SAME_LANGUAGE, quiet = true)
+            return
+        }
         if (!supportsLanguage(source) || !supportsLanguage(job.target)) {
             fail(current, PageTranslationFailure.UNSUPPORTED_PAIR, job.quiet)
             return
@@ -358,6 +441,7 @@ class PageTranslator(
         if (job.quiet && !canAskForDownload(allowDownloadPrompt)) {
             _state.value = PageTranslationState.Idle
             waitingForScreen = true
+            waitingTrigger = job.trigger
             endRun()
             return
         }
@@ -463,8 +547,10 @@ class PageTranslator(
      * text, so the undo stays on offer for another try.
      */
     fun showOriginal() {
-        // Automatic translation does not put it back under the reader.
+        // Automatic translation does not put it back under the reader, and the
+        // tab stops translating the site by itself, as Safari does.
         optedOut = true
+        forgetRememberedSite()
         waitingForScreen = false
         val current = ++run
         endRun()
@@ -487,13 +573,17 @@ class PageTranslator(
      * The address changed inside the same document, as a single-page app does.
      * An idle page that is meant to translate gets another run: the new view
      * may be in another language. A translated page needs nothing, since the
-     * page's own script reports the new text as it appears.
+     * page's own script reports the new text as it appears. [trigger] is what
+     * asked for the page, or null when nothing did.
      */
-    fun routeChanged(autoApplies: Boolean, allowDownloadPrompt: Boolean = true) {
-        if (!autoApplies) return
+    fun routeChanged(
+        trigger: PageTranslationTrigger?,
+        allowDownloadPrompt: Boolean = true,
+    ) {
+        if (trigger == null) return
         if (optedOut) return
         if (_state.value != PageTranslationState.Idle) return
-        autoTranslate(allowDownloadPrompt)
+        autoTranslate(allowDownloadPrompt, trigger)
     }
 
     /**
@@ -521,6 +611,9 @@ class PageTranslator(
         request: Int,
         texts: List<String>,
     ) = coroutineScope {
+        // Read once for the whole request: the cache is keyed by it, and the
+        // page may move on while the answers are still coming.
+        val pageSite = site()
         val finished = Channel<Pair<Int, String?>>(Channel.UNLIMITED)
         val deliverer = launch {
             while (true) {
@@ -536,7 +629,7 @@ class PageTranslator(
         try {
             coroutineScope {
                 for ((index, text) in texts.withIndex()) {
-                    launch { finished.send(index to answerFor(job, text, current)) }
+                    launch { finished.send(index to answerFor(job, text, current, pageSite)) }
                 }
             }
         } finally {
@@ -546,18 +639,18 @@ class PageTranslator(
     }
 
     /**
-     * One text's translation for the run [current]: the memo first, then the
-     * engine with at most [PageTranslationMaxInFlight] calls at once on this
-     * tab. Null when the engine could not answer.
+     * One text's translation for the run [current]: the site's cache first,
+     * then the engine with at most [PageTranslationMaxEngineCalls] calls at
+     * once on this tab. Null when the engine could not answer.
      */
-    private suspend fun answerFor(job: TranslationRun, text: String, current: Int): String? {
+    private suspend fun answerFor(
+        job: TranslationRun,
+        text: String,
+        current: Int,
+        site: String?,
+    ): String? {
         if (current != run || text.isEmpty()) return null
-        val pair = job.source to job.target
-        if (memoPair != pair) {
-            memo.clear()
-            memoPair = pair
-        }
-        memo[text]?.let { return it }
+        cache.translation(site, job.source, job.target, text)?.let { return it }
         val engine = engineFor(job.source, job.target)
         val answer = try {
             engineCalls.withPermit { engine.translate(text) }
@@ -568,7 +661,7 @@ class PageTranslator(
         }
         if (current != run) return null
         val usable = answer.takeIf { it.isNotBlank() } ?: return null
-        remember(text, usable)
+        cache.store(site, job.source, job.target, text, usable)
         return usable
     }
 
@@ -632,24 +725,83 @@ class PageTranslator(
             null
         }
         if (current != run) return
-        if (visible == null) fail(current, PageTranslationFailure.ENGINE, job.quiet)
+        if (visible == null) {
+            fail(current, PageTranslationFailure.ENGINE, job.quiet)
+            return
+        }
+        // The page is really being translated: the tab translates this site on
+        // its own from now on, in the language it is in.
+        rememberPage(job)
+        // The find bar may already be up: the run then has to cover the whole
+        // page from its first request, since a match can be anywhere on it.
+        if (isFinding()) eager(current)
     }
 
-    /** A new document went into the page: what was translated is gone with it. */
-    fun reset() {
+    /**
+     * The tab remembers the site it translated, so its next document is
+     * translated without a tap, as Safari does. Nothing is written down: the
+     * memory goes with the tab, and a private tab keeps it like any other.
+     */
+    private fun rememberPage(job: TranslationRun) {
+        val pageHost = siteHost()?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return
+        rememberedSite = pageHost
+        rememberedSource = job.source
+    }
+
+    /**
+     * The reader opened find on this page. Its matches can be anywhere, so the
+     * run in progress goes on to translate the whole page instead of the part
+     * on screen. A page that cannot be made eager is left as it was: this is a
+     * convenience and never a reason to end a run.
+     */
+    fun findInPageOpened() {
+        if (_state.value != PageTranslationState.Translating && _state.value != PageTranslationState.Translated) return
+        val current = run
+        val job = this.job ?: return
+        job.scope.launch { eager(current) }
+    }
+
+    private suspend fun eager(current: Int) {
+        if (current != run) return
+        try {
+            scripting.eager()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Best effort: the run carries on as it was.
+        }
+    }
+
+    /**
+     * A new document went into the page: what was translated is gone with it.
+     * What the site already had translated stays in the cache: Back, a reload
+     * and the site's next page are answered at once.
+     *
+     * [host] is the site the new document is on. A document of another site
+     * ends the tab's memory of translating the last one, the way Safari stops
+     * translating when the reader leaves the site. Null means the site is not
+     * known (a page whose view went away): what the tab remembers stays.
+     */
+    fun reset(host: String? = null) {
         run++
         waitingForScreen = false
+        waitingTrigger = PageTranslationTrigger.RULES
         activeSinceStart = false
         endRun()
         scripting.documentChanged()
         // A new document holds none of the old one's translated text.
         pageMayHaveWritten = false
-        // The next document may use the same words differently: what this one
-        // held has no place in memory once it is gone.
-        memo.clear()
-        memoPair = null
         optedOut = false
+        if (host != null && host.trim().lowercase(Locale.ROOT) != rememberedSite) {
+            forgetRememberedSite()
+        }
         _state.value = PageTranslationState.Idle
+    }
+
+    /** The reader showed the original, or left the site: no site is translated by itself. */
+    private fun forgetRememberedSite() {
+        rememberedSite = null
+        rememberedSource = null
     }
 
     /** The failure was shown; the menu goes back to its plain label. */
@@ -734,11 +886,6 @@ class PageTranslator(
 
     private fun usableLanguage(tag: String): String? =
         translationLanguageCode(tag).takeIf { it.isNotEmpty() && it != "und" }
-
-    private fun remember(text: String, translation: String) {
-        if (memo.size >= PageTranslationMemoLimit) memo.clear()
-        memo[text] = translation
-    }
 
     private fun engineFor(source: String, target: String): PageTextTranslating {
         val pair = source to target

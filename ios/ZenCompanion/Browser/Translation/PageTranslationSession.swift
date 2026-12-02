@@ -8,9 +8,10 @@ import Translation
 final class ApplePageTextTranslator: PageTextTranslating {
     let session: TranslationSession
 
-    /// Apple answers one request at a time, so results go on in small groups:
-    /// the paragraph the reader looks at changes while the rest still comes.
-    static let flushSize = 6
+    /// Every answer goes to the page as soon as Apple gives it. Waiting for a
+    /// group made the paragraph the reader is looking at wait for the ones
+    /// after it; the page writes each one the moment it arrives.
+    static let flushSize = 1
 
     init(session: TranslationSession) {
         self.session = session
@@ -49,8 +50,9 @@ final class ApplePageTextTranslator: PageTextTranslating {
     }
 }
 
-/// Reads Apple's answers for one batch and hands them to the page in groups:
-/// the paragraph the reader looks at changes while the rest still comes.
+/// Reads Apple's answers for one batch and hands them to the page one at a
+/// time, as they come: the paragraph the reader looks at changes the moment
+/// Apple has it, not when the rest of the batch does.
 ///
 /// A batch that fails part-way has still answered the texts it yielded first.
 /// Those answers go to the page before the error: the page's pump is waiting
@@ -72,20 +74,29 @@ enum AppleBatchAnswers {
     ) async throws where S.Element == Answer {
         var group: [(index: Int, text: String)] = []
         group.reserveCapacity(flushSize)
-        do {
-            for try await answer in answers {
-                guard let offset = answer.clientIdentifier.flatMap(Int.init),
-                      texts.indices.contains(offset) else { continue }
-                group.append((index: offset, text: answer.targetText))
-                if group.count >= flushSize {
-                    try await each(group)
-                    group.removeAll(keepingCapacity: true)
-                }
+        // The stream is stepped by hand, so an error from the page taking an
+        // answer is never mistaken for an error from Apple: only the latter
+        // has answers that still belong to the page.
+        var iterator = answers.makeAsyncIterator()
+        while true {
+            let answer: S.Element
+            do {
+                guard let next = try await iterator.next() else { break }
+                answer = next
+            } catch {
+                // Apple failed part-way: what it answered first still belongs
+                // to the page, whose pump is waiting for those indices and
+                // whose retry would never bring them back.
+                if !group.isEmpty { try await each(group) }
+                throw ApplePageTextTranslator.mapped(error)
             }
-        } catch {
-            let streamFailure = ApplePageTextTranslator.mapped(error)
-            if !group.isEmpty { try await each(group) }
-            throw streamFailure
+            guard let offset = answer.clientIdentifier.flatMap(Int.init),
+                  texts.indices.contains(offset) else { continue }
+            group.append((index: offset, text: answer.targetText))
+            guard group.count >= flushSize else { continue }
+            let batch = group
+            group.removeAll(keepingCapacity: true)
+            try await each(batch)
         }
         // A text Apple left out never arrives, and the page keeps its words.
         if !group.isEmpty { try await each(group) }

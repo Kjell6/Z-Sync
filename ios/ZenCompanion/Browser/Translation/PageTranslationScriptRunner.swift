@@ -86,6 +86,25 @@ final class PageTranslationScriptRunner: PageTranslationScripting {
         )
     }
 
+    @discardableResult
+    func eager() async throws -> Int {
+        guard let webView else { return 0 }
+        // A document that never translated has no script, and one written
+        // before `eager` existed has none to call: both leave the run lazy.
+        let answer = try await webView.callAsyncJavaScript(
+            "return window.__zTranslate && window.__zTranslate.eager"
+                + " ? window.__zTranslate.eager() : 0;",
+            arguments: [:],
+            in: nil,
+            contentWorld: Self.world
+        )
+        return (answer as? NSNumber)?.intValue ?? 0
+    }
+
+    /// The site this page belongs to, for the browser's translation cache: the
+    /// host of the address the web view is showing, lowercased.
+    var site: String? { webView?.url?.host?.lowercased() }
+
     /// On demand, and once per document: nothing runs on a page the reader
     /// never asked to translate. The script keeps one instance when it is
     /// evaluated again.

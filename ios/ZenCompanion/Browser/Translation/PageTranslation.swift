@@ -63,8 +63,19 @@ protocol PageTranslationScripting: AnyObject {
     /// many the page took.
     @discardableResult
     func deliver(run: Int, request: Int, items: [(index: Int, text: String?)]) async throws -> Int
+    /// Makes the run in progress translate the whole page, instead of only the
+    /// text on screen and near it. Answers 1 when a run was there to make
+    /// eager, 0 when there was none.
+    @discardableResult
+    func eager() async throws -> Int
     /// Puts the page's own text back and ends the run.
     func restore() async throws
+}
+
+extension PageTranslationScripting {
+    /// A page side with no run of its own has nothing to make eager. The web
+    /// view implements this; the tests' fakes that do not need it leave it out.
+    func eager() async throws -> Int { 0 }
 }
 
 /// What the page script answers when translation starts.

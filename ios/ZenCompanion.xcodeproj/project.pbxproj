@@ -254,6 +254,7 @@
 		E2AFC66814E9694AF2123CF4 /* FxACrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 763B5462ECF65032DC123576 /* FxACrypto.swift */; };
 		E2F007B8C920161DC118F03F /* WebKeyboardAccessoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99B51357B9DD4FB7146B2894 /* WebKeyboardAccessoryTests.swift */; };
 		E3A95472FF789DEA518E3947 /* EssentialsGroupingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B5ED845C6FEB068E5855189 /* EssentialsGroupingTests.swift */; };
+		E4F238228B9E8CCAD1EF5684 /* PageTranslationCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28E64CF053EA67CB6EE63285 /* PageTranslationCache.swift */; };
 		E63AB781CF0CDC96658C8E5C /* http-put-412.json in Resources */ = {isa = PBXBuildFile; fileRef = CBD9D1ADD54B4E5E81C647FA /* http-put-412.json */; };
 		E85653BB2F9DFC8A8EF771AB /* HawkAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87F67934C58A3E31F34DE9F1 /* HawkAuth.swift */; };
 		EABA9A2278FE2974F7BB19D6 /* SendTabStateLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8D58DFA4D6E6A94C138E63 /* SendTabStateLock.swift */; };
@@ -335,6 +336,7 @@
 		2416B928630841280B065B18 /* FriendlyError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendlyError.swift; sourceTree = "<group>"; };
 		27085BCD70B4032B42A47ABC /* ShareModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareModelTests.swift; sourceTree = "<group>"; };
 		281D2EC999256353D723B96D /* SettingsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModelTests.swift; sourceTree = "<group>"; };
+		28E64CF053EA67CB6EE63285 /* PageTranslationCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageTranslationCache.swift; sourceTree = "<group>"; };
 		2974B96AFD7C7DC3CBFE0563 /* ZenTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZenTheme.swift; sourceTree = "<group>"; };
 		29BDECE22C281907CD422AF2 /* MiniBrowserChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniBrowserChrome.swift; sourceTree = "<group>"; };
 		29F9DA91553F0C57AF371056 /* MiniBrowserModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniBrowserModelTests.swift; sourceTree = "<group>"; };
@@ -826,6 +828,7 @@
 			children = (
 				9D03EF82E1E59720C80ED1A1 /* page-translation.js */,
 				A284F8770D5FF5EE138A8410 /* PageTranslation.swift */,
+				28E64CF053EA67CB6EE63285 /* PageTranslationCache.swift */,
 				4763FEC1EE54A144544EF6E8 /* PageTranslationScriptRunner.swift */,
 				6679F1FF76D59CD3F78CA3E2 /* PageTranslationSession.swift */,
 				1F6A21ADBCFB64355083B98D /* PageTranslator.swift */,
@@ -1188,6 +1191,7 @@
 				3DDBF0EAB3BFDF5F84C460CA /* PageTitle.swift in Sources */,
 				073389D6E67C03EF52DD52A3 /* PageTitleLoader.swift in Sources */,
 				7D50BE947EC3CBA9D5D7DE55 /* PageTranslation.swift in Sources */,
+				E4F238228B9E8CCAD1EF5684 /* PageTranslationCache.swift in Sources */,
 				B752559CA78CD82397D1E8ED /* PageTranslationScriptRunner.swift in Sources */,
 				70C84A52D2AC13AC05D47C6A /* PageTranslationSession.swift in Sources */,
 				34E7BD7EA0C1858D862D58B2 /* PageTranslator.swift in Sources */,

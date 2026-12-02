@@ -127,6 +127,19 @@ class PageSession(
             val url = webView?.url ?: viewModel.state.value.currentUrl
             pageHost(url)?.let(translationRules::rule) ?: SiteTranslationRule.DEFAULT
         },
+        // The address the page shows now: the site's cache is keyed by it, so
+        // Back, a reload and the site's next page read what this one learned.
+        // A private page has no site there: what it reads must not reach the
+        // cache that normal pages share, so it keeps nothing.
+        site = {
+            if (isPrivate) null else pageHost(webView?.url ?: viewModel.state.value.currentUrl)
+        },
+        // The page's host, private or not: the tab remembers the site it
+        // translated, and that memory is its own, never written down.
+        siteHost = { pageHost(webView?.url ?: viewModel.state.value.currentUrl) },
+        // Find reads its own match count off the page, so a run has to cover
+        // all of it while the bar is up, not only what is on screen.
+        isFinding = { viewModel.state.value.findVisible },
     )
     /** The page as it last looked, for the overview. */
     var shot by mutableStateOf<ImageBitmap?>(null)

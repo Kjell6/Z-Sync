@@ -94,14 +94,19 @@ const val PageTranslationMaxRequestTexts = 16
 const val PageTranslationMaxText = 5000
 
 /**
- * The calls in flight at once on one tab, and the `maxInFlight` the page script
- * is started with. ML Kit runs one call per text, so this is what keeps a long
- * page from flooding it.
+ * The requests the page may keep outstanding at once, and the `maxInFlight`
+ * the page script is started with. ML Kit works one text after another, so a
+ * bigger queue only makes text the reader scrolls to wait behind it. iOS and
+ * Firefox both use two.
  */
-const val PageTranslationMaxInFlight = 4
+const val PageTranslationMaxInFlight = 2
 
-/** Translations kept per page, so a second run costs nothing. Cleared when full. */
-const val PageTranslationMemoLimit = 5000
+/**
+ * Engine calls in flight on one tab at once. The translator queues here, in
+ * front of ML Kit; the page's own budget stays smaller, so work it has not
+ * asked for yet cannot push what is on screen behind it.
+ */
+const val PageTranslationMaxEngineCalls = 4
 
 /**
  * One message from the page script: work for the engine, the end of the first

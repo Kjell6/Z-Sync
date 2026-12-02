@@ -450,11 +450,12 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let peekedLink {
             let age = Date().timeIntervalSince(peekedLink.at)
             let target = navigationAction.request.url
-            // The press that raised the card is still showing its link: this
-            // is its own release, however long the finger stayed down.
+            // While the card still shows the pressed link, the guard holds
+            // however long the finger stays down; only its own release, the
+            // peek's end or, after the card is gone, age consumes it.
             var stillPeeking = false
-            if let peeking = MainActor.assumeIsolated({ model?.peekingLink }), let target {
-                stillPeeking = PageTitle.sameDocument(peeking, target)
+            if let peeking = MainActor.assumeIsolated({ model?.peekingLink }) {
+                stillPeeking = PageTitle.sameDocument(peeking, peekedLink.url)
             }
             let isRelease = navigationAction.navigationType == .linkActivated
                 && target.map { PageTitle.sameDocument(peekedLink.url, $0) } == true
@@ -463,7 +464,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
                 decisionHandler(.cancel, preferences)
                 return
             }
-            if age >= 0.6 {
+            if !stillPeeking, age >= 0.6 {
                 self.peekedLink = nil
             }
         }

@@ -202,7 +202,12 @@ struct SpacesBrowserView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(DrawerCardLayer(drawer: drawer, travel: travel, fullScreen: fullScreen))
         }
-        .frame(width: width)
+        // Never pinned to the width the geometry reader reported: a fixed
+        // width feeds back up and the window's hosting root adopts it, so a
+        // width measured at a landscape cold start would stay after the turn
+        // to portrait, with the whole app laid out 750pt wide in a 402pt
+        // window. The stage takes the room the window gives it instead.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func spacesScreen(inset: CGFloat, showsBackHandle: Bool) -> some View {

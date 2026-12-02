@@ -19,7 +19,9 @@ class OpenPagesTests {
     private var clock = 1_000_000L
     private val exit = OpenPagesStore.PageExit(failed = false, pinnedHere = false, browsedAway = false)
 
-    private fun store(dir: java.io.File = folder.root) = OpenPagesStore(dir, now = { clock })
+    private fun store(dir: java.io.File = folder.root) =
+        // Recording is tested on its own: these pages never touch the archive.
+        OpenPagesStore(dir, now = { clock }, recordClosedPage = { _, _, _, _ -> })
 
     private fun sameDocument(a: String, b: String) = a == b
 

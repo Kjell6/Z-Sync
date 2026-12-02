@@ -85,10 +85,13 @@ internal fun ZenListGroup(
  * quieter ink the rest of the app uses for icons and supporting lines.
  */
 @Composable
-internal fun zenListItemColors(containerColor: Color = Color.Transparent): ListItemColors =
+internal fun zenListItemColors(
+    containerColor: Color = Color.Transparent,
+    headlineColor: Color = MaterialTheme.colorScheme.onSurface,
+): ListItemColors =
     ListItemDefaults.colors(
         containerColor = containerColor,
-        headlineColor = MaterialTheme.colorScheme.onSurface,
+        headlineColor = headlineColor,
         leadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
         supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
         trailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,

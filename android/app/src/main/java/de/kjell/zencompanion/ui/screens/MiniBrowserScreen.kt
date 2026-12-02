@@ -163,6 +163,7 @@ import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.downloadPercent
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.downloadSummary
+import de.kjell.zencompanion.data.ClosedPages
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.ForceDarkSchedule
@@ -1066,6 +1067,14 @@ fun MiniBrowserScreen(
                 historyVisible = false
                 openPageAddress(url)
             },
+            onOpenClosed = { closed ->
+                // A closed page comes back as a page of its own, never a
+                // private one, and leaves the list.
+                ClosedPages.remove(closed.id)
+                val reopened = pages.store.page(pages.open(closed.url, title = closed.title).id)
+                historyVisible = false
+                if (showOverview && reopened != null) closeOverview(reopened)
+            },
             onClose = { historyVisible = false },
         )
     }
@@ -1281,7 +1290,7 @@ private fun BrowserPageScreen(
         ) {
             AddressEditExit.KEEP_PAGE -> Unit
             AddressEditExit.SHOW_TAB_SWITCHER -> {
-                pages.close(session.id)
+                pages.discard(session.id)
                 onShowOverview()
             }
             AddressEditExit.REACTIVATE_PREVIOUS -> scope.launch {
@@ -1291,7 +1300,7 @@ private fun BrowserPageScreen(
                 colorJumps = true
                 // The page that slid in stays; closing alone would pick by list.
                 previous?.let { pages.activate(it.id) }
-                pages.close(session.id)
+                pages.discard(session.id)
                 pageSwipe.snap(0f)
                 withFrameNanos { }
                 withFrameNanos { }

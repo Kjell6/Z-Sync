@@ -1,5 +1,6 @@
 package de.kjell.zencompanion.ui.screens
 
+import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -7,23 +8,29 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +48,9 @@ import androidx.compose.ui.unit.sp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.BrowserVisit
+import de.kjell.zencompanion.data.ClosedPage
+import de.kjell.zencompanion.data.ClosedPageReason
+import de.kjell.zencompanion.data.ClosedPages
 import de.kjell.zencompanion.data.searchVisits
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.theme.LocalZenColors
@@ -48,9 +58,13 @@ import de.kjell.zencompanion.ui.theme.ZenListCardCorner
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.liftBorder
+import de.kjell.zencompanion.ui.theme.zenListItemColors
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
+
+/** Closed pages stand above the history; the rest are a tap away. */
+internal const val RECENTLY_CLOSED_SHOWN = 5
 
 /** The start of the day a visit fell on, for grouping the list. */
 internal fun dayOf(time: Long, calendar: Calendar = Calendar.getInstance()): Long {
@@ -64,23 +78,34 @@ internal fun dayOf(time: Long, calendar: Calendar = Calendar.getInstance()): Lon
 
 /**
  * The pages opened in this browser, newest first and grouped by day: the
- * "This phone" page of the history sheet. The same card look as the Settings
+ * "This phone" page of the archive sheet. The same card look as the Settings
  * and Activity sheets: a quiet day label over one lift card, favicons, app
  * colours only.
+ *
+ * Above the history stand the pages the browser closed, newest first. Five of
+ * them show here; [onShowAllClosed] opens the rest. The search field looks
+ * through the history, so closed pages step aside while it has something in it.
  */
 @Composable
 internal fun BrowserHistoryContent(
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenClosed: (ClosedPage) -> Unit = {},
+    onShowAllClosed: () -> Unit = {},
 ) {
     val zen = LocalZenColors.current
     val visits by BrowserHistory.visits.collectAsState()
+    val closed by ClosedPages.entries.collectAsState()
     var query by remember { mutableStateOf("") }
+    var confirmClearClosed by remember { mutableStateOf(false) }
     val found = remember(visits, query) { searchVisits(visits, query) }
     val days = remember(found) {
         // One calendar for the whole grouping: `dayOf` resets it on every call.
         val calendar = Calendar.getInstance()
         found.groupBy { dayOf(it.lastVisited, calendar) }.toList()
+    }
+    val recentlyClosed = remember(closed, query) {
+        if (query.isBlank()) closed.take(RECENTLY_CLOSED_SHOWN) else emptyList()
     }
     val dayFormat = remember { DateFormat.getDateInstance(DateFormat.FULL) }
     val timeFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
@@ -122,7 +147,7 @@ internal fun BrowserHistoryContent(
                 .border(liftBorder(), RoundedCornerShape(16.dp)),
         )
 
-        if (found.isEmpty()) {
+        if (found.isEmpty() && recentlyClosed.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = stringResource(
@@ -142,13 +167,24 @@ internal fun BrowserHistoryContent(
                     bottom = 32.dp,
                 ),
             ) {
+                if (recentlyClosed.isNotEmpty()) {
+                    item(key = CLOSED_KEY) {
+                        RecentlyClosedCard(
+                            entries = recentlyClosed,
+                            showsAll = closed.size > RECENTLY_CLOSED_SHOWN,
+                            onOpen = onOpenClosed,
+                            onShowAll = onShowAllClosed,
+                            onClear = { confirmClearClosed = true },
+                        )
+                    }
+                }
                 days.forEachIndexed { dayIndex, (day, group) ->
                     // One item per label and one per row: a day of history
                     // only composes as far as it is scrolled to.
                     item(key = DAY_KEY + day) {
                         DayLabel(
                             label = dayFormat.format(Date(day)),
-                            spaced = dayIndex > 0,
+                            spaced = dayIndex > 0 || recentlyClosed.isNotEmpty(),
                         )
                     }
                     itemsIndexed(group, key = { _, visit -> visit.url }) { index, visit ->
@@ -165,17 +201,251 @@ internal fun BrowserHistoryContent(
             }
         }
     }
+
+    if (confirmClearClosed) {
+        AlertDialog(
+            onDismissRequest = { confirmClearClosed = false },
+            title = { Text(stringResource(R.string.archive_clear_title)) },
+            text = { Text(stringResource(R.string.archive_clear_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearClosed = false
+                        ClosedPages.removeAll()
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(stringResource(R.string.archive_clear), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearClosed = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+}
+
+/**
+ * The newest closed pages as one card, under the section's quiet label. "Show
+ * all" opens the whole list; "Clear" asks first, because it cannot be undone.
+ */
+@Composable
+private fun RecentlyClosedCard(
+    entries: List<ClosedPage>,
+    showsAll: Boolean,
+    onOpen: (ClosedPage) -> Unit,
+    onShowAll: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val zen = LocalZenColors.current
+    Column {
+        ArchiveSectionLabel(text = stringResource(R.string.archive_recently_closed), spaced = false)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(ZenListCardCorner))
+                .background(zen.cell),
+        ) {
+            entries.forEach { page ->
+                key(page.id) {
+                    ClosedPageItem(
+                        page = page,
+                        onOpen = { onOpen(page) },
+                        onDelete = { ClosedPages.remove(page.id) },
+                    )
+                }
+            }
+            if (showsAll) {
+                ZenListItem(
+                    headline = stringResource(R.string.archive_show_all),
+                    onClick = onShowAll,
+                    singleLine = true,
+                )
+            }
+            ZenListItem(
+                headline = stringResource(R.string.archive_clear),
+                onClick = onClear,
+                singleLine = true,
+                colors = zenListItemColors(headlineColor = MaterialTheme.colorScheme.error),
+            )
+        }
+    }
+}
+
+/**
+ * Every page in "Recently closed", for the "Show all" row under the newest
+ * few: the whole list, with its own empty state, behind the sheet's back row.
+ */
+@Composable
+internal fun ClosedPagesContent(
+    onOpen: (ClosedPage) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val zen = LocalZenColors.current
+    val entries by ClosedPages.entries.collectAsState()
+
+    if (entries.isEmpty()) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(zen.grouped),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Inventory2,
+                    contentDescription = null,
+                    tint = zen.ink.copy(alpha = 0.3f),
+                    modifier = Modifier.size(30.dp),
+                )
+                Text(
+                    text = stringResource(R.string.archive_empty),
+                    style = ZenType.rounded(15, FontWeight.Medium),
+                    color = zen.ink.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 32.dp),
+                )
+            }
+        }
+    } else {
+        LazyColumn(
+            modifier = modifier
+                .fillMaxSize()
+                .background(zen.grouped),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 6.dp,
+                bottom = 32.dp,
+            ),
+        ) {
+            itemsIndexed(entries, key = { _, page -> page.id }) { index, page ->
+                val shape = RoundedCornerShape(
+                    topStart = if (index == 0) ZenListCardCorner else 0.dp,
+                    topEnd = if (index == 0) ZenListCardCorner else 0.dp,
+                    bottomStart = if (index == entries.lastIndex) ZenListCardCorner else 0.dp,
+                    bottomEnd = if (index == entries.lastIndex) ZenListCardCorner else 0.dp,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(zen.cell),
+                ) {
+                    ClosedPageItem(
+                        page = page,
+                        onOpen = { onOpen(page) },
+                        onDelete = { ClosedPages.remove(page.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One page in "Recently closed": the history row's own shape, with when it
+ * closed at the end and, for a page the browser let go of itself, a word on
+ * why. Swiping it to the side deletes it, the way a list on this platform does.
+ */
+@Composable
+private fun ClosedPageItem(page: ClosedPage, onOpen: () -> Unit, onDelete: () -> Unit) {
+    val zen = LocalZenColors.current
+    val deleteLabel = stringResource(R.string.history_delete)
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                onDelete()
+                true
+            } else {
+                false
+            }
+        },
+    )
+    val supporting = if (page.reason == ClosedPageReason.AUTOMATIC) {
+        "${page.host} · ${stringResource(R.string.archive_closed_automatically)}"
+    } else {
+        page.host
+    }
+    val closedAt = remember(page.closedAt) {
+        DateUtils.getRelativeTimeSpanString(
+            page.closedAt,
+            System.currentTimeMillis(),
+            DateUtils.MINUTE_IN_MILLIS,
+        ).toString()
+    }
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.error),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onError,
+                    modifier = Modifier.padding(end = 24.dp),
+                )
+            }
+        },
+    ) {
+        ZenListItem(
+            headline = page.title ?: page.host,
+            supportingText = supporting,
+            singleLine = true,
+            onClick = onOpen,
+            modifier = Modifier
+                // The card's own fill, opaque, so the swipe background never
+                // shows through the row at rest.
+                .background(zen.cell)
+                // A swipe alone would leave screen readers no way to delete.
+                .semantics {
+                    customActions = listOf(
+                        CustomAccessibilityAction(deleteLabel) {
+                            onDelete()
+                            true
+                        },
+                    )
+                },
+            leadingContent = { Favicon(urlString = page.url, size = 26.dp) },
+            trailingContent = {
+                Text(
+                    text = closedAt,
+                    style = ZenType.rounded(12, FontWeight.Normal),
+                    color = zen.ink.copy(alpha = 0.4f),
+                    maxLines = 1,
+                )
+            },
+        )
+    }
 }
 
 /** Day headers are keyed by their day value, which no URL can equal. */
 private const val DAY_KEY = "history-day-"
 
-/** One day's label above its card; [spaced] keeps the gap between days. */
+/** The closed pages are one card, keyed on its own, apart from any day. */
+private const val CLOSED_KEY = "history-recently-closed"
+
+/** One day's label above its card; [spaced] keeps the gap between sections. */
 @Composable
 private fun DayLabel(label: String, spaced: Boolean) {
+    ArchiveSectionLabel(text = label, spaced = spaced)
+}
+
+@Composable
+private fun ArchiveSectionLabel(text: String, spaced: Boolean) {
     val zen = LocalZenColors.current
     Text(
-        text = label,
+        text = text,
         style = ZenType.rounded(12, FontWeight.SemiBold).copy(letterSpacing = 0.8.sp),
         color = zen.ink.copy(alpha = 0.4f),
         modifier = Modifier.padding(

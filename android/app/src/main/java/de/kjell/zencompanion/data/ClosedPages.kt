@@ -40,7 +40,10 @@ data class ClosedPage(
     val title: String?,
     val closedAt: Long,
     val reason: ClosedPageReason,
-)
+) {
+    /** The site's name as the history rows print it: no `www`, no scheme. */
+    val host: String get() = hostOf(url)
+}
 
 internal const val MAX_CLOSED_PAGES = 100
 internal const val CLOSED_PAGE_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1_000

@@ -70,7 +70,7 @@ import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.ArrowOutward
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
@@ -1351,8 +1351,8 @@ internal fun OverviewDock(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         DockButton(
-            icon = Icons.Outlined.History,
-            description = stringResource(R.string.history_title),
+            icon = Icons.Outlined.Inventory2,
+            description = stringResource(R.string.archive_title),
             tint = zen.ink,
             onClick = onOpenHistory,
         )

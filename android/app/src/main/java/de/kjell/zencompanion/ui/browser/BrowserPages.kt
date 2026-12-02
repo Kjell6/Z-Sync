@@ -381,6 +381,15 @@ class BrowserPages(
     }
 
     /**
+     * A page that never loaded (a blank new tab) is taken away without an
+     * archive entry: it did not close, it was never anything.
+     */
+    fun discard(id: String) {
+        store.discard(id)?.let { next -> session(next)?.let(::bringLive) }
+        syncActive()
+    }
+
+    /**
      * Turns a new page private or back. Its WebView belongs to the other
      * profile, so a fresh one takes its place.
      */

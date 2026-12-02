@@ -1,6 +1,7 @@
 package de.kjell.zencompanion.data
 
 import android.content.Context
+import de.kjell.zencompanion.util.PageTitle
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -101,6 +102,12 @@ object KeptPagesPolicy {
 class OpenPagesStore(
     private val dir: File,
     private val now: () -> Long = System::currentTimeMillis,
+    /**
+     * Where a page that closes leaves its address for the archive. Injected in
+     * tests, which never write the reader's own list.
+     */
+    private val recordClosedPage: (url: String?, title: String?, reason: ClosedPageReason, at: Long) -> Unit =
+        ClosedPages::record,
 ) {
     private val _pages = MutableStateFlow(read())
     private val _activeId = MutableStateFlow<String?>(null)
@@ -286,18 +293,38 @@ class OpenPagesStore(
         val page = page(id) ?: return
         if (!page.isKept || !sameDocument(url, page.url)) return
         // Still on screen, it stays if the user browses on from here.
-        if (id == _activeId.value) release(id, byUser = false) else close(id)
+        if (id == _activeId.value) release(id, byUser = false) else discard(id)
     }
 
     /**
-     * Ends a page. Back on screen comes the page that opened it, otherwise the
-     * one used last. Returns the page now on screen.
+     * Ends a page the reader closed: the menu, the card thrown away, the last
+     * one of a close-all, `window.close()`. Back on screen comes the page that
+     * opened it, otherwise the one used last. Returns the page now on screen.
      */
-    fun close(id: String): String? {
+    fun close(id: String): String? = end(id, ClosedPageReason.MANUAL)
+
+    /**
+     * Ends a page that did not close: one that moved into a space, or a new
+     * tab nothing was ever loaded in. Neither belongs in the archive.
+     */
+    fun discard(id: String): String? = end(id, reason = null)
+
+    /** Ends a page the browser let go of itself, which the archive keeps too. */
+    private fun closeByItself(id: String) {
+        end(id, ClosedPageReason.AUTOMATIC)
+    }
+
+    /**
+     * Takes a page off the list, after writing it down when [reason] asks for
+     * it. The page is written down while its address and title are still
+     * there, before its files go.
+     */
+    private fun end(id: String, reason: ClosedPageReason?): String? {
         val pages = _pages.value
         val index = pages.indexOfFirst { it.id == id }
         if (index < 0) return _activeId.value
         val page = pages[index]
+        recordClosed(page, reason)
         val rest = pages.filterNot { it.id == id }
             .map { if (it.openerId == id) it.copy(openerId = page.openerId) else it }
         change { rest }
@@ -314,6 +341,8 @@ class OpenPagesStore(
 
     /** Ends every page. */
     fun closeAll() {
+        // Every page the reader closed, written down before any of them goes.
+        for (page in _pages.value) recordClosed(page, ClosedPageReason.MANUAL)
         val ids = _pages.value.map { it.id }
         _pages.value = emptyList()
         _activeId.value = null
@@ -351,7 +380,10 @@ class OpenPagesStore(
 
     /** The browser is closing: pages that were not saved to stay go. */
     fun endSession(keepEveryPage: Boolean, leaving: (OpenPage) -> PageExit) {
-        promote(keepEveryPage, leaving)
+        // What each page looked like as it left, asked once: the archive's
+        // answer and the keep decision read the same moment.
+        val exits = _pages.value.associate { it.id to leaving(it) }
+        for (page in _pages.value) promote(page, keepEveryPage, exits.getValue(page.id))
         val at = now()
         val onScreen = _activeId.value
         val gone = _pages.value.filterNot { it.isKept }
@@ -369,6 +401,7 @@ class OpenPagesStore(
             }
         }
         gone.forEach {
+            recordDiscarded(it, exits.getValue(it.id))
             removeFiles(it.id)
             onPageRemoved(it.id)
         }
@@ -383,7 +416,29 @@ class OpenPagesStore(
         val deadline = now() - span
         _pages.value
             .filter { it.isKept && it.id != _activeId.value && it.lastUsedAt <= deadline }
-            .forEach { close(it.id) }
+            .forEach { closeByItself(it.id) }
+    }
+
+    /**
+     * Writes a page down for the archive, before it is gone. A private page is
+     * never written down, and only a web address is worth reopening.
+     */
+    private fun recordClosed(page: OpenPage, reason: ClosedPageReason?) {
+        if (reason == null || page.isPrivate) return
+        val address = page.url.ifEmpty { null }
+        recordClosedPage(address, PageTitle.usable(page.title, address), reason, now())
+    }
+
+    /**
+     * A page the browser does not carry into its next session: "Keep only
+     * chosen pages" let go of it, or there was nothing worth reopening. A page
+     * that moved into a space has not closed, so it is left out.
+     */
+    private fun recordDiscarded(page: OpenPage, exit: PageExit) {
+        if (exit.pinnedHere) return
+        if (page.openedFromSpace && !exit.browsedAway) return
+        if (exit.failed) return
+        recordClosed(page, ClosedPageReason.AUTOMATIC)
     }
 
     fun snapshotFile(id: String): File = File(dir, "$id.jpg")

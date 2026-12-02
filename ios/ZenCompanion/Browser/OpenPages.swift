@@ -844,6 +844,18 @@ final class OpenPagesStore: MiniBrowserPageHost {
         return image
     }
 
+    /// Takes the picture of every page still on screen again. A card is the
+    /// page at the size the window gives it now; turning the iPhone changes
+    /// that size, and a picture kept from the other orientation is drawn
+    /// wrong until the page is opened again. Pages with no live view keep
+    /// theirs.
+    func refreshShots() async {
+        for page in pages where page.model.webView != nil {
+            guard !Task.isCancelled else { return }
+            await capture(page)
+        }
+    }
+
     private static func shrunk(_ image: UIImage) -> UIImage {
         guard image.size.width > shotWidth else { return image }
         let size = CGSize(width: shotWidth, height: image.size.height * shotWidth / image.size.width)

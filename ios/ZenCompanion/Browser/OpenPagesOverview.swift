@@ -357,6 +357,19 @@ struct OpenPagesOverview: View {
                     cards(deck)
                 }
             }
+            // A card is the page at the size the window gives it now. Turning
+            // the iPhone changes that size, so the pages still on screen have
+            // their picture taken again; a card left with the other
+            // orientation's picture showed a crop of the page. Pages with no
+            // live view keep the picture they have.
+            .task(id: proxy.size) {
+                // The web view lays out at the new size first, after the
+                // rotation's own animation: a picture asked for sooner is the
+                // page still laid out for the old width, white to one side.
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                await pages.refreshShots()
+            }
             .simultaneousGesture(deckGesture(deck))
             .simultaneousGesture(drawerPullGesture(deck))
             .modifier(OptionalDrawerDragCancellation(drawer: spacesDrawer, dragging: pullingDrawer))

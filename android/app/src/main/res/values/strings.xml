@@ -407,14 +407,13 @@
     <string name="history_empty">Pages you open will show up here</string>
     <string name="history_no_results">No pages found</string>
     <string name="history_delete">Delete</string>
+    <string name="history_today">Today</string>
+    <string name="history_yesterday">Yesterday</string>
 
     <!-- The browser's archive: recently closed pages above the history -->
     <string name="archive_title">Archive</string>
     <string name="archive_recently_closed">Recently closed</string>
     <string name="archive_closed_automatically">Closed automatically</string>
     <string name="archive_show_all">Show all</string>
-    <string name="archive_clear">Clear</string>
-    <string name="archive_clear_title">Clear Recently Closed?</string>
-    <string name="archive_clear_message">Your browsing history stays.</string>
     <string name="archive_empty">Pages you close will show up here</string>
 </resources>

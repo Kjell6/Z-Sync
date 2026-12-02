@@ -77,36 +77,6 @@
         }
       }
     },
-    "archive.clear": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear"
-          }
-        }
-      }
-    },
-    "archive.clear_message": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your browsing history stays."
-          }
-        }
-      }
-    },
-    "archive.clear_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear Recently Closed?"
-          }
-        }
-      }
-    },
     "archive.closed_automatically": {
       "localizations": {
         "en": {

@@ -16,7 +16,6 @@ struct BrowserHistoryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var query = ""
-    @State private var confirmClearClosed = false
 
     /// Closed pages stand above the history; the rest are a tap away.
     private static let closedShown = 5
@@ -54,23 +53,6 @@ struct BrowserHistoryView: View {
                 placement: .navigationBarDrawer(displayMode: .automatic),
                 prompt: Text("history.search")
             )
-            .confirmationDialog(
-                Text("archive.clear_title"),
-                isPresented: $confirmClearClosed,
-                titleVisibility: .visible
-            ) {
-                Button(role: .destructive) {
-                    closed.removeAll()
-                } label: {
-                    Text("archive.clear")
-                }
-                // A destructive dialog always offers its way back. The cancel
-                // role alone is dropped from the popup iOS 26 draws this as, so
-                // the way back is a plain button that only closes the dialog.
-                Button("common.cancel") {}
-            } message: {
-                Text("archive.clear_message")
-            }
             .toolbar {
                 if !embedded {
                     ToolbarItem(placement: .confirmationAction) {
@@ -137,14 +119,6 @@ struct BrowserHistoryView: View {
                 .listRowBackground(Palette.cell(scheme))
                 .listRowSeparatorTint(Palette.separator(scheme))
             }
-            Button(role: .destructive) {
-                confirmClearClosed = true
-            } label: {
-                Text("archive.clear")
-                    .zenFont(15, weight: .medium, design: .rounded)
-            }
-            .listRowBackground(Palette.cell(scheme))
-            .listRowSeparatorTint(Palette.separator(scheme))
         } header: {
             sectionLabel("archive.recently_closed")
         }

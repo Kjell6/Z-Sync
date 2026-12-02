@@ -9,19 +9,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,7 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.ClosedPage
-import de.kjell.zencompanion.data.ClosedPages
 import de.kjell.zencompanion.ui.sheets.SheetContentTopSpacing
 import de.kjell.zencompanion.ui.sheets.SyncedActivityContent
 import de.kjell.zencompanion.ui.sheets.ZenSheet
@@ -70,8 +64,6 @@ internal fun BrowserArchiveSheet(
     val zen = LocalZenColors.current
     var page by rememberSaveable { mutableIntStateOf(PHONE_PAGE) }
     var showsAllClosed by rememberSaveable { mutableStateOf(false) }
-    var confirmClearClosed by rememberSaveable { mutableStateOf(false) }
-    val closed by ClosedPages.entries.collectAsState()
     val archive = zenArchive?.takeIf { signedIn }
     val showsSwitch = archive != null && !showsAllClosed
     // Signed out, or without an archive, the phone's history is all there is.
@@ -113,19 +105,6 @@ internal fun BrowserArchiveSheet(
                     color = zen.ink,
                     modifier = Modifier.weight(1f),
                 )
-                if (showsAllClosed) {
-                    // The whole list's own Clear, above the back row's list.
-                    TextButton(
-                        onClick = { confirmClearClosed = true },
-                        enabled = closed.isNotEmpty(),
-                        shapes = ButtonDefaults.shapes(),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.archive_clear),
-                            style = ZenType.rounded(15, FontWeight.Medium),
-                        )
-                    }
-                }
                 IconButton(
                     onClick = onClose,
                     shapes = IconButtonDefaults.shapes(),
@@ -199,30 +178,6 @@ internal fun BrowserArchiveSheet(
                     )
                 }
             }
-        }
-
-        if (confirmClearClosed) {
-            AlertDialog(
-                onDismissRequest = { confirmClearClosed = false },
-                title = { Text(stringResource(R.string.archive_clear_title)) },
-                text = { Text(stringResource(R.string.archive_clear_message)) },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            confirmClearClosed = false
-                            ClosedPages.removeAll()
-                        },
-                        shapes = ButtonDefaults.shapes(),
-                    ) {
-                        Text(stringResource(R.string.archive_clear), color = MaterialTheme.colorScheme.error)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmClearClosed = false }, shapes = ButtonDefaults.shapes()) {
-                        Text(stringResource(R.string.common_cancel))
-                    }
-                },
-            )
         }
     }
 }

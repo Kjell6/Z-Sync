@@ -47,7 +47,6 @@ struct ClosedPagesView: View {
     var onOpen: (ClosedPage) -> Void
 
     @Environment(\.colorScheme) private var scheme
-    @State private var confirmClear = false
 
     private var store: ClosedPagesStore { .shared }
 
@@ -56,32 +55,6 @@ struct ClosedPagesView: View {
             .background(Palette.groupedBackground(scheme).ignoresSafeArea())
             .navigationTitle(Text("archive.recently_closed"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        confirmClear = true
-                    } label: {
-                        Text("archive.clear")
-                    }
-                    .disabled(store.entries.isEmpty)
-                }
-            }
-            .confirmationDialog(
-                Text("archive.clear_title"),
-                isPresented: $confirmClear,
-                titleVisibility: .visible
-            ) {
-                Button(role: .destructive) {
-                    store.removeAll()
-                } label: {
-                    Text("archive.clear")
-                }
-                // The cancel role is dropped from the popup iOS 26 draws this
-                // as, so the way back is a plain button.
-                Button("common.cancel") {}
-            } message: {
-                Text("archive.clear_message")
-            }
     }
 
     @ViewBuilder

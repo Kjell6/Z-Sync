@@ -16,14 +16,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -58,10 +55,11 @@ import de.kjell.zencompanion.ui.theme.ZenListCardCorner
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.liftBorder
-import de.kjell.zencompanion.ui.theme.zenListItemColors
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
+import java.util.Locale
 
 /** Closed pages stand above the history; the rest are a tap away. */
 internal const val RECENTLY_CLOSED_SHOWN = 5
@@ -74,6 +72,40 @@ internal fun dayOf(time: Long, calendar: Calendar = Calendar.getInstance()): Lon
     calendar.set(Calendar.SECOND, 0)
     calendar.set(Calendar.MILLISECOND, 0)
     return calendar.timeInMillis
+}
+
+/**
+ * The day above a group of history rows, read the way iOS reads a list of
+ * days: "Today", "Yesterday", then the weekday for the past week, then the
+ * date. Always written in English, like the rest of the app: the device's own
+ * language would print "Mittwoch, 2. Dezember 2026" under an English list.
+ */
+internal class HistoryDayHeader(
+    private val todayLabel: String,
+    private val yesterdayLabel: String,
+    locale: Locale = Locale.ENGLISH,
+    private val calendar: Calendar = Calendar.getInstance(),
+) {
+    private val weekday = SimpleDateFormat("EEEE", locale).apply { timeZone = calendar.timeZone }
+    private val date = DateFormat.getDateInstance(DateFormat.FULL, locale).apply {
+        timeZone = calendar.timeZone
+    }
+
+    fun textFor(time: Long, now: Long = System.currentTimeMillis()): String {
+        val start = dayOf(time, calendar)
+        val today = dayOf(now, calendar)
+        if (start == today) return todayLabel
+        if (start == startOfDaysAgo(1, today)) return yesterdayLabel
+        // The last week keeps its weekday; anything older needs the date.
+        if (start >= startOfDaysAgo(6, today)) return weekday.format(Date(time))
+        return date.format(Date(time))
+    }
+
+    private fun startOfDaysAgo(days: Int, today: Long): Long {
+        calendar.timeInMillis = today
+        calendar.add(Calendar.DAY_OF_YEAR, -days)
+        return calendar.timeInMillis
+    }
 }
 
 /**
@@ -97,7 +129,6 @@ internal fun BrowserHistoryContent(
     val visits by BrowserHistory.visits.collectAsState()
     val closed by ClosedPages.entries.collectAsState()
     var query by remember { mutableStateOf("") }
-    var confirmClearClosed by remember { mutableStateOf(false) }
     val found = remember(visits, query) { searchVisits(visits, query) }
     val days = remember(found) {
         // One calendar for the whole grouping: `dayOf` resets it on every call.
@@ -107,7 +138,11 @@ internal fun BrowserHistoryContent(
     val recentlyClosed = remember(closed, query) {
         if (query.isBlank()) closed.take(RECENTLY_CLOSED_SHOWN) else emptyList()
     }
-    val dayFormat = remember { DateFormat.getDateInstance(DateFormat.FULL) }
+    val todayLabel = stringResource(R.string.history_today)
+    val yesterdayLabel = stringResource(R.string.history_yesterday)
+    val dayHeader = remember(todayLabel, yesterdayLabel) {
+        HistoryDayHeader(todayLabel, yesterdayLabel)
+    }
     val timeFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
 
     Column(
@@ -174,7 +209,6 @@ internal fun BrowserHistoryContent(
                             showsAll = closed.size > RECENTLY_CLOSED_SHOWN,
                             onOpen = onOpenClosed,
                             onShowAll = onShowAllClosed,
-                            onClear = { confirmClearClosed = true },
                         )
                     }
                 }
@@ -183,7 +217,7 @@ internal fun BrowserHistoryContent(
                     // only composes as far as it is scrolled to.
                     item(key = DAY_KEY + day) {
                         DayLabel(
-                            label = dayFormat.format(Date(day)),
+                            label = dayHeader.textFor(day),
                             spaced = dayIndex > 0 || recentlyClosed.isNotEmpty(),
                         )
                     }
@@ -201,35 +235,11 @@ internal fun BrowserHistoryContent(
             }
         }
     }
-
-    if (confirmClearClosed) {
-        AlertDialog(
-            onDismissRequest = { confirmClearClosed = false },
-            title = { Text(stringResource(R.string.archive_clear_title)) },
-            text = { Text(stringResource(R.string.archive_clear_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmClearClosed = false
-                        ClosedPages.removeAll()
-                    },
-                    shapes = ButtonDefaults.shapes(),
-                ) {
-                    Text(stringResource(R.string.archive_clear), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClearClosed = false }, shapes = ButtonDefaults.shapes()) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-        )
-    }
 }
 
 /**
  * The newest closed pages as one card, under the section's quiet label. "Show
- * all" opens the whole list; "Clear" asks first, because it cannot be undone.
+ * all" opens the whole list.
  */
 @Composable
 private fun RecentlyClosedCard(
@@ -237,7 +247,6 @@ private fun RecentlyClosedCard(
     showsAll: Boolean,
     onOpen: (ClosedPage) -> Unit,
     onShowAll: () -> Unit,
-    onClear: () -> Unit,
 ) {
     val zen = LocalZenColors.current
     Column {
@@ -264,12 +273,6 @@ private fun RecentlyClosedCard(
                     singleLine = true,
                 )
             }
-            ZenListItem(
-                headline = stringResource(R.string.archive_clear),
-                onClick = onClear,
-                singleLine = true,
-                colors = zenListItemColors(headlineColor = MaterialTheme.colorScheme.error),
-            )
         }
     }
 }

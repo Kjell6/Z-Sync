@@ -1,6 +1,7 @@
 package de.kjell.zencompanion.ui.browser.translation
 
 import android.content.Context
+import android.os.SystemClock
 import android.webkit.WebView
 import de.kjell.zencompanion.data.SiteTranslationRule
 import kotlin.coroutines.resume
@@ -229,7 +230,7 @@ class PageTranslationFactory(private val context: Context) {
     private val automaticDownloads = TranslationDownloadPrompts()
 
     /** The only cache: every tab reads and writes it, so a site is paid for once. */
-    private val cache = PageTranslationCache()
+    private val cache = PageTranslationCache(now = SystemClock::elapsedRealtime)
 
     fun translator(
         scope: CoroutineScope,

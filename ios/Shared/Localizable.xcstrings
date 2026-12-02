@@ -2835,6 +2835,16 @@
         }
       }
     },
+    "browser.translate.cancel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel translation"
+          }
+        }
+      }
+    },
     "browser.translate.page": {
       "localizations": {
         "en": {

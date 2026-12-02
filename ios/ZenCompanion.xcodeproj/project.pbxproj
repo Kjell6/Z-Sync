@@ -1480,6 +1480,13 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-weak_framework",
+					Translation,
+					"-weak_framework",
+					_Translation_SwiftUI,
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = de.kjell.zencompanion.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -1622,6 +1629,13 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-weak_framework",
+					Translation,
+					"-weak_framework",
+					_Translation_SwiftUI,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = de.kjell.zencompanion.tests;
 				SDKROOT = iphoneos;

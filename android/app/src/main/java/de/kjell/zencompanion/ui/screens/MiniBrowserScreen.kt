@@ -193,6 +193,7 @@ import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 import de.kjell.zencompanion.util.Haptics
 import de.kjell.zencompanion.util.PageTitle
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -284,9 +285,15 @@ fun MiniBrowserScreen(
     LaunchedEffect(session?.id, showOverview, readerOpen) {
         if (showOverview || readerOpen) return@LaunchedEffect
         val tab = session ?: return@LaunchedEffect
-        if (autoTranslationTrigger(context, tab, tab.viewModel.state.value.currentUrl) != null) {
-            tab.translation.pageBecameActive()
-        }
+        // The rules and the tab's memory are read again now, not replayed from
+        // when the run was first asked for: the reader may have changed a rule
+        // while the page waited. Null blocks the run.
+        // An automatic download question still waiting on this page reads the
+        // rule too: another page may have marked the site "Never" meanwhile.
+        tab.translation.revalidateDownloadPrompt()
+        tab.translation.pageBecameActive(
+            autoTranslationTrigger(context, tab, tab.viewModel.state.value.currentUrl),
+        )
     }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -1316,6 +1323,10 @@ private fun BrowserPageScreen(
         !requests.isFullscreen
     ) {
         (translation as? PageTranslationState.NeedsDownload)?.let { download ->
+            // The reader may have marked the site "Never translate" in another
+            // page while this automatic question waited: it is withdrawn
+            // instead of shown, and confirming it would download nothing.
+            LaunchedEffect(translation) { session.translation.revalidateDownloadPrompt() }
             AlertDialog(
                 onDismissRequest = { session.translation.cancelDownload() },
                 title = { Text(stringResource(R.string.browser_translate_download_title)) },
@@ -1832,12 +1843,23 @@ private fun BrowserPageScreen(
                             }
                         },
                         onTranslationRuleChange = { rule ->
-                            // A rule the reader picked acts on the open page at
-                            // once, the same calls the translate row makes.
-                            when (siteRuleAction(rule, translation)) {
-                                SiteRuleAction.TRANSLATE -> session.translation.translate()
-                                SiteRuleAction.SHOW_ORIGINAL -> session.translation.showOriginal()
-                                SiteRuleAction.NONE -> Unit
+                            // Site settings can name the address of a load that
+                            // failed while the page still shows the document
+                            // before it. Only a rule for the site the page
+                            // really shows may act on the page, and end its
+                            // memory; the failed site's rule is just saved.
+                            val shownHost = pageHost(effectiveUrl)?.lowercase(Locale.ROOT)
+                            if (shownHost != null && shownHost == session.translation.documentSite) {
+                                // A site the reader said "Never" to is not this
+                                // tab's to translate by itself any more.
+                                session.translation.siteRuleChanged(rule)
+                                // A rule the reader picked acts on the open page
+                                // at once, the same calls the translate row makes.
+                                when (siteRuleAction(rule, translation)) {
+                                    SiteRuleAction.TRANSLATE -> session.translation.translate()
+                                    SiteRuleAction.SHOW_ORIGINAL -> session.translation.showOriginal()
+                                    SiteRuleAction.NONE -> Unit
+                                }
                             }
                         },
                         barColor = barColor,
@@ -2233,10 +2255,16 @@ private fun PageStack(
                                     parsed.translated,
                                     parsed.failed,
                                 )
-                                is PageTranslationMessage.Route -> session.translation.routeChanged(
-                                    autoTranslationTrigger(context, session, parsed.url),
-                                    allowDownloadPrompt = pageVisible && pages.active === session,
-                                )
+                                is PageTranslationMessage.Route -> {
+                                    // The rule is read for the address the view
+                                    // really shows, never the one page code put
+                                    // in its message.
+                                    val currentUrl = session.webView?.url
+                                    session.translation.routeChanged(
+                                        currentUrl?.let { autoTranslationTrigger(context, session, it) },
+                                        allowDownloadPrompt = pageVisible && pages.active === session,
+                                    )
+                                }
                                 null -> Unit
                             }
                         },

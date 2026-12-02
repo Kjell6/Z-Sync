@@ -1534,7 +1534,7 @@ private fun ExpandedMenu(
                                 when {
                                     translation is PageTranslationState.Translated ->
                                         R.string.browser_translate_original
-                                    translation.isBusy -> R.string.browser_translate_working
+                                    translation.isBusy -> R.string.browser_translate_cancel
                                     else -> R.string.browser_translate_page
                                 },
                             ),

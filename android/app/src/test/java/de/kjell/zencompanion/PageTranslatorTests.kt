@@ -167,6 +167,48 @@ class PageTranslatorTests {
     }
 
     @Test
+    fun aThirdRequestAndARepeatedIdAreIgnored() = runTest {
+        val bridge = FakeBridge()
+        val engine = FakeEngine()
+        val translator = pageTranslator(bridge, engine)
+        translator.translate()
+        advanceUntilIdle()
+
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        bridge.deliverGates[1] = first
+        bridge.deliverGates[2] = second
+
+        translator.translateRequest(1, 1, listOf("one"))
+        translator.translateRequest(1, 2, listOf("two"))
+        advanceUntilIdle()
+        // Both slots are taken now: a third request and a repeated id are the
+        // page asking for more than its budget, and are dropped.
+        translator.translateRequest(1, 3, listOf("three"))
+        translator.translateRequest(1, 1, listOf("again"))
+        advanceUntilIdle()
+
+        assertTrue(bridge.delivers.isEmpty())
+        assertEquals(2, engine.calls.size)
+
+        // The first request finishes: its slot lets a new one in, while the
+        // second is still outstanding.
+        first.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(1), bridge.delivers.map { it.request })
+
+        translator.translateRequest(1, 4, listOf("four"))
+        advanceUntilIdle()
+        assertEquals(listOf(1, 4), bridge.delivers.map { it.request })
+
+        second.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(1, 4, 2), bridge.delivers.map { it.request })
+        // The ignored ids never reached the engine.
+        assertEquals(3, engine.calls.size)
+    }
+
+    @Test
     fun aMessageOfAnotherRunIsIgnored() = runTest {
         val bridge = FakeBridge()
         val engine = FakeEngine()
@@ -383,6 +425,35 @@ class PageTranslatorTests {
         assertEquals(PageTranslationState.Translated, translator.state.value)
     }
 
+    /** An undo of the document before must not end the state a newer document's run owns. */
+    @Test
+    fun anUndoOfTheOldDocumentDoesNotEndTheNewDocumentsRun() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val bridge = FakeBridge().apply { restoreGate = gate }
+        val translator = pageTranslator(bridge, FakeEngine())
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        // The first document's undo is still in flight...
+        translator.showOriginal()
+        advanceUntilIdle()
+        // ...while the next document takes the page and starts a run of its
+        // own, which reports that it wrote nothing and settles as translated.
+        translator.reset(host = "example.com")
+        translator.translate()
+        advanceUntilIdle()
+        translator.translationReady(bridge.begins.last(), 0, 0)
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+
+        // The old undo lands: the new document's state is not its to change.
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Translated, translator.state.value)
+    }
+
     @Test
     fun aNewDocumentResetsEverything() = runTest {
         val bridge = FakeBridge()
@@ -544,7 +615,7 @@ class PageTranslatorTests {
 
         // The tab comes on screen: now the question may be asked.
         active = true
-        translator.pageBecameActive()
+        translator.pageBecameActive(PageTranslationTrigger.RULES)
         advanceUntilIdle()
 
         assertEquals(
@@ -568,7 +639,7 @@ class PageTranslatorTests {
         assertTrue(translator.state.value !is PageTranslationState.NeedsDownload)
 
         visible = true
-        translator.pageBecameActive()
+        translator.pageBecameActive(PageTranslationTrigger.RULES)
         advanceUntilIdle()
         assertTrue(translator.state.value is PageTranslationState.NeedsDownload)
     }
@@ -596,7 +667,7 @@ class PageTranslatorTests {
         // The tab comes on screen: the run starts now.
         active = true
         visible = true
-        translator.pageBecameActive()
+        translator.pageBecameActive(PageTranslationTrigger.RULES)
         advanceUntilIdle()
 
         assertEquals(1, bridge.begins.size)
@@ -623,7 +694,7 @@ class PageTranslatorTests {
 
         active = true
         visible = true
-        translator.pageBecameActive()
+        translator.pageBecameActive(PageTranslationTrigger.RULES)
         advanceUntilIdle()
 
         assertEquals(1, bridge.begins.size)
@@ -724,6 +795,52 @@ class PageTranslatorTests {
         assertTrue(bridge.begins.isEmpty())
     }
 
+    /** An automatic question the site no longer allows is taken back, not asked. */
+    @Test
+    fun aNeverSiteWithdrawsItsAutomaticDownloadQuestion() = runTest {
+        var rule = SiteTranslationRule.DEFAULT
+        val bridge = FakeBridge()
+        val packs = FakePacks(downloaded = false)
+        val translator = pageTranslator(bridge, FakeEngine(), packs = packs, currentSiteRule = { rule })
+
+        translator.autoTranslate()
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.NeedsDownload("en", "de"), translator.state.value)
+
+        // Another page marks the site "Never" while this page's question waits.
+        rule = SiteTranslationRule.NEVER
+        translator.revalidateDownloadPrompt()
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        // A tap on the withdrawn question downloads nothing.
+        translator.confirmDownload()
+        advanceUntilIdle()
+        assertTrue(packs.downloads.isEmpty())
+        assertTrue(bridge.begins.isEmpty())
+    }
+
+    /** The reader's own question is theirs to finish, whatever the site says. */
+    @Test
+    fun theReadersOwnDownloadQuestionStaysWhenTheSiteSaysNever() = runTest {
+        var rule = SiteTranslationRule.DEFAULT
+        val bridge = FakeBridge()
+        val packs = FakePacks(downloaded = false)
+        val translator = pageTranslator(bridge, FakeEngine(), packs = packs, currentSiteRule = { rule })
+
+        translator.translate()
+        advanceUntilIdle()
+        rule = SiteTranslationRule.NEVER
+        translator.revalidateDownloadPrompt()
+        advanceUntilIdle()
+
+        assertTrue(translator.state.value is PageTranslationState.NeedsDownload)
+        translator.confirmDownload()
+        advanceUntilIdle()
+
+        assertEquals(listOf("en", "de"), packs.downloads)
+    }
+
     // MARK: - Site rules
 
     @Test
@@ -816,6 +933,67 @@ class PageTranslatorTests {
 
     // MARK: - Within a site
 
+    /** Only text the page really took makes the tab remember the site. */
+    @Test
+    fun aRunThatOnlyBeganDoesNotRememberTheSite() = runTest {
+        val host = "example.com"
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), site = { host }, siteHost = { host })
+        translator.translate()
+        advanceUntilIdle()
+
+        // The script started its run, but the page took nothing yet.
+        assertEquals(PageTranslationState.Translating, translator.state.value)
+        assertNull(translator.autoTrigger(SiteTranslationRule.DEFAULT, autoEnabled = false, url = "https://$host/next"))
+
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        assertEquals(
+            PageTranslationTrigger.REMEMBERED_SITE,
+            translator.autoTrigger(SiteTranslationRule.DEFAULT, autoEnabled = false, url = "https://$host/next"),
+        )
+    }
+
+    /** A run the page wrote nothing for leaves the next document alone. */
+    @Test
+    fun aRunThatNeverWroteDoesNotRememberTheSite() = runTest {
+        val host = "example.com"
+        val bridge = FakeBridge()
+        val engine = FakeEngine(answer = { "" })
+        val translator = pageTranslator(bridge, engine, site = { host }, siteHost = { host })
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+        translator.translationReady(1, 0, 1)
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+        translator.reset(host = host)
+        assertNull(translator.autoTrigger(SiteTranslationRule.DEFAULT, autoEnabled = false, url = "https://$host/next"))
+    }
+
+    /**
+     * A run the settings switch or the site's "Always translate" rule started
+     * translates the page but does not make the tab continue by itself: with
+     * automatic translation off, the site's next document stays as it is.
+     */
+    @Test
+    fun anAutomaticRunDoesNotRememberTheSite() = runTest {
+        val host = "example.com"
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), site = { host }, siteHost = { host })
+
+        translator.autoTranslate()
+        advanceUntilIdle()
+        translator.translateRequest(bridge.begins.last(), 1, listOf("Hello"))
+        advanceUntilIdle()
+
+        translator.reset(host = host)
+        assertNull(translator.autoTrigger(SiteTranslationRule.DEFAULT, autoEnabled = false, url = "https://$host/next"))
+    }
+
     /** A reload, Back or a link after a translation translates itself, as Safari does. */
     @Test
     fun aNewDocumentOfTheTranslatedSiteStartsOnItsOwn() = runTest {
@@ -826,6 +1004,9 @@ class PageTranslatorTests {
         translator.translate()
         advanceUntilIdle()
         assertEquals(PageTranslationState.Translating, translator.state.value)
+        // The tab remembers a site only once the page took a translation.
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
 
         translator.reset(host = host)
         assertEquals(PageTranslationState.Idle, translator.state.value)
@@ -845,6 +1026,19 @@ class PageTranslatorTests {
 
         assertEquals(2, bridge.begins.size)
         assertEquals(PageTranslationState.Translating, translator.state.value)
+        // A translation that continues the site keeps doing so for the page
+        // after it.
+        translator.translateRequest(bridge.begins.last(), 1, listOf("Hello"))
+        advanceUntilIdle()
+        translator.reset(host = host)
+        assertEquals(
+            PageTranslationTrigger.REMEMBERED_SITE,
+            translator.autoTrigger(
+                SiteTranslationRule.DEFAULT,
+                autoEnabled = false,
+                url = "https://nl.wikipedia.org/wiki/Utrecht",
+            ),
+        )
     }
 
     /** A site rule of its own still wins over the tab's memory of a site. */
@@ -854,6 +1048,8 @@ class PageTranslatorTests {
         val bridge = FakeBridge()
         val translator = pageTranslator(bridge, FakeEngine(), site = { host }, siteHost = { host })
         translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
         advanceUntilIdle()
         translator.reset(host = host)
 
@@ -879,6 +1075,8 @@ class PageTranslatorTests {
         )
         translator.translate()
         advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
         translator.reset(host = host)
 
         detecting.result = "fr"
@@ -898,6 +1096,8 @@ class PageTranslatorTests {
         var host = "nl.wikipedia.org"
         val translator = pageTranslator(bridge, FakeEngine(), site = { host }, siteHost = { host })
         translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
         advanceUntilIdle()
 
         host = "de.wikipedia.org"
@@ -925,6 +1125,8 @@ class PageTranslatorTests {
         val translator = pageTranslator(bridge, FakeEngine(), site = { host }, siteHost = { host })
         translator.translate()
         advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
         translator.showOriginal()
         advanceUntilIdle()
 
@@ -935,6 +1137,32 @@ class PageTranslatorTests {
 
         assertEquals(1, bridge.begins.size)
         assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    /** A site marked "Never" is no longer the tab's to translate by itself. */
+    @Test
+    fun aSiteMarkedNeverIsNoLongerTheTabsToTranslate() = runTest {
+        val host = "example.com"
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), site = { host }, siteHost = { host })
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+        assertEquals(
+            PageTranslationTrigger.REMEMBERED_SITE,
+            translator.autoTrigger(SiteTranslationRule.DEFAULT, autoEnabled = false, url = "https://$host/next"),
+        )
+
+        // Another rule leaves the memory alone.
+        translator.siteRuleChanged(SiteTranslationRule.ALWAYS)
+        assertEquals(
+            PageTranslationTrigger.REMEMBERED_SITE,
+            translator.autoTrigger(SiteTranslationRule.DEFAULT, autoEnabled = false, url = "https://$host/next"),
+        )
+
+        translator.siteRuleChanged(SiteTranslationRule.NEVER)
+        assertNull(translator.autoTrigger(SiteTranslationRule.DEFAULT, autoEnabled = false, url = "https://$host/next"))
     }
 
     /** The same run has to keep its reason when it waits for its tab. */
@@ -957,6 +1185,8 @@ class PageTranslatorTests {
         translator.translate()
         advanceUntilIdle()
         assertEquals(1, bridge.begins.size)
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
         translator.reset(host = host)
 
         translator.autoTranslate(allowDownloadPrompt = false, trigger = PageTranslationTrigger.REMEMBERED_SITE)
@@ -967,10 +1197,100 @@ class PageTranslatorTests {
         assertEquals(PageTranslationState.Idle, translator.state.value)
 
         active = true
-        translator.pageBecameActive()
+        translator.pageBecameActive(PageTranslationTrigger.REMEMBERED_SITE)
         advanceUntilIdle()
 
         assertEquals(3, bridge.prepares)
+        assertEquals(1, bridge.begins.size)
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    /** The rules are read again when the tab comes back, not replayed. */
+    @Test
+    fun aWaitingRunTakesTheRulesAsTheyAreWhenTheTabComesBack() = runTest {
+        val host = "example.com"
+        var rule = SiteTranslationRule.ALWAYS
+        var active = false
+        val bridge = FakeBridge()
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            isActive = { active },
+            currentSiteRule = { rule },
+            site = { host },
+            siteHost = { host },
+        )
+        // The reader translated a page of this site in this tab before.
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+        translator.reset(host = host)
+
+        // "Always" asks for the next document, but its tab is in the background.
+        translator.autoTranslate(allowDownloadPrompt = false, trigger = PageTranslationTrigger.RULES)
+        advanceUntilIdle()
+        assertEquals(1, bridge.begins.size)
+
+        // The reader sets the site back to Default while the page waits. The
+        // rules are read again, so the site's own memory is what applies now.
+        rule = SiteTranslationRule.DEFAULT
+        active = true
+        translator.pageBecameActive(PageTranslationTrigger.REMEMBERED_SITE)
+        advanceUntilIdle()
+
+        assertEquals(2, bridge.begins.size)
+        assertEquals(PageTranslationState.Translating, translator.state.value)
+    }
+
+    /** A rule that no longer applies leaves the waiting page alone. */
+    @Test
+    fun aWaitingRunStopsWhenNoRuleAppliesAnyMore() = runTest {
+        var active = false
+        val bridge = FakeBridge()
+        val translator = pageTranslator(bridge, FakeEngine(), isActive = { active })
+        translator.autoTranslate(allowDownloadPrompt = false, trigger = PageTranslationTrigger.RULES)
+        advanceUntilIdle()
+        assertTrue(bridge.begins.isEmpty())
+
+        active = true
+        translator.pageBecameActive(null)
+        advanceUntilIdle()
+
+        assertTrue(bridge.begins.isEmpty())
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    /** The site's own memory still checks the page's language after waiting. */
+    @Test
+    fun aWaitingRunOfAnotherLanguageStaysAlone() = runTest {
+        val host = "example.com"
+        var active = false
+        val detecting = MutableDetecting("en")
+        val bridge = FakeBridge()
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            detecting = detecting,
+            isActive = { active },
+            site = { host },
+            siteHost = { host },
+        )
+        translator.translate()
+        advanceUntilIdle()
+        translator.translateRequest(1, 1, listOf("Hello"))
+        advanceUntilIdle()
+        translator.reset(host = host)
+
+        translator.autoTranslate(allowDownloadPrompt = false, trigger = PageTranslationTrigger.REMEMBERED_SITE)
+        advanceUntilIdle()
+        assertEquals(1, bridge.begins.size)
+
+        detecting.result = "fr"
+        active = true
+        translator.pageBecameActive(PageTranslationTrigger.REMEMBERED_SITE)
+        advanceUntilIdle()
+
         assertEquals(1, bridge.begins.size)
         assertEquals(PageTranslationState.Idle, translator.state.value)
     }
@@ -1024,6 +1344,8 @@ class PageTranslatorTests {
 
         // A new document no longer clears it: the site paid once for the word.
         assertEquals(listOf("Hello"), engine.calls)
+        assertEquals(2, bridge.delivers.size)
+        assertEquals(bridge.begins.last(), bridge.delivers.last().run)
         assertEquals(listOf(0 to "T:Hello"), bridge.delivers.last().items)
     }
 
@@ -1139,6 +1461,24 @@ class PageTranslatorTests {
         assertNull(cache.translation("example.com", "en", "de", "b"))
         assertEquals("T:a", cache.translation("example.com", "en", "de", "a"))
         assertEquals("T:c", cache.translation("example.com", "en", "de", "c"))
+    }
+
+    /** A site whose last answer was evicted is not tracked any more. */
+    @Test
+    fun aSiteLeavesTheCacheWithItsLastAnswer() {
+        val cache = PageTranslationCache(limit = 2)
+        cache.store("example.com", "en", "de", "a", "T:a")
+        cache.store("example.com", "en", "de", "b", "T:b")
+        // The site still has an answer, so it is still a site.
+        cache.store("other.example", "en", "de", "c", "T:c")
+        assertEquals(2, cache.size)
+        assertEquals(2, cache.siteCount)
+
+        // This evicts the site's last answer: the site goes with it.
+        cache.store("third.example", "en", "de", "d", "T:d")
+        assertEquals(2, cache.siteCount)
+        assertNull(cache.translation("example.com", "en", "de", "b"))
+        assertEquals(2, cache.siteCount)
     }
 
     @Test
@@ -1403,6 +1743,9 @@ class PageTranslatorTests {
         /** Holds the undo open, so a newer write can land while it is in flight. */
         var restoreGate: CompletableDeferred<Unit>? = null
 
+        /** Holds one request's delivery open, by request id, so a slot stays taken. */
+        val deliverGates = mutableMapOf<Int, CompletableDeferred<Unit>>()
+
         override suspend fun prepare(): PageTranslationPrepared {
             prepares++
             prepareGate?.await()
@@ -1422,6 +1765,7 @@ class PageTranslatorTests {
             request: Int,
             items: List<Pair<Int, String?>>,
         ): Int {
+            deliverGates[request]?.await()
             delivers += Delivery(run, request, items)
             if (deliverFails) error("the page never took the answers")
             return items.count { it.second != null }

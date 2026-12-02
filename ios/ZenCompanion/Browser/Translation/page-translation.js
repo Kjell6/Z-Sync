@@ -67,8 +67,10 @@
  * Skipped subtrees (script, style, code, pre, translate="no", notranslate,
  * contenteditable, other non-textual elements) are never entered, except that
  * an explicit, valid translate="yes" below an inherited translate="no" turns
- * collection back on. A section the page excludes while an answer is pending
- * keeps its own text.
+ * collection back on. A hard exclusion on the page root or above it (scripts,
+ * notranslate, contenteditable) ends collection for the whole page, because no
+ * descendant can turn it back on. A section the page excludes while an answer
+ * is pending keeps its own text.
  *
  * Interface (window.__zTranslate)
  * -------------------------------
@@ -360,6 +362,18 @@
   function ancestorNotranslate(element) {
     for (var node = element.parentElement; node; node = node.parentElement) {
       if (node.classList && node.classList.contains("notranslate")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // The hard exclusions of the scan root itself and of the elements above it.
+  // Unlike an inherited translate="no", no descendant can turn these back on:
+  // an opt-in below them is still not collected.
+  function hardSkippedFrom(element) {
+    for (var node = element; node && node.nodeType === 1; node = node.parentElement) {
+      if (isHardSkipped(node)) {
         return true;
       }
     }
@@ -687,6 +701,15 @@
             block.push(child);
             continue;
           }
+          // A fallback run can cross an inline element, and its own write puts
+          // the translation into the run's first text node, leaving that
+          // element empty ("Compare 1 < 2 <b>today</b>"). That is not a new
+          // boundary while the run that wrote across it is still intact.
+          if (block && emptiedByRun(child)) {
+            collectAttributes(child, out);
+            block.push(child);
+            continue;
+          }
           flush();
           if (!info.allInline || !info.letters) {
             // Either the element holds something that is not inline (it is a
@@ -707,6 +730,12 @@
 
     var root = document.body || document.documentElement;
     if (root) {
+      // A hard exclusion on the root or above it ends collection for the whole
+      // page: only a plain translate="no" leaves room for a later opt-in.
+      if (hardSkippedFrom(root)) {
+        forgetExcluded(root);
+        return out;
+      }
       if (root === document.body) {
         collectAttributes(root, out);
       }
@@ -1308,6 +1337,84 @@
     return blockIntact(unit, top) ? unit : null;
   }
 
+  // Every text node in this range, crossing the inline elements a run crosses.
+  function textsIn(nodes) {
+    var out = [];
+
+    function walk(element) {
+      var children = element.childNodes;
+      for (var i = 0; i < children.length; i++) {
+        var child = children[i];
+        if (child.nodeType === 3) {
+          out.push(child);
+        } else if (child.nodeType === 1 && !isSkipped(child)) {
+          walk(child);
+        }
+      }
+    }
+
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].nodeType === 3) {
+        out.push(nodes[i]);
+      } else if (nodes[i].nodeType === 1) {
+        walk(nodes[i]);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * An inline element the script's own run write emptied: writeRun() puts the
+   * translation into the run's first text node and empties the rest, so a run
+   * that crossed the element leaves it without letters. Such an element is not
+   * a boundary while the run that covers it is still exactly what was written.
+   */
+  function emptiedByRun(element) {
+    var texts = textsIn([element]);
+    if (!texts.length) {
+      return false;
+    }
+    var unit = null;
+    for (var i = 0; i < texts.length; i++) {
+      if (texts[i].nodeValue !== "" || writtenText.get(texts[i]) !== "") {
+        return false;
+      }
+      var owner = nodeToUnit.get(texts[i]);
+      if (!owner || owner.kind !== "run" || (unit && owner !== unit)) {
+        return false;
+      }
+      unit = owner;
+    }
+    return !!unit && !!intactWrittenRange(unit);
+  }
+
+  /**
+   * The run a scanned range still covers as a whole while its write is intact.
+   * The emptied inline element above makes the scan read one written run in
+   * pieces; keeping the whole run together stops the pieces from being offered
+   * again as new text. A page boundary or an edited source ends runIntact() and
+   * lets them split as before.
+   */
+  function writtenRunOf(nodes, owners) {
+    if (owners.length !== 1 || owners[0].kind !== "run") {
+      return null;
+    }
+    var unit = owners[0];
+    var texts = textsIn(nodes);
+    if (!texts.length || texts.length !== unit.nodes.length) {
+      return null;
+    }
+    for (var i = 0; i < texts.length; i++) {
+      if (texts[i] !== unit.nodes[i]) {
+        return null;
+      }
+    }
+    if (!intactWrittenRange(unit) || !runIntact(unit.nodes)) {
+      return null;
+    }
+    return unit;
+  }
+
   // The block could not be written as one piece: hand it back to the old run
   // path for this pass, without creating it again.
   function syncRunsIn(descriptor) {
@@ -1628,6 +1735,13 @@
     var others = owners.filter(function (unit) {
       return unit !== primary;
     });
+
+    // The scan read one written run in pieces because its own write emptied an
+    // inline element. The run is still exactly what was written, so keep it as
+    // one instead of offering the pieces as a new block.
+    if (writtenRunOf(nodes, owners)) {
+      return syncRunsIn(descriptor);
+    }
 
     if (primary && primary.markers.length && blockIntact(primary, nodes)) {
       return { unit: primary, emit: false };
@@ -2282,20 +2396,23 @@
     return { height: height || 0, width: width || 0 };
   }
 
-  // The observer's rootMargin in pixels, computed from the same viewport
-  // dimensions zoneOfRect() classifies with (top right bottom left).
-  function nearMargin() {
+  // The near zone margins in rounded pixels. The observer's rootMargin and
+  // zoneOfRect() both read them, so a rect between the rounded and the
+  // unrounded edge is classified the way the observer sees it.
+  function nearPixels() {
     var view = viewportSize();
-    var wide = Math.round(view.width * NEAR_WIDTH);
+    return {
+      above: Math.round(view.height * NEAR_ABOVE),
+      below: Math.round(view.height * NEAR_BELOW),
+      side: Math.round(view.width * NEAR_WIDTH)
+    };
+  }
+
+  // The observer's rootMargin (top right bottom left), in pixels.
+  function nearMargin() {
+    var near = nearPixels();
     return (
-      Math.round(view.height * NEAR_ABOVE) +
-      "px " +
-      wide +
-      "px " +
-      Math.round(view.height * NEAR_BELOW) +
-      "px " +
-      wide +
-      "px"
+      near.above + "px " + near.side + "px " + near.below + "px " + near.side + "px"
     );
   }
 
@@ -2309,10 +2426,7 @@
     var view = viewportSize();
     var height = view.height;
     var width = view.width;
-    // The same rounded margin the observer is built with, so a rect between
-    // the rounded and the unrounded edge is classified the way the observer
-    // sees it.
-    var wide = Math.round(width * NEAR_WIDTH);
+    var margin = nearPixels();
     var dx = 0;
     var dy = 0;
     if (rect.bottom < 0) {
@@ -2328,10 +2442,10 @@
     var visible =
       rect.bottom > 0 && rect.top < height && rect.right > 0 && rect.left < width;
     var near =
-      rect.top <= height + height * NEAR_BELOW &&
-      rect.bottom >= -height * NEAR_ABOVE &&
-      rect.left <= width + wide &&
-      rect.right >= -wide;
+      rect.top <= height + margin.below &&
+      rect.bottom >= -margin.above &&
+      rect.left <= width + margin.side &&
+      rect.right >= -margin.side;
     return { visible: visible, near: near, distance: Math.sqrt(dx * dx + dy * dy) };
   }
 
@@ -3322,16 +3436,18 @@
   // element that travels inside it and every text node it was read from is
   // checked too: a link that becomes editable while the block is pending owns
   // its own text, and rebuilding the markers would overwrite it.
+  //
+  // The anchor alone does not decide: it can sit under an inherited
+  // translate="no" while the text the answer changes has its own explicit
+  // translate="yes" (a span opt-in below an excluded div). The nearest explicit
+  // attribute wins for the nodes that are written; hard exclusions hold
+  // wherever they sit, and text without an opt-in still inherits the exclusion.
   function stillEligible(unit) {
     if (unit.kind === "title") {
       return !(document.documentElement && translateOff(document.documentElement));
     }
     if (unit.kind === "attr") {
       return !attributesSkipped(unit.element) && !ancestorNotranslate(unit.element);
-    }
-    var anchor = anchorOf(unit);
-    if (!anchor || inSkippedSubtree(anchor)) {
-      return false;
     }
     var i;
     // A fallback run can cross inline elements, so its text nodes may sit in
@@ -3414,6 +3530,10 @@
     setFlow(unit, "done");
     unit.flowRequest = 0;
     untrack(unit);
+    // A done unit is no longer work the pump may send, so it leaves the front
+    // set too: otherwise every finished paragraph stays in the scan that builds
+    // each new request.
+    hotIds.delete(unit.id);
     return "written";
   }
 
@@ -3612,6 +3732,10 @@
       nextRequest: 1
     };
 
+    // Units the page disconnected since the last scan must give their slots
+    // back before collection runs into the cap, or new visible text on a page
+    // that replaced its own paragraphs would get no unit at all.
+    prune();
     var ordered = collect(true);
     for (var i = 0; i < ordered.length; i++) {
       var unit = ordered[i];
@@ -3704,7 +3828,15 @@
       var unit = registry.get(slot.id);
       var status = "failed";
       if (typeof item[1] === "string") {
-        status = writeUnit(unit, item[1], slot.text);
+        if (unit && (unit.flow !== "inFlight" || unit.flowRequest !== requestId)) {
+          // A newer request carries this unit again (its text changed away and
+          // back while this request was open). The slot is consumed, but the
+          // unit belongs to its current request: writing or falling back here
+          // would drop a block whose newer answer is still on its way.
+          status = "stale";
+        } else {
+          status = writeUnit(unit, item[1], slot.text);
+        }
       } else if (
         !unit ||
         !isEligibleText(unit.text) ||
@@ -3729,6 +3861,12 @@
             // The page changed the source before the answer arrived. The unit
             // is not pending work until the scheduled scan reads it again, and
             // this stale reply is not a failure.
+            if (!sourceIntact(unit)) {
+              // The page's new source may rescan to the same string ("Hello
+              // world" with a double space collapses back): without the
+              // emission record that scan offers the text again.
+              unit.lastEmitted = null;
+            }
             forgetPending(unit);
           }
         } else {

@@ -153,7 +153,9 @@ final class PageTranslationHandler: NSObject, WKScriptMessageHandler {
         MainActor.assumeIsolated {
             guard let translator else { return }
             if let ask = PageTranslationMessage.textRequest(from: message.body) {
-                translator.receive(ask)
+                // The site is the frame's own, not the web view's address,
+                // which may already show the next document mid-navigation.
+                translator.receive(ask, site: message.frameInfo.request.url?.host?.lowercased())
             } else if let ready = PageTranslationMessage.ready(from: message.body) {
                 translator.receive(ready)
             }

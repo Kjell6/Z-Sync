@@ -264,7 +264,7 @@
     <string name="browser_print">Print</string>
     <string name="browser_translate_page">Translate page</string>
     <string name="browser_translate_original">Show original</string>
-    <string name="browser_translate_working">Translating…</string>
+    <string name="browser_translate_cancel">Cancel translation</string>
     <string name="browser_translate_same_language">This page is already in %1$s</string>
     <string name="browser_translate_unknown_language">Couldn\'t detect the page language</string>
     <string name="browser_translate_unsupported">This language can\'t be translated on this device</string>

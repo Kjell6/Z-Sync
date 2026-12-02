@@ -749,8 +749,15 @@ final class MiniBrowserModel {
 
     /// Gives the page a web view again: from [history] when there is one, at
     /// its last address otherwise. Nothing happens to a page that is awake.
-    func wake(history: Any? = nil) {
+    /// [onScreen] says whether this is the tab in front: a page woken beside
+    /// the one on screen is out of sight from its first document, so an
+    /// automatic translation waits for the reader to look at it.
+    func wake(history: Any? = nil, onScreen: Bool = true) {
         guard webView == nil else { return }
+        // Set before the web view can finish loading: that is when its document
+        // asks to be translated, and Apple's session belongs to the page in
+        // front.
+        translation.pageWillLoad(onScreen: onScreen)
         let view = MiniBrowserWebDriver.attach(to: self)
         // A restored page can start without asking the navigation delegate
         // first, so its lists and scripts go on before the state comes back.
@@ -1122,12 +1129,6 @@ final class MiniBrowserModel {
         return translation.autoTranslation(rule: rule, autoEnabled: translationAutoEnabled, url: url)
     }
 
-    /// The reader's rules for this address: the switch in Settings, the site's
-    /// own answer, or the site this tab translated already.
-    private func translationApplies(to url: URL?) -> Bool {
-        autoTranslation(to: url) != nil
-    }
-
     /// The document has settled: the reader's rules, or the site this tab
     /// translated already, decide whether it is translated without a tap.
     /// Asked once per document.
@@ -1162,13 +1163,13 @@ final class MiniBrowserModel {
     /// The page came to the front: it is the tab on screen now. A document the
     /// reader's rules, or the site this tab translated, asked to translate
     /// while it was in the background starts its run here, which is what
-    /// Android does with "Always translate" too. The rules are asked again
-    /// first: they may have been changed while the page was away, and this
-    /// document's answer is the one that counts.
+    /// Android does with "Always translate" too. The rules and the tab's
+    /// memory are asked again first: they may have changed while the page was
+    /// away, and this document's answer is the one that counts.
     func pageDidBecomeActive() {
         translation.pageDidBecomeActive { [weak self] in
-            guard let self else { return false }
-            return self.translationApplies(to: self.effectiveURL)
+            guard let self else { return nil }
+            return self.autoTranslation(to: self.effectiveURL)
         }
     }
 
@@ -1203,12 +1204,38 @@ final class MiniBrowserModel {
             // rule may have changed again since: decide from the current rule
             // and this document's current state.
             guard let self, self.documentGeneration == generation else { return }
-            let current = self.effectiveURL?.host.map { self.siteTranslationRules.rule(for: $0) } ?? .default
+            let host = self.effectiveURL?.host
+            let current = host.map { self.siteTranslationRules.rule(for: $0) } ?? .default
+            // "Never" ends the tab's memory of translating the site too,
+            // whatever the page on screen is doing: it must not come back if
+            // the rule changes again later.
+            if current == .never { self.translation.forgetRememberedSite(forHost: host) }
             switch PageTranslator.pageAction(for: current, state: self.translation.state) {
             case .translate: await self.translation.translateFromRule()
             case .showOriginal: await self.translation.showOriginal()
             case .none: break
             }
+        }
+    }
+
+    /// WebKit put a document back from its back/forward cache. It comes back
+    /// exactly as it went, translated text and script state included, while the
+    /// tab around it has moved on. The document starts over, its script is
+    /// asked for the page's own text, and the automatic rules then decide
+    /// whether it is translated again: a site this tab translates reads its
+    /// text from the cache almost at once.
+    func pageDidRestoreFromCache() {
+        let host = webView?.url?.host ?? currentURL?.host
+        documentGeneration &+= 1
+        // The document gets its own look at the automatic rules, taken once the
+        // page has its own text back.
+        checkedAutoTranslation = false
+        let generation = documentGeneration
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.translation.resetForRestoredDocument(host: host)
+            guard self.documentGeneration == generation else { return }
+            self.translatePageIfNeeded()
         }
     }
 

@@ -235,6 +235,14 @@ class PageTranslator(
     /** How many engine calls may be in flight on this tab at once. */
     private val engineCalls = Semaphore(PageTranslationMaxEngineCalls)
 
+    /**
+     * The page's requests still to be delivered, by request id, with the run
+     * each belongs to. The page script is not trusted to keep its own budget:
+     * a page of its own could ask for more than [PageTranslationMaxInFlight]
+     * requests at once or repeat an id, and every answer is a write of its own.
+     */
+    private val requestsInFlight = HashMap<Int, Int>()
+
     /** The reader asked for the original: automatic translation stays off this document. */
     private var optedOut = false
 
@@ -269,9 +277,6 @@ class PageTranslator(
      */
     private var activeSinceStart = false
 
-    /** What asked for the run that waits for the screen. */
-    private var waitingTrigger = PageTranslationTrigger.RULES
-
     /**
      * The site this tab translated, and the language its page was in. A new
      * document of the same site is translated again without a tap, the way
@@ -282,6 +287,15 @@ class PageTranslator(
         private set
     private var rememberedSource: String? = null
 
+    /**
+     * The site of the document the page shows, as [reset] last reported it. A
+     * load that fails leaves the document before it on screen, while the site
+     * settings may already name the failed address: only a rule for this site
+     * may act on the page.
+     */
+    var documentSite: String? = null
+        private set
+
     /** One page's run: what it translates into, and the requests it may still answer. */
     private class TranslationRun(
         val quiet: Boolean,
@@ -290,6 +304,9 @@ class PageTranslator(
         val scope: CoroutineScope,
     ) {
         var source: String = ""
+
+        /** Whether a write of this run has been confirmed by the page yet. */
+        var wrote: Boolean = false
     }
 
     /** The reader asked for the page in their language, or the site's "Always translate" rule did. */
@@ -337,14 +354,18 @@ class PageTranslator(
 
     /**
      * The page came on screen. Automatic translation that waited for its tab
-     * starts now; one still being prepared remembers it and hands its work on
-     * as soon as preparation reaches the point that needs the page on screen.
+     * starts now, if [trigger] still asks for it: the caller reads the rules
+     * and the tab's memory again, since either may have changed while the page
+     * was in the background, and null blocks the run. A run still being
+     * prepared remembers the screen and hands its work on as soon as
+     * preparation reaches the point that needs it.
      */
-    fun pageBecameActive() {
+    fun pageBecameActive(trigger: PageTranslationTrigger?) {
         activeSinceStart = true
         if (!waitingForScreen) return
         waitingForScreen = false
-        autoTranslate(trigger = waitingTrigger)
+        if (trigger == null) return
+        autoTranslate(trigger = trigger)
     }
 
     private fun start(
@@ -441,7 +462,6 @@ class PageTranslator(
         if (job.quiet && !canAskForDownload(allowDownloadPrompt)) {
             _state.value = PageTranslationState.Idle
             waitingForScreen = true
-            waitingTrigger = job.trigger
             endRun()
             return
         }
@@ -505,6 +525,13 @@ class PageTranslator(
     fun confirmDownload() {
         val needs = _state.value as? PageTranslationState.NeedsDownload ?: return
         val job = job ?: return
+        // The site may have been marked "Never translate" in another page while
+        // this question waited: the automatic run gives way instead of
+        // downloading. The reader's own tap is theirs to finish.
+        if (job.quiet && currentSiteRule() == SiteTranslationRule.NEVER) {
+            withdrawDownload()
+            return
+        }
         val current = ++run
         _state.value = PageTranslationState.Downloading
         scope.launch {
@@ -533,6 +560,30 @@ class PageTranslator(
     /** The dialog was dismissed: nothing downloaded, the page as it was. */
     fun cancelDownload() {
         if (_state.value !is PageTranslationState.NeedsDownload) return
+        waitingForScreen = false
+        ++run
+        endRun()
+        _state.value = PageTranslationState.Idle
+        restore()
+    }
+
+    /**
+     * The download question is about to be shown: an automatic run reads the
+     * site's rule again first. The reader may have marked the site "Never
+     * translate" in another page while this question waited, and then there is
+     * nothing left to ask. Withdrawing takes the question away and downloads
+     * nothing. The reader's own tap is theirs to finish, and a download they
+     * already confirmed is not stopped either.
+     */
+    fun revalidateDownloadPrompt() {
+        if (_state.value !is PageTranslationState.NeedsDownload) return
+        val job = job ?: return
+        if (!job.quiet || currentSiteRule() != SiteTranslationRule.NEVER) return
+        withdrawDownload()
+    }
+
+    /** An automatic question no longer wanted: back to the plain page. */
+    private fun withdrawDownload() {
         waitingForScreen = false
         ++run
         endRun()
@@ -598,7 +649,19 @@ class PageTranslator(
         if (run != this.run || texts.isEmpty()) return
         val job = this.job ?: return
         val current = run
-        job.scope.launch { translateRequest(current, job, request, texts) }
+        // The page is not trusted with its own budget: at most
+        // [PageTranslationMaxInFlight] requests may be outstanding at once, and
+        // an id already in flight is not the page's to ask again.
+        if (requestsInFlight.size >= PageTranslationMaxInFlight) return
+        if (requestsInFlight.put(request, current) != null) return
+        job.scope.launch {
+            try {
+                translateRequest(current, job, request, texts)
+            } finally {
+                // Only this run's slot: a newer run may have taken the same id.
+                if (requestsInFlight[request] == current) requestsInFlight.remove(request)
+            }
+        }
     }
 
     /**
@@ -681,7 +744,14 @@ class PageTranslator(
             writeGeneration++
         }
         try {
-            scripting.deliver(current, request, items)
+            val written = scripting.deliver(current, request, items)
+            // The tab remembers the site only once the page really took text
+            // from this run: a run that never wrote (the models were not here,
+            // the page went away) leaves the next document alone.
+            if (written > 0 && !job.wrote) {
+                job.wrote = true
+                rememberPage(job)
+            }
             return true
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -729,9 +799,6 @@ class PageTranslator(
             fail(current, PageTranslationFailure.ENGINE, job.quiet)
             return
         }
-        // The page is really being translated: the tab translates this site on
-        // its own from now on, in the language it is in.
-        rememberPage(job)
         // The find bar may already be up: the run then has to cover the whole
         // page from its first request, since a match can be anywhere on it.
         if (isFinding()) eager(current)
@@ -740,9 +807,17 @@ class PageTranslator(
     /**
      * The tab remembers the site it translated, so its next document is
      * translated without a tap, as Safari does. Nothing is written down: the
-     * memory goes with the tab, and a private tab keeps it like any other.
+     * memory goes with the tab, and a private tab keeps it like any other. Only
+     * a write the page confirmed calls this: a run that never wrote leaves the
+     * tab's next document alone.
      */
     private fun rememberPage(job: TranslationRun) {
+        // Only a translation the reader asked for, or one continuing a site
+        // this tab already translated, makes the tab remember the site. A run
+        // the settings switch or the site's own "Always translate" rule started
+        // leaves the next document alone, so turning automatic translation off
+        // stops it too.
+        if (job.quiet && job.trigger != PageTranslationTrigger.REMEMBERED_SITE) return
         val pageHost = siteHost()?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return
         rememberedSite = pageHost
         rememberedSource = job.source
@@ -785,15 +860,16 @@ class PageTranslator(
     fun reset(host: String? = null) {
         run++
         waitingForScreen = false
-        waitingTrigger = PageTranslationTrigger.RULES
         activeSinceStart = false
         endRun()
         scripting.documentChanged()
         // A new document holds none of the old one's translated text.
         pageMayHaveWritten = false
         optedOut = false
-        if (host != null && host.trim().lowercase(Locale.ROOT) != rememberedSite) {
-            forgetRememberedSite()
+        val pageHost = host?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        if (pageHost != null) {
+            documentSite = pageHost
+            if (pageHost != rememberedSite) forgetRememberedSite()
         }
         _state.value = PageTranslationState.Idle
     }
@@ -802,6 +878,18 @@ class PageTranslator(
     private fun forgetRememberedSite() {
         rememberedSite = null
         rememberedSource = null
+    }
+
+    /**
+     * The reader picked a rule for the site of the page on screen. A site
+     * marked "Never translate" is not this tab's to translate by itself any
+     * more: its memory goes, so a reload or the site's next page stays as it
+     * is, the same as when the reader shows the original.
+     */
+    fun siteRuleChanged(rule: SiteTranslationRule) {
+        if (rule != SiteTranslationRule.NEVER) return
+        val pageHost = siteHost()?.trim()?.lowercase(Locale.ROOT) ?: return
+        if (pageHost == rememberedSite) forgetRememberedSite()
     }
 
     /** The failure was shown; the menu goes back to its plain label. */
@@ -818,11 +906,15 @@ class PageTranslator(
      * queued here, and an undo cannot overtake a newer translation.
      */
     private fun restore(onDone: (restored: Boolean) -> Unit = {}) {
+        // The run and the write this undo belongs to. A newer run of the same
+        // document owns the state by the time this undo lands: it must not be
+        // ended by another run's undo. Its write, if any, keeps the offer too.
+        val startedRun = run
+        val startedAt = writeGeneration
         scope.launch {
             // A newer run may write while this undo is in flight. Its write is
             // not undone by this completion, so only an undo that saw no write
             // since it started may clear the flag.
-            val startedAt = writeGeneration
             val restored = try {
                 scripting.restore()
                 true
@@ -836,7 +928,9 @@ class PageTranslator(
             // offer from a failed one has nothing left to put back either.
             if (restored && writeGeneration == startedAt) {
                 pageMayHaveWritten = false
-                if (_state.value == PageTranslationState.Translated) {
+                // Another run or document has its own state by now: only the
+                // one this undo was started for goes back to the plain page.
+                if (startedRun == run && _state.value == PageTranslationState.Translated) {
                     _state.value = PageTranslationState.Idle
                 }
             }
@@ -872,6 +966,7 @@ class PageTranslator(
     private fun endRun() {
         job?.scope?.cancel()
         job = null
+        requestsInFlight.clear()
         closeEngine()
     }
 

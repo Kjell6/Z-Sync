@@ -234,6 +234,25 @@ struct PageLanguage: Equatable, Sendable {
         return pageScript.caseInsensitiveCompare(targetScript) == .orderedSame
     }
 
+    /// Whether two identifiers name the same language: the base code decides,
+    /// plus the script when both name one, so "en" and "en-US" match while
+    /// "zh-Hans" and "zh-Hant" stay apart.
+    static func isSameLanguage(_ first: String, _ second: String) -> Bool {
+        guard let one = baseCode(of: first), let other = baseCode(of: second), one == other else { return false }
+        guard let oneScript = scriptCode(of: first), let otherScript = scriptCode(of: second) else { return true }
+        return oneScript.caseInsensitiveCompare(otherScript) == .orderedSame
+    }
+
+    /// The identifier a tab keeps for the language it translated a site in:
+    /// the bare code, with the script when the language writes in more than
+    /// one, so "en-US" is "en" and "zh-TW" is "zh-Hant". Nil when the
+    /// identifier names no language at all.
+    static func normalized(_ identifier: String) -> String? {
+        guard let code = baseCode(of: identifier) else { return nil }
+        if let script = resolvedScript(of: identifier) { return "\(code)-\(script)" }
+        return code
+    }
+
     /// The page's own text decides; the document's `lang` attribute only when
     /// the text says nothing.
     static func detect(sample: String, declared: String?) -> PageLanguage? {

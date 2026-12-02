@@ -489,9 +489,12 @@ internal fun MiniBrowserWebView(
                         // that did not fail has its document in the view here.
                         if (!mainFrameFailed) documentTookPage()
                         // Automatic translation runs once per document, however
-                        // often this callback fires for the same load.
+                        // often this callback fires for the same load. A load
+                        // that failed has no document to translate: Chromium
+                        // can still call this after its error, and the view
+                        // then shows the page before it.
                         url?.let {
-                            if (!documentFinished) {
+                            if (!mainFrameFailed && !documentFinished) {
                                 documentFinished = true
                                 documentLoaded(it)
                             }

@@ -622,6 +622,29 @@ test("writing a marked block does not echo units", async function () {
   assert.deepEqual(requestsOf(page), []);
 });
 
+test("a run whose own write emptied an inline element is not offered again", async function () {
+  const page = setup('<p id="p">Compare 1 &lt; 2 <b>today</b> and more</p>');
+  const paragraph = page.doc.getElementById("p");
+  const started = start(page);
+  assert.deepEqual(textsOf(started.units), ["Compare 1 < 2 today and more"]);
+
+  assert.equal(answer(page, started.units[0], "Vergelijk 1 < 2 vandaag en meer"), 1);
+  assert.equal(paragraph.textContent, "Vergelijk 1 < 2 vandaag en meer");
+  // writeRun puts the whole answer into the run's first text node, so the
+  // inline element and the text after it are empty now.
+  assert.equal(paragraph.querySelector("b").textContent, "");
+
+  // That emptied element is the script's own write, not a boundary the page
+  // added: the pieces must not go out as new units.
+  await delay(500);
+  assert.deepEqual(requestsOf(page), []);
+  assert.equal(paragraph.textContent, "Vergelijk 1 < 2 vandaag en meer");
+
+  page.api.restore();
+  assert.equal(paragraph.textContent, "Compare 1 < 2 today and more");
+  assert.equal(paragraph.querySelector("b").textContent, "today");
+});
+
 test("the sample of a marked block has no markers", function () {
   const page = setup("<p>Hello <a href=\"#\">big</a> world</p>", { title: "Doc" });
   const started = start(page);
@@ -982,6 +1005,12 @@ test("split nodes of a plain block still restore their own originals", async fun
   paragraph.insertBefore(page.doc.createElement("br"), second);
   await delay(500);
 
+  // The mutation scan must have read the split before restore: the two
+  // letter-bearing pieces are pending work of their own now.
+  const pieces = messagesOf(page.posted, "units");
+  assert.equal(pieces.length, 1);
+  assert.deepEqual(textsOf(pieces[0].units), ["Hello", "world"]);
+
   page.api.restore();
   assert.equal(first.nodeValue, "Hello ");
   assert.equal(second.nodeValue, "world");
@@ -1040,6 +1069,22 @@ test("a reply rejected while excluded does not suppress the next offer", async f
   assert.equal(again[1].units[0].text, "Hello");
 });
 
+test("an explicit translate=yes below an excluded ancestor accepts its answer", function () {
+  const page = setup(
+    '<div translate="no"><span translate="yes">Translate me</span></div>'
+  );
+  const started = start(page);
+  assert.deepEqual(textsOf(started.units), ['<span id="m1">Translate me</span>']);
+
+  // The block's anchor is the excluded div, but the text the answer changes
+  // sits under the span's own translate="yes", so the reply is written.
+  assert.equal(
+    answer(page, started.units[0], '<span id="m1">Übersetze mich</span>'),
+    1
+  );
+  assert.equal(page.doc.querySelector("span").textContent, "Übersetze mich");
+});
+
 test("a letterless fragment split off a written range still restores its text", async function () {
   const page = setup("<p>Hello!</p>");
   const paragraph = page.doc.querySelector("p");
@@ -1058,6 +1103,12 @@ test("a letterless fragment split off a written range still restores its text", 
   // come back with the rest.
   paragraph.insertBefore(page.doc.createElement("br"), second);
   await delay(500);
+
+  // The scan has run: only the letter-bearing piece is requested again, and the
+  // "!" fragment is kept for the undo alone.
+  const pieces = messagesOf(page.posted, "units");
+  assert.equal(pieces.length, 1);
+  assert.deepEqual(textsOf(pieces[0].units), ["Hello"]);
 
   page.api.restore();
   assert.equal(first.nodeValue, "Hello");
@@ -1340,6 +1391,24 @@ test("the near zone uses the observer's rounded horizontal margin", function () 
   assert.equal(started.visible, 1);
 });
 
+test("the near zone uses the observer's rounded vertical margin", function () {
+  const page = setup('<p id="here">Here</p><p id="target">Target</p>');
+  Object.defineProperty(page.window, "innerHeight", {
+    value: 769,
+    configurable: true
+  });
+  // The observer's top edge is Math.round(769 * 1.5) = 1154 px above the
+  // viewport. A rect just inside that edge is near; the unrounded 1153.5 px
+  // edge would call it far.
+  setRect(page.doc.getElementById("here"), 100);
+  setRect(page.doc.getElementById("target"), -1173.75, 0, 300, 20);
+
+  const started = start(page);
+
+  assert.deepEqual(textsOf(started.units), ["Here", "Target"]);
+  assert.equal(started.visible, 1);
+});
+
 test("a viewport change rebuilds the near observer", async function () {
   const page = setup("<p id=\"target\">Target</p>");
   const anchor = page.doc.getElementById("target");
@@ -1532,6 +1601,33 @@ test("a text change while a unit is in flight queues it again", async function (
   assert.equal(page.doc.getElementById("p").textContent, "HALLO NEU");
 });
 
+test("a late answer for an older request does not drop the block", async function () {
+  const page = setup('<p id="p">Read <a href="/more">more</a> here</p>');
+  const paragraph = page.doc.getElementById("p");
+  const started = start(page, { maxInFlight: 4 });
+  const first = started.units[0];
+
+  // The block's text changes away and back while its first request is open, so
+  // the unit id and the text are the same again, but a newer request owns it.
+  paragraph.firstChild.nodeValue = "Open ";
+  await delay(500);
+  paragraph.firstChild.nodeValue = "Read ";
+  await delay(500);
+  const requests = messagesOf(page.posted, "units");
+  assert.equal(requests.length, 2);
+  const current = requests[1].units[0];
+  assert.equal(current.text, 'Read <span id="m1">more</span> here');
+
+  // The first request's late answer carries no markers. It must not fall the
+  // block back to runs: the newer request's answer still has to be written.
+  assert.equal(answer(page, first, "Lies hier"), 0);
+  assert.equal(
+    answer(page, current, 'Lies <span id="m1">meer</span> hier'),
+    1
+  );
+  assert.equal(paragraph.textContent, "Lies meer hier");
+});
+
 test("failed units are not retried until their text changes", async function () {
   const page = setup("<p id=\"p\">Hello</p>");
   const started = start(page);
@@ -1649,6 +1745,26 @@ test("a null reply for text the page replaced is stale, not failed", async funct
   assert.deepEqual(textsOf(units[0].units), ["New text"]);
   assert.equal(answer(page, units[0].units[0], "Neuer Text"), 1);
   assert.equal(page.doc.getElementById("p").textContent, "Neuer Text");
+});
+
+test("a stale reply does not hide a source that collapses to the same text", async function () {
+  const page = setup("<p>Hello world</p>");
+  const started = start(page);
+  assert.equal(started.units[0].text, "Hello world");
+
+  // The page replaces the text before the debounced scan sees it. A scan
+  // collapses the extra space, so the source it reads is the same string as
+  // before; only the reply can notice that the live source changed.
+  page.doc.querySelector("p").firstChild.nodeValue = "Hello  world";
+  assert.equal(answer(page, started.units[0], "Hallo Welt"), 0);
+
+  // The reply was stale, so it is not written; the rescan offers the same text
+  // again because the failed source intactness took the emission record back.
+  await delay(500);
+  const units = messagesOf(page.posted, "units");
+  assert.equal(units.length, 1);
+  assert.deepEqual(textsOf(units[0].units), ["Hello world"]);
+  assert.equal(page.doc.querySelector("p").textContent, "Hello  world");
 });
 
 test("ready does not count a failure for text the page replaced meanwhile", function () {
@@ -2148,6 +2264,27 @@ test("a descendant's translate=yes re-enables text inside translate=no", functio
   })[0];
   assert.equal(answer(page, shown, "Sichtbar"), 1);
   assert.equal(page.doc.getElementById("shown").textContent, "Sichtbar");
+});
+
+test("a hard exclusion on the root wins over a translate=yes descendant", function () {
+  const markup = '<p translate="yes" title="Tip">Opted in</p><p>Plain</p>';
+
+  // The notranslate class is a hard exclusion, so no descendant can opt back in:
+  // neither the text nor the tooltip below it is collected.
+  const body = setup(markup);
+  body.doc.body.classList.add("notranslate");
+  assert.deepEqual(textsOf(start(body).units), []);
+  assert.equal(body.api.prepare().count, 0);
+
+  // The same holds for an element above the scan root.
+  const html = setup(markup);
+  html.doc.documentElement.classList.add("notranslate");
+  assert.deepEqual(textsOf(start(html).units), []);
+
+  // Without the exclusion the same opt-in is read: it is the hard exclusion
+  // that ends collection, not the markup.
+  const open = setup(markup);
+  assert.deepEqual(textsOf(start(open).units), ["Tip", "Opted in", "Plain"]);
 });
 
 test("an empty or bare translate attribute opts back in", function () {
@@ -2734,6 +2871,64 @@ test("a block that falls back to runs gives its slot back once", function () {
   extra.textContent = "Extra";
   page.doc.body.appendChild(extra);
   assert.equal(page.api.prepare().count, 20000);
+});
+
+test("begin frees the slots of paragraphs the page removed since prepare", function () {
+  let body = "";
+  for (let i = 0; i < 20000; i++) {
+    body += "<p>W" + i + "</p>";
+  }
+  const page = setup(body);
+  const doc = page.doc;
+  // The cap is full before the run starts.
+  assert.equal(page.api.prepare().count, 20000);
+
+  // The fillers are off screen; the page replaces the first one between
+  // prepare() and begin(). Its unit is gone from the document but still holds
+  // its slot until the run prunes it.
+  page.window.Element.prototype.getBoundingClientRect = function () {
+    return { top: 9000, left: 0, width: 300, height: 20, right: 300, bottom: 9020 };
+  };
+  doc.body.children[0].remove();
+  const fresh = doc.createElement("p");
+  fresh.textContent = "Fresh";
+  setRect(fresh, 0);
+  doc.body.appendChild(fresh);
+
+  const began = page.api.begin({ run: 1, maxInFlight: 1 });
+  // The freed slot admits the new paragraph, which is the only visible work.
+  assert.equal(began.visible, 1);
+  assert.deepEqual(textsOf(unitsOf(page)), ["Fresh"]);
+});
+
+test("finished units do not change the next request", async function () {
+  let body = "";
+  for (let i = 0; i < 8; i++) {
+    body += "<p>W" + i + "</p>";
+  }
+  const page = setup(body);
+  const started = start(page, { maxInFlight: 1 });
+  assert.equal(started.units.length, 8);
+
+  // A screenful is translated: these units are done, not pending work.
+  assert.equal(
+    translate(page, started.units, function (text) {
+      return "T:" + text;
+    }),
+    8
+  );
+  page.posted.length = 0;
+
+  // The paragraph the page adds is the only pending work left: a finished unit
+  // that stayed in the pump's front set must not turn up in the request.
+  const fresh = page.doc.createElement("p");
+  fresh.textContent = "Fresh";
+  page.doc.body.appendChild(fresh);
+  await delay(500);
+
+  const units = messagesOf(page.posted, "units");
+  assert.equal(units.length, 1);
+  assert.deepEqual(textsOf(units[0].units), ["Fresh"]);
 });
 
 test("a tracked alt that becomes blank is offered again when its text returns", async function () {

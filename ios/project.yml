@@ -204,6 +204,14 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.kjell.zencompanion.tests
         GENERATE_INFOPLIST_FILE: true
+        # The tests import Apple's Translation, which the app links weakly so
+        # it still builds and runs on iOS 17: the tests do the same.
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-weak_framework"
+          - "Translation"
+          - "-weak_framework"
+          - "_Translation_SwiftUI"
 schemes:
   ZenCompanion:
     build:

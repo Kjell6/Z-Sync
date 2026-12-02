@@ -20,9 +20,34 @@ private final class CompletionFlag {
     var isSet = false
 }
 
+/// An availability check that holds its answer until the test lets it go, so
+/// the reader can leave the tab while Apple is still being asked about the
+/// pair.
+@MainActor
+private final class HeldAvailability {
+    private(set) var entered = false
+    private var released = false
+    private var gate: CheckedContinuation<Void, Never>?
+
+    func status() async -> PageTranslationAvailabilityStatus {
+        entered = true
+        if !released {
+            await withCheckedContinuation { gate = $0 }
+        }
+        return .installed
+    }
+
+    func release() {
+        released = true
+        gate?.resume()
+        gate = nil
+    }
+}
+
 /// A clock the cache tests move forward, so a ten-minute expiry costs no wait.
+/// Seconds that only move forward, like the monotonic clock the cache reads.
 private final class CacheClock {
-    var now = Date(timeIntervalSince1970: 0)
+    var now: TimeInterval = 0
 }
 
 /// Collects what Apple's batch reader handed over, since the groups it takes
@@ -37,6 +62,14 @@ private final class DeliveredGroups {
         var byIndex: [Int: String] = [:]
         for item in group { byIndex[item.index] = item.text }
         groups.append(byIndex)
+    }
+}
+
+private extension PageTranslator {
+    /// The real runner reads the site from the frame that posted the message;
+    /// these fixtures post from the site their translator names.
+    func receive(_ ask: PageTranslationTextRequest) {
+        receive(ask, site: "example.com")
     }
 }
 
@@ -286,6 +319,24 @@ final class PageTranslatorTests: XCTestCase {
     /// Lets queued work run, for a check that something did *not* happen.
     private func settle() async {
         try? await Task.sleep(for: .milliseconds(80))
+    }
+
+    /// Translates one text under the run in progress and waits for the page to
+    /// take it: that first confirmed write is what makes the tab remember the
+    /// site it translated.
+    @discardableResult
+    private func writeOneText(
+        _ translator: PageTranslator,
+        script: FakeScript,
+        text: String = "One"
+    ) async -> Bool {
+        let expected = script.deliveries.count + 1
+        guard let run = script.currentRun else {
+            XCTFail("No run to write under")
+            return false
+        }
+        translator.receive(PageTranslationTextRequest(run: run, request: 1, texts: [text]))
+        return await waitUntil("the page to take the site's first write", until: { script.deliveries.count == expected })
     }
 
     // MARK: - Starting a run
@@ -548,10 +599,85 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(translator.state, .translated)
 
         session.cancel()
-        await session.value
+        // The cancellation arrives in a task of its own: bound the wait so a
+        // regression reports instead of stalling the whole suite.
+        let finished = CompletionFlag()
+        let cancelled = Task { @MainActor in
+            await session.value
+            finished.isSet = true
+        }
+        guard await waitUntil("the cancelled session to end", timeout: .seconds(5), until: { finished.isSet }) else {
+            translator.reset()
+            await cancelled.value
+            return
+        }
         await settle()
 
         XCTAssertEqual(translator.state, .translated)
+    }
+
+    /// A session cancelled after it wrote takes the translator's job with it,
+    /// but the page's script runs on: its lazy requests would go unanswered.
+    /// The tab's return starts a fresh run over the same script, the cache
+    /// answering what was written at once.
+    func testTheReturnOfATabWhoseSessionWasCancelledResumesThePage() async throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("Apple's session needs iOS 18.") }
+        let host = "example.com"
+        let script = FakeScript()
+        let engine = FakeEngine()
+        let translator = makeTranslator(
+            script: script,
+            site: { host },
+            host: { host },
+            availability: { _, _ in .installed }
+        )
+
+        await translator.translate()
+        guard let firstRequest = translator.request?.id else {
+            XCTFail("The run did not ask for a session")
+            return
+        }
+        let session = Task { await translator.resume(with: engine, requestID: firstRequest) }
+        guard await waitUntil("the pump to start", until: { script.begins.count == 1 }) else { return }
+        let firstRun = script.currentRun ?? 0
+        translator.receive(PageTranslationTextRequest(run: firstRun, request: 1, texts: ["One"]))
+        guard await waitUntil("the first write", until: { script.deliveries.count == 1 }) else { return }
+        translator.receive(PageTranslationReady(run: firstRun, translated: 1, failed: 0))
+        XCTAssertEqual(translator.state, .translated)
+
+        // The reader leaves the tab: its session is cancelled with text on the
+        // page, so the run ends but the undo stays.
+        translator.pageDidLeaveScreen()
+        session.cancel()
+        guard await waitUntil("the run to be dropped", timeout: .seconds(5), until: { translator.request == nil }) else {
+            translator.reset()
+            return
+        }
+        XCTAssertEqual(translator.state, .translated)
+
+        // Back on the tab: a fresh run over the same script, under a new
+        // number, so the page's next requests are answered again.
+        translator.pageDidBecomeActive { .rules }
+        guard await waitUntil("the fresh run's session", until: { translator.request != nil }) else { return }
+        guard let secondRequest = translator.request?.id, secondRequest != firstRequest else {
+            XCTFail("The resumed run did not ask for a session of its own")
+            return
+        }
+        XCTAssertEqual(translator.state, .preparing)
+        let second = Task { await translator.resume(with: engine, requestID: secondRequest) }
+        guard await waitUntil("the pump to start again", until: { script.begins.count == 2 }) else { return }
+        let secondRun = script.currentRun ?? 0
+        XCTAssertNotEqual(secondRun, firstRun)
+
+        translator.receive(PageTranslationTextRequest(run: secondRun, request: 1, texts: ["Two"]))
+        guard await waitUntil("the next request's answer", until: { script.deliveries.count == 2 }) else { return }
+
+        XCTAssertEqual(script.deliveries.last?.run, secondRun)
+        XCTAssertEqual(script.deliveries.last?.text, "T:Two")
+
+        translator.reset()
+        await session.value
+        await second.value
     }
 
     // MARK: - Answering the page
@@ -665,6 +791,20 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(script.deliveries.count, 1)
     }
 
+    /// The script numbers its requests upward: one below the last was sent
+    /// before and answered already, so it is not taken for a new request.
+    func testARequestBelowTheLastOneIsIgnored() async {
+        let (translator, script, engine, run) = await started(texts: ["One"])
+
+        translator.receive(PageTranslationTextRequest(run: run, request: 3, texts: ["One"]))
+        guard await waitUntil("the first answer", until: { script.deliveries.count == 1 }) else { return }
+        translator.receive(PageTranslationTextRequest(run: run, request: 2, texts: ["Two"]))
+        await settle()
+
+        XCTAssertEqual(engine.calls, [["One"]])
+        XCTAssertEqual(script.deliveries.count, 1)
+    }
+
     func testADismissedDownloadEndsTheRunWithoutAToast() async {
         let engine = FakeEngine()
         engine.throwsAt = [1]
@@ -679,6 +819,59 @@ final class PageTranslatorTests: XCTestCase {
         guard await waitUntil("the page to be put back", until: { script.restores == 1 }) else { return }
 
         XCTAssertEqual(translator.state, .idle)
+        XCTAssertEqual(reported, 0)
+    }
+
+    /// The page can post its one `ready` before Apple's sheet appears (an
+    /// image-only viewport does): no second `ready` will end the run when the
+    /// reader dismisses the download, so it ends here, quietly.
+    func testADismissedDownloadAfterReadyEndsTheRun() async {
+        let engine = FakeEngine()
+        engine.throwsAt = [1]
+        engine.error = PageTranslationCancelled()
+        let (translator, script, _, run) = await started(texts: ["One", "Two"], engine: engine)
+        var reported = 0
+        translator.onFailure = { _, _ in reported += 1 }
+
+        translator.receive(PageTranslationReady(run: run, translated: 0, failed: 0))
+        XCTAssertEqual(translator.state, .translated)
+        translator.receive(PageTranslationTextRequest(run: run, request: 1, texts: ["One", "Two"]))
+        guard await waitUntil("the page to be put back", until: { script.restores == 1 }) else { return }
+        await settle()
+
+        XCTAssertEqual(translator.state, .idle)
+        XCTAssertEqual(reported, 0)
+        XCTAssertTrue(script.deliveries.isEmpty)
+    }
+
+    /// The same, when something of the run had already reached the page and
+    /// the undo fails: the translated text is still there, so Show original
+    /// stays on offer.
+    func testADismissedDownloadAfterReadyKeepsTheUndoWhenTheRestoreFails() async {
+        let cache = PageTranslationCache()
+        cache.store("T:One", for: "One", site: "example.com", source: "en", target: "de")
+        let engine = FakeEngine()
+        engine.throwsAt = [1]
+        engine.error = PageTranslationCancelled()
+        let script = FakeScript()
+        script.failsRestore = true
+        script.count = 2
+        let translator = makeTranslator(script: script, engine: engine, cache: cache)
+        var reported = 0
+        translator.onFailure = { _, _ in reported += 1 }
+
+        await translator.translate()
+        let run = script.currentRun ?? 0
+        translator.receive(PageTranslationReady(run: run, translated: 0, failed: 0))
+        XCTAssertEqual(translator.state, .translated)
+        // The cache answers "One" without the engine, which then dismisses the
+        // download on "Two".
+        translator.receive(PageTranslationTextRequest(run: run, request: 1, texts: ["One", "Two"]))
+        guard await waitUntil("the failed undo", until: { script.restores == 1 }) else { return }
+        await settle()
+
+        XCTAssertEqual(script.deliveries.first?.text, "T:One")
+        XCTAssertEqual(translator.state, .translated)
         XCTAssertEqual(reported, 0)
     }
 
@@ -837,6 +1030,69 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(cache.count, 0)
     }
 
+    /// A site's last-use time goes with its last entry: the cache keeps no
+    /// name for a host it no longer answers for.
+    func testAnEvictedSitesLastEntryDropsItsLastUse() {
+        let clock = CacheClock()
+        let cache = PageTranslationCache(limit: 2, now: { clock.now })
+        cache.store("T:a", for: "a", site: "one.example", source: "en", target: "de")
+        cache.store("T:b", for: "b", site: "one.example", source: "en", target: "de")
+        cache.store("T:c", for: "c", site: "two.example", source: "en", target: "de")
+        XCTAssertEqual(cache.count, 2)
+        XCTAssertEqual(cache.siteCount, 2)
+
+        // The second site's entry pushes the first site's last one out.
+        cache.store("T:d", for: "d", site: "two.example", source: "en", target: "de")
+
+        XCTAssertEqual(cache.count, 2)
+        XCTAssertEqual(cache.siteCount, 1)
+    }
+
+    /// The answer is kept for the site the message posted from, not for the
+    /// address the web view shows while a navigation is in flight.
+    func testAnAnswerIsKeptForTheMessagesOwnSite() async {
+        let cache = PageTranslationCache()
+        let script = FakeScript()
+        script.count = 1
+        let translator = makeTranslator(script: script, engine: FakeEngine(), site: { "next.example" }, cache: cache)
+
+        await translator.translate()
+        translator.receive(
+            PageTranslationTextRequest(run: script.currentRun ?? 0, request: 1, texts: ["One"]),
+            site: "Example.com"
+        )
+        guard await waitUntil("the answer", until: { script.deliveries.count == 1 }) else { return }
+
+        XCTAssertEqual(cache.translation(for: "One", site: "example.com", source: "en", target: "de"), "T:One")
+        XCTAssertNil(cache.translation(for: "One", site: "next.example", source: "en", target: "de"))
+    }
+
+    /// A message that names no site, from a frame without an address, keeps
+    /// nothing: there is no site to key it by.
+    func testAnAnswerWithoutASiteIsNotKept() async {
+        let cache = PageTranslationCache()
+        let engine = FakeEngine()
+        let script = FakeScript()
+        script.count = 1
+        let first = makeTranslator(script: script, engine: engine, cache: cache)
+        await first.translate()
+        first.receive(PageTranslationTextRequest(run: script.currentRun ?? 0, request: 1, texts: ["One"]), site: nil)
+        guard await waitUntil("the first answer", until: { script.deliveries.count == 1 }) else { return }
+        XCTAssertEqual(cache.count, 0)
+
+        let other = FakeScript()
+        other.count = 1
+        let second = makeTranslator(script: other, engine: engine, cache: cache)
+        await second.translate()
+        second.receive(
+            PageTranslationTextRequest(run: other.currentRun ?? 0, request: 1, texts: ["One"]),
+            site: "example.com"
+        )
+        guard await waitUntil("the second answer", until: { other.deliveries.count == 1 }) else { return }
+
+        XCTAssertEqual(engine.calls.count, 2)
+    }
+
     // MARK: - Find on page
 
     func testFindOpenedDuringARunMakesTheWholePageEager() async {
@@ -870,6 +1126,7 @@ final class PageTranslatorTests: XCTestCase {
         translator.findInPageClosed()
         await translator.translate()
 
+        XCTAssertEqual(script.begins.count, 1)
         XCTAssertEqual(script.eagers, 0)
     }
 
@@ -1030,6 +1287,8 @@ final class PageTranslatorTests: XCTestCase {
         script.failsRestore = true
         script.holdsRestore = true
         let (translator, _, _, run) = await started(texts: ["One"], script: script)
+        let handled = CompletionFlag()
+        translator.onRestoreHandled = { handled.isSet = true }
 
         // Something the page took: the failed undo alone would say
         // "translated", which is the wrong answer for a new run.
@@ -1044,6 +1303,9 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(translator.state, .translating)
 
         script.releaseRestore()
+        // The old undo's answer arrives in a task of its own: wait for it to be
+        // handled before reading the state it must leave alone.
+        guard await waitUntil("the stale undo to be handled", timeout: .seconds(5), until: { handled.isSet }) else { return }
         await settle()
 
         XCTAssertEqual(translator.state, .translating)
@@ -1096,6 +1358,28 @@ final class PageTranslatorTests: XCTestCase {
 
     // MARK: - The tab in front
 
+    /// A tab woken beside the one in front starts out of sight: its automatic
+    /// run waits for the reader to look at it, instead of asking for the
+    /// session the page in front owns.
+    func testATabWokenOutOfSightWaitsForItsFirstLook() async {
+        let script = FakeScript()
+        let translator = makeTranslator(script: script, availability: { _, _ in .installed })
+
+        translator.pageWillLoad(onScreen: false)
+        await translator.autoTranslate()
+        await settle()
+
+        XCTAssertEqual(script.prepareCount, 0)
+        XCTAssertNil(translator.request)
+        XCTAssertEqual(translator.state, .idle)
+
+        translator.pageDidBecomeActive { .rules }
+        guard await waitUntil("the run to start once the tab is in front", until: { translator.request != nil }) else { return }
+
+        XCTAssertEqual(translator.state, .preparing)
+        XCTAssertEqual(script.prepareCount, 1)
+    }
+
     func testAnAutomaticRunWaitsForTheTabToComeToTheFront() async {
         let script = FakeScript()
         let engine = FakeEngine()
@@ -1108,7 +1392,7 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(script.prepareCount, 0)
         XCTAssertEqual(translator.state, .idle)
 
-        translator.pageDidBecomeActive { true }
+        translator.pageDidBecomeActive { .rules }
         guard await waitUntil("the run to start on the front tab", until: { script.begins.count == 1 }) else { return }
         XCTAssertEqual(translator.state, .translating)
     }
@@ -1121,11 +1405,35 @@ final class PageTranslatorTests: XCTestCase {
 
         translator.pageDidLeaveScreen()
         await translator.autoTranslate()
-        translator.pageDidBecomeActive { false }
+        translator.pageDidBecomeActive { nil }
         await settle()
 
         XCTAssertEqual(script.prepareCount, 0)
         XCTAssertEqual(translator.state, .idle)
+    }
+
+    /// What asked for the run is asked again too: the site's memory may have
+    /// ended while the page was away, or the rules may translate it now.
+    func testAPendingRunsTriggerIsAskedAgainWhenTheTabReturns() async {
+        let host = "example.com"
+        let script = FakeScript()
+        let translator = makeTranslator(script: script, engine: FakeEngine(), site: { host }, host: { host })
+        await translator.translate()
+        guard await writeOneText(translator, script: script) else { return }
+        translator.reset(host: host)
+
+        // A page of the same site in another language: the tab's memory would
+        // leave it alone, the rules translate it.
+        script.language = "fr"
+        script.sample = "Cette page est écrite en français et parle de beaucoup de choses différentes."
+        translator.pageDidLeaveScreen()
+        await translator.autoTranslate(trigger: .rememberedSite)
+        XCTAssertEqual(script.prepareCount, 1)
+
+        translator.pageDidBecomeActive { .rules }
+        guard await waitUntil("the rules' run to start", until: { script.begins.count == 2 }) else { return }
+
+        XCTAssertEqual(translator.state, .translating)
     }
 
     func testATapRunsEvenWhenTheTabIsNotInFront() async {
@@ -1139,6 +1447,65 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(translator.state, .translating)
     }
 
+    /// Apple's session belongs to the page in front. A tap whose pair is still
+    /// being checked when the reader switches tabs waits for the tab instead of
+    /// asking for a session nothing could restart after a timeout.
+    func testATapThatLosesTheTabWhileThePairIsCheckedWaitsForItsReturn() async {
+        let script = FakeScript()
+        let held = HeldAvailability()
+        defer { held.release() }
+        let translator = makeTranslator(script: script, availability: { _, _ in await held.status() })
+
+        let tap = Task { await translator.translate() }
+        guard await waitUntil("the pair to be checked", until: { held.entered }) else {
+            held.release()
+            await tap.value
+            return
+        }
+        translator.pageDidLeaveScreen()
+        held.release()
+        await tap.value
+
+        // No request was published off screen, and no timer runs for one.
+        XCTAssertNil(translator.request)
+        XCTAssertEqual(translator.state, .idle)
+        XCTAssertTrue(translator.isWaitingForScreen)
+
+        // Back on the tab, the reader's run goes on as the tap asked.
+        translator.pageDidBecomeActive { nil }
+        guard await waitUntil("the reader's run on the front tab", until: { translator.request != nil }) else { return }
+
+        XCTAssertEqual(translator.state, .preparing)
+        XCTAssertFalse(translator.isWaitingForScreen)
+    }
+
+    /// The same for an automatic run: it waits for the tab and asks the rules
+    /// again when it comes back, instead of starting a session off screen.
+    func testAnAutomaticRunThatLosesTheTabWhileThePairIsCheckedWaitsForItsReturn() async {
+        let script = FakeScript()
+        let held = HeldAvailability()
+        defer { held.release() }
+        let translator = makeTranslator(script: script, availability: { _, _ in await held.status() })
+
+        let run = Task { await translator.autoTranslate() }
+        guard await waitUntil("the pair to be checked", until: { held.entered }) else {
+            held.release()
+            await run.value
+            return
+        }
+        translator.pageDidLeaveScreen()
+        held.release()
+        await run.value
+
+        XCTAssertNil(translator.request)
+        XCTAssertTrue(translator.isWaitingForScreen)
+
+        translator.pageDidBecomeActive { .rules }
+        guard await waitUntil("the automatic run on the front tab", until: { translator.request != nil }) else { return }
+
+        XCTAssertEqual(translator.state, .preparing)
+    }
+
     func testAPendingRunDoesNotFollowTheNextDocument() async {
         let script = FakeScript()
         let translator = makeTranslator(script: script, engine: FakeEngine())
@@ -1146,7 +1513,7 @@ final class PageTranslatorTests: XCTestCase {
         translator.pageDidLeaveScreen()
         await translator.autoTranslate()
         translator.reset()
-        translator.pageDidBecomeActive { true }
+        translator.pageDidBecomeActive { .rules }
         await settle()
 
         XCTAssertEqual(script.prepareCount, 0)
@@ -1193,6 +1560,11 @@ final class PageTranslatorTests: XCTestCase {
 
         await translator.translate()
         XCTAssertEqual(translator.state, .translating)
+        // A run only says the tab translates this site once the page took a
+        // translation of it.
+        XCTAssertNil(translator.rememberedSite)
+        guard await writeOneText(translator, script: script) else { return }
+        XCTAssertEqual(translator.rememberedSite, host)
 
         translator.reset(host: host)
         XCTAssertEqual(translator.state, .idle)
@@ -1219,6 +1591,7 @@ final class PageTranslatorTests: XCTestCase {
         let script = FakeScript()
         let translator = makeTranslator(script: script, engine: FakeEngine(), site: { host }, host: { host })
         await translator.translate()
+        guard await writeOneText(translator, script: script) else { return }
         translator.reset(host: host)
         let next = URL(string: "https://example.com/next")
 
@@ -1234,6 +1607,7 @@ final class PageTranslatorTests: XCTestCase {
         let script = FakeScript()
         let translator = makeTranslator(script: script, engine: FakeEngine(), site: { host }, host: { host })
         await translator.translate()
+        guard await writeOneText(translator, script: script) else { return }
         translator.reset(host: host)
 
         script.language = "fr"
@@ -1246,12 +1620,81 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertEqual(translator.state, .idle)
     }
 
+    /// The tab remembers the site only once the page really took a
+    /// translation: a run that began but failed, or wrote nothing, leaves the
+    /// site alone.
+    func testTheSiteIsRememberedOnlyOnceThePageTookATranslation() async {
+        let host = "example.com"
+        let script = FakeScript()
+        let translator = makeTranslator(script: script, engine: FakeEngine(), site: { host }, host: { host })
+
+        // The pump started, but the page asked for nothing yet.
+        await translator.translate()
+        XCTAssertEqual(script.begins.count, 1)
+        XCTAssertNil(translator.rememberedSite)
+
+        translator.reset(host: host)
+        script.failsBegin = true
+        await translator.translate()
+        XCTAssertNil(translator.rememberedSite)
+
+        script.failsBegin = false
+        await translator.translate()
+        guard await writeOneText(translator, script: script) else { return }
+
+        XCTAssertEqual(translator.rememberedSite, host)
+        XCTAssertEqual(translator.rememberedLanguage, "en")
+    }
+
+    /// "en" and "en-US" are the same language to a reader, so a page that
+    /// declares another region of the language the reader translated is
+    /// translated again.
+    func testAPageDeclaringAnotherRegionOfTheSameLanguageIsTranslated() async {
+        let host = "example.com"
+        let script = FakeScript()
+        let translator = makeTranslator(script: script, engine: FakeEngine(), site: { host }, host: { host })
+        await translator.translate()
+        guard await writeOneText(translator, script: script) else { return }
+        translator.reset(host: host)
+
+        // The text says nothing to recognise it by, so the document's own
+        // declaration decides.
+        script.sample = "   "
+        script.language = "en-US"
+        await translator.autoTranslate(trigger: .rememberedSite)
+
+        XCTAssertEqual(script.begins.count, 2)
+        XCTAssertEqual(translator.state, .translating)
+    }
+
+    /// Traditional and Simplified Chinese are two languages to the tab's
+    /// memory: a page that switched script stays alone.
+    func testAPageInAnotherScriptOfTheSameLanguageStaysAlone() async {
+        let host = "example.com"
+        let script = FakeScript()
+        script.sample = "   "
+        script.language = "zh-Hant"
+        let translator = makeTranslator(script: script, engine: FakeEngine(), site: { host }, host: { host })
+        await translator.translate()
+        guard await writeOneText(translator, script: script) else { return }
+        XCTAssertEqual(translator.rememberedLanguage, "zh-Hant")
+        translator.reset(host: host)
+
+        script.language = "zh-Hans"
+        await translator.autoTranslate(trigger: .rememberedSite)
+
+        XCTAssertEqual(script.prepareCount, 2)
+        XCTAssertEqual(script.begins.count, 1)
+        XCTAssertEqual(translator.state, .idle)
+    }
+
     /// nl. and de.wikipedia.org are two sites, not one.
     func testAnotherSubdomainIsAnotherSite() async {
         var host = "nl.wikipedia.org"
         let script = FakeScript()
         let translator = makeTranslator(script: script, engine: FakeEngine(), site: { host }, host: { host })
         await translator.translate()
+        guard await writeOneText(translator, script: script) else { return }
 
         host = "de.wikipedia.org"
         translator.reset(host: host)
@@ -1287,6 +1730,8 @@ final class PageTranslatorTests: XCTestCase {
         let script = FakeScript()
         let translator = makeTranslator(script: script, engine: FakeEngine(), site: { host }, host: { host })
         await translator.translate()
+        guard await writeOneText(translator, script: script) else { return }
+        XCTAssertEqual(translator.rememberedSite, host)
         await translator.showOriginal()
 
         translator.reset(host: host)
@@ -1309,6 +1754,7 @@ final class PageTranslatorTests: XCTestCase {
         let script = FakeScript()
         let translator = makeTranslator(script: script, engine: FakeEngine(), site: { host }, host: { host })
         await translator.translate()
+        guard await writeOneText(translator, script: script) else { return }
         translator.reset(host: host)
 
         translator.pageDidLeaveScreen()
@@ -1317,12 +1763,64 @@ final class PageTranslatorTests: XCTestCase {
         await translator.autoTranslate(trigger: .rememberedSite)
         XCTAssertEqual(script.prepareCount, 1)
 
-        translator.pageDidBecomeActive { true }
+        translator.pageDidBecomeActive { .rememberedSite }
         guard await waitUntil("the run to resume", until: { script.prepareCount == 2 }) else { return }
         await settle()
 
         XCTAssertEqual(script.begins.count, 1)
         XCTAssertEqual(translator.state, .idle)
+    }
+
+    /// The switch in Settings translates the pages of the site, but it is not
+    /// the reader saying they want this site translated from now on: the tab
+    /// remembers nothing, so turning the switch off leaves the next page alone.
+    func testTheGlobalSwitchDoesNotRememberTheSite() async {
+        let host = "example.com"
+        let script = FakeScript()
+        let translator = makeTranslator(script: script, engine: FakeEngine(), site: { host }, host: { host })
+
+        await translator.autoTranslate()
+        guard await writeOneText(translator, script: script) else { return }
+
+        XCTAssertNil(translator.rememberedSite)
+        translator.reset(host: host)
+        XCTAssertNil(
+            translator.autoTranslation(
+                rule: .default,
+                autoEnabled: false,
+                url: URL(string: "https://example.com/next")
+            )
+        )
+    }
+
+    /// A run the site's own rule started says as little: "Always translate"
+    /// without a tap is the rule's doing, not the reader's memory.
+    func testASiteRuleRunDoesNotRememberTheSite() async {
+        let host = "example.com"
+        let script = FakeScript()
+        let translator = makeTranslator(script: script, engine: FakeEngine(), site: { host }, host: { host })
+
+        await translator.translateFromRule()
+        guard await writeOneText(translator, script: script) else { return }
+
+        XCTAssertNil(translator.rememberedSite)
+    }
+
+    /// A run the site's memory started keeps the memory: that is what carries
+    /// the translation on through the site's pages.
+    func testARememberedRunKeepsTheSiteRemembered() async {
+        let host = "example.com"
+        let script = FakeScript()
+        let translator = makeTranslator(script: script, engine: FakeEngine(), site: { host }, host: { host })
+        await translator.translate()
+        guard await writeOneText(translator, script: script) else { return }
+        translator.reset(host: host)
+
+        await translator.autoTranslate(trigger: .rememberedSite)
+        guard await writeOneText(translator, script: script) else { return }
+
+        XCTAssertEqual(translator.rememberedSite, host)
+        XCTAssertEqual(translator.rememberedLanguage, "en")
     }
 
     // MARK: - The reader's rules
@@ -1360,25 +1858,131 @@ final class PageTranslatorTests: XCTestCase {
 
     // MARK: - Apple's batch
 
+    /// Apple treats using a session after its configuration changed as fatal.
+    /// The host ends the reads still running on the old session and waits for
+    /// them before it changes the configuration, so none can step it after.
+    func testAConfigurationChangeWaitsForTheReadToFinish() async throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("Apple's session needs iOS 18.") }
+        let reads = PageSessionReads()
+        let entered = CompletionFlag()
+        let finished = CompletionFlag()
+        var hold: CheckedContinuation<Void, Never>?
+        let read = Task { @MainActor in
+            defer { finished.isSet = true }
+            try? await reads.run {
+                entered.isSet = true
+                await withCheckedContinuation { hold = $0 }
+            }
+        }
+        guard await waitUntil("the read to start", timeout: .seconds(5), until: { entered.isSet }) else {
+            hold?.resume()
+            await read.value
+            return
+        }
+
+        let changed = CompletionFlag()
+        let change = Task { @MainActor in
+            await reads.cancelAllAndWait()
+            changed.isSet = true
+        }
+        await settle()
+        // A read held inside Apple's stream keeps the configuration as it is.
+        XCTAssertFalse(changed.isSet)
+        XCTAssertFalse(finished.isSet)
+
+        hold?.resume()
+        hold = nil
+        guard await waitUntil("the change to go on", timeout: .seconds(5), until: { changed.isSet }) else {
+            await read.value
+            return
+        }
+        XCTAssertTrue(finished.isSet)
+        await read.value
+        await change.value
+    }
+
+    /// A cancelled read stops asking Apple for answers: the session is about to
+    /// be replaced.
+    func testACancelledReadStopsAskingTheSession() async throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("Apple's session needs iOS 18.") }
+        let reads = PageSessionReads()
+        let delivered = DeliveredGroups()
+        var continuation: AsyncThrowingStream<AppleBatchAnswers.Answer, Error>.Continuation?
+        let answers = AsyncThrowingStream<AppleBatchAnswers.Answer, Error> { continuation = $0 }
+        let entered = CompletionFlag()
+        let read = Task { @MainActor in
+            try? await reads.run {
+                entered.isSet = true
+                try await AppleBatchAnswers.read(
+                    answers,
+                    texts: ["One"],
+                    flushSize: ApplePageTextTranslator.flushSize
+                ) { group in
+                    delivered.record(group)
+                }
+            }
+        }
+        guard await waitUntil("the read to start", timeout: .seconds(5), until: { entered.isSet }) else {
+            continuation?.finish()
+            await read.value
+            return
+        }
+
+        let cancelled = CompletionFlag()
+        let cancel = Task { @MainActor in
+            await reads.cancelAllAndWait()
+            cancelled.isSet = true
+        }
+        guard await waitUntil("the read to end", timeout: .seconds(5), until: { cancelled.isSet }) else {
+            continuation?.finish()
+            await read.value
+            return
+        }
+        // An answer arriving after the read ended reaches nothing.
+        continuation?.yield(AppleBatchAnswers.Answer(clientIdentifier: "0", targetText: "T:One"))
+        continuation?.finish()
+        await read.value
+        await cancel.value
+
+        XCTAssertEqual(delivered.count, 0)
+    }
+
     /// Every answer reaches the page as Apple gives it: the paragraph the
     /// reader looks at does not wait for the five after it.
     func testEachAppleAnswerIsHandedOverAtOnce() async throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("Apple's batch answers need iOS 18.") }
         XCTAssertEqual(ApplePageTextTranslator.flushSize, 1)
-        let answers = AsyncThrowingStream<AppleBatchAnswers.Answer, Error> { continuation in
-            continuation.yield(AppleBatchAnswers.Answer(clientIdentifier: "0", targetText: "T:One"))
-            continuation.yield(AppleBatchAnswers.Answer(clientIdentifier: "1", targetText: "T:Two"))
-            continuation.finish()
-        }
+        var continuation: AsyncThrowingStream<AppleBatchAnswers.Answer, Error>.Continuation?
+        let answers = AsyncThrowingStream<AppleBatchAnswers.Answer, Error> { continuation = $0 }
         let delivered = DeliveredGroups()
-
-        try await AppleBatchAnswers.read(
-            answers,
-            texts: ["One", "Two"],
-            flushSize: ApplePageTextTranslator.flushSize
-        ) { group in
-            delivered.record(group)
+        let read = Task { @MainActor in
+            try await AppleBatchAnswers.read(
+                answers,
+                texts: ["One", "Two"],
+                flushSize: ApplePageTextTranslator.flushSize
+            ) { group in
+                delivered.record(group)
+            }
         }
+        guard let continuation else {
+            XCTFail("The stream did not start")
+            return
+        }
+
+        // The first answer reaches the page while Apple is still working on
+        // the second.
+        continuation.yield(AppleBatchAnswers.Answer(clientIdentifier: "0", targetText: "T:One"))
+        guard await waitUntil("the first answer to reach the page", timeout: .seconds(5), until: { delivered.count == 1 }) else {
+            // A stream nobody finished would leave the read suspended.
+            continuation.finish()
+            _ = try? await read.value
+            return
+        }
+        XCTAssertEqual(delivered.groups, [[0: "T:One"]])
+
+        continuation.yield(AppleBatchAnswers.Answer(clientIdentifier: "1", targetText: "T:Two"))
+        continuation.finish()
+        try await read.value
 
         XCTAssertEqual(delivered.groups, [[0: "T:One"], [1: "T:Two"]])
     }
@@ -1467,6 +2071,25 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertNil(PageLanguage.scriptCode(of: "zh-TW-u-nu-latn"))
         XCTAssertNil(PageLanguage.scriptCode(of: "de"))
         XCTAssertEqual(PageLanguage.scriptCode(of: "zh-hant"), "Hant")
+    }
+
+    func testLanguagesAreComparedByBaseCodeAndScript() {
+        XCTAssertTrue(PageLanguage.isSameLanguage("en-US", "en"))
+        XCTAssertTrue(PageLanguage.isSameLanguage("de", "de-AT"))
+        XCTAssertFalse(PageLanguage.isSameLanguage("fr", "en"))
+        XCTAssertFalse(PageLanguage.isSameLanguage("zh-Hans", "zh-Hant"))
+        // The script only counts when both identifiers name one.
+        XCTAssertTrue(PageLanguage.isSameLanguage("zh-Hant", "zh-TW"))
+        XCTAssertFalse(PageLanguage.isSameLanguage("", "en"))
+    }
+
+    func testTheRememberedLanguageIsNormalized() {
+        XCTAssertEqual(PageLanguage.normalized("en-US"), "en")
+        XCTAssertEqual(PageLanguage.normalized("de"), "de")
+        XCTAssertEqual(PageLanguage.normalized("zh-Hant"), "zh-Hant")
+        // A region resolves to the script Chinese is written in there.
+        XCTAssertEqual(PageLanguage.normalized("zh-TW"), "zh-Hant")
+        XCTAssertNil(PageLanguage.normalized(""))
     }
 
     func testTheDeclaredLanguageAnswersWhenTheTextSaysNothing() {

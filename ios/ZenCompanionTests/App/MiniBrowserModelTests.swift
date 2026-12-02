@@ -53,6 +53,23 @@ final class MiniBrowserModelTests: XCTestCase {
         return prefs
     }
 
+    /// Waits for what the app started in a task of its own, instead of a fixed
+    /// delay that may run out before it or pass after it.
+    @discardableResult
+    private func waitUntil(
+        _ what: String,
+        timeout: Duration = .seconds(10),
+        until condition: @MainActor () -> Bool
+    ) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTFail("Timed out waiting for \(what)")
+        return false
+    }
+
     // MARK: - effectiveURL precedence
 
     func testEffectiveURLPrefersCurrentURLThenWebViewThenInitialThenTyped() {
@@ -114,6 +131,8 @@ final class MiniBrowserModelTests: XCTestCase {
     private final class CountingTranslationScript: PageTranslationScripting {
         private(set) var prepareCount = 0
         private(set) var begins: [Int] = []
+        private(set) var deliveries = 0
+        private(set) var restores = 0
 
         func prepare() async throws -> PageTranslationPreparation {
             prepareCount += 1
@@ -130,10 +149,24 @@ final class MiniBrowserModelTests: XCTestCase {
         }
 
         func deliver(run: Int, request: Int, items: [(index: Int, text: String?)]) async throws -> Int {
-            items.count
+            deliveries += items.count
+            return items.count
         }
 
-        func restore() async throws {}
+        func restore() async throws {
+            restores += 1
+        }
+    }
+
+    /// Answers every text at once, as a page's engine does.
+    @MainActor
+    private final class EchoTranslationEngine: PageTextTranslating {
+        func translate(
+            _ texts: [String],
+            each: @escaping @MainActor ([(index: Int, text: String)]) async throws -> Void
+        ) async throws {
+            try await each(texts.indices.map { (index: $0, text: "T:" + texts[$0]) })
+        }
     }
 
     /// A background tab has no session to translate with, so a site's "Always
@@ -161,19 +194,145 @@ final class MiniBrowserModelTests: XCTestCase {
 
         model.didLeaveScreen()
         model.translatePageIfNeeded()
-        try? await Task.sleep(for: .milliseconds(150))
+        // The decision runs in a task of its own: wait for the run to park
+        // itself rather than guess how long it takes.
+        await waitUntil("the run to wait for the tab", until: { translator.isWaitingForScreen })
         XCTAssertEqual(script.prepareCount, 0)
 
         model.pageDidBecomeActive()
-        let deadline = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < deadline, script.prepareCount == 0 {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        await waitUntil("the run to start on the front tab", until: { script.prepareCount == 1 })
 
         XCTAssertEqual(script.prepareCount, 1)
         // The run waits for Apple's session, as any run on screen does.
         XCTAssertEqual(translator.state, .preparing)
         XCTAssertNotNil(translator.request)
+    }
+
+    /// The page next to the one in front is woken so it can follow the finger,
+    /// but it is not the tab on screen: its automatic run waits for the reader
+    /// to swipe to it instead of asking for the session the front page owns.
+    func testANeighbourWokenInTheBackgroundWaitsForItsFirstLook() async {
+        let script = CountingTranslationScript()
+        let translator = PageTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "de"),
+            preferences: FakePreferences(),
+            availability: { _, _ in .installed }
+        )
+        let domain = "MiniBrowserModelTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: domain) }
+        let rules = SiteTranslationRuleStore(defaults: defaults)
+        rules.set(.always, for: "example.com")
+        let (model, _) = makeModel(initialURL: nil, siteTranslationRules: rules, translation: translator)
+        addTeardownBlock { await MainActor.run { translator.reset() } }
+
+        model.wake(onScreen: false)
+        model.currentURL = URL(string: "https://example.com/article")
+        model.translatePageIfNeeded()
+        await waitUntil("the run to wait for its first look", until: { translator.isWaitingForScreen })
+        XCTAssertEqual(script.prepareCount, 0)
+        XCTAssertNil(translator.request)
+
+        // The reader swipes to it: the deferred run starts here.
+        model.pageDidBecomeActive()
+        await waitUntil("the run to start on the front tab", until: { script.prepareCount == 1 })
+
+        XCTAssertEqual(script.prepareCount, 1)
+        XCTAssertEqual(translator.state, .preparing)
+        XCTAssertNotNil(translator.request)
+    }
+
+    /// WebKit hands a document back from its back/forward cache with the
+    /// translated text and the script state it went away with. The tab starts
+    /// it over, puts its own text back, and translates it again from the cache.
+    func testACachedDocumentStartsOverAndIsTranslatedAgain() async {
+        let script = CountingTranslationScript()
+        let translator = PageTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "de"),
+            preferences: FakePreferences(),
+            availability: { _, _ in .installed }
+        )
+        let domain = "MiniBrowserModelTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: domain) }
+        let rules = SiteTranslationRuleStore(defaults: defaults)
+        rules.set(.always, for: "example.com")
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/article")!,
+            siteTranslationRules: rules,
+            translation: translator
+        )
+        addTeardownBlock { await MainActor.run { translator.reset() } }
+
+        model.translatePageIfNeeded()
+        guard await waitUntil("the document's session", until: { translator.request != nil }),
+              let first = translator.request?.id else { return }
+        XCTAssertEqual(translator.state, .preparing)
+
+        // Back from the cache: the document is the one that went away, its
+        // translated text and script state still in it.
+        model.pageDidRestoreFromCache()
+        guard await waitUntil("the page to go back to its own text", until: { script.restores == 1 }) else { return }
+
+        // The rules apply to this address, so the same document starts again.
+        guard await waitUntil("the cached document's run", until: {
+            translator.request != nil && translator.request?.id != first
+        }) else { return }
+
+        XCTAssertEqual(script.prepareCount, 2)
+        XCTAssertEqual(translator.state, .preparing)
+    }
+
+    /// "Never translate" ends the tab's memory of translating the site, even
+    /// when the page on screen has nothing to put back: a later "Default" must
+    /// not bring the site's pages back translated on their own.
+    func testPickingNeverForgetsTheTabsMemoryOfTheSite() async {
+        let script = CountingTranslationScript()
+        let translator = PageTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "de"),
+            engine: EchoTranslationEngine(),
+            preferences: FakePreferences(),
+            availability: { _, _ in .installed }
+        )
+        let domain = "MiniBrowserModelTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: domain) }
+        let rules = SiteTranslationRuleStore(defaults: defaults)
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/article")!,
+            siteTranslationRules: rules,
+            translation: translator
+        )
+        addTeardownBlock { await MainActor.run { translator.reset() } }
+        // The fixtures have no web view; the tab's site is the one its page is
+        // on.
+        translator.host = { "example.com" }
+        model.currentURL = URL(string: "https://example.com/article")
+
+        await translator.translate()
+        translator.receive(PageTranslationTextRequest(run: script.begins.last ?? 0, request: 1, texts: ["One"]), site: nil)
+        let wrote = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < wrote, script.deliveries == 0 {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(translator.rememberedSite, "example.com")
+        // The page is its own again, so only the memory is left to clear.
+        translator.reset(host: "example.com")
+        XCTAssertEqual(translator.state, .idle)
+        XCTAssertEqual(translator.rememberedSite, "example.com")
+
+        rules.set(.never, for: "example.com")
+        model.siteTranslationRuleChanged(.never)
+        let cleared = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < cleared, translator.rememberedSite != nil {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+
+        XCTAssertNil(translator.rememberedSite)
+        XCTAssertEqual(translator.state, .idle)
     }
 
     // MARK: - Page menu tools

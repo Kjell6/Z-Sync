@@ -2,19 +2,57 @@
 import SwiftUI
 import Translation
 
+/// The batch reads running on the session the host handed out. Apple's session
+/// must not be used once its configuration changed, so the host ends these
+/// reads and waits for them before it opens a new one, even for the same pair.
+@MainActor
+final class PageSessionReads {
+    private var running: [UUID: Task<Void, Error>] = [:]
+
+    /// Reachable from a view's own stored state, which is built before the
+    /// modifier's body runs.
+    nonisolated init() {}
+
+    /// Runs one batch read, keeping it in hand until it ends. A cancelled read
+    /// stops asking Apple for more answers.
+    func run(_ body: @escaping @MainActor () async throws -> Void) async throws {
+        let id = UUID()
+        let read = Task { @MainActor in try await body() }
+        running[id] = read
+        defer { running[id] = nil }
+        try await withTaskCancellationHandler {
+            try await read.value
+        } onCancel: {
+            read.cancel()
+        }
+    }
+
+    /// Ends every read still going and waits for them: only then may the
+    /// session's configuration change.
+    func cancelAllAndWait() async {
+        let reads = Array(running.values)
+        for read in reads { read.cancel() }
+        for read in reads { _ = try? await read.value }
+    }
+}
+
 /// Apple's on-device translation for one open session. The session is only
 /// valid while the `translationTask` that handed it over is running.
 @available(iOS 18.0, *)
 final class ApplePageTextTranslator: PageTextTranslating {
     let session: TranslationSession
+    /// The host's record of reads still on this session, when it gave one, so
+    /// it can end them before the configuration changes.
+    private let reads: PageSessionReads?
 
     /// Every answer goes to the page as soon as Apple gives it. Waiting for a
     /// group made the paragraph the reader is looking at wait for the ones
     /// after it; the page writes each one the moment it arrives.
     static let flushSize = 1
 
-    init(session: TranslationSession) {
+    init(session: TranslationSession, reads: PageSessionReads? = nil) {
         self.session = session
+        self.reads = reads
     }
 
     func translate(
@@ -30,7 +68,14 @@ final class ApplePageTextTranslator: PageTextTranslating {
                 targetText: response.targetText
             )
         }
-        try await AppleBatchAnswers.read(answers, texts: texts, flushSize: Self.flushSize, each: each)
+        let work: @MainActor () async throws -> Void = {
+            try await AppleBatchAnswers.read(answers, texts: texts, flushSize: Self.flushSize, each: each)
+        }
+        if let reads {
+            try await reads.run(work)
+        } else {
+            try await work()
+        }
     }
 
     /// The framework's errors, in the ones the browser tells the reader about.
@@ -79,6 +124,10 @@ enum AppleBatchAnswers {
         // has answers that still belong to the page.
         var iterator = answers.makeAsyncIterator()
         while true {
+            // A read the host ended must not step the session again: Apple's
+            // session is unusable once its configuration changed, and it is
+            // waiting for this read to finish before it changes.
+            if Task.isCancelled { return }
             let answer: S.Element
             do {
                 guard let next = try await iterator.next() else { break }
@@ -146,6 +195,9 @@ private struct PageTranslationSessionHost: ViewModifier {
     /// older request is handed back with that request's id, so the translator
     /// can refuse it instead of consuming the newer job's request.
     @State private var configurationRequestID: UUID?
+    /// The reads still running on the session this host handed out. They must
+    /// be over before the configuration changes.
+    @State private var reads = PageSessionReads()
 
     func body(content: Content) -> some View {
         // Captured by value with the configuration: the task for an older
@@ -155,7 +207,7 @@ private struct PageTranslationSessionHost: ViewModifier {
             .translationTask(configuration) { session in
                 guard let sessionRequestID else { return }
                 await translator.resume(
-                    with: ApplePageTextTranslator(session: session),
+                    with: ApplePageTextTranslator(session: session, reads: reads),
                     requestID: sessionRequestID
                 )
             }
@@ -163,15 +215,27 @@ private struct PageTranslationSessionHost: ViewModifier {
                 // Also on first appearance: the browser may have been
                 // dismissed and shown again while a run waits for its session,
                 // and this host starts with no configuration at all.
-                guard let request else { return }
-                let source = Locale.Language(identifier: request.source)
-                let target = Locale.Language(identifier: request.target)
-                configurationRequestID = request.id
-                if configuration?.source == source, configuration?.target == target {
-                    // The same languages again: re-open the session for this job.
-                    configuration?.invalidate()
-                } else {
-                    configuration = TranslationSession.Configuration(source: source, target: target)
+                let source = request.map { Locale.Language(identifier: $0.source) }
+                let target = request.map { Locale.Language(identifier: $0.target) }
+                Task { @MainActor in
+                    // Apple treats using a session after its configuration
+                    // changed as a fatal error. A batch read suspended on the
+                    // old session would still step it after the change, so the
+                    // reads are ended and waited for first: for a run that
+                    // ended, a new run, and a new language pair alike.
+                    await reads.cancelAllAndWait()
+                    // The run may have ended, or a newer one taken over, while
+                    // the reads finished: its request is not this one to open.
+                    guard translator.request?.id == request?.id else { return }
+                    guard let request, let source, let target else { return }
+                    configurationRequestID = request.id
+                    if configuration?.source == source, configuration?.target == target {
+                        // The same languages again: re-open the session for
+                        // this job.
+                        configuration?.invalidate()
+                    } else {
+                        configuration = TranslationSession.Configuration(source: source, target: target)
+                    }
                 }
             }
     }

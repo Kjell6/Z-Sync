@@ -760,7 +760,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
 
     private var translateLabel: LocalizedStringKey {
         switch model.translation.state {
-        case .preparing, .translating: "browser.translate.working"
+        // A tap while it works cancels the run and puts the page back, so the
+        // row says what it does rather than what is happening.
+        case .preparing, .translating: "browser.translate.cancel"
         case .translated: "browser.translate.original"
         case .idle, .failed: "browser.translate.page"
         }

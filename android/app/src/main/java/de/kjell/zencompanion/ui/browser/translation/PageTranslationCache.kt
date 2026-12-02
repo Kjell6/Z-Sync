@@ -21,12 +21,13 @@ const val PageTranslationCacheLifetimeMs = 10 * 60 * 1000L
  *
  * Coroutines from several tabs reach this, on and off the main thread, so all
  * of it is guarded by one lock. [now] is a parameter so a test can move the
- * clock instead of waiting ten minutes.
+ * clock instead of waiting ten minutes; it has to be monotonic, since a wall
+ * clock the reader moves would otherwise expire a site's answers early.
  */
 class PageTranslationCache(
     private val limit: Int = PageTranslationCacheLimit,
     private val lifetimeMs: Long = PageTranslationCacheLifetimeMs,
-    private val now: () -> Long = System::currentTimeMillis,
+    private val now: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     /** One answer, named the way the page asks for it. */
     private data class Key(
@@ -46,9 +47,16 @@ class PageTranslationCache(
     /** When each site was last used: its answers go ten minutes after that. */
     private val siteUsed = HashMap<String, Long>()
 
+    /** How many answers each site still holds, so a site leaves with its last one. */
+    private val siteAnswers = HashMap<String, Int>()
+
     /** How many answers the cache holds, across every site. */
     val size: Int
         get() = synchronized(lock) { entries.size }
+
+    /** How many sites the cache still tracks, for the eviction test. */
+    internal val siteCount: Int
+        get() = synchronized(lock) { siteUsed.size }
 
     /**
      * The translation of [text] on [site] for this pair, when one is still
@@ -72,13 +80,16 @@ class PageTranslationCache(
         synchronized(lock) {
             val key = key(site, source, target, text) ?: return
             expireIfStale(key.site)
-            entries[key] = translation
+            if (entries.put(key, translation) == null) {
+                siteAnswers[key.site] = (siteAnswers[key.site] ?: 0) + 1
+            }
             siteUsed[key.site] = now()
             // One long page must not push every other site out for good: the
             // answer read longest ago is the one that goes.
             while (entries.size > limit) {
                 val eldest = entries.keys.firstOrNull() ?: break
                 entries.remove(eldest)
+                dropAnswer(eldest.site)
             }
         }
     }
@@ -88,7 +99,22 @@ class PageTranslationCache(
         synchronized(lock) {
             entries.clear()
             siteUsed.clear()
+            siteAnswers.clear()
         }
+    }
+
+    /**
+     * One answer of [site] is gone. A site whose last answer left is no site
+     * any more: keeping it tracked would hold a name and a time nobody uses.
+     */
+    private fun dropAnswer(site: String) {
+        val left = (siteAnswers[site] ?: 1) - 1
+        if (left > 0) {
+            siteAnswers[site] = left
+            return
+        }
+        siteAnswers.remove(site)
+        siteUsed.remove(site)
     }
 
     /**
@@ -99,6 +125,7 @@ class PageTranslationCache(
         val used = siteUsed[site] ?: return
         if (now() - used <= lifetimeMs) return
         siteUsed.remove(site)
+        siteAnswers.remove(site)
         entries.keys.removeAll { it.site == site }
     }
 

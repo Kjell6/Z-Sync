@@ -738,6 +738,10 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard persisted else { return }
         currentDocumentURL = nil
         startOver(for: webView?.url)
+        // The document came back translated, with the script state that
+        // translated it: the tab starts it over and puts its own text back, and
+        // the rules decide whether to translate it again.
+        model?.pageDidRestoreFromCache()
     }
 
     /// The page gave itself a new address without loading a new document: a

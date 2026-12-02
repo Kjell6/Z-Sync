@@ -45,8 +45,11 @@ final class PageTranslationCache {
     private final class Entry {
         let key: Key
         var text: String
-        /// The entry used after this one, and the one used before it.
-        var newer: Entry?
+        /// The entry used after this one, and the one used before it. `newer`
+        /// is weak: the dictionary already keeps every entry, and two strong
+        /// links between neighbours would make each pair keep itself alive
+        /// after both left the cache.
+        weak var newer: Entry?
         var older: Entry?
 
         init(key: Key, text: String) {
@@ -57,19 +60,24 @@ final class PageTranslationCache {
 
     private let limit: Int
     private let lifetime: TimeInterval
-    /// The clock the expiry reads, so a test can move it forward.
-    private let now: () -> Date
+    /// The clock the expiry reads, in seconds that only move forward, so a
+    /// phone whose date changes does not make every answer expire at once or
+    /// live forever. A test hands its own in.
+    private let now: () -> TimeInterval
 
     private var entries: [Key: Entry] = [:]
     private var newest: Entry?
     private var oldest: Entry?
     /// When each site was last used: its entries go ten minutes after that.
-    private var siteUsed: [String: Date] = [:]
+    private var siteUsed: [String: TimeInterval] = [:]
+    /// How many entries each site has, so the last one going can drop the
+    /// site's time with it instead of keeping every host ever used.
+    private var entriesPerSite: [String: Int] = [:]
 
     init(
         limit: Int = PageTranslationCache.limit,
         lifetime: TimeInterval = PageTranslationCache.lifetime,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.limit = limit
         self.lifetime = lifetime
@@ -78,6 +86,10 @@ final class PageTranslationCache {
 
     /// How many answers the cache holds, across every site.
     var count: Int { entries.count }
+
+    /// How many sites the cache still keeps a last-use time for. A site whose
+    /// entries all went is not one of them.
+    var siteCount: Int { siteUsed.count }
 
     /// The translation of [text] on [site] for this pair, when one is still
     /// good. Reading it counts as using the site and the entry.
@@ -102,6 +114,7 @@ final class PageTranslationCache {
         } else {
             let entry = Entry(key: key, text: translation)
             entries[key] = entry
+            entriesPerSite[key.site, default: 0] += 1
             pushNewest(entry)
         }
         siteUsed[key.site] = now()
@@ -116,6 +129,7 @@ final class PageTranslationCache {
     func removeAll() {
         entries.removeAll()
         siteUsed.removeAll()
+        entriesPerSite.removeAll()
         newest = nil
         oldest = nil
     }
@@ -123,8 +137,7 @@ final class PageTranslationCache {
     /// A site nobody has used for ten minutes starts over: a page reopened the
     /// next day is worth translating again, and its words may read differently.
     private func expireIfStale(site: String) {
-        guard let used = siteUsed[site], now().timeIntervalSince(used) > lifetime else { return }
-        siteUsed[site] = nil
+        guard let used = siteUsed[site], now() - used > lifetime else { return }
         for key in entries.keys.filter({ $0.site == site }) {
             guard let entry = entries[key] else { continue }
             remove(entry)
@@ -147,6 +160,16 @@ final class PageTranslationCache {
     private func remove(_ entry: Entry) {
         unlink(entry)
         entries[entry.key] = nil
+        // The host's last entry takes its last-use time with it: the cache
+        // must not keep a name for every site it ever saw.
+        let site = entry.key.site
+        let left = (entriesPerSite[site] ?? 1) - 1
+        if left <= 0 {
+            entriesPerSite[site] = nil
+            siteUsed[site] = nil
+        } else {
+            entriesPerSite[site] = left
+        }
     }
 
     private func unlink(_ entry: Entry) {

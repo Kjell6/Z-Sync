@@ -444,10 +444,11 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             return
         }
         // A long-pressed link already shows as a preview: the lift that ends
-        // the press must not follow it in the page behind the card too. The
-        // guard lives for one release only: a press that never navigates must
-        // not cancel a later tap on the same link.
+        // the press must not follow it in the page behind the card too. Only
+        // that release, the peek's end, or age consumes the guard: an ad
+        // frame loading between the press and its lift must not.
         if let peekedLink {
+            let age = Date().timeIntervalSince(peekedLink.at)
             let target = navigationAction.request.url
             // The press that raised the card is still showing its link: this
             // is its own release, however long the finger stayed down.
@@ -455,12 +456,15 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             if let peeking = MainActor.assumeIsolated({ model?.peekingLink }), let target {
                 stillPeeking = PageTitle.sameDocument(peeking, target)
             }
-            self.peekedLink = nil
             let isRelease = navigationAction.navigationType == .linkActivated
                 && target.map { PageTitle.sameDocument(peekedLink.url, $0) } == true
-            if isRelease, stillPeeking || Date().timeIntervalSince(peekedLink.at) < 0.6 {
+            if isRelease, stillPeeking || age < 0.6 {
+                self.peekedLink = nil
                 decisionHandler(.cancel, preferences)
                 return
+            }
+            if age >= 0.6 {
+                self.peekedLink = nil
             }
         }
         if navigationAction.targetFrame?.isMainFrame == true,
@@ -855,8 +859,6 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         // cannot take the previous document's late answer.
         pageGeneration += 1
         startOver(for: webView.url)
-        // A document is committed: the press that peeked a link is over.
-        peekedLink = nil
         DispatchQueue.main.async {
             self.model?.pageDidCommit()
             // A new document starts at 100%: this lands before the page is
@@ -902,8 +904,6 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         navigationInFlight = false
-        // The navigation the press could have become is over.
-        peekedLink = nil
         DispatchQueue.main.async {
             self.model?.isLoading = false
             self.finishRefresh()

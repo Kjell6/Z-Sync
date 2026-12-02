@@ -272,7 +272,12 @@ private struct SpacePeekCard: View {
             guard !shown else { return }
             let start = ContinuousClock.now
             while !painted, ContinuousClock.now - start < Self.revealWait {
-                try? await Task.sleep(for: .milliseconds(16))
+                do {
+                    try await Task.sleep(for: .milliseconds(16))
+                } catch {
+                    // Gone before it was revealed: nothing to show.
+                    return
+                }
             }
             guard !Task.isCancelled, !shown else { return }
             reveal()

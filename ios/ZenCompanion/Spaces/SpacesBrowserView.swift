@@ -722,8 +722,11 @@ struct SpacesBrowserView: View {
     }
 
     /// The first browser waits for the content-blocking question; every
-    /// later one opens at once.
+    /// later one opens at once. Any preview still up ends first, so no live
+    /// preview is left hidden behind the cover; the preview's own "Open as
+    /// page" has already taken it down, and this call does nothing then.
     private func show(_ session: BrowserTabSession) {
+        openPages.endPeek()
         if ContentBlocker.shared.asked {
             presentCover { browserSession = session }
         } else {

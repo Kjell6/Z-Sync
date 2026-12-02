@@ -324,6 +324,8 @@ final class OpenPagesStore: MiniBrowserPageHost {
         model.host = self
         model.allowsNormalTabs = allowsNormalTabs
         model.canSave = canSave
+        // Looked at, not opened: a preview writes no browser history.
+        model.isPreview = true
         // A link from a private page is previewed privately, in that page's
         // own store, so it sees the same sign-ins and leaves nothing behind.
         if case .link(let opener) = origin {
@@ -369,10 +371,13 @@ final class OpenPagesStore: MiniBrowserPageHost {
         released(peekOrigin)
         peek = nil
         peekOrigin = nil
-        return insert(
+        let page = insert(
             OpenPage(model: model, openedFromSpace: false, lastUsedAt: now()),
             after: nil
         )
+        // It is a page now: the address it was showing counts as a visit.
+        model.recordVisitOnceAsPage()
+        return page
     }
 
     /// A link preview taken into the page it was pressed in: that page becomes

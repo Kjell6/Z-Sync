@@ -373,16 +373,27 @@ enum ReaderExtractor {
     }
 }
 
-/// One row of the address field's list: a page from the history, or a phrase
-/// the engine suggests. The id is the row's own content, so a row that stays
-/// in the list keeps its identity when the rows around it change.
+/// One row of the address field's list: a page from the history, a phrase
+/// the engine suggests, or the one row the field always has — what the typed
+/// text itself would do.
 struct AddressSuggestion: Identifiable, Equatable {
     /// The page the row opens, or nil for a search phrase.
     let visit: BrowserVisit?
     /// What the row prints: the page's name, or the phrase itself.
     let text: String
+    /// The text the row puts in the field and submits, for the row that acts on
+    /// what was typed ("Go to example.com"). Nil for the rows that name a page
+    /// or a phrase.
+    var submit: String? = nil
+    /// The glyph before the text. Nil draws the page's favicon, or a magnifier
+    /// for a phrase.
+    var symbol: String? = nil
 
-    var id: String { visit.map { "history:\($0.url)" } ?? "search:\(text)" }
+    var id: String {
+        if let visit { return "history:\(visit.url)" }
+        if let submit { return "action:\(submit)" }
+        return "search:\(text)"
+    }
 
     static func page(_ visit: BrowserVisit) -> AddressSuggestion {
         AddressSuggestion(visit: visit, text: visit.title.isEmpty ? visit.host : visit.title)
@@ -390,6 +401,28 @@ struct AddressSuggestion: Identifiable, Equatable {
 
     static func phrase(_ text: String) -> AddressSuggestion {
         AddressSuggestion(visit: nil, text: text)
+    }
+
+    /// What the typed text opens: an address, shown by its host, or the phrase
+    /// searched for. The one row that has to be there: an address is never sent
+    /// to the engine and a fresh install has no history, so without it the
+    /// field opened onto nothing at all.
+    static func typed(_ text: String, isAddress: Bool) -> AddressSuggestion {
+        if isAddress {
+            let host = URL(string: text)?.host ?? text
+            return AddressSuggestion(
+                visit: nil,
+                text: String(localized: "browser.go_to \(host)"),
+                submit: text,
+                symbol: "arrow.right"
+            )
+        }
+        return AddressSuggestion(
+            visit: nil,
+            text: String(localized: "browser.error.search_for \(text)"),
+            submit: text,
+            symbol: "magnifyingglass"
+        )
     }
 }
 
@@ -478,7 +511,18 @@ final class MiniBrowserModel {
             [$0.title.lowercased(), $0.displayAddress.lowercased()]
         })
         let unseen = suggestions.filter { named.insert($0.lowercased()).inserted }
-        return rows + SearchSuggestions.fitting(unseen, beside: rows.count).map(AddressSuggestion.phrase)
+        let listed = rows + SearchSuggestions.fitting(unseen, beside: rows.count).map(AddressSuggestion.phrase)
+        guard listed.isEmpty, let typedRow else { return listed }
+        return [typedRow]
+    }
+
+    /// The row that says what the text in the field would do. Only when nothing
+    /// else is offered: a typed address never goes to the engine, and a fresh
+    /// install has no history, so the sheet would otherwise hold no rows at all.
+    private var typedRow: AddressSuggestion? {
+        let text = addressText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        return .typed(text, isAddress: BrowserInput.typedURL(text) != nil)
     }
 
     /// Set while a suggestion was just chosen or the field was submitted, so

@@ -76,6 +76,9 @@ struct ClosedPagesView: View {
                 } label: {
                     Text("archive.clear")
                 }
+                // The cancel role is dropped from the popup iOS 26 draws this
+                // as, so the way back is a plain button.
+                Button("common.cancel") {}
             } message: {
                 Text("archive.clear_message")
             }

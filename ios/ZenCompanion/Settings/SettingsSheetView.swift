@@ -11,7 +11,6 @@ import SwiftUI
 struct SettingsSheet: View {
     let account: AccountSnapshot?
     let loadError: String?
-    let scheme: ColorScheme
     var normalTabsCapability: NormalTabsCapability = .absent
     /// Called right after the user picks the essentials-per-row count, so the
     /// start-page grid re-renders immediately instead of on dismissal.
@@ -21,6 +20,11 @@ struct SettingsSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Read here, not handed in: a sheet is its own presentation and must wear
+    /// the appearance it is shown in, like the archive and downloads sheets.
+    /// A value captured when the sheet was built could stay behind the system
+    /// appearance, leaving a light sheet under a dark navigation bar.
+    @Environment(\.colorScheme) private var scheme
     @State private var model = SettingsModel()
     @State private var isShowingSignOutConfirm: Bool = false
     @State private var isShowingWhatsNew: Bool = false

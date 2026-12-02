@@ -62,10 +62,15 @@ struct NativeAddressField: UIViewRepresentable {
         if field.text != text {
             field.text = text
         }
+        // The keyboard follows the chrome's state, but never from inside the
+        // update: `becomeFirstResponder` asks SwiftUI for the focus item, which
+        // runs the view graph again and comes back here, still not first
+        // responder, and asks once more — a main thread pinned at 100% with the
+        // app frozen. Asking outside the update, once per change, breaks it.
         if isFocused, !field.isFirstResponder {
-            field.becomeFirstResponder()
+            context.coordinator.requestFocus(field, focused: true)
         } else if !isFocused, field.isFirstResponder {
-            field.resignFirstResponder()
+            context.coordinator.requestFocus(field, focused: false)
         }
     }
 
@@ -80,9 +85,32 @@ struct NativeAddressField: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextFieldDelegate {
         var parent: NativeAddressField
+        /// A focus change is waiting for the next runloop turn.
+        private var focusRequestPending = false
 
         init(_ parent: NativeAddressField) {
             self.parent = parent
+        }
+
+        /// Takes or gives up first responder one turn after the update that
+        /// asked for it. One request at a time, so a re-entrant update cannot
+        /// pile another one on top.
+        func requestFocus(_ field: UITextField, focused: Bool) {
+            guard !focusRequestPending else { return }
+            focusRequestPending = true
+            DispatchQueue.main.async { [weak self, weak field] in
+                guard let self, let field, field.window != nil else {
+                    self?.focusRequestPending = false
+                    return
+                }
+                self.focusRequestPending = false
+                // The screen may have changed its mind while this waited.
+                if focused, self.parent.isFocused, !field.isFirstResponder {
+                    field.becomeFirstResponder()
+                } else if !focused, !self.parent.isFocused, field.isFirstResponder {
+                    field.resignFirstResponder()
+                }
+            }
         }
 
         @objc func editingChanged(_ field: UITextField) {

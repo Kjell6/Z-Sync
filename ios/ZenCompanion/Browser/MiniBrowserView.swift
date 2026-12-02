@@ -153,9 +153,12 @@ struct MiniBrowserView: View {
     private var model: MiniBrowserModel { pages.active?.model ?? placeholder }
 
     /// A loaded page steps back behind the address sheet while it is edited.
-    /// A new page has nothing to step back.
+    /// A new page has nothing to step back. "Loaded" is not `pageURL != nil`:
+    /// a typed `data:` string, an `about:` page or a failed load has a document
+    /// on screen and no address the model kept, and it was the one page that
+    /// stayed full screen under the sheet — a black wall on a dark page.
     private var pageRecedes: Bool {
-        addressEditing && model.pageURL != nil && !showOverview && !pageFloats && !revealingNewPage
+        addressEditing && !model.opensWithSearch && !showOverview && !pageFloats && !revealingNewPage
     }
 
     /// The receded page keeps a 12pt margin on each side.
@@ -317,6 +320,7 @@ struct MiniBrowserView: View {
                 onClose: { leaveBrowser() },
                 addressEditing: addressEditing,
                 onPickSuggestion: pickSuggestion,
+                onPickAddress: pickAddress,
                 onPickVisit: pickVisit,
                 onOpenPages: openOverview,
                 overviewShown: overviewControls,
@@ -1679,6 +1683,14 @@ private extension MiniBrowserView {
 
     private func pickSuggestion(_ suggestion: String) {
         model.selectSuggestion(suggestion)
+        endAddressEditing(afterSubmit: true)
+    }
+
+    /// The list's own row for what was typed runs the Return key's path, so
+    /// "example.com" opens as an address and a phrase searches.
+    private func pickAddress(_ text: String) {
+        model.addressText = text
+        model.submitAddress()
         endAddressEditing(afterSubmit: true)
     }
 

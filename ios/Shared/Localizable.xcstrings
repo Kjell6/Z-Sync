@@ -772,6 +772,17 @@
         }
       }
     },
+    "browser.go_to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to %@"
+          }
+        }
+      }
+    },
     "browser.error.host_not_found.message": {
       "extractionState": "manual",
       "localizations": {
@@ -1519,6 +1530,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Browsing History"
+          }
+        }
+      }
+    },
+    "history.today": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today"
+          }
+        }
+      }
+    },
+    "history.yesterday": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yesterday"
           }
         }
       }
@@ -2993,6 +3024,7 @@
             "value": "Request Desktop Site"
           }
         }
+
       }
     },
     "browser.find_on_page": {

@@ -168,6 +168,14 @@ final class MiniBrowserWebView: WKWebView {
         var insets = obscuredContentInsets
         insets.bottom = target
         obscuredContentInsets = insets
+        // The obscuring inset ends the layout viewport above the bar but adds
+        // nothing to the scroll range: a page laid out to fill the viewport kept
+        // its last lines in the strip the bar covers, and there was nothing left
+        // to scroll. The content inset adds that range, so the end of the page
+        // can always be brought above the glass. Both follow the same clearance,
+        // so fixed banners and the last paragraph end in the same place.
+        scrollView.contentInset.bottom = target
+        scrollView.verticalScrollIndicatorInsets.bottom = target
 
         // The offset WebKit settles on is not known synchronously: it may
         // clamp during the next layout pass instead.

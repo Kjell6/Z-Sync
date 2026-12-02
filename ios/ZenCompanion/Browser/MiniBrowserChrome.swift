@@ -99,6 +99,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
     var addressEditing = false
     /// A tapped suggestion goes through the same submit path as typed text.
     var onPickSuggestion: (String) -> Void
+    /// The row that acts on what was typed opens it the way Return does.
+    var onPickAddress: (String) -> Void = { _ in }
     /// A page from the history, picked from the list.
     var onPickVisit: (BrowserVisit) -> Void
     /// Opens the overview of the open pages.
@@ -332,7 +334,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// as in most browsers.
     private func suggestionRow(_ row: AddressSuggestion, last: Bool) -> some View {
         Button {
-            if let visit = row.visit {
+            if let submit = row.submit {
+                onPickAddress(submit)
+            } else if let visit = row.visit {
                 onPickVisit(visit)
             } else {
                 onPickSuggestion(row.text)
@@ -343,7 +347,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     if let visit = row.visit {
                         Favicon(urlString: visit.url, size: 18)
                     } else {
-                        Image(systemName: "magnifyingglass")
+                        Image(systemName: row.symbol ?? "magnifyingglass")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(ink.opacity(0.45))
                     }

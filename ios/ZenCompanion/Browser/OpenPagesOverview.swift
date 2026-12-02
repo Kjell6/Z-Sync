@@ -94,6 +94,23 @@ struct PageDeckGeometry {
 
     private var focusScale: CGFloat { min(Self.focusScale, fitScale) }
 
+    /// How far the fan of cards spreads sideways, as a share of the design's
+    /// own spread. Measured in fractions of the width, the fan spreads a card
+    /// right past the one in front on a short screen: sideways an iPhone left
+    /// two thirds of the neighbour visible, and a dark page behind a dark one
+    /// read as the focused card drawn twice. There the fan keeps to a share of
+    /// the card's *height* instead, which is what the eye reads as the card's
+    /// size. Upright the two agree and this is 1, so the deck looks as before.
+    private var spreadScale: CGFloat {
+        let naturalTuck = Self.behindSpread * screen.width * (1 - pow(Self.behindGrowth, -1))
+        let wantedTuck = cardSize.height * Self.behindSliver
+        guard naturalTuck > 0 else { return 1 }
+        return min(1, max(0.18, wantedTuck / naturalTuck))
+    }
+
+    /// The strip of a card behind that stays visible under the one in front.
+    private static let behindSliver: CGFloat = 0.145
+
     /// The focused card's middle: the usual place while the card clears its
     /// name and the buttons there, otherwise the middle of the room between
     /// them. A short window can need the move before the card has to shrink.
@@ -114,7 +131,7 @@ struct PageDeckGeometry {
         let offset = index - focus
         let scale = focusScale + Self.scaleStep * min(2, max(-4, offset))
         let size = CGSize(width: screen.width * scale, height: pageHeight * scale)
-        let left = screen.width * Self.left(at: min(3, offset))
+        let left = screen.width * Self.left(at: min(3, offset), spread: spreadScale)
         return CGRect(
             x: left + endShift(focus: focus),
             y: middleY - size.height / 2,
@@ -132,10 +149,10 @@ struct PageDeckGeometry {
         return (centered - screen.width * Self.restingLeft) * eased
     }
 
-    private static func left(at offset: CGFloat) -> CGFloat {
+    private static func left(at offset: CGFloat, spread: CGFloat = 1) -> CGFloat {
         offset < 0
-            ? restingLeft + behindSpread * (pow(behindGrowth, offset) - 1)
-            : restingLeft + aheadSpread * (pow(aheadGrowth, offset) - 1)
+            ? restingLeft + behindSpread * spread * (pow(behindGrowth, offset) - 1)
+            : restingLeft + aheadSpread * spread * (pow(aheadGrowth, offset) - 1)
     }
 }
 
@@ -974,13 +991,20 @@ struct OpenPageShot: View {
         ZStack {
             (page.model.themeColor ?? Palette.background(scheme))
             if let image = page.shot {
-                Color.clear
-                    .overlay(alignment: .top) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
-                    }
-                    .clipped()
+                GeometryReader { proxy in
+                    // As wide as the card, its own height, from the top: a
+                    // browser thumbnail. Filling the card instead blew a
+                    // picture taken sideways up into a portrait card (and the
+                    // reverse), so the page showed as huge fragments — the
+                    // "same page twice, at two sizes" a device test saw.
+                    Image(uiImage: image)
+                        .resizable()
+                        .frame(
+                            width: proxy.size.width,
+                            height: proxy.size.width * image.size.height / max(image.size.width, 1)
+                        )
+                }
+                .clipped()
             } else if let url = page.url {
                 Favicon(urlString: url.absoluteString, size: 36)
             }

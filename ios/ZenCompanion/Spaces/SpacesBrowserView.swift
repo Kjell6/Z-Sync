@@ -419,7 +419,6 @@ struct SpacesBrowserView: View {
                 SettingsSheet(
                     account: account,
                     loadError: model.loadError,
-                    scheme: scheme,
                     normalTabsCapability: model.snapshot.normalTabsCapability,
                     onEssentialsColumnsChange: { model.setEssentialsColumns($0) },
                     onSignIn: { onPresentSignIn() }

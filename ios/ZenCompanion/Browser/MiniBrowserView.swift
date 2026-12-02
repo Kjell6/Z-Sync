@@ -775,6 +775,7 @@ struct MiniBrowserView: View {
             reveal: overviewReveal,
             aheadReveal: aheadReveal,
             topInset: pageFrame.minY,
+            pageBottomInset: pageBottomClearance,
             bottomClearance: MiniBrowserChromeMetrics.overviewDockHeight + MiniBrowserChromeMetrics.overviewDockLift
                 + chromeBottomPadding + 10,
             onOpenSettings: onOpenSettings,
@@ -803,6 +804,10 @@ struct MiniBrowserView: View {
             floatingPageShape
                 .fill(sheetBackground)
                 .shadow(color: .black.opacity(0.26), radius: 20, x: -4.4, y: 0)
+                // Only the page's content lies under the card. The strip the
+                // bar floats over is not part of it, and a page-coloured tail
+                // under every card read as a band beneath the picture.
+                .padding(.bottom, pageBottomClearance)
                 .opacity(Double(overviewReveal))
         }
     }
@@ -1048,13 +1053,21 @@ private extension MiniBrowserView {
     /// Where the page has to be to lie exactly on its card.
     private func cardPose() -> PageCardPose? {
         guard screenSize.width > 0, screenSize.height > 0 else { return nil }
-        let deck = PageDeckGeometry(screen: screenSize, count: CGFloat(pages.pages.count), topInset: pageFrame.minY)
+        let deck = PageDeckGeometry(
+            screen: screenSize,
+            count: CGFloat(pages.pages.count),
+            topInset: pageFrame.minY,
+            bottomInset: pageBottomClearance
+        )
         let place = CGFloat(activeDeckIndex)
         let card = deck.frame(index: place, focus: place)
         let scale = card.width / screenSize.width
         return PageCardPose(
             x: card.midX - screenSize.width / 2,
-            y: card.maxY - screenSize.height,
+            // The page's own content, not the whole layer, meets the card's
+            // bottom: the strip the floating chrome sits over is not part of
+            // the picture a card holds.
+            y: card.maxY - screenSize.height + pageBottomClearance * scale,
             scale: scale,
             corner: PageDeckGeometry.cornerRadius / scale
         )
@@ -1432,13 +1445,18 @@ private extension MiniBrowserView {
     private func newPageStartPose() -> PageCardPose? {
         guard screenSize.width > 0, screenSize.height > 0 else { return nil }
         let count = pages.pages.count
-        let deck = PageDeckGeometry(screen: screenSize, count: CGFloat(count), topInset: pageFrame.minY)
+        let deck = PageDeckGeometry(
+            screen: screenSize,
+            count: CGFloat(count),
+            topInset: pageFrame.minY,
+            bottomInset: pageBottomClearance
+        )
         let last = CGFloat(max(0, count - 1))
         let card = deck.frame(index: last, focus: last - 1)
         let scale = card.width / screenSize.width
         return PageCardPose(
             x: card.midX - screenSize.width / 2,
-            y: card.maxY - screenSize.height,
+            y: card.maxY - screenSize.height + pageBottomClearance * scale,
             scale: scale,
             corner: PageDeckGeometry.cornerRadius / scale
         )

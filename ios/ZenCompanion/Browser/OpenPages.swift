@@ -833,15 +833,60 @@ final class OpenPagesStore: MiniBrowserPageHost {
     /// overview and is not held on to.
     @discardableResult
     func capture(_ page: OpenPage) async -> UIImage? {
+        guard let image = await snapshot(page) else { return nil }
+        keep(image, for: page)
+        return image
+    }
+
+    /// The page as it looks now, whole. Only the web view is drawn, so the bar
+    /// and menus never end up in it, and it has to be on screen.
+    private func snapshot(_ page: OpenPage) async -> UIImage? {
         guard let webView = page.model.webView, webView.window != nil,
               webView.bounds.width > 0, webView.bounds.height > 0 else { return nil }
-        guard let image = try? await webView.takeSnapshot(configuration: WKSnapshotConfiguration()) else { return nil }
+        return try? await webView.takeSnapshot(configuration: WKSnapshotConfiguration())
+    }
+
+    /// The page keeps a small copy; the full picture comes back for the zoom
+    /// into the overview and is not held on to.
+    private func keep(_ image: UIImage, for page: OpenPage) {
         let small = Self.shrunk(image)
         page.shot = small
         page.shotStored = false
         // The page may have been closed while the snapshot was on its way.
         if page.isKept, self.page(page.id) != nil { writeShot(small, of: page) }
-        return image
+    }
+
+    /// A picture with nothing on it: one flat colour, which is what a web view
+    /// looks like for a moment while it lays itself out again.
+    private static func looksEmpty(_ image: UIImage) -> Bool {
+        guard let cgImage = image.cgImage else { return false }
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(
+                    data: buffer.baseAddress,
+                    width: side,
+                    height: side,
+                    bitsPerComponent: 8,
+                    bytesPerRow: side * 4,
+                    space: space,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return false }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return false }
+        var low = 255
+        var high = 0
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            for channel in 0..<3 {
+                let value = Int(pixels[index + channel])
+                low = min(low, value)
+                high = max(high, value)
+            }
+        }
+        return high - low <= 6
     }
 
     private static func shrunk(_ image: UIImage) -> UIImage {
@@ -849,6 +894,35 @@ final class OpenPagesStore: MiniBrowserPageHost {
         let size = CGSize(width: shotWidth, height: image.size.height * shotWidth / image.size.width)
         return UIGraphicsImageRenderer(size: size).image { _ in
             image.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    /// Takes the picture of every page still on screen again, for cards of the
+    /// shape `cardAspect` (height over width). A card is the page at the size
+    /// the window gives it now: turning the iPhone changes that shape, and the
+    /// picture kept was the old one — letterboxed at the top of a taller card,
+    /// or clipped in a wider one, until the page was opened again. A picture
+    /// that already has the card's shape stays, as does every picture of a
+    /// page with no live view.
+    func refreshShots(cardAspect: CGFloat) async {
+        guard cardAspect > 0.05 else { return }
+        for page in pages where page.model.webView != nil {
+            if let shot = page.shot,
+               abs(shot.size.height / max(shot.size.width, 1) - cardAspect) <= cardAspect * 0.04 {
+                continue
+            }
+            // A rotation leaves the web view unpainted for a moment, and its
+            // page can be reloading. A blank picture must not take the place
+            // of the page's own, so the old one stays while this looks again,
+            // with more air as the page settles.
+            for attempt in 0..<20 {
+                guard !Task.isCancelled else { return }
+                if let image = await snapshot(page), !Self.looksEmpty(image) {
+                    keep(image, for: page)
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(attempt < 4 ? 200 : 400))
+            }
         }
     }
 

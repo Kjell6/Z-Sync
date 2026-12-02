@@ -99,29 +99,19 @@ struct ClosedPagesView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            // A List, not a stack of cards: the swipe to delete an entry is the
-            // system's own, and only a List has it.
+            // A List, not a stack of cards: the rows keep the card's shape and
+            // the swipe to delete an entry stays inside it.
             List {
                 ForEach(store.entries) { page in
-                    Button {
-                        onOpen(page)
-                    } label: {
+                    SwipeToDeleteRow(
+                        scheme: scheme,
+                        onOpen: { onOpen(page) },
+                        onDelete: { store.remove(id: page.id) }
+                    ) {
                         ClosedPageRow(page: page)
                     }
-                    .buttonStyle(PressedButtonStyle())
                     .listRowBackground(Palette.cell(scheme))
                     .listRowSeparatorTint(Palette.separator(scheme))
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button(role: .destructive) {
-                            store.remove(id: page.id)
-                        } label: {
-                            Label {
-                                Text("history.delete")
-                            } icon: {
-                                Image(systemName: "trash")
-                            }
-                        }
-                    }
                 }
             }
             .listStyle(.insetGrouped)

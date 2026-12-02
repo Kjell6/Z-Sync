@@ -54,9 +54,13 @@ struct PageDeckGeometry {
     /// The status bar's height: the page starts below it, and so does a card
     /// grown back to the page.
     var topInset: CGFloat = 0
+    /// How much of the window the floating chrome takes at the bottom. The
+    /// page's own edge stops above it, so the picture a card holds is that
+    /// much shorter than the window; a card is the page alone, so it is too.
+    var bottomInset: CGFloat = 0
 
     /// The part of the screen the page fills.
-    var pageHeight: CGFloat { max(0, screen.height - topInset) }
+    var pageHeight: CGFloat { max(0, screen.height - topInset - bottomInset) }
 
     /// Gentler than the display's own curve scaled down with the card: a
     /// page's header sits right in the top corners and would be cut off.
@@ -184,7 +188,12 @@ private struct DeckCardPlacement: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        let deck = PageDeckGeometry(screen: self.deck.screen, count: count, topInset: self.deck.topInset)
+        let deck = PageDeckGeometry(
+            screen: self.deck.screen,
+            count: count,
+            topInset: self.deck.topInset,
+            bottomInset: self.deck.bottomInset
+        )
         let resting = deck.frame(index: index, focus: focus)
         // Grown all the way, the card is the page: below the status bar.
         let frame = CGRect(
@@ -271,6 +280,9 @@ struct OpenPagesOverview: View {
     var aheadReveal: CGFloat
     /// Status bar height: the page, and so each card, starts below it.
     var topInset: CGFloat
+    /// Height the page keeps clear for the floating chrome at the bottom: a
+    /// card is the page alone, so it ends where the page's own edge does.
+    var pageBottomInset: CGFloat
     /// Height of the browser's dock, which stays over the overview.
     var bottomClearance: CGFloat
     /// Settings, from the deck's top trailing corner. Nil hides the button:
@@ -310,6 +322,7 @@ struct OpenPagesOverview: View {
         reveal: CGFloat,
         aheadReveal: CGFloat,
         topInset: CGFloat,
+        pageBottomInset: CGFloat,
         bottomClearance: CGFloat,
         onOpenSettings: (() -> Void)? = nil,
         onOpen: @escaping (OpenPage) -> Void
@@ -324,6 +337,7 @@ struct OpenPagesOverview: View {
         self.reveal = reveal
         self.aheadReveal = aheadReveal
         self.topInset = topInset
+        self.pageBottomInset = pageBottomInset
         self.bottomClearance = bottomClearance
         self.onOpenSettings = onOpenSettings
         self.onOpen = onOpen
@@ -344,7 +358,12 @@ struct OpenPagesOverview: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let deck = PageDeckGeometry(screen: proxy.size, count: CGFloat(visiblePages.count), topInset: topInset)
+            let deck = PageDeckGeometry(
+                screen: proxy.size,
+                count: CGFloat(visiblePages.count),
+                topInset: topInset,
+                bottomInset: pageBottomInset
+            )
             ZStack {
                 backdrop
                     .ignoresSafeArea()
@@ -356,6 +375,20 @@ struct OpenPagesOverview: View {
                 } else {
                     cards(deck)
                 }
+            }
+            // A card is the page at the size the window gives it now. Turning
+            // the iPhone changes that size, so the pages still on screen have
+            // their picture taken again; a card left with the other
+            // orientation's picture sat blank below it or clipped the page's
+            // own width. Pages with no live view keep the picture they have.
+            .task(id: proxy.size) {
+                // The web view lays out at the new size first: a picture asked
+                // for in the same frame is the old shape again.
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled else { return }
+                await pages.refreshShots(
+                    cardAspect: deck.cardSize.height / max(deck.cardSize.width, 1)
+                )
             }
             .simultaneousGesture(deckGesture(deck))
             .simultaneousGesture(drawerPullGesture(deck))
@@ -997,12 +1030,19 @@ struct OpenPageShot: View {
                     // picture taken sideways up into a portrait card (and the
                     // reverse), so the page showed as huge fragments — the
                     // "same page twice, at two sizes" a device test saw.
+                    //
+                    // A picture already close to the card's shape is drawn to
+                    // it instead: a few points of difference would otherwise
+                    // leave a strip of the site's colour under a page that
+                    // matched the card's width all the way down.
+                    let natural = proxy.size.width * image.size.height / max(image.size.width, 1)
+                    let fills = abs(natural - proxy.size.height) <= proxy.size.height * 0.05
                     Image(uiImage: image)
                         .resizable()
-                        .frame(
-                            width: proxy.size.width,
-                            height: proxy.size.width * image.size.height / max(image.size.width, 1)
-                        )
+                        .frame(width: proxy.size.width, height: fills ? proxy.size.height : natural)
+                        // A picture of the other shape keeps its head, not its
+                        // middle: a page is read from the top.
+                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
                 }
                 .clipped()
             } else if let url = page.url {

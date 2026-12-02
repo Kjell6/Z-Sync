@@ -116,25 +116,15 @@ struct BrowserHistoryView: View {
     private func recentlyClosedSection(_ entries: [ClosedPage]) -> some View {
         Section {
             ForEach(entries.prefix(Self.closedShown)) { page in
-                Button {
-                    onOpenClosed(page)
-                } label: {
+                SwipeToDeleteRow(
+                    scheme: scheme,
+                    onOpen: { onOpenClosed(page) },
+                    onDelete: { closed.remove(id: page.id) }
+                ) {
                     ClosedPageRow(page: page)
                 }
-                .buttonStyle(PressedButtonStyle())
                 .listRowBackground(Palette.cell(scheme))
                 .listRowSeparatorTint(Palette.separator(scheme))
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    Button(role: .destructive) {
-                        closed.remove(id: page.id)
-                    } label: {
-                        Label {
-                            Text("history.delete")
-                        } icon: {
-                            Image(systemName: "trash")
-                        }
-                    }
-                }
             }
             if entries.count > Self.closedShown {
                 NavigationLink {
@@ -177,10 +167,14 @@ struct BrowserHistoryView: View {
     }
 
     private func row(_ visit: BrowserVisit) -> some View {
-        Button {
-            onOpen(visit)
-            dismiss()
-        } label: {
+        SwipeToDeleteRow(
+            scheme: scheme,
+            onOpen: {
+                onOpen(visit)
+                dismiss()
+            },
+            onDelete: { store.remove(visit) }
+        ) {
             HStack(spacing: 12) {
                 Favicon(urlString: visit.url, size: 26)
                 VStack(alignment: .leading, spacing: 1) {
@@ -195,23 +189,10 @@ struct BrowserHistoryView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressedButtonStyle())
         .listRowBackground(Palette.cell(scheme))
         .listRowSeparatorTint(Palette.separator(scheme))
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) {
-                store.remove(visit)
-            } label: {
-                Label {
-                    Text("history.delete")
-                } icon: {
-                    Image(systemName: "trash")
-                }
-            }
-        }
         .accessibilityHint(Text(verbatim: visit.url))
     }
 
@@ -259,5 +240,140 @@ enum HistoryDayHeader {
             return day.formatted(weekday)
         }
         return day.formatted(date)
+    }
+}
+
+/// One grouped row that swipes aside to reveal Delete, inside the card that
+/// holds it.
+///
+/// The list's own swipe carries the row's background out of the card with the
+/// finger: a grouped card lost its rounded corner and the row's name was cut
+/// at the screen's edge. This one leaves the card where it is and slides only
+/// what the row shows, so the action stays inside the card and its corners
+/// stay round. The card's colour is the List's own row background.
+struct SwipeToDeleteRow<Content: View>: View {
+    let scheme: ColorScheme
+    var onOpen: () -> Void
+    var onDelete: () -> Void
+    @ViewBuilder var content: () -> Content
+
+    @State private var offset: CGFloat = 0
+    @State private var axis: Axis?
+    @State private var dragStart: CGFloat = 0
+    @State private var width: CGFloat = 0
+
+    /// How much of the row the action takes once it is open.
+    private static var actionWidth: CGFloat { 92 }
+    private static var settle: Animation { .spring(duration: 0.28, bounce: 0.14) }
+
+    private enum Axis { case sideways, elsewhere }
+
+    private var isOpen: Bool { offset < -1 }
+
+    var body: some View {
+        content()
+            .padding(.vertical, 3)
+            // At least the height of the action a swipe reveals, so the bin
+            // and its word are never cut by the row's own edge.
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .contentShape(Rectangle())
+            .offset(x: offset)
+            // Only the strip the row has uncovered tells the action; it lies
+            // over the row, past where the row's own content has gone.
+            .overlay(alignment: .trailing) {
+                action
+                    .frame(width: max(0, -offset), alignment: .trailing)
+                    .clipped()
+                    .allowsHitTesting(offset < -20)
+            }
+            .onTapGesture {
+                if isOpen {
+                    withAnimation(Self.settle) { offset = 0 }
+                } else {
+                    onOpen()
+                }
+            }
+            // The row clips what slides: one that ran on into the card's edge
+            // cut its name and squared the card's corner.
+            .clipped()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .simultaneousGesture(drag)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(named: Text("history.delete")) { onDelete() }
+    }
+
+    private var action: some View {
+        Button {
+            delete()
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: "trash")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Palette.onInk(scheme))
+                    .frame(width: 31, height: 31)
+                    .background(Circle().fill(Palette.ink(scheme)))
+                Text("history.delete")
+                    .zenFont(10, weight: .medium, design: .rounded)
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.6))
+                    .lineLimit(1)
+            }
+            .frame(width: Self.actionWidth)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var drag: some Gesture {
+        // Measured on the screen, not on the row: the row moves under the
+        // finger as it is dragged, so in its own space the finger would seem
+        // to stand still.
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { value in
+                if axis == nil {
+                    axis = abs(value.translation.width) > abs(value.translation.height)
+                        ? .sideways
+                        : .elsewhere
+                    // From where the row already is: a second pull on an open
+                    // row carries on from the action, not from zero.
+                    dragStart = offset
+                }
+                guard axis == .sideways else { return }
+                let target = dragStart + value.translation.width
+                if target >= 0 {
+                    offset = 0
+                } else if target >= -Self.actionWidth {
+                    offset = target
+                } else {
+                    // Past the action it gives a little, so a throw can take
+                    // the row away without it running off on its own.
+                    offset = max(
+                        -(width > 0 ? width : 320),
+                        -Self.actionWidth + (target + Self.actionWidth) * 0.4
+                    )
+                }
+            }
+            .onEnded { value in
+                let sideways = axis == .sideways
+                axis = nil
+                guard sideways else { return }
+                // Pulled well past the action, the row goes at once.
+                let reach = -(dragStart + value.translation.width)
+                if reach >= Self.actionWidth * 2.2 {
+                    delete()
+                } else if offset <= -Self.actionWidth * 0.45 || value.velocity.width < -320 {
+                    withAnimation(Self.settle) { offset = -Self.actionWidth }
+                } else {
+                    withAnimation(Self.settle) { offset = 0 }
+                }
+            }
+    }
+
+    private func delete() {
+        withAnimation(.easeIn(duration: 0.16)) { offset = -(width > 0 ? width : 400) }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(170))
+            onDelete()
+        }
     }
 }

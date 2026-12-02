@@ -829,23 +829,38 @@ struct SpacesBrowserView: View {
     /// not work without an account.
     @ViewBuilder
     private func signedOutHome(scheme: ColorScheme) -> some View {
-        SignedOutEssentialsSkeleton(
-            columns: model.essentialsColumns.columnCount(forItemCount: SignedOutEssentialsSkeleton.tileCount),
-            scheme: scheme
-        )
-        // The real grid's place on the screen, with its own air.
-        .padding(.top, 4)
-        .padding(.bottom, 6)
-
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 0) {
-                SignedOutTabsSkeleton(scheme: scheme)
-
-                signInPrompt(scheme: scheme)
-                    .padding(.top, 28)
-                    .padding(.bottom, 18)
+        if verticalSizeClass == .compact {
+            // Sideways an iPhone has not the height the sketch needs: it and
+            // the four rows would push the sign-in step under the bottom edge.
+            // The prompt stands alone, in the middle, and still scrolls when
+            // the type is large.
+            GeometryReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    signInPrompt(scheme: scheme)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: proxy.size.height)
+                }
             }
-            .frame(maxWidth: .infinity)
+        } else {
+            SignedOutEssentialsSkeleton(
+                columns: model.essentialsColumns.columnCount(forItemCount: SignedOutEssentialsSkeleton.tileCount),
+                scheme: scheme
+            )
+            // The real grid's place on the screen, with its own air.
+            .padding(.top, 4)
+            .padding(.bottom, 6)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 0) {
+                    SignedOutTabsSkeleton(scheme: scheme)
+
+                    signInPrompt(scheme: scheme)
+                        .padding(.top, 28)
+                        .padding(.bottom, 18)
+                }
+                .frame(maxWidth: .infinity)
+            }
         }
     }
 

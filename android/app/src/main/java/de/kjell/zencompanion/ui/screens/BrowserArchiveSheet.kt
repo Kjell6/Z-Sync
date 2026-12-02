@@ -1,6 +1,5 @@
 package de.kjell.zencompanion.ui.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -78,12 +77,11 @@ internal fun BrowserArchiveSheet(
     // Signed out, or without an archive, the phone's history is all there is.
     val showsZen = showsSwitch && page == ZEN_PAGE
 
-    ZenSheet(onDismiss = onClose, skipPartiallyExpanded = true) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(zen.grouped),
-        ) {
+    // The sheet's own fill is the grouped ground: its shape stays the sheet's
+    // (rounded, inset like Settings), instead of a plain rectangle painted
+    // inside it.
+    ZenSheet(onDismiss = onClose, skipPartiallyExpanded = true, containerColor = zen.grouped) {
+        Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

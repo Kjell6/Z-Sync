@@ -4,6 +4,7 @@ import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.BrowserActionNotice
+import de.kjell.zencompanion.ui.theme.BackgroundDark
 import de.kjell.zencompanion.ui.theme.PaperDark
 import de.kjell.zencompanion.ui.theme.PrivateInk
 import de.kjell.zencompanion.ui.theme.ZenLayout
@@ -1473,18 +1474,33 @@ private fun BrowserPageScreen(
     // The page's color as-is, so the browser starts on the app's paper; the
     // plates that sit on it are nudged a touch for contrast.
     val barColor = shownBgColor.nudgedForBar()
-    val barIsDark = barColor.luminance() < 0.5f
+    // Whether the page under the status bar is dark, which is what decides the
+    // status bar's own glyphs: they sit on the page, not on the chrome.
+    val pageIsDark = barColor.luminance() < 0.5f
 
-    // The status and navigation bars sit on the same color. Restored on close,
-    // so the spaces screen keeps its own.
+    // The floating chrome wears the app's own scheme, not the page's. iOS gives
+    // it the environment's scheme (`MiniBrowserView.swift`: `.environment(
+    // \.colorScheme, privateChrome ? .dark : scheme)`), and only the sheet's
+    // presentation background follows the page — so a white page in dark mode
+    // keeps a dark dock, and a dark page in light mode keeps a light one
+    // (`76-youtube.png`). A private page is dark whatever the system says.
+    val ambient = LocalZenColors.current
+    val chromeIsDark = session.isPrivate || ambient.isDark
+    // The chrome's own ground. iOS floats glass over the page; an opaque pane
+    // needs a fill of its own, and it is the app surface the chrome is themed
+    // for, never the page's colour. The page dissolves into it at its bottom
+    // edge (`PageBottomFade`), so the two come from here.
+    val chromeSurface = if (session.isPrivate) BackgroundDark else ambient.background
+
+    // The status bar sits on the page; the navigation bar sits on the chrome.
     val view = LocalView.current
-    DisposableEffect(view, barIsDark) {
+    DisposableEffect(view, pageIsDark, chromeIsDark) {
         val window = (view.context as? Activity)?.window
         val bars = window?.let { WindowCompat.getInsetsController(it, view) }
         val lightStatusBars = bars?.isAppearanceLightStatusBars
         val lightNavigationBars = bars?.isAppearanceLightNavigationBars
-        bars?.isAppearanceLightStatusBars = !barIsDark
-        bars?.isAppearanceLightNavigationBars = !barIsDark
+        bars?.isAppearanceLightStatusBars = !pageIsDark
+        bars?.isAppearanceLightNavigationBars = !chromeIsDark
         onDispose {
             if (bars != null && lightStatusBars != null && lightNavigationBars != null) {
                 bars.isAppearanceLightStatusBars = lightStatusBars
@@ -1791,7 +1807,7 @@ private fun BrowserPageScreen(
                 )
                 if (pageFade > 0f) {
                     PageBottomFade(
-                        color = livePageColor,
+                        color = { chromeSurface },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .graphicsLayer { alpha = pageFade * chromeAlpha() },
@@ -1799,7 +1815,7 @@ private fun BrowserPageScreen(
                 }
 
                 if (state.findVisible) {
-                    ZenTheme(darkTheme = barIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
+                    ZenTheme(darkTheme = chromeIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
                     MiniBrowserFindBar(
                         query = state.findQuery,
                         progress = state.findProgress,
@@ -1942,7 +1958,7 @@ private fun BrowserPageScreen(
                     // field must not push the whole bar up into the page.
                     .then(if (ridesKeyboard) Modifier.imePadding() else Modifier),
             ) {
-                ZenTheme(darkTheme = barIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
+                ZenTheme(darkTheme = chromeIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
                     MiniBrowserBar(
                         state = state,
                         viewModel = viewModel,
@@ -2076,7 +2092,6 @@ private fun BrowserPageScreen(
                             }
                         },
                         barColor = barColor,
-                        liveBarColor = livePageColor,
                     )
                 }
             }

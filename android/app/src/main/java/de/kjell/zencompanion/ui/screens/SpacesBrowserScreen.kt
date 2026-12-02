@@ -130,7 +130,11 @@ fun SpacesBrowserScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(LocalZenColors.current.lift.copy(alpha = 0.65f))
+                            // A faint veil of the theme's own ink. `lift` already
+                            // carries its alpha (6% light, 7% dark); copying a new
+                            // alpha onto it turned it into a 65% white band over a
+                            // dark space, washing the ink out with it.
+                            .background(LocalZenColors.current.lift)
                             .padding(horizontal = 20.dp, vertical = 8.dp),
                     )
                 }

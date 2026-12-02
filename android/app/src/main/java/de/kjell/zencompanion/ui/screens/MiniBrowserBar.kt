@@ -346,9 +346,8 @@ internal fun MiniBrowserBar(
     blockingSettings: ContentBlockingSettings,
     blockingHost: String?,
     onSiteBlockingChange: (BlockCategory, Boolean) -> Unit,
+    /** The page's own color, nudged: the profile for the bar's picture of it. */
     barColor: Color,
-    /** The page's own color this frame: it follows a swipe between pages. */
-    liveBarColor: () -> Color = { barColor },
     modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
@@ -521,13 +520,16 @@ internal fun MiniBrowserBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                // The bar area has its own background already (the page ends above
-                // it). Painting it here keeps the translucent tiles compositing
-                // against that background instead of the page. While the address
-                // is edited, the sheet takes that ground over as it comes in.
+                // The bar area has its own ground already (the page ends above
+                // it). Painting the chrome's surface here keeps the translucent
+                // tiles compositing against that surface instead of the page —
+                // the same role the page plays under iOS's floating glass, but
+                // an opaque fill, so it follows the chrome's scheme rather than
+                // the page's colour. While the address is edited, the sheet
+                // takes that ground over as it comes in.
                 .drawBehind {
                     val fade = 1f - sheetAlpha
-                    if (fade > 0f) drawRect(liveBarColor(), alpha = fade)
+                    if (fade > 0f) drawRect(zen.background, alpha = fade)
                 }
                 // The strip is painted full width; the controls in it keep to
                 // the centred column.

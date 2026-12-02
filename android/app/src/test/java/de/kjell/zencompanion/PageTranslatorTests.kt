@@ -1482,7 +1482,10 @@ class PageTranslatorTests {
         advanceUntilIdle()
         // The rule's run really wrote: its page was a candidate to be remembered.
         assertEquals(2, bridge.delivers.size)
-        assertEquals(bridge.begins.last(), bridge.delivers.last().run)
+        assertEquals(
+            FakeBridge.Delivery(run = bridge.begins.last(), request = 1, items = listOf(0 to "T:Bonjour")),
+            bridge.delivers.last(),
+        )
 
         // Back to an English page of the site with no rule asking: the tab's
         // memory still carries English.

@@ -410,21 +410,17 @@ private struct DrawerReturnStrip: View {
 
 /// The grip on the right edge of the open pages' overview. Tap it, or drag
 /// it to the left: the overview follows the finger as a card.
-///
-/// Drawn as a glass capsule with a chevron pointing at the spaces, never as a
-/// bare pill: a thin dark capsule on the right edge reads as a scroll bar.
 struct DrawerGrip: View {
     let drawer: SpacesDrawer
     @GestureState private var dragging = false
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Image(systemName: "chevron.left")
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(Palette.ink(scheme).opacity(0.55))
-            .frame(width: 26, height: 46)
-            .floatingGlassCapsule()
-            .padding(.trailing, 6)
+        Capsule()
+            .fill(Color.black.opacity(0.38))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.7), lineWidth: 1))
+            .frame(width: 6, height: 56)
+            .shadow(color: .black.opacity(0.12), radius: 2)
+            .padding(.trailing, 5)
             // A target wider than the grip, still within the edge strip.
             .frame(width: 32, height: 120, alignment: .trailing)
             .contentShape(Rectangle())
@@ -450,18 +446,17 @@ struct DrawerGrip: View {
 /// comes back.
 struct DrawerBackHandle: View {
     let drawer: SpacesDrawer
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         // The progress is read here, in this small view, so the slide
         // rebuilds the handle and not the spaces.
         let shown = drawer.isOpen && drawer.progress > 0.999
-        Image(systemName: "chevron.right")
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(Palette.ink(scheme).opacity(0.55))
-            .frame(width: 26, height: 46)
-            .floatingGlassCapsule()
-            .padding(.leading, 6)
+        Capsule()
+            .fill(Color.black.opacity(0.38))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.7), lineWidth: 1))
+            .frame(width: 6, height: 56)
+            .shadow(color: .black.opacity(0.12), radius: 2)
+            .padding(.leading, 5)
             // The same target as the grip, mirrored: the grip's size, no more.
             .frame(width: 32, height: 120, alignment: .leading)
             .contentShape(Rectangle())

@@ -113,6 +113,7 @@ fun SettingsSheet(
     onSetLaunchDestination: (LaunchDestination) -> Unit,
     onSetSpacesFullScreen: (Boolean) -> Unit,
     onSetKeepOnlyChosenPages: (Boolean) -> Unit,
+    onSetPeekSpaceTabs: (Boolean) -> Unit,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
     onSetForceDark: (Boolean) -> Unit,
     onSetForceDarkSchedule: (ForceDarkSchedule) -> Unit,
@@ -209,6 +210,7 @@ fun SettingsSheet(
                     SettingsPagesBody(
                         preferences = preferences,
                         onSetKeepOnlyChosenPages = onSetKeepOnlyChosenPages,
+                        onSetPeekSpaceTabs = onSetPeekSpaceTabs,
                         onSetKeptPageLifetime = onSetKeptPageLifetime,
                         onSetAlwaysOpenExternally = onSetAlwaysOpenExternally,
                         onSetForceDark = onSetForceDark,

@@ -135,6 +135,7 @@
 		70C84A52D2AC13AC05D47C6A /* PageTranslationSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6679F1FF76D59CD3F78CA3E2 /* PageTranslationSession.swift */; };
 		7244157C8492FB89F2F198AD /* SpacesBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4B64AD57E45795C6D5DE813 /* SpacesBrowserView.swift */; };
 		7301AF1034BF1D8E9139043A /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87B81CB09F20198458F6707D /* AppGroup.swift */; };
+		737D60F0789E9C6278842231 /* SpacePeekCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEC1D8658F7B0E380AE086E3 /* SpacePeekCard.swift */; };
 		744A05C6E4B3E296E4441916 /* crypto-client-state-bytes-kb-zero.json in Resources */ = {isa = PBXBuildFile; fileRef = 61B7BD97A179CCB43A1353CF /* crypto-client-state-bytes-kb-zero.json */; };
 		74CEE128A1B17B46BD622B2F /* SyncTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3552D5DA41C1C1B82D696E6 /* SyncTransport.swift */; };
 		74D728812F359DAFFF8CE1A4 /* crypto-bso-envelope-tampered-hmac.json in Resources */ = {isa = PBXBuildFile; fileRef = 4DE7E56DAD0899C6E3AD0D5C /* crypto-bso-envelope-tampered-hmac.json */; };
@@ -537,6 +538,7 @@
 		EC8E3AF314274E42AEFC2579 /* wire-layout-essentials-dup-url.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "wire-layout-essentials-dup-url.json"; sourceTree = "<group>"; };
 		ECBAE885B607400F5AC0ED71 /* wire-folder-missing-folderid.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "wire-folder-missing-folderid.json"; sourceTree = "<group>"; };
 		EE8FDC7EF17445EF0F545D97 /* wire-space-basic.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "wire-space-basic.json"; sourceTree = "<group>"; };
+		EEC1D8658F7B0E380AE086E3 /* SpacePeekCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpacePeekCard.swift; sourceTree = "<group>"; };
 		F52DAC2FECE810D4271982D9 /* ZenCompanion.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ZenCompanion.entitlements; sourceTree = "<group>"; };
 		F543E03E379D31A94F3AE88F /* ShareItemLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareItemLoader.swift; sourceTree = "<group>"; };
 		F647D72978B505BF73D564B8 /* CosmeticFiltersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CosmeticFiltersTests.swift; sourceTree = "<group>"; };
@@ -608,6 +610,7 @@
 				5DE9BECA1EE5226AB886EA70 /* EssentialsViews.swift */,
 				33682E4D5A5E389B7E77F30B /* FolderIconView.swift */,
 				C222DD60457F3B2BF7EEEB1F /* SpacePageViews.swift */,
+				EEC1D8658F7B0E380AE086E3 /* SpacePeekCard.swift */,
 				C4B64AD57E45795C6D5DE813 /* SpacesBrowserView.swift */,
 				3707140B47B8EF1E826F2718 /* SpaceSwitcherView.swift */,
 				9B372DB3B775C012A7B86247 /* TabRowViews.swift */,
@@ -1286,6 +1289,7 @@
 				34238FF23969F67D1909019C /* SitePermissions.swift in Sources */,
 				9E158BE79F2620D3E2F36530 /* SiteTranslationRules.swift in Sources */,
 				1F2E522DF1227ACD9352D939 /* SpacePageViews.swift in Sources */,
+				737D60F0789E9C6278842231 /* SpacePeekCard.swift in Sources */,
 				D748A0BA3A4D7379D719EA80 /* SpaceSwitcherView.swift in Sources */,
 				7244157C8492FB89F2F198AD /* SpacesBrowserView.swift in Sources */,
 				9F5BC70AB6290242DA06D6E4 /* SpacesDrawer.swift in Sources */,

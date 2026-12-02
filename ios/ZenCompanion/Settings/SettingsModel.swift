@@ -99,6 +99,13 @@ final class SettingsModel {
         }
     }
 
+    /// A tab tapped inside a space floats as a preview card over the spaces
+    /// instead of opening in the browser. Off by default; read by the spaces
+    /// screen.
+    var peekSpaceTabs: Bool {
+        didSet { preferences.setBool(peekSpaceTabs, PreferenceKeys.peekSpaceTabs, scope: .standard) }
+    }
+
     /// How shared/in-app tabs are saved: pinned (default) or normal. Written
     /// to both stores so the Share Extension reads the same choice.
     var saveKind: SaveKind {
@@ -216,6 +223,7 @@ final class SettingsModel {
             ? preferences.bool(key, scope: .appGroup)
             : preferences.bool(key, scope: .standard)
         self.saveKind = Self.loadSaveKind(preferences)
+        self.peekSpaceTabs = preferences.bool(PreferenceKeys.peekSpaceTabs, scope: .standard)
         self.launchDestination = LaunchDestination.stored(in: preferences)
         self.keepOnlyChosenPages = preferences.bool(PreferenceKeys.keepOnlyChosenPages, scope: .standard)
         self.askBeforeOpeningApps = preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)

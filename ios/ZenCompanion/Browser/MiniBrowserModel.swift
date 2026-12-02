@@ -485,6 +485,11 @@ final class MiniBrowserModel {
     private(set) var privateDataID: UUID?
     var isPrivate: Bool { privateDataID != nil }
 
+    /// A preview card's model, not a page yet: it leaves no history while it
+    /// is only being looked at. Becomes false when the preview opens as a page,
+    /// which records that visit once then.
+    @ObservationIgnored var isPreview = false
+
     /// The page's live web view; nil while the page sleeps. Owned here, not by
     /// the view, so the page survives being off screen.
     var webView: WKWebView?
@@ -562,6 +567,10 @@ final class MiniBrowserModel {
     private(set) var pinNoticeSymbol = "pin.slash.fill"
     /// A notice with a button, for something the page tried on its own.
     var actionNotice: BrowserActionNotice?
+    /// The link the press on this page is still looking at: a card over it, or
+    /// the link loaded in place inside a preview. Its lift must not follow the
+    /// link again, however long the finger stays down.
+    @ObservationIgnored var peekingLink: URL?
 
     // MARK: Page translation
     /// This page's translation, on the device. Nothing it keeps leaves memory:
@@ -888,6 +897,12 @@ final class MiniBrowserModel {
         webView?.pauseAllMediaPlayback(completionHandler: nil)
         collapseMenu()
         setScrollHidesBar(false)
+    }
+
+    /// The peek this page raised with a long press is over: the press's
+    /// release guard goes with it, so a later tap is never mistaken for it.
+    func peekEnded() {
+        driver?.peekEnded()
     }
 
     /// Brings a page back from the list with what was saved about it.
@@ -1479,10 +1494,17 @@ final class MiniBrowserModel {
     /// Puts the page in the history. A reload, or a page coming back from
     /// sleep, is at the same address and so is no new visit.
     func recordVisit() {
-        guard !isPrivate, pageError == nil, let address = BrowserHistoryStore.address(of: currentURL),
+        guard !isPrivate, !isPreview, pageError == nil,
+              let address = BrowserHistoryStore.address(of: currentURL),
               address != lastRecordedVisit else { return }
         lastRecordedVisit = address
         history.record(currentURL, title: pageTitle)
+    }
+
+    /// The preview became a page: its visit counts from now on.
+    func recordVisitOnceAsPage() {
+        isPreview = false
+        recordVisit()
     }
 
     /// Asks for suggestions when [isEditing] and the text is a search query.
@@ -1948,6 +1970,10 @@ final class MiniBrowserModel {
     }
 
     func present(_ kind: BrowserDialog.Kind) {
+        // A preview card shows no dialogs (alerts, sign-in, permissions,
+        // downloads). Dropping the request lets its answer go with its
+        // fallback at once, so the page never waits on a question nobody sees.
+        guard !isPreview else { return }
         dialogs.append(BrowserDialog(kind: kind))
     }
 

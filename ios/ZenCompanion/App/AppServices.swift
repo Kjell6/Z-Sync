@@ -14,6 +14,8 @@ enum PreferenceKeys {
     static let didArmReviewPrompt = "didArmReviewPrompt"
     static let selectedSearchEngine = "selected_search_engine"
     static let alwaysOpenExternally = "always_open_links_externally"
+    /// A tab tapped inside a space floats as a preview card over the spaces.
+    static let peekSpaceTabs = "peek_space_tabs"
     static let saveKind = "save_kind"
     /// No longer a setting; kept so `WhatsNew` still recognises an older store.
     static let toolbarPlacement = "toolbar_placement"

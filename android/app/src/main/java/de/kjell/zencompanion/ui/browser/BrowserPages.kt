@@ -9,7 +9,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -54,6 +56,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONTokener
 
 private const val TITLE_LOOKUP_MS = 1_000L
+
+/** How long a preview's throwaway popup WebView may wait for an address. */
+private const val POPUP_SHIM_MS = 2_000L
 
 /**
  * A tapped link to an app's site, offered to the reader once "Ask before
@@ -167,6 +172,12 @@ class PageSession(
     var historyLoaded = false
     /** `window.open` waiting for this page's WebView. */
     var pendingPopup: Message? = null
+    /**
+     * A link chosen while the page slept. It is newer than what the page was
+     * showing, so it loads on top of the restored back/forward list (Back then
+     * returns to the page the reader left), not in place of it.
+     */
+    var wakeLoad: String? = null
     /** A new page goes straight into the address field, once. */
     var opensWithSearch = false
     /** Private: see [OpenPage.privateProfile]. */
@@ -210,6 +221,43 @@ class PageSession(
         open.forEach(BrowserPrompt::dismiss)
     }
 
+    /**
+     * A popup (`target=_blank`, `window.open`) opened inside a preview loads
+     * into the preview itself: it has no second page to become.
+     */
+    fun openPopupInPlace(message: Message) {
+        val view = webView ?: return
+        val hit = view.hitTestResult
+        val target = hit?.extra?.trim().orEmpty()
+        if (hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE && target.isNotEmpty()) {
+            view.loadUrl(target)
+            return
+        }
+        // A script's window.open has no link to read. The message gets a
+        // throwaway WebView that hands its first address back to this page.
+        // Nothing else owns it and a blank popup never delivers an address, so
+        // it goes as soon as it has done its job; the timeout is the backstop
+        // for one that never navigates at all. Posted through a handler because
+        // a view that was never attached runs a `post` only once it is.
+        val shim = WebView(view.context)
+        var gone = false
+        val dropShim = Runnable {
+            if (gone) return@Runnable
+            gone = true
+            runCatching { shim.destroy() }
+        }
+        shim.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view2: WebView?, request: WebResourceRequest?): Boolean {
+                request?.url?.toString()?.let(view::loadUrl)
+                main.post(dropShim)
+                return true
+            }
+        }
+        (message.obj as? WebView.WebViewTransport)?.webView = shim
+        message.sendToTarget()
+        main.postDelayed(dropShim, POPUP_SHIM_MS)
+    }
+
     init {
         viewModel.documentTitle = documentTitle@{
             val view = webView ?: return@documentTitle null
@@ -246,6 +294,15 @@ class PageSession(
             }
         }
     }
+}
+
+/**
+ * What a preview was opened from. A tab in the spaces opens as a page; a link
+ * long-pressed in a page takes over that page instead.
+ */
+sealed interface PeekOrigin {
+    data object Space : PeekOrigin
+    data class Link(val session: PageSession) : PeekOrigin
 }
 
 /**
@@ -287,6 +344,19 @@ class BrowserPages(
     var active by mutableStateOf<PageSession?>(null)
         private set
 
+    /**
+     * A tab from a space, floating over the spaces as a preview instead of
+     * opening. It is not an open page: it never enters [store], never appears
+     * in the tab switcher and is never saved, so it either goes or becomes a
+     * real page.
+     */
+    var peek by mutableStateOf<PageSession?>(null)
+        private set
+
+    /** Where the preview came from, so its controls know what opening means. */
+    var peekOrigin by mutableStateOf<PeekOrigin?>(null)
+        private set
+
     private var spaces: List<ZenSpaces.ZenSpace> = emptyList()
     private var currentSpaceId: String = ""
 
@@ -313,7 +383,7 @@ class BrowserPages(
             sessions.remove(id)?.translation?.reset()
             shotBitmaps.remove(id)
             // A private page takes its website data with it, however it went.
-            PrivateBrowsing.releaseAllExcept(store.privateProfiles())
+            PrivateBrowsing.releaseAllExcept(profilesInUse())
         }
         PrivateBrowsing.startUp(store.privateProfiles())
     }
@@ -328,6 +398,7 @@ class BrowserPages(
         this.spaces = spaces
         this.currentSpaceId = currentSpaceId
         sessions.values.forEach { it.viewModel.updateSpaces(spaces, currentSpaceId) }
+        peek?.viewModel?.updateSpaces(spaces, currentSpaceId)
     }
 
     fun session(id: String): PageSession? {
@@ -379,11 +450,13 @@ class BrowserPages(
         openerId: String? = null,
         popup: Message? = null,
         appOffer: AppOffer? = null,
+        /** A private preview kept as a page stays on the profile it browsed on. */
+        profile: String? = null,
     ): PageSession {
         leaveScreen(store.activeId.value)
         // A page opened from a private one is private too, with data of its
         // own. A popup shares its opener's: its sign-in is for that page.
-        val privateProfile = openerId?.let(store::page)?.privateProfile?.let {
+        val privateProfile = profile ?: openerId?.let(store::page)?.privateProfile?.let {
             if (popup != null) it else PrivateBrowsing.newProfile()
         }
         val page = store.open(url.orEmpty(), title.orEmpty(), openedFromSpace, openerId, privateProfile)
@@ -401,6 +474,120 @@ class BrowserPages(
         bringLive(session)
         syncActive()
         return session
+    }
+
+    /**
+     * Shows [url] as a preview. A preview already up goes. It loads right
+     * away, so opening it needs no second request.
+     */
+    fun startPeek(url: String, title: String? = null, origin: PeekOrigin = PeekOrigin.Space) {
+        endPeek()
+        val id = "peek-${System.nanoTime()}"
+        val viewModel = MiniBrowserViewModel(
+            repository = repository,
+            initialUrl = url,
+            initialTitle = title,
+            spaces = spaces,
+            currentSpaceId = currentSpaceId,
+            isSignedIn = { signedIn },
+        )
+        val session = PageSession(id, viewModel, url, translationFactory, translationScope)
+        session.opensWithSearch = false
+        // A link from a private page is previewed privately, in that page's
+        // own profile, so it sees the same sign-ins and leaves nothing behind.
+        (origin as? PeekOrigin.Link)?.let { session.makePrivate(it.session.privateProfile) }
+        peek = session
+        peekOrigin = origin
+    }
+
+    /**
+     * Lets the preview go: its WebView is released and nothing stays behind.
+     * No history is saved, no page is kept and nothing is persisted.
+     */
+    fun endPeek() {
+        val session = peek ?: return
+        peek = null
+        peekOrigin = null
+        session.viewModel.commitPendingPinSave()
+        session.webView?.pausePage()
+        // A private preview kept its page's profile alive; with both gone, the
+        // profile's website data goes too.
+        if (session.privateProfile != null) PrivateBrowsing.releaseAllExcept(profilesInUse())
+    }
+
+    /**
+     * The private profiles still needed: the pages' own and the preview's, so
+     * a preview outliving the page it came from keeps that page's sign-ins.
+     */
+    private fun profilesInUse(): Set<String> =
+        store.privateProfiles() + listOfNotNull(peek?.privateProfile)
+
+    /**
+     * Opens the preview as a real page. It joins the pages at the front and
+     * the browser puts it on screen. The preview's WebView is released and the
+     * page loads its current address again, so it is always a page the store
+     * knows and can keep.
+     */
+    fun openPeekAsPage(): PageSession? {
+        val session = peek ?: return null
+        val url = session.webView?.url
+            ?: session.viewModel.state.value.currentUrl.ifEmpty { session.startUrl }
+        val title = session.viewModel.state.value.currentTitle
+        peek = null
+        peekOrigin = null
+        session.webView?.pausePage()
+        // A private preview keeps its own profile, so the page it becomes still
+        // has the sign-ins it browsed with. A public one stays public.
+        // No history here: the page records its visit the way every page does,
+        // once its own load succeeds. A load that fails is no visit.
+        return open(url, title, openedFromSpace = false, profile = session.privateProfile)
+    }
+
+    /**
+     * A link preview taken into the page it was pressed in: that page becomes
+     * the link, on the same page, so the open pages do not grow.
+     *
+     * When that page is gone (a sync snapshot closed it while the card was up)
+     * the link becomes a page of its own instead, so it is never dropped into a
+     * page that no longer exists and the browser is never left blank.
+     *
+     * @return true when the preview became a page of its own, which the browser
+     * then has to show.
+     */
+    fun openPeekInPlace(): Boolean {
+        val origin = peekOrigin as? PeekOrigin.Link
+        val preview = peek
+        val url = preview?.webView?.url
+            ?: preview?.viewModel?.state?.value?.currentUrl
+            ?: preview?.startUrl
+        if (origin == null || store.page(origin.session.id) == null) {
+            return openPeekAsPage() != null
+        }
+        endPeek()
+        val opener = origin.session
+        // The page that becomes the link is the one the reader is on, awake
+        // before it takes the new address.
+        if (active?.id != opener.id) activate(opener.id)
+        if (!url.isNullOrEmpty()) {
+            // A page still asleep has no WebView yet. It restores its own
+            // back/forward list as it wakes, so the link is left for the wake:
+            // loaded on top of that list, as an awake loadUrl would.
+            val view = opener.webView
+            if (view != null) view.loadUrl(url) else opener.wakeLoad = url
+        }
+        return false
+    }
+
+    /**
+     * A long press on a link. From a page it peeks the link over the browser;
+     * inside the preview it loads there, so the reader can go on browsing it.
+     */
+    fun peekLink(url: String, from: PageSession) {
+        if (peek === from) {
+            from.webView?.loadUrl(url)
+            return
+        }
+        startPeek(url, title = null, origin = PeekOrigin.Link(from))
     }
 
     fun activate(id: String) {
@@ -421,6 +608,8 @@ class BrowserPages(
         // Off screen at once, even before the next frame says so: the download
         // question may not be claimed by a page the reader has left.
         session.onScreen = false
+        // A link armed for a wake that never came does not wait for a later one.
+        session.wakeLoad = null
         session.viewModel.commitPendingPinSave()
         session.viewModel.collapseMenu()
         saveHistory(session)
@@ -499,7 +688,7 @@ class BrowserPages(
         session.makePrivate(profile)
         store.setPrivate(session.id, profile)
         session.webViewGeneration++
-        if (!isPrivate) PrivateBrowsing.releaseAllExcept(store.privateProfiles())
+        if (!isPrivate) PrivateBrowsing.releaseAllExcept(profilesInUse())
     }
 
     fun closeAll() {
@@ -607,7 +796,9 @@ class BrowserPages(
     }
 
     private fun recordVisit(session: PageSession) {
-        if (session.isPrivate) return
+        // A preview is not a page: it writes no history until it becomes one
+        // (see openPeekAsPage).
+        if (session.isPrivate || peek === session) return
         val state = session.viewModel.state.value
         val address = historyAddress(session.webView?.url) ?: return
         // A failed load also ends in `onPageFinished`.

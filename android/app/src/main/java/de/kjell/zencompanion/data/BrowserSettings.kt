@@ -106,6 +106,7 @@ object BrowserSettings {
     /** Where the earlier "open into search" switch left its answer; read, never written. */
     private const val KEY_LEGACY_OPEN_INTO_SEARCH = "open_into_search"
     const val KEY_KEEP_ONLY_CHOSEN_PAGES = "keep_only_chosen_pages"
+    const val KEY_PEEK_SPACE_TABS = "peek_space_tabs"
     const val KEY_KEPT_PAGE_LIFETIME = "kept_page_lifetime"
     const val KEY_FORCE_DARK = "force_dark"
     const val KEY_FORCE_DARK_SCHEDULE = "force_dark_schedule"
@@ -213,6 +214,18 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_KEEP_ONLY_CHOSEN_PAGES, enabled)
+            .apply()
+    }
+
+    /** Whether a tab tapped in a space floats over the spaces as a preview; off when never chosen. */
+    fun getPeekSpaceTabs(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PEEK_SPACE_TABS, false)
+
+    fun setPeekSpaceTabs(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PEEK_SPACE_TABS, enabled)
             .apply()
     }
 

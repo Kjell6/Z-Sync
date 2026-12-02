@@ -1138,6 +1138,10 @@ private class FakePreferencesRepository : PreferencesRepository {
         state = state.copy(keepOnlyChosenPages = enabled)
     }
 
+    override fun setPeekSpaceTabs(enabled: Boolean) {
+        state = state.copy(peekSpaceTabs = enabled)
+    }
+
     override fun setKeptPageLifetime(lifetime: KeptPageLifetime) {
         state = state.copy(keptPageLifetime = lifetime)
     }

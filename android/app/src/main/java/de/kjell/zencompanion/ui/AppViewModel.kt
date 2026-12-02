@@ -188,6 +188,8 @@ data class PreferencesState(
     val spacesFullScreen: Boolean = false,
     /** Only the pages the user keeps stay open. */
     val keepOnlyChosenPages: Boolean = false,
+    /** A tab tapped in a space floats over the spaces as a preview card. */
+    val peekSpaceTabs: Boolean = false,
     /** How long an open page stays once it was last used. */
     val keptPageLifetime: KeptPageLifetime = KeptPageLifetime.MONTH,
     /** Darken pages through Dark Reader. */
@@ -210,6 +212,7 @@ interface PreferencesRepository {
     fun setLaunchDestination(destination: LaunchDestination)
     fun setSpacesFullScreen(enabled: Boolean)
     fun setKeepOnlyChosenPages(enabled: Boolean)
+    fun setPeekSpaceTabs(enabled: Boolean)
     fun setKeptPageLifetime(lifetime: KeptPageLifetime)
     fun setForceDark(enabled: Boolean)
     fun setForceDarkSchedule(schedule: ForceDarkSchedule)
@@ -234,6 +237,7 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         launchDestination = BrowserSettings.getLaunchDestination(context),
         spacesFullScreen = BrowserSettings.getSpacesFullScreen(context),
         keepOnlyChosenPages = BrowserSettings.getKeepOnlyChosenPages(context),
+        peekSpaceTabs = BrowserSettings.getPeekSpaceTabs(context),
         keptPageLifetime = BrowserSettings.getKeptPageLifetime(context),
         forceDark = BrowserSettings.getForceDark(context),
         forceDarkSchedule = BrowserSettings.getForceDarkSchedule(context),
@@ -259,6 +263,9 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
 
     override fun setKeepOnlyChosenPages(enabled: Boolean) =
         BrowserSettings.setKeepOnlyChosenPages(context, enabled)
+
+    override fun setPeekSpaceTabs(enabled: Boolean) =
+        BrowserSettings.setPeekSpaceTabs(context, enabled)
 
     override fun setKeptPageLifetime(lifetime: KeptPageLifetime) =
         BrowserSettings.setKeptPageLifetime(context, lifetime)
@@ -941,6 +948,11 @@ class AppViewModel(
     fun setKeepOnlyChosenPages(enabled: Boolean) {
         preferencesRepository.setKeepOnlyChosenPages(enabled)
         _preferences.value = _preferences.value.copy(keepOnlyChosenPages = enabled)
+    }
+
+    fun setPeekSpaceTabs(enabled: Boolean) {
+        preferencesRepository.setPeekSpaceTabs(enabled)
+        _preferences.value = _preferences.value.copy(peekSpaceTabs = enabled)
     }
 
     fun setKeptPageLifetime(lifetime: KeptPageLifetime) {

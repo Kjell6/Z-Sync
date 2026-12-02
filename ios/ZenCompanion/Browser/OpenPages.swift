@@ -168,6 +168,11 @@ final class OpenPagesStore: MiniBrowserPageHost {
     /// The page on screen; nil while the browser is closed.
     private(set) var activeID: String?
 
+    /// A tab from a space, floating over the spaces instead of opening: not a
+    /// page yet. It never enters `pages`, is never saved and keeps out of the
+    /// tab switcher, so it either goes or becomes a real page.
+    private(set) var peek: MiniBrowserModel?
+
     /// Whether this account can write normal tabs. Follows the synced browser.
     @ObservationIgnored var allowsNormalTabs = false {
         didSet { pages.forEach { $0.model.allowsNormalTabs = allowsNormalTabs } }
@@ -296,6 +301,40 @@ final class OpenPagesStore: MiniBrowserPageHost {
         let model = makeModel(url)
         if let title { model.restore(title: title) }
         return insert(OpenPage(model: model, openedFromSpace: openedFromSpace, lastUsedAt: now()), after: nil)
+    }
+
+    /// Shows `url` as a preview over the spaces. A preview already up goes.
+    /// It loads right away, so opening it as a page needs no second request.
+    func startPeek(url: URL, title: String?) {
+        endPeek()
+        let model = makeModel(url)
+        if let title { model.restore(title: title) }
+        model.host = self
+        model.allowsNormalTabs = allowsNormalTabs
+        model.canSave = canSave
+        peek = model
+        model.wake(history: nil)
+    }
+
+    /// Lets the preview go: its web view is released and nothing stays behind.
+    /// No history is saved and nothing is persisted.
+    func endPeek() {
+        guard let model = peek else { return }
+        peek = nil
+        model.didLeaveScreen()
+        model.sleep()
+    }
+
+    /// Opens the preview as a real page, keeping its live web view, so the page
+    /// carries on where the reader left it. Nil when no preview was up.
+    @discardableResult
+    func openPeekAsPage() -> OpenPage? {
+        guard let model = peek else { return nil }
+        peek = nil
+        return insert(
+            OpenPage(model: model, openedFromSpace: false, lastUsedAt: now()),
+            after: nil
+        )
     }
 
     private func insert(_ page: OpenPage, after opener: OpenPage?) -> OpenPage {
@@ -515,6 +554,11 @@ final class OpenPagesStore: MiniBrowserPageHost {
     // MARK: - Page reports
 
     func openPopup(from model: MiniBrowserModel, url: URL?, configuration: WKWebViewConfiguration) -> WKWebView? {
+        // A preview has no window to give: a popup loads inside it.
+        if peek === model {
+            if let url { model.load(url: url) }
+            return nil
+        }
         let opener = pages.first { $0.model === model }
         let popup = makeModel(url ?? URL(string: "about:blank"))
         popup.inheritPrivacy(from: model, sharingData: true)
@@ -525,6 +569,11 @@ final class OpenPagesStore: MiniBrowserPageHost {
     }
 
     func openInNewPage(_ url: URL, from model: MiniBrowserModel) {
+        // A preview has only itself: the link opens in it.
+        if peek === model {
+            model.load(url: url)
+            return
+        }
         let opener = pages.first { $0.model === model }
         let newModel = makeModel(url)
         newModel.inheritPrivacy(from: model, sharingData: false)
@@ -533,6 +582,11 @@ final class OpenPagesStore: MiniBrowserPageHost {
     }
 
     func pageRequestedClose(_ model: MiniBrowserModel) {
+        // A page inside the preview asks to close: the preview goes.
+        if peek === model {
+            endPeek()
+            return
+        }
         guard let page = pages.first(where: { $0.model === model }) else { return }
         close(page.id)
     }

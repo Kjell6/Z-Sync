@@ -1,0 +1,320 @@
+import SwiftUI
+import UIKit
+
+/// How a peek card is leaving: back to the spaces, or on into the browser.
+enum SpacePeekExit {
+    case close
+    case open
+}
+
+/// The dim behind a peek card, over the whole screen and under the browser
+/// card, so the gaps beside the browser strip's rounded corners are dimmed
+/// too. It fades with the card: both read the same show/exit state.
+struct SpacePeekScrim: View {
+    let shown: Bool
+    let exit: SpacePeekExit?
+    var onTap: () -> Void
+
+    var body: some View {
+        Color.black.opacity(0.35)
+            .opacity(shown && exit == nil ? 1 : 0)
+            .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A tab tapped inside a space, floating over the spaces as a card instead of
+/// opening in the browser (with "Preview tabs from spaces" on), or a link long
+/// pressed in a page, floating over the browser. From here the reader either
+/// lets it go, leaving nothing behind, or opens it: a space's tab becomes a
+/// real page and keeps its live web view, a link's preview is loaded into the
+/// page the link was pressed in.
+struct SpacePeekOverlay: View {
+    /// The preview's model, alive in the browser store.
+    let peek: MiniBrowserModel
+    let scheme: ColorScheme
+    /// "Open as page" for a space's tab, "Open here" for a link.
+    let openLabel: LocalizedStringKey
+    /// Shared with the scrim, so the two fade in and out together.
+    @Binding var shown: Bool
+    @Binding var exit: SpacePeekExit?
+    /// Bumped to ask for the card's close animation (a tap on the scrim).
+    var closeRequest: Int
+    /// Lets the preview go; nothing stays.
+    var onClose: () -> Void
+    /// Opens the preview as a real page.
+    var onOpen: () -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            // The card keeps to the screen, 12 pt in on both sides.
+            let cardWidth = max(0, width - 24)
+            // Room for the controls under the card, part of one centred group.
+            let cardHeight = max(0, height * 0.82 - 58)
+
+            SpacePeekCard(
+                peek: peek,
+                scheme: scheme,
+                openLabel: openLabel,
+                shown: $shown,
+                exit: $exit,
+                closeRequest: closeRequest,
+                onClose: onClose,
+                onOpen: onOpen
+            )
+            .frame(width: cardWidth, height: cardHeight + 58)
+            .position(x: 12 + cardWidth / 2, y: height / 2)
+        }
+    }
+}
+
+/// The preview card itself: the page, with the two glass controls floating
+/// under it. Drag their band down to close it, up to open it as a page; the
+/// buttons do the same.
+private struct SpacePeekCard: View {
+    let peek: MiniBrowserModel
+    let scheme: ColorScheme
+    let openLabel: LocalizedStringKey
+    @Binding var shown: Bool
+    @Binding var exit: SpacePeekExit?
+    var closeRequest: Int
+    var onClose: () -> Void
+    var onOpen: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dragY: CGFloat = 0
+
+    /// The chrome's own round button size and glyph.
+    private static let buttonSide: CGFloat = MiniBrowserChromeMetrics.dockHeight
+    private static let glyphSize: CGFloat = 18
+    private static let cornerRadius: CGFloat = 32
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+    }
+
+    /// How settled the card is: grown in, and then only moved by the finger.
+    private var scale: CGFloat {
+        if exit == .close { return reduceMotion ? 1 : 0.92 }
+        if exit == .open { return reduceMotion ? 1 : 0.98 }
+        guard shown else { return reduceMotion ? 1 : 0.92 }
+        return 1 - min(abs(dragY) / 2400, 0.04)
+    }
+
+    private var opacity: Double {
+        shown && exit == nil ? 1 : 0
+    }
+
+    /// The page's first content is on screen. `estimatedProgress` is the model's
+    /// own signal, read live from WebKit; a page that finished without passing
+    /// half counts too, and so does a failed load (its panel is not shown here,
+    /// but the glass must go anyway).
+    private var painted: Bool {
+        peek.pageError != nil
+            || peek.estimatedProgress > 0.5
+            || (!peek.isLoading && peek.currentURL != nil)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // The page is the card: no bar above it, and nothing over it.
+            // Until the page has painted, it stays hidden and the card wears
+            // the chrome's glass instead of a white sheet, so a dark site never
+            // flashes light on its way in.
+            ZStack {
+                if painted {
+                    peek.themeColor ?? Color(uiColor: .systemBackground)
+                } else {
+                    Color.clear.floatingGlass(in: shape)
+                }
+
+                MiniBrowserRepresentable(model: peek)
+                    .opacity(painted ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: painted)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(shape)
+            .shadow(color: .black.opacity(0.35), radius: 30, y: 12)
+
+            // The controls float under the card. Their band is the handle: a
+            // drag down closes, a drag up opens. The buttons sit above it and
+            // keep their own taps.
+            ZStack {
+                Color.clear
+                    .frame(height: 60)
+                    .contentShape(Rectangle())
+                    // Beside the buttons the band is still outside the page:
+                    // a tap there closes, like a tap on the scrim.
+                    .onTapGesture { close() }
+                    .gesture(handle)
+                    .accessibilityHidden(true)
+
+                // All at the trailing edge, side by side; close outermost.
+                HStack(spacing: 12) {
+                    Spacer(minLength: 0)
+
+                    moreButton
+
+                    glassButton(
+                        systemImage: "arrow.up.left.and.arrow.down.right",
+                        label: Text(openLabel)
+                    ) {
+                        openAsPage()
+                    }
+
+                    glassButton(systemImage: "xmark", label: Text("Close preview")) {
+                        close()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .padding(.top, 14)
+        }
+        .scaleEffect(scale)
+        .opacity(opacity)
+        .offset(y: dragY)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { close() }
+        .onChange(of: closeRequest) { _, _ in close() }
+        .allowsHitTesting(shown)
+        // Most pages paint within a blink: the card waits for that, so it
+        // comes in with the page already on it. Only a slow page shows the
+        // glass card first, after `Self.revealWait`, and paints into it.
+        .task {
+            guard !shown else { return }
+            let start = ContinuousClock.now
+            while !painted, ContinuousClock.now - start < Self.revealWait {
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            guard !Task.isCancelled, !shown else { return }
+            reveal()
+        }
+    }
+
+    /// How long a peek may stay unseen while its page loads.
+    private static let revealWait: Duration = .milliseconds(450)
+
+    private func reveal() {
+        if reduceMotion {
+            withAnimation(.easeOut(duration: 0.2)) { shown = true }
+        } else {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { shown = true }
+        }
+    }
+
+    /// The mini browser's round glass control: `.floatingGlassCapsule()` on a
+    /// square frame, painted with the app's ink. No colour of its own.
+    private func glassLabel(systemImage: String) -> some View {
+        Image(systemName: systemImage)
+            .font(.system(size: Self.glyphSize, weight: .semibold))
+            .foregroundStyle(Palette.ink(scheme))
+            .frame(width: Self.buttonSide, height: Self.buttonSide)
+            .contentShape(Capsule())
+            .floatingGlassCapsule()
+    }
+
+    private func glassButton(
+        systemImage: String,
+        label: Text,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            glassLabel(systemImage: systemImage)
+        }
+        .buttonStyle(LiquidPressButtonStyle())
+        .accessibilityLabel(label)
+    }
+
+    /// The link's controls, for either origin: copy, share, or hand it to the
+    /// browser the reader chose.
+    private var moreButton: some View {
+        Menu {
+            if let url = peek.pageURL ?? peek.initialURL {
+                Button {
+                    UIPasteboard.general.url = url
+                    AppServices.haptics.selectionChanged()
+                } label: {
+                    Label {
+                        Text("browser.copy_link")
+                    } icon: {
+                        Image(systemName: "link")
+                    }
+                }
+
+                SwiftUI.ShareLink(item: url) {
+                    Label {
+                        Text("browser.share")
+                    } icon: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                }
+
+                Button {
+                    ExternalBrowser.open(url)
+                } label: {
+                    Label {
+                        Text("browser.open_in_browser")
+                    } icon: {
+                        Image(systemName: "safari")
+                    }
+                }
+            }
+        } label: {
+            glassLabel(systemImage: "ellipsis")
+        }
+        .accessibilityLabel(Text("More"))
+    }
+
+    // MARK: - Gestures
+
+    /// Down closes, up opens; anything else springs back. A flick decides on
+    /// its own once it is fast enough, the way the drawer's does.
+    private var handle: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                guard exit == nil else { return }
+                dragY = min(max(value.translation.height, -140), 400)
+            }
+            .onEnded { value in
+                guard exit == nil else { return }
+                let dy = value.translation.height
+                let speed = value.velocity.height
+                if dy > 120 || (dy > 0 && speed > 900) {
+                    close()
+                } else if -dy > 80 || (dy < 0 && speed < -900) {
+                    openAsPage()
+                } else {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.8)) {
+                        dragY = 0
+                    }
+                }
+            }
+    }
+
+    // MARK: - Leaving
+
+    private func close() {
+        guard exit == nil else { return }
+        // Quick and decisive: the card starts moving at once and is gone fast.
+        withAnimation(.easeOut(duration: 0.12)) { exit = .close }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            onClose()
+        }
+    }
+
+    private func openAsPage() {
+        guard exit == nil else { return }
+        withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.15)) { exit = .open }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(reduceMotion ? 120 : 150))
+            onOpen()
+        }
+    }
+}

@@ -119,6 +119,7 @@
 		6B5C4189CC6BEA22D8DE8E1A /* CosmeticFiltersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F647D72978B505BF73D564B8 /* CosmeticFiltersTests.swift */; };
 		719399CAB8E995D6E8770357 /* wire-folder-live-github.json in Resources */ = {isa = PBXBuildFile; fileRef = 17CC25FD4B2C7E6D96AEE1E6 /* wire-folder-live-github.json */; };
 		7244157C8492FB89F2F198AD /* SpacesBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4B64AD57E45795C6D5DE813 /* SpacesBrowserView.swift */; };
+		737D60F0789E9C6278842231 /* SpacePeekCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEC1D8658F7B0E380AE086E3 /* SpacePeekCard.swift */; };
 		7301AF1034BF1D8E9139043A /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87B81CB09F20198458F6707D /* AppGroup.swift */; };
 		74CEE128A1B17B46BD622B2F /* SyncTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3552D5DA41C1C1B82D696E6 /* SyncTransport.swift */; };
 		74DC8E395AF48DF8DF9850FC /* SaveKindMenuButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17C9B38551008690BCAFA16F /* SaveKindMenuButton.swift */; };
@@ -463,6 +464,7 @@
 		C2D09DCC579960C1799DCF39 /* WhatsNew.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsNew.swift; sourceTree = "<group>"; };
 		C3552D5DA41C1C1B82D696E6 /* SyncTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncTransport.swift; sourceTree = "<group>"; };
 		C4B64AD57E45795C6D5DE813 /* SpacesBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpacesBrowserView.swift; sourceTree = "<group>"; };
+		EEC1D8658F7B0E380AE086E3 /* SpacePeekCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpacePeekCard.swift; sourceTree = "<group>"; };
 		C53BD987A38B8D8B3D8D53EE /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		C8D50C623D2931E26F14A157 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		CA417A832ECC45BB82457FFB /* PopupBlockingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupBlockingTests.swift; sourceTree = "<group>"; };
@@ -549,6 +551,7 @@
 				33682E4D5A5E389B7E77F30B /* FolderIconView.swift */,
 				C222DD60457F3B2BF7EEEB1F /* SpacePageViews.swift */,
 				C4B64AD57E45795C6D5DE813 /* SpacesBrowserView.swift */,
+				EEC1D8658F7B0E380AE086E3 /* SpacePeekCard.swift */,
 				3707140B47B8EF1E826F2718 /* SpaceSwitcherView.swift */,
 				9B372DB3B775C012A7B86247 /* TabRowViews.swift */,
 			);
@@ -1172,6 +1175,7 @@
 				1F2E522DF1227ACD9352D939 /* SpacePageViews.swift in Sources */,
 				D748A0BA3A4D7379D719EA80 /* SpaceSwitcherView.swift in Sources */,
 				7244157C8492FB89F2F198AD /* SpacesBrowserView.swift in Sources */,
+				737D60F0789E9C6278842231 /* SpacePeekCard.swift in Sources */,
 				09CA6C5D6D457918BDBFE796 /* SpacesSyncService.swift in Sources */,
 				A88FA65946517099A219B810 /* SvgRasterizer.swift in Sources */,
 				15DA1E713427D1BFEE2CA04B /* SyncClient.swift in Sources */,

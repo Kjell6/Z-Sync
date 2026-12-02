@@ -46,6 +46,22 @@ extension View {
         }
     }
 
+    /// The same floating glass on any shape, for a surface that is not a pill.
+    /// The caller brings its own shadow, so a card keeps the one it had.
+    @ViewBuilder
+    func floatingGlass<S: InsettableShape>(in shape: S) -> some View {
+        if #available(iOS 26.0, *) {
+            self
+                .clipShape(shape)
+                .glassEffect(.regular, in: shape)
+        } else {
+            self
+                .background(.ultraThinMaterial, in: shape)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+        }
+    }
+
     /// Floating glass panel, for the open menu.
     @ViewBuilder
     func floatingGlassPanel(cornerRadius: CGFloat) -> some View {

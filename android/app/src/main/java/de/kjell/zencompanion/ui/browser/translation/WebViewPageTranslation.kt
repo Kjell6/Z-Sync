@@ -16,6 +16,13 @@ import org.json.JSONTokener
 /** How long one script call may take before the page is taken for gone. */
 private const val ScriptTimeoutMs = 5_000L
 
+/**
+ * How long an undo may take. A page busy with find, a long write or a slow
+ * device can take longer than [ScriptTimeoutMs]; an undo cut off too early
+ * lands anyway and leaves the menu offering an undo for a page already back.
+ */
+private const val RestoreTimeoutMs = 30_000L
+
 /** The bundled page script, read once per process. */
 object PageTranslationScript {
     private var cached: String? = null
@@ -118,10 +125,13 @@ class WebViewPageTranslationScripting(
             // failure of the run (the commit resets it). iOS guards the same way.
             "if (!window.__zTranslate) 0; " +
                 "else window.__zTranslate.deliver($run, $request, JSON.parse(${JSONObject.quote(payload)}))",
+            // No time limit, as on iOS: a busy page (find re-highlighting, a
+            // slow device) can take seconds to run a write, and a write cut off
+            // in the queue would never land while the script waits for it for
+            // ever. A page that goes away answers, and the commit resets the run.
+            timeoutMs = null,
         ) ?: throw IllegalStateException("The page did not answer.")
-        // The script answers how many items it wrote. A call the timeout cut
-        // off may still have landed, so it is not a write the run can count;
-        // `pageMayHaveWritten` keeps the undo on offer for it.
+        // The script answers how many items it wrote.
         val written = raw.trim().toIntOrNull()
             ?: throw IllegalStateException("The page answered a shape it never promised.")
         // The translated title is written like any other unit; read it once
@@ -153,6 +163,7 @@ class WebViewPageTranslationScripting(
         val view = view("No page to undo.")
         val raw = view.evaluate(
             "if (!window.__zTranslate) 0; else window.__zTranslate.restore()",
+            timeoutMs = RestoreTimeoutMs,
         ) ?: throw IllegalStateException("The page did not answer.")
         val restored = raw.trim().toIntOrNull()
             ?: throw IllegalStateException("The page answered a shape it never promised.")
@@ -177,9 +188,13 @@ class WebViewPageTranslationScripting(
     private fun view(missing: String): WebView =
         webView() ?: throw IllegalStateException(missing)
 
-    /** Runs [script] in the page and returns its answer, or null when it never came. */
-    private suspend fun WebView.evaluate(script: String): String? =
-        withTimeoutOrNull(ScriptTimeoutMs) {
+    /**
+     * Runs [script] in the page and returns its answer, or null when it did not
+     * come within [timeoutMs]. Null [timeoutMs] waits for as long as the page
+     * takes; the call is then only cut off with its run.
+     */
+    private suspend fun WebView.evaluate(script: String, timeoutMs: Long? = ScriptTimeoutMs): String? {
+        val call: suspend () -> String? = {
             withContext(Dispatchers.Main.immediate) {
                 suspendCancellableCoroutine { continuation ->
                     post {
@@ -191,6 +206,8 @@ class WebViewPageTranslationScripting(
                 }
             }
         }
+        return if (timeoutMs == null) call() else withTimeoutOrNull(timeoutMs) { call() }
+    }
 
     /**
      * Runs [call] in the page and reads the JSON string its object answer

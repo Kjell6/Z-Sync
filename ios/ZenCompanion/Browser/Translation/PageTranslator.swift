@@ -1075,9 +1075,16 @@ final class PageTranslator {
     /// Puts the page's own text back and answers whether the page said it did.
     /// The document needs no undo once it has its own text again.
     private func restorePage() async -> Bool {
+        let document = documentGeneration
+        let operation = lastRun
         do {
             try await script.restore()
-            documentMayNeedUndo = false
+            // A run that started while the undo was on its way may have
+            // written since: the page needs an undo again, and this one's
+            // answer is not the last word on it.
+            if document == documentGeneration, operation == lastRun {
+                documentMayNeedUndo = false
+            }
             return true
         } catch {
             return false

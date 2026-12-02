@@ -1684,6 +1684,45 @@ final class PageTranslatorTests: XCTestCase {
         translator.reset()
     }
 
+    /// A run that writes while a cached document's undo is still on its way
+    /// keeps its need for an undo: the old undo's answer does not clear it, so
+    /// a later cancelled session still leaves Show original on offer.
+    func testAWriteDuringACachedDocumentsUndoKeepsItsUndo() async throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("Apple's session needs iOS 18.") }
+        let script = FakeScript()
+        let engine = FakeEngine()
+        let translator = makeTranslator(script: script, availability: { _, _ in .installed })
+
+        script.holdsRestore = true
+        let restore = Task { await translator.resetForRestoredDocument(host: "example.com") }
+        guard await waitUntil("the undo to be asked for", until: { script.restores == 1 }) else { return }
+
+        await translator.translate()
+        guard let request = translator.request?.id else {
+            XCTFail("The run did not ask for a session")
+            return
+        }
+        let session = Task { await translator.resume(with: engine, requestID: request) }
+        guard await waitUntil("the pump to start", until: { script.begins.count == 1 }) else { return }
+        let run = script.currentRun ?? 0
+        translator.receive(PageTranslationTextRequest(run: run, request: 1, texts: ["One"]))
+        guard await waitUntil("the write", until: { script.deliveries.count == 1 }) else { return }
+
+        script.holdsRestore = false
+        script.releaseRestore()
+        await restore.value
+
+        // The session goes while the page holds the new run's text.
+        session.cancel()
+        guard await waitUntil("the run to be dropped", timeout: .seconds(5), until: { translator.request == nil }) else {
+            translator.reset()
+            return
+        }
+        XCTAssertEqual(translator.state, .translated)
+        translator.reset()
+        await session.value
+    }
+
     // MARK: - The tab in front
 
     /// A tab woken beside the one in front starts out of sight: its automatic

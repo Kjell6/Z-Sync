@@ -94,10 +94,15 @@ struct PageDeckGeometry {
 
     private var focusScale: CGFloat { min(Self.focusScale, fitScale) }
 
-    /// The focused card's middle: the usual place, or the middle of the room
-    /// between name and buttons once the card has to shrink to fit.
+    /// The focused card's middle: the usual place while the card clears its
+    /// name and the buttons there, otherwise the middle of the room between
+    /// them. A short window can need the move before the card has to shrink.
     private var middleY: CGFloat {
-        guard fitScale < Self.focusScale else { return screen.height * Self.middle }
+        let usual = screen.height * Self.middle
+        let half = pageHeight * focusScale / 2
+        let clears = usual - half >= Self.headerReserve
+            && usual + half <= screen.height - Self.dockReserve
+        guard !clears else { return usual }
         return (Self.headerReserve + screen.height - Self.dockReserve) / 2
     }
 

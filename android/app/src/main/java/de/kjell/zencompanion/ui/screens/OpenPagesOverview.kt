@@ -157,9 +157,17 @@ internal class PageDeckGeometry(
         if (pageHeight > 0f) max(0.3f, (screen.height - headerReserve - dockReserve) / pageHeight) else FocusScale
     private val focusScale = min(FocusScale, fitScale)
 
-    /** The usual place, or the middle of the room between name and buttons once the card shrinks to fit. */
-    private val middleY =
-        if (fitScale < FocusScale) (headerReserve + screen.height - dockReserve) / 2f else screen.height * Middle
+    /**
+     * The usual place while the card clears its name and the buttons there,
+     * otherwise the middle of the room between them. A short window can need
+     * the move before the card has to shrink.
+     */
+    private val middleY: Float = run {
+        val usual = screen.height * Middle
+        val half = pageHeight * focusScale / 2f
+        val clears = usual - half >= headerReserve && usual + half <= screen.height - dockReserve
+        if (clears) usual else (headerReserve + screen.height - dockReserve) / 2f
+    }
 
     val cardSize = Size(screen.width * focusScale, pageHeight * focusScale)
 

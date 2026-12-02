@@ -39,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -254,6 +255,16 @@ class SpacesDrawerState internal constructor(
 /** The drawer the browser sits on, if any. */
 val LocalSpacesDrawer = staticCompositionLocalOf<SpacesDrawerState?> { null }
 
+/**
+ * The system took the touch away instead of the finger lifting. Compose hands
+ * an Android `ACTION_CANCEL` on as an up whose [PointerEvent.motionEvent] is
+ * null — the back gesture's edge does that a few pixels into a drag. Read as a
+ * tap, it closed the spaces under the finger, and the back that followed then
+ * had no handler and took the activity with it.
+ */
+internal fun PointerEvent.isSystemCancel(): Boolean =
+    motionEvent == null && changes.all { !it.pressed }
+
 @Composable
 fun rememberSpacesDrawerState(initiallyOpen: Boolean): SpacesDrawerState {
     val scope = rememberCoroutineScope()
@@ -353,6 +364,12 @@ fun DrawerReturnStrip(
         modifier
             .fillMaxHeight()
             .width(stripWidth)
+            // The strip lies on the system's back edge, where a drag to the
+            // right is Android's back gesture. The lower 200 dp (the system's
+            // limit per edge) are ours and follow the finger; above them the
+            // back gesture closes the spaces instead of taking the activity
+            // (the drawer's own BackHandler).
+            .systemGestureExclusion()
             .pointerInput(drawer) {
                 try {
                     awaitEachGesture {
@@ -363,7 +380,14 @@ fun DrawerReturnStrip(
                         var claimed = false
                         var cancelled = false
                         while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            // The system took the touch away (the back gesture's
+                            // edge, a palm): not a tap, and no drag of ours.
+                            if (event.isSystemCancel()) {
+                                cancelled = true
+                                break
+                            }
                             if (change == null) {
                                 cancelled = true
                                 break
@@ -439,7 +463,13 @@ fun DrawerBackHandle(drawer: SpacesDrawerState, modifier: Modifier = Modifier) {
                         var claimed = false
                         var cancelled = false
                         while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            // The system took the touch away: not a tap.
+                            if (event.isSystemCancel()) {
+                                cancelled = true
+                                break
+                            }
                             if (change == null) {
                                 cancelled = true
                                 break
@@ -491,22 +521,37 @@ fun DrawerBackHandle(drawer: SpacesDrawerState, modifier: Modifier = Modifier) {
 }
 
 /**
- * The grip on the right edge of the open pages' overview. Tap it, or drag it
- * to the left: the overview follows the finger as a card.
+ * The grip on the right edge of the browser, on the open pages' overview and
+ * on a page alike. Tap it, or drag it to the left: the browser follows the
+ * finger as a card.
  *
  * The grip moves with the card, so the finger is read in root coordinates
  * (`localToRoot`), where the card's own movement does not show. One pointer
  * handler decides tap or drag on the slop, so the two can never both see the
  * same finger.
+ *
+ * It sits on Android's back edge: the small strip is excluded from the system
+ * gesture so the drag reaches the drawer, and a leftward drag from the edge
+ * never closes the page or turns into back. The strip stays well inside the
+ * 200 dp the system allows per edge.
  */
 @Composable
-fun DrawerGrip(drawer: SpacesDrawerState, modifier: Modifier = Modifier) {
+fun DrawerGrip(
+    drawer: SpacesDrawerState,
+    modifier: Modifier = Modifier,
+    /** A page shows the same gesture without a handle drawn over its content. */
+    showsHandle: Boolean = true,
+    /** Taller than the handle, to catch a drag that starts anywhere on the edge. */
+    height: Dp = 120.dp,
+    width: Dp = 32.dp,
+) {
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Box(
         modifier
-            .size(width = 32.dp, height = 120.dp)
+            .size(width = width, height = height)
             .onPlaced { coordinates = it }
             .graphicsLayer { alpha = (1f - drawer.progress * 2f).coerceIn(0f, 1f) }
+            .systemGestureExclusion()
             .pointerInput(drawer) {
                 fun rootX(position: Offset): Float =
                     coordinates?.localToRoot(position)?.x ?: position.x
@@ -519,7 +564,13 @@ fun DrawerGrip(drawer: SpacesDrawerState, modifier: Modifier = Modifier) {
                         var claimed = false
                         var cancelled = false
                         while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            // The system took the touch away: not a tap that opens.
+                            if (event.isSystemCancel()) {
+                                cancelled = true
+                                break
+                            }
                             if (change == null) {
                                 cancelled = true
                                 break
@@ -558,13 +609,15 @@ fun DrawerGrip(drawer: SpacesDrawerState, modifier: Modifier = Modifier) {
             },
         contentAlignment = Alignment.CenterEnd,
     ) {
-        Box(
-            Modifier
-                .padding(end = 5.dp)
-                .size(width = 6.dp, height = 56.dp)
-                .shadow(2.dp, CircleShape)
-                .background(Color.Black.copy(alpha = 0.38f), CircleShape)
-                .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape),
-        )
+        if (showsHandle) {
+            Box(
+                Modifier
+                    .padding(end = 5.dp)
+                    .size(width = 6.dp, height = 56.dp)
+                    .shadow(2.dp, CircleShape)
+                    .background(Color.Black.copy(alpha = 0.38f), CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+            )
+        }
     }
 }

@@ -882,6 +882,22 @@ fun MiniBrowserScreen(
                         },
                     )
                 }
+                // The right screen edge is the spaces' grip, on a page as on the
+                // deck. Android gives that edge to the back gesture, so without
+                // it a leftward drag from the edge closes the page; the grip's
+                // strip is excluded from the system gesture, and the page stays.
+                // No handle is drawn over the page: the deck already shows it.
+                if (drawer != null && !pageFloats && !showOverview) {
+                    DrawerGrip(
+                        drawer = drawer,
+                        showsHandle = false,
+                        width = 24.dp,
+                        height = 192.dp,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .zIndex(3f),
+                    )
+                }
             }
         }
 
@@ -1192,6 +1208,18 @@ private fun BrowserPageScreen(
     // the bar with no coroutine in between. The spring on release takes it
     // over from wherever the finger let go.
     val pageSwipe = remember { DragValue(0f) }
+    // A swipe or a pull has the finger. The address pill must not take the
+    // release for a tap on itself: iOS guards its address button with the same
+    // `swiping`/`pulling` flags.
+    var barGesture by remember { mutableStateOf(false) }
+    fun barGestureEnded() {
+        // A beat later: the release still belongs to the gesture, not a tap.
+        scope.launch {
+            withFrameNanos { }
+            withFrameNanos { }
+            barGesture = false
+        }
+    }
     // At the end of a swipe the plate already shows the new page's color.
     var colorJumps by remember { mutableStateOf(false) }
     val shownSession by rememberUpdatedState(session)
@@ -1507,12 +1535,19 @@ private fun BrowserPageScreen(
         previous = previousPage?.let { peekBar(pages, it) },
         next = nextPage?.let { peekBar(pages, it) } ?: if (offersNewPage) PeekBar(null, "") else null,
         onStart = {
+            barGesture = true
             pages.beginSwitching()
             pages.prepareNeighbours()
         },
-        onPullStart = onPullStart,
+        onPullStart = {
+            barGesture = true
+            onPullStart()
+        },
         onPullChange = onPullChange,
-        onPullEnd = onPullEnd,
+        onPullEnd = { end ->
+            onPullEnd(end)
+            barGestureEnded()
+        },
         onDrag = { amount ->
             val next = pageSwipe.value + amount
             val hasTarget = if (next < 0) nextPage != null || offersNewPage else previousPage != null
@@ -1522,6 +1557,7 @@ private fun BrowserPageScreen(
         },
         onEnd = { velocity ->
             pages.finishSwitching()
+            barGestureEnded()
             scope.launch {
                 val span = paneWidth + pageGapPx
                 val moved = pageSwipe.value
@@ -1939,7 +1975,7 @@ private fun BrowserPageScreen(
                         focusRequester = focusRequester,
                         ridesKeyboard = ridesKeyboard,
                         onAddressFocusedChange = viewModel::onAddressFocusChange,
-                        onBeginAddressEdit = viewModel::beginAddressEdit,
+                        onBeginAddressEdit = { if (!barGesture) viewModel.beginAddressEdit() },
                         onCancelAddressEdit = {
                             viewModel.endAddressEdit()
                             focusManager.clearFocus()

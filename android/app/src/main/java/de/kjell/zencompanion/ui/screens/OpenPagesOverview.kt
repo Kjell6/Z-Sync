@@ -175,6 +175,16 @@ internal class PageDeckGeometry(
 
     val cardSize = Size(screen.width * focusScale, pageHeight * focusScale)
 
+    /**
+     * How far a card is lifted before it leaves without a flick: iOS takes
+     * 22 % of a card's height (`OpenPagesOverview.swift`, `releaseLift`). Its
+     * card runs from under the status bar to the screen's bottom edge, while
+     * this deck's stops above the bar; 22 % of that shorter card is a shorter
+     * lift, and a slow drag iOS drops back would close a tab here. So the
+     * distance is the one iOS would ask for on this screen.
+     */
+    val throwDistance: Float = max(0f, screen.height - topBand) * focusScale * LiftThrowShare
+
     /** Where a page sits at full size. */
     val pageFrame = Rect(0f, topBand, screen.width, topBand + pageHeight)
 
@@ -218,6 +228,8 @@ internal class PageDeckGeometry(
         private const val HeaderReserveDp = 44f
         /** Kept clear below it for the overview's buttons. */
         private const val DockReserveDp = 100f
+        /** The share of a card's height iOS makes a lift leave without a flick. */
+        private const val LiftThrowShare = 0.22f
     }
 }
 
@@ -312,6 +324,8 @@ internal fun OpenPagesOverview(
         )
     }
     var liftedId by remember { mutableStateOf<String?>(null) }
+    /** The card already on its way out: nothing may throw a second one after it. */
+    var throwingId by remember { mutableStateOf<String?>(null) }
     val lift = remember { DragValue(0f) }
     /** How far the other cards have closed the gap the lifted one will leave. */
     val gap = remember { DragValue(0f) }
@@ -347,6 +361,13 @@ internal fun OpenPagesOverview(
         val currentLifted by rememberUpdatedState(lifted)
         val interactive = expandingCardId == null
 
+        // A card changed shape (the screen turned): a page drawn at the old
+        // shape would be squeezed into this one and its content would show at
+        // the wrong scale. Draw the pages again at the card they now stand in.
+        LaunchedEffect(deck.cardSize) {
+            pages.refreshShots(deck.cardSize.width, deck.cardSize.height)
+        }
+
         fun focusAfterClosing(index: Int, count: Int): Float {
             var target = kotlin.math.round(focus.value)
             if (index < target) target -= 1f
@@ -355,24 +376,32 @@ internal fun OpenPagesOverview(
 
         /** The card leaves over the top and the others take its place, in one move. */
         fun throwAway(page: OpenPage, velocity: Float = 0f) {
+            // One card per throw: a second finger, or a gesture that started
+            // before the first card was gone, must not close another page.
+            if (throwingId != null) return
             val list = current
             val index = list.indexOfFirst { it.id == page.id }
             if (index < 0) return
+            throwingId = page.id
             liftedId = page.id
             scope.launch {
-                launch { gap.animateTo(1f, spring(stiffness = 500f, visibilityThreshold = 0.002f)) }
-                lift.animateTo(
-                    -deck.screen.height,
-                    spring(stiffness = 500f, visibilityThreshold = 4f),
-                    initialVelocity = velocity,
-                )
-                val target = focusAfterClosing(index, list.size)
-                closed.add(page.id)
-                liftedId = null
-                lift.snap(0f)
-                gap.snap(0f)
-                focus.snap(target)
-                pages.close(page.id)
+                try {
+                    launch { gap.animateTo(1f, spring(stiffness = 500f, visibilityThreshold = 0.002f)) }
+                    lift.animateTo(
+                        -deck.screen.height,
+                        spring(stiffness = 500f, visibilityThreshold = 4f),
+                        initialVelocity = velocity,
+                    )
+                    val target = focusAfterClosing(index, list.size)
+                    closed.add(page.id)
+                    liftedId = null
+                    lift.snap(0f)
+                    gap.snap(0f)
+                    focus.snap(target)
+                    pages.close(page.id)
+                } finally {
+                    throwingId = null
+                }
             }
         }
 
@@ -466,7 +495,14 @@ internal fun OpenPagesOverview(
                                     val outcome = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                                         var result = DeckTouch.TAP
                                         while (true) {
-                                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            // The system took the touch away: neither
+                                            // a tap nor a hold.
+                                            if (event.isSystemCancel()) {
+                                                result = DeckTouch.LIFTED
+                                                break
+                                            }
                                             if (change == null) {
                                                 result = DeckTouch.LIFTED
                                                 break
@@ -509,15 +545,26 @@ internal fun OpenPagesOverview(
 
                                     val axis = when {
                                         abs(travelled.x) > abs(travelled.y) -> DeckDrag.SIDEWAYS
-                                        touchedIndex != null -> DeckDrag.UP
+                                        // A card already leaving is not lifted again.
+                                        touchedIndex != null && throwingId == null -> DeckDrag.UP
                                         else -> DeckDrag.IGNORED
                                     }
                                     val startFocus = focus.value
                                     // The last card; with no cards the empty overview's own place.
                                     val last = (list.size - 1).coerceAtLeast(0).toFloat()
                                     if (axis == DeckDrag.UP) liftedId = list[touchedIndex!!].id
+                                    var pulledAway = false
                                     while (true) {
-                                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                        if (event.isSystemCancel()) {
+                                            pulledAway = true
+                                            break
+                                        }
+                                        if (change == null) {
+                                            pulledAway = true
+                                            break
+                                        }
                                         if (!change.pressed) break
                                         change.consume()
                                         velocity.addPosition(change.uptimeMillis, rootOf(change.position))
@@ -561,6 +608,7 @@ internal fun OpenPagesOverview(
                                             DeckDrag.IGNORED -> Unit
                                         }
                                     }
+                                    if (pulledAway) return@awaitEachGesture
                                     val speed = velocity.calculateVelocity()
                                     when (axis) {
                                         DeckDrag.SIDEWAYS -> {
@@ -587,7 +635,10 @@ internal fun OpenPagesOverview(
                                         DeckDrag.UP -> {
                                             val page = list[touchedIndex!!]
                                             val thrown = speed.y < -throwVelocity
-                                            if (lift.value < 0f && (thrown || lift.value < -deck.cardSize.height * 0.22f)) {
+                                            // iOS's distance rule, at this screen's
+                                            // card height: past it the card leaves.
+                                            val far = lift.value < -deck.throwDistance
+                                            if (lift.value < 0f && (thrown || far)) {
                                                 Haptics.perform(context, Haptics.Kind.SELECTION)
                                                 throwAway(page, speed.y)
                                             } else {
@@ -609,8 +660,9 @@ internal fun OpenPagesOverview(
                                 // A drag the system takes away (a rotation, a
                                 // second finger, the app leaving) never reports
                                 // its end: the deck goes back to rest instead of
-                                // keeping a card half lifted.
-                                if (liftedId != null) {
+                                // keeping a card half lifted. A card already
+                                // thrown away finishes its own way out.
+                                if (liftedId != null && throwingId == null) {
                                     liftedId = null
                                     lift.snap(0f)
                                     gap.snap(0f)

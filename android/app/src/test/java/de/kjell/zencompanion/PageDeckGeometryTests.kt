@@ -81,4 +81,25 @@ class PageDeckGeometryTests {
         assertEquals(width * focusScale, card.width, 0.5f)
         assertEquals(focusScale, card.width / width, 0.0001f)
     }
+
+    @Test
+    fun aSlowLiftOfThreeCentimetresDropsBackAsOnThePhone() {
+        // 402 x 874pt, the iPhone the deck is drawn for, at 2.75x. A lift of
+        // 3 cm is about 300 px here; iOS asks for 22 % of a card that runs to
+        // the screen's foot, and drops back under it. The deck's own card stops
+        // above the bar and would have asked for less.
+        val density = 2.75f
+        val deck = PageDeckGeometry(
+            Size(402f * density, 874f * density),
+            3,
+            118f * density,
+            24f * density,
+            density,
+        )
+
+        assertEquals((874f - 24f) * density * focusScale * 0.22f, deck.throwDistance, 0.5f)
+        assertTrue("a 3 cm slow lift must drop back", deck.throwDistance > 300f)
+        // Still far short of a whole card: only a real lift sends it away.
+        assertTrue(deck.throwDistance < deck.cardSize.height)
+    }
 }

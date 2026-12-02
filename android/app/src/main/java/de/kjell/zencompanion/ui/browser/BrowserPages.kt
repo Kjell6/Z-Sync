@@ -36,6 +36,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -734,6 +735,28 @@ class BrowserPages(
         session.shotGeneration++
         session.shot = null
         session.shotStored = false
+    }
+
+    /**
+     * The deck's cards changed shape (the screen turned): every page's picture
+     * is of the shape it had and would be squeezed into the new card, showing
+     * its content at the wrong scale. A page that still holds a view is drawn
+     * again at the size it has now; one that does not keeps the picture it has
+     * — there is nothing to draw it from, and a page with no picture at all
+     * would come back blank.
+     */
+    fun refreshShots(cardWidthPx: Float, cardHeightPx: Float) {
+        if (cardWidthPx <= 0f || cardHeightPx <= 0f) return
+        val wanted = cardWidthPx / cardHeightPx
+        sessions.values.forEach { session ->
+            val shot = session.shot ?: return@forEach
+            val held = shot.width.toFloat() / shot.height
+            if (abs(held - wanted) <= 0.03f) return@forEach
+            val view = session.webView ?: return@forEach
+            if (view.width <= 0 || view.height <= 0) return@forEach
+            // After the frame's layout: the view has its new size by then.
+            view.post { capture(session) }
+        }
     }
 
     private fun launchOnMain(block: () -> Unit) {

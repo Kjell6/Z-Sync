@@ -20,7 +20,10 @@ struct SpacePeekScrim: View {
             .opacity(shown && exit == nil ? 1 : 0)
             .ignoresSafeArea()
             .contentShape(Rectangle())
-            .onTapGesture(perform: onTap)
+            // Before the card is revealed the dim still takes the tap: it must
+            // not reach the tab underneath, and it must not close a card the
+            // reader has not seen yet.
+            .onTapGesture { if shown { onTap() } }
             .accessibilityHidden(true)
     }
 }
@@ -186,7 +189,7 @@ private struct SpacePeekCard: View {
             // Until the page has painted, it stays hidden and the card wears
             // the chrome's glass instead of a white sheet, so a dark site never
             // flashes light on its way in.
-            ZStack {
+            ZStack(alignment: .bottom) {
                 if painted {
                     peek.themeColor ?? Color(uiColor: .systemBackground)
                 } else {
@@ -196,7 +199,23 @@ private struct SpacePeekCard: View {
                 MiniBrowserRepresentable(model: peek)
                     .opacity(painted ? 1 : 0)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: painted)
+
+                // What the page asked for on its own (an app to open, a popup
+                // it tried) is answered here, inside the card, the way the
+                // browser answers it above its chrome.
+                if let notice = peek.actionNotice {
+                    BrowserActionNoticeView(
+                        notice: notice,
+                        scheme: scheme,
+                        onAction: { peek.runActionNotice(notice) },
+                        onDismiss: { peek.dismissActionNotice() }
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+                    .zIndex(1)
+                }
             }
+            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: peek.actionNotice?.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(shape)
             .shadow(color: .black.opacity(0.35), radius: 30, y: 12)
@@ -243,7 +262,9 @@ private struct SpacePeekCard: View {
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
         .onChange(of: closeRequest) { _, _ in close() }
-        .allowsHitTesting(shown)
+        // Nothing closes before the card is on screen: the tap it swallows is
+        // the one that would otherwise hit the tab underneath, and the reader
+        // must never lose a card they have not seen.
         // Most pages paint within a blink: the card waits for that, so it
         // comes in with the page already on it. Only a slow page shows the
         // glass card first, after `Self.revealWait`, and paints into it.
@@ -339,11 +360,11 @@ private struct SpacePeekCard: View {
     private var handle: some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
-                guard exit == nil else { return }
+                guard exit == nil, shown else { return }
                 dragY = min(max(value.translation.height, -140), 400)
             }
             .onEnded { value in
-                guard exit == nil else { return }
+                guard exit == nil, shown else { return }
                 let dy = value.translation.height
                 let speed = value.velocity.height
                 if dy > 120 || (dy > 0 && speed > 900) {
@@ -361,7 +382,7 @@ private struct SpacePeekCard: View {
     // MARK: - Leaving
 
     private func close() {
-        guard exit == nil else { return }
+        guard exit == nil, shown else { return }
         // Quick and decisive: the card starts moving at once and is gone fast.
         withAnimation(.easeOut(duration: 0.12)) { exit = .close }
         Task { @MainActor in
@@ -371,7 +392,7 @@ private struct SpacePeekCard: View {
     }
 
     private func openAsPage() {
-        guard exit == nil else { return }
+        guard exit == nil, shown else { return }
         withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.15)) { exit = .open }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(reduceMotion ? 120 : 150))

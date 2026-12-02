@@ -433,6 +433,8 @@ struct SpacesBrowserView: View {
                         pendingStaleReload = false
                         Task { await model.reload() }
                     }
+                    // The cover went: a link's preview cannot outlive it.
+                    openPages.endLinkPeek()
                 }
         }
         .task(id: model.isSignedIn) { await model.initialLoad() }

@@ -518,6 +518,9 @@ final class MiniBrowserModel {
     private(set) var pinNoticeSymbol = "pin.slash.fill"
     /// A notice with a button, for something the page tried on its own.
     var actionNotice: BrowserActionNotice?
+    /// The link this page is previewing in a card over it, while that card is
+    /// up: the press that raised the card must not follow its link here too.
+    @ObservationIgnored var peekingLink: URL?
 
     // MARK: Content blocking
     /// Ads and trackers blocked on the current page (close, not exact, on iOS).
@@ -779,6 +782,12 @@ final class MiniBrowserModel {
         webView?.pauseAllMediaPlayback(completionHandler: nil)
         collapseMenu()
         setScrollHidesBar(false)
+    }
+
+    /// The peek this page raised with a long press is over: the press's
+    /// release guard goes with it, so a later tap is never mistaken for it.
+    func peekEnded() {
+        driver?.peekEnded()
     }
 
     /// Brings a page back from the list with what was saved about it.

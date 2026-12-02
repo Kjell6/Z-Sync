@@ -328,6 +328,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         // own store, so it sees the same sign-ins and leaves nothing behind.
         if case .link(let opener) = origin {
             model.inheritPrivacy(from: opener, sharingData: true)
+            opener.peekingLink = url
         }
         peek = model
         peekOrigin = origin
@@ -338,10 +339,26 @@ final class OpenPagesStore: MiniBrowserPageHost {
     /// No history is saved and nothing is persisted.
     func endPeek() {
         guard let model = peek else { return }
+        released(peekOrigin)
         peek = nil
         peekOrigin = nil
         model.didLeaveScreen()
         model.sleep()
+    }
+
+    /// A preview is going: the press that raised its card over a page is over,
+    /// so its release guard goes too and a later tap follows its link as any.
+    private func released(_ origin: PeekOrigin?) {
+        guard case .link(let opener) = origin else { return }
+        opener.peekingLink = nil
+        opener.peekEnded()
+    }
+
+    /// Ends a link's preview, and only a link's: a space's preview belongs to
+    /// the spaces screen and stays when the browser's cover goes.
+    func endLinkPeek() {
+        guard case .link = peekOrigin else { return }
+        endPeek()
     }
 
     /// Opens the preview as a real page, keeping its live web view, so the page
@@ -349,6 +366,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
     @discardableResult
     func openPeekAsPage() -> OpenPage? {
         guard let model = peek else { return nil }
+        released(peekOrigin)
         peek = nil
         peekOrigin = nil
         return insert(
@@ -364,13 +382,20 @@ final class OpenPagesStore: MiniBrowserPageHost {
             endPeek()
             return
         }
+        // The page the link was pressed in can be gone while the card is up (a
+        // snapshot replaced the pages): the link then becomes a page of its
+        // own, rather than loading into a page nothing owns any more.
+        guard let page = pages.first(where: { $0.model === opener }) else {
+            openPeekAsPage()
+            return
+        }
         endPeek()
         // The page that becomes the link is the one the reader is on, awake
         // before it takes the new address.
-        if let page = pages.first(where: { $0.model === opener }), page.id != activeID {
+        if page.id != activeID {
             activate(page.id)
         }
-        opener.load(url: url)
+        page.model.load(url: url)
     }
 
     private func insert(_ page: OpenPage, after opener: OpenPage?) -> OpenPage {

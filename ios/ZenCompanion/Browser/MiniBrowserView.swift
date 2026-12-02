@@ -525,6 +525,9 @@ struct MiniBrowserView: View {
                 // The cover can go without the close button, for one with the
                 // session. Whatever is still open ends the same way.
                 if pages.activeID != nil { pages.endBrowserSession() }
+                // A link's preview floats over this browser only: it goes with
+                // the cover, never left awake behind the next session.
+                pages.endLinkPeek()
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
                 let overlap = Self.keyboardOverlap(from: note)
@@ -1706,8 +1709,9 @@ private struct ReaderView: View {
 
 /// The browser's notice with one action, drawn above the bottom chrome: what
 /// the page tried on its own, and a way to go there after all. A small view of
-/// its own keeps the browser's body from nesting any deeper.
-private struct BrowserActionNoticeView: View {
+/// its own keeps the browser's body from nesting any deeper. Shared with the
+/// preview card, which answers the same requests inside it.
+struct BrowserActionNoticeView: View {
     let notice: BrowserActionNotice
     let scheme: ColorScheme
     let onAction: () -> Void

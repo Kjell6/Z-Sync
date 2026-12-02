@@ -1843,6 +1843,10 @@ final class MiniBrowserModel {
     }
 
     func present(_ kind: BrowserDialog.Kind) {
+        // A preview card shows no dialogs (alerts, sign-in, permissions,
+        // downloads). Dropping the request lets its answer go with its
+        // fallback at once, so the page never waits on a question nobody sees.
+        guard !isPreview else { return }
         dialogs.append(BrowserDialog(kind: kind))
     }
 

@@ -198,6 +198,15 @@ class PageSession(
 }
 
 /**
+ * What a preview was opened from. A tab in the spaces opens as a page; a link
+ * long-pressed in a page takes over that page instead.
+ */
+sealed interface PeekOrigin {
+    data object Space : PeekOrigin
+    data class Link(val session: PageSession) : PeekOrigin
+}
+
+/**
  * The open pages' WebViews and chrome state, on top of [store].
  *
  * The pages live here and not in the browser screen, so they outlast it, the
@@ -234,6 +243,10 @@ class BrowserPages(
      * real page.
      */
     var peek by mutableStateOf<PageSession?>(null)
+        private set
+
+    /** Where the preview came from, so its controls know what opening means. */
+    var peekOrigin by mutableStateOf<PeekOrigin?>(null)
         private set
 
     private var spaces: List<ZenSpaces.ZenSpace> = emptyList()
@@ -344,10 +357,10 @@ class BrowserPages(
     }
 
     /**
-     * Shows [url] as a preview over the spaces. A preview already up goes. It
-     * loads right away, so opening it as a page needs no second request.
+     * Shows [url] as a preview. A preview already up goes. It loads right
+     * away, so opening it needs no second request.
      */
-    fun startPeek(url: String, title: String? = null) {
+    fun startPeek(url: String, title: String? = null, origin: PeekOrigin = PeekOrigin.Space) {
         endPeek()
         val id = "peek-${System.nanoTime()}"
         val viewModel = MiniBrowserViewModel(
@@ -360,7 +373,11 @@ class BrowserPages(
         )
         val session = PageSession(id, viewModel, url)
         session.opensWithSearch = false
+        // A link from a private page is previewed privately, in that page's
+        // own profile, so it sees the same sign-ins and leaves nothing behind.
+        (origin as? PeekOrigin.Link)?.let { session.makePrivate(it.session.privateProfile) }
         peek = session
+        peekOrigin = origin
     }
 
     /**
@@ -370,6 +387,7 @@ class BrowserPages(
     fun endPeek() {
         val session = peek ?: return
         peek = null
+        peekOrigin = null
         session.viewModel.commitPendingPinSave()
         session.webView?.pausePage()
     }
@@ -386,8 +404,39 @@ class BrowserPages(
             ?: session.viewModel.state.value.currentUrl.ifEmpty { session.startUrl }
         val title = session.viewModel.state.value.currentTitle
         peek = null
+        peekOrigin = null
         session.webView?.pausePage()
         return open(url, title, openedFromSpace = false)
+    }
+
+    /**
+     * A link preview taken into the page it was pressed in: that page becomes
+     * the link, on the same page, so the open pages do not grow.
+     */
+    fun openPeekInPlace() {
+        val origin = peekOrigin as? PeekOrigin.Link
+        val preview = peek
+        val url = preview?.webView?.url
+            ?: preview?.viewModel?.state?.value?.currentUrl
+            ?: preview?.startUrl
+        endPeek()
+        val opener = origin?.session ?: return
+        // The page that becomes the link is the one the reader is on, awake
+        // before it takes the new address.
+        if (active?.id != opener.id) activate(opener.id)
+        if (!url.isNullOrEmpty()) opener.webView?.loadUrl(url)
+    }
+
+    /**
+     * A long press on a link. From a page it peeks the link over the browser;
+     * inside the preview it loads there, so the reader can go on browsing it.
+     */
+    fun peekLink(url: String, from: PageSession) {
+        if (peek === from) {
+            from.webView?.loadUrl(url)
+            return
+        }
+        startPeek(url, title = null, origin = PeekOrigin.Link(from))
     }
 
     fun activate(id: String) {

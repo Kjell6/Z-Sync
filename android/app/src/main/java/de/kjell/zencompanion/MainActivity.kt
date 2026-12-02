@@ -51,6 +51,7 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.AppViewModel
 import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
+import de.kjell.zencompanion.ui.browser.PeekOrigin
 import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.browser.SpacePeekOverlay
 import de.kjell.zencompanion.ui.browser.SpacePeekScrim
@@ -263,9 +264,12 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     /** The short line after tabs arrived from another device. */
     var sendHint by remember { mutableStateOf<de.kjell.zencompanion.ui.sendtab.SendTabHint?>(null) }
 
-    // A preview from the spaces: whether its card and scrim have come in, and
-    // a bump that asks for their close animation (a tap on the scrim or Back).
+    // A preview from the spaces or from a long-pressed link: whether its card
+    // and scrim have come in, and a bump that asks for their close animation
+    // (a tap on the scrim or Back).
     val peek = pages.peek
+    // A space's preview dims the spaces; a link's dims the browser under it.
+    val peekFromSpace = pages.peekOrigin !is PeekOrigin.Link
     var peekShown by remember { mutableStateOf(false) }
     var peekCloseRequest by remember { mutableIntStateOf(0) }
     LaunchedEffect(peek) {
@@ -346,6 +350,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             awaitSettledFrames()
             coverOffset.animateTo(0f, BrowserCoverIn)
         } else if (browserComposed) {
+            // A link's preview belongs to the browser it dims: it goes with it.
+            pages.endPeek()
             if (!reducedMotion) {
                 // Leaving shoots the page for the overview, which costs a frame.
                 awaitSettledFrames()
@@ -565,8 +571,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             }
         }
 
-        // Over the spaces, under the browser card: the gaps beside the card's
-        // rounded corners are dimmed too, while the card keeps its own margins.
+        // Over whatever the preview came from, under the card: the gaps beside
+        // the card's rounded corners are dimmed too. Inside this Box the browser
+        // cover is composed first, so a link's scrim dims the browser as well.
         if (peek != null) {
             SpacePeekScrim(
                 shown = peekShown,
@@ -575,24 +582,32 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         }
 
         // The top layer while a preview is up: the page and the glass controls
-        // float over the spaces. Main has no drawer strip, so the card keeps
-        // its 12dp margins on both sides.
+        // float over the spaces or over the browser. Main has no drawer strip,
+        // so the card keeps its 12dp margins on both sides.
         if (peek != null) {
             SpacePeekOverlay(
                 peek = peek,
                 stripWidth = 0.dp,
                 closeRequest = peekCloseRequest,
-                openLabelRes = R.string.browser_open_as_page,
-                onPeekLink = { },
+                openLabelRes = if (peekFromSpace) {
+                    R.string.browser_open_as_page
+                } else {
+                    R.string.browser_open_here
+                },
+                onPeekLink = { url -> pages.peekLink(url, peek) },
                 onShown = { peekShown = true },
                 onDismissing = { peekShown = false },
                 onClose = { pages.endPeek() },
                 onOpen = {
-                    val url = peek.webView?.url
-                        ?: peek.viewModel.state.value.currentUrl.ifEmpty { peek.startUrl }
-                    val title = peek.viewModel.state.value.currentTitle
-                    if (pages.openPeekAsPage() != null) {
-                        activeBrowserLaunch = BrowserLaunch(url, title, overview = false)
+                    if (peekFromSpace) {
+                        val url = peek.webView?.url
+                            ?: peek.viewModel.state.value.currentUrl.ifEmpty { peek.startUrl }
+                        val title = peek.viewModel.state.value.currentTitle
+                        if (pages.openPeekAsPage() != null) {
+                            activeBrowserLaunch = BrowserLaunch(url, title, overview = false)
+                        }
+                    } else {
+                        pages.openPeekInPlace()
                     }
                 },
             )

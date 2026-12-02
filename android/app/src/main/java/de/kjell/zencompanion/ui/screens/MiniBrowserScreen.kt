@@ -166,9 +166,7 @@ import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
-import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
-import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
@@ -1393,7 +1391,17 @@ private fun BrowserPageScreen(
                         scroll.downRun = 0
                         scroll.lastY = 0
                     },
-                    onHitLongPress = { hitMenu = it },
+                    // A web link peeks over the page instead of opening a
+                    // menu; an image without a link keeps its own actions.
+                    onHitLongPress = { menu ->
+                        val link = menu.link
+                        if (link != null) {
+                            Haptics.perform(context, Haptics.Kind.LONG_PRESS)
+                            pages.peekLink(link, session)
+                        } else {
+                            hitMenu = menu
+                        }
+                    },
                     onPullRefresh = ::reloadPage,
                 )
 
@@ -1729,40 +1737,9 @@ private fun BrowserPageScreen(
     }
 
     hitMenu?.let { menu ->
-        // A web link another app claims (an app link) offers that app, but
-        // only when the reader asks for it from this menu. From Android 11 on
-        // the system finds the app when asked to open it, so every web link
-        // offers it; a link no app takes says so then.
-        val canOpenInApp = remember(menu.link) {
-            menu.link != null && (
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ||
-                    nonBrowserApp(context, Uri.parse(menu.link)) != null
-                )
-        }
-        LinkMenu(
+        // Only an image without a link reaches here: a long-pressed link peeks.
+        ImageMenu(
             menu = menu,
-            canOpenInApp = canOpenInApp,
-            onOpenInApp = {
-                hitMenu = null
-                menu.link?.let { link ->
-                    if (!openURLInApp(context, Uri.parse(link))) viewModel.onLinkUnavailable()
-                }
-            },
-            onOpenInNewPage = {
-                hitMenu = null
-                menu.link?.let { link ->
-                    pages.capture(session)
-                    pages.open(link, openerId = session.id)
-                }
-            },
-            onCopy = {
-                hitMenu = null
-                menu.link?.let { copyLink(context, it) }
-            },
-            onShare = {
-                hitMenu = null
-                menu.link?.let { shareUrl(context, it, "") }
-            },
             onSaveImage = {
                 hitMenu = null
                 val image = menu.image

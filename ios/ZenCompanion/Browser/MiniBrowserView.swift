@@ -50,6 +50,10 @@ struct MiniBrowserView: View {
     @State private var keyboardOverlap: CGFloat = 0
     /// Home-indicator inset. The plate fills it; the buttons sit above it.
     @State private var safeBottom: CGFloat = Self.windowSafeBottom()
+    /// The key window's width. Sideways on an iPhone the browser's pane is a
+    /// strip narrower than it (the sensor housing's insets), and the address
+    /// sheet spans the window, not the strip.
+    @State private var windowWidth: CGFloat = 0
     /// The overview is up, over the page and the chrome.
     @State private var showOverview: Bool
     @State private var confirmCloseAll = false
@@ -346,7 +350,7 @@ struct MiniBrowserView: View {
                         onPullEnd: endPagePull
                     )
                 },
-                screenWidth: paneWidth
+                screenWidth: windowWidth > 0 ? windowWidth : paneWidth
             )
             // On a wide display (iPad, the open iPhone Duo) the bar and the
             // overview's buttons keep a width the thumbs can span, centred,
@@ -487,6 +491,11 @@ struct MiniBrowserView: View {
             // Turning the iPhone changes the home indicator's strip
             // (34pt upright, 21pt sideways); the bar follows it.
             safeBottom = Self.windowSafeBottom()
+            // The sheet spans the window where the pane is only its
+            // safe-area content, and the pane's own width anywhere else.
+            windowWidth = MiniBrowserChromeMetrics.sheetWindowWidth(
+                pane: $0, windowWidth: Self.windowWidth()
+            )
         }
     }
 
@@ -895,6 +904,14 @@ struct MiniBrowserView: View {
             .flatMap(\.windows)
             .first(where: \.isKeyWindow)?
             .safeAreaInsets.bottom ?? 0
+    }
+
+    private static func windowWidth() -> CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .bounds.width ?? 0
     }
 
     private static func keyboardOverlap(from note: Notification) -> CGFloat {

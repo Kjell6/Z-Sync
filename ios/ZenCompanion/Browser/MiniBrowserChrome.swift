@@ -25,6 +25,36 @@ enum MiniBrowserChromeMetrics {
     /// rather than a strip across the screen.
     static let maxWidth: CGFloat = 560
 
+    /// How far the address sheet runs past the bar on each side to reach the
+    /// window's edges: the bar's own margin upright, and the sensor housing's
+    /// side insets too when the phone lies sideways, where the sheet covers
+    /// them as the keyboard does.
+    struct SheetReach: Equatable {
+        var leading: CGFloat
+        var trailing: CGFloat
+    }
+
+    /// Nothing measured yet (or a bar already against both edges) reaches
+    /// nowhere, so the sheet is never narrower than the bar it sits under.
+    static func sheetReach(barFrame: CGRect, windowWidth: CGFloat) -> SheetReach {
+        guard windowWidth > 0, barFrame.width > 0 else { return SheetReach(leading: 0, trailing: 0) }
+        return SheetReach(
+            leading: max(0, barFrame.minX),
+            trailing: max(0, windowWidth - barFrame.maxX)
+        )
+    }
+
+    /// The width the address sheet has to span. The whole window when the
+    /// browser is the window's safe-area content: sideways on an iPhone the
+    /// pane is a strip narrower than the window, and the sheet reaches the
+    /// glass on both sides. Any other pane (a sheet narrower than the window)
+    /// keeps its own width, so the sheet never spills past it.
+    static func sheetWindowWidth(pane: CGRect, windowWidth: CGFloat) -> CGFloat {
+        guard pane.width > 0, windowWidth > 0, windowWidth >= pane.width else { return pane.width }
+        let centred = abs((windowWidth - pane.width) / 2 - pane.minX) <= 1
+        return centred ? windowWidth : pane.width
+    }
+
     /// Dock bottom to navigation bar top.
     static var height: CGFloat { navBarHeight + rowSpacing + dockHeight }
 
@@ -91,7 +121,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
     var onToggleMenu: () -> Void = {}
     /// The navigation bar. It stays in place while the menu grows above it.
     @ViewBuilder var navBar: () -> NavBar
-    /// The browser's full width, so the suggestion sheet can reach both edges.
+    /// The address sheet's width: the window's, so it reaches both edges even
+    /// where the bar sits inside the safe area's side insets.
     var screenWidth: CGFloat = 0
 
     @Environment(\.colorScheme) private var scheme
@@ -222,10 +253,13 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     // A sheet from edge to edge that runs on under the
                     // keyboard, so the keyboard sits in it like in a system
                     // sheet instead of the list floating above the keys.
+                    let reach = MiniBrowserChromeMetrics.sheetReach(
+                        barFrame: sheetFrame, windowWidth: screenWidth
+                    )
                     suggestionGlass
                         .padding(.top, -Self.suggestionTopInset)
-                        .padding(.leading, -max(0, sheetFrame.minX))
-                        .padding(.trailing, -max(0, screenWidth - sheetFrame.maxX))
+                        .padding(.leading, -reach.leading)
+                        .padding(.trailing, -reach.trailing)
                         .padding(.bottom, -Self.sheetRunout)
                         .transition(.opacity)
                 }

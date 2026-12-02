@@ -1,0 +1,4 @@
+# Copies written by scripts/page-translation/sync.sh: collapsed in diffs.
+ios/ZenCompanion/Browser/Translation/page-translation.js linguist-generated=true
+android/app/src/main/assets/page-translation/page-translation.js linguist-generated=true
+scripts/page-translation/package-lock.json linguist-generated=true

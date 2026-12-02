@@ -619,6 +619,7 @@ struct MiniBrowserView: View {
                 onOpenURL: openArchiveURL
             ))
             .modifier(BrowserDownloadsPresenter(isPresented: $downloadsShown, onOpen: openDownloadPage))
+            .modifier(PageTranslationTask(translator: model.translation))
             .confirmationDialog(
                 Text("kept.close_all_title"),
                 isPresented: $confirmCloseAll,

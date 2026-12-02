@@ -342,7 +342,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         }
         page.lastUsedAt = now()
         activeID = id
-        wake(page)
+        wake(page, onScreen: true)
         trimLivePages()
         persist()
     }
@@ -354,20 +354,21 @@ final class OpenPagesStore: MiniBrowserPageHost {
         saveHistory(of: page)
     }
 
-    private func wake(_ page: OpenPage) {
+    private func wake(_ page: OpenPage, onScreen: Bool) {
         guard page.model.webView == nil else { return }
-        page.model.wake(history: page.history ?? storedHistory(of: page))
+        page.model.wake(history: page.history ?? storedHistory(of: page), onScreen: onScreen)
         page.history = nil
     }
 
     /// Wakes the pages either side of the active one, so they can follow the
-    /// finger as real pages rather than as pictures.
+    /// finger as real pages rather than as pictures. They are not the tab in
+    /// front, so their automatic translation waits until they are swiped to.
     func prepareNeighbours() {
         let around = neighbours
         for page in [around.previous, around.next].compactMap({ $0 }) {
             // The swipe shows this picture until the woken page paints.
             Task { await loadShot(of: page) }
-            wake(page)
+            wake(page, onScreen: false)
         }
     }
 

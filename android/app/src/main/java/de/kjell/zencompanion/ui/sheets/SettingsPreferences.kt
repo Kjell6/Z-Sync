@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -50,6 +51,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.webkit.WebViewFeature
+import com.google.mlkit.nl.translate.TranslateLanguage
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.EssentialsColumns
@@ -57,7 +60,10 @@ import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngines
+import de.kjell.zencompanion.data.TranslationSettings
 import de.kjell.zencompanion.ui.PreferencesState
+import de.kjell.zencompanion.ui.browser.translation.translationLanguageEnglishName
+import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.theme.LocalZenColors
@@ -70,6 +76,7 @@ import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
 import de.kjell.zencompanion.ui.theme.ZenType
+import java.util.Locale
 
 /** Small label above a card: 13.5 semibold rounded, iOS `SettingsSection`. */
 @Composable
@@ -83,7 +90,7 @@ internal fun SettingsSectionLabel(text: String) {
 }
 
 /**
- * "Browser": three rows, each opening its own sub-screen. No values on the
+ * "Browser": rows that each open their own sub-screen. No values on the
  * right: the choices are made on the page, not previewed here.
  */
 @Composable
@@ -91,7 +98,12 @@ internal fun SettingsBrowserSection(
     onOpenSearch: () -> Unit,
     onOpenPages: () -> Unit,
     onOpenPrivacy: () -> Unit,
+    onOpenTranslation: () -> Unit,
 ) {
+    // A WebView that cannot hear the page script has nothing to translate.
+    val canTranslate = remember {
+        WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsSectionLabel(stringResource(R.string.settings_browser_section))
 
@@ -111,8 +123,111 @@ internal fun SettingsBrowserSection(
                 icon = Icons.Outlined.Shield,
                 onClick = onOpenPrivacy,
             )
+            if (canTranslate) {
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_translation),
+                    icon = Icons.Outlined.Translate,
+                    onClick = onOpenTranslation,
+                )
+            }
         }
     }
+}
+
+/**
+ * The Translation sub-screen: the language pages are translated into, and
+ * whether a page is translated as soon as it loads. Both live in
+ * [TranslationSettings] and are read when a page next needs them.
+ */
+@Composable
+internal fun SettingsTranslationBody() {
+    val context = LocalContext.current
+    var language by remember { mutableStateOf(TranslationSettings.targetLanguage(context)) }
+    var auto by remember { mutableStateOf(TranslationSettings.autoEnabled(context)) }
+    var choosingLanguage by remember { mutableStateOf(false) }
+    val phoneLanguage = Locale.getDefault().language
+    // Every model ML Kit has, named the same way on every phone.
+    val languages = remember {
+        TranslateLanguage.getAllLanguages().sortedBy(::translationLanguageEnglishName)
+    }
+
+    ZenListGroup {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            SettingsMenuRow(
+                title = stringResource(R.string.settings_translation_target),
+                value = if (language.isEmpty()) {
+                    stringResource(
+                        R.string.settings_translation_phone_language,
+                        translationLanguageName(phoneLanguage),
+                    )
+                } else {
+                    translationLanguageName(language)
+                },
+                icon = Icons.Outlined.Translate,
+                onClick = { choosingLanguage = true },
+            )
+            Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+                ZenMenu(
+                    expanded = choosingLanguage,
+                    onDismissRequest = { choosingLanguage = false },
+                ) {
+                    ZenMenuGroup(index = 0, count = 1) {
+                        // Empty is the phone's own language, always first.
+                        ZenSelectableMenuItem(
+                            selected = language.isEmpty(),
+                            onClick = {
+                                choosingLanguage = false
+                                language = ""
+                                TranslationSettings.setTargetLanguage(context, "")
+                            },
+                            text = {
+                                Text(
+                                    stringResource(
+                                        R.string.settings_translation_phone_language,
+                                        translationLanguageName(phoneLanguage),
+                                    ),
+                                )
+                            },
+                            index = 0,
+                            count = languages.size + 1,
+                            selectedLeadingIcon = { ZenMenuCheck() },
+                        )
+                        languages.forEachIndexed { index, code ->
+                            ZenSelectableMenuItem(
+                                selected = language == code,
+                                onClick = {
+                                    choosingLanguage = false
+                                    language = code
+                                    TranslationSettings.setTargetLanguage(context, code)
+                                },
+                                text = { Text(translationLanguageEnglishName(code)) },
+                                index = index + 1,
+                                count = languages.size + 1,
+                                selectedLeadingIcon = { ZenMenuCheck() },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        ZenSwitchListItem(
+            headline = stringResource(R.string.settings_translation_auto),
+            icon = Icons.Outlined.Translate,
+            checked = auto,
+            onCheckedChange = { wanted ->
+                auto = wanted
+                TranslationSettings.setAutoEnabled(context, wanted)
+            },
+        )
+    }
+
+    Text(
+        text = stringResource(R.string.settings_translation_footer),
+        style = ZenType.rounded(13, FontWeight.Normal),
+        color = LocalZenColors.current.ink.copy(alpha = 0.6f),
+        modifier = Modifier.padding(start = 4.dp),
+    )
 }
 
 /**

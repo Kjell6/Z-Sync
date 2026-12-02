@@ -107,6 +107,10 @@ struct MiniBrowserView: View {
     /// How far the address bar swipe has moved the page.
     @State private var pageSwipe: CGFloat = 0
     @State private var paneWidth: CGFloat = 0
+    /// The page the device sheet was opened for, with the title it had then.
+    @State private var sendTabTarget: SendTabTarget?
+    /// Tabs other devices sent here, and the line that announces them.
+    @State private var inbox = SendTabInbox.shared
 
     /// Why the address edit is ending, while it is. See `addressEnding`.
     private enum AddressEnding {
@@ -212,6 +216,20 @@ struct MiniBrowserView: View {
 
     private var privateChrome: Bool { model.isPrivate && !overviewControls }
 
+    /// Whether the page menu offers "Send to Device": the same signed-in flag
+    /// that unlocks saving, a web page, never a private one.
+    private var canSendToDevice: Bool {
+        SendToDeviceMenu.isVisible(signedIn: canSave, isPrivate: model.isPrivate, url: model.effectiveURL)
+    }
+
+    /// Opens the device list for the page that is on screen now.
+    private func presentSendToDevice() {
+        guard let url = model.effectiveURL else { return }
+        let title = model.pageTitle
+        withAnimation(barMotion) { model.collapseMenu() }
+        sendTabTarget = SendTabTarget(url: url, title: title)
+    }
+
     private var barMotion: Animation {
         reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.86)
     }
@@ -298,6 +316,8 @@ struct MiniBrowserView: View {
                 onPickVisit: pickVisit,
                 onOpenPages: openOverview,
                 overviewShown: overviewControls,
+                canSendToDevice: canSendToDevice,
+                onSendToDevice: presentSendToDevice,
                 onNewPage: { overviewControls ? openNewPage() : openNewPageFromBar() },
                 onOpenHistory: openHistory,
                 onOpenDownloads: openDownloads,
@@ -336,6 +356,9 @@ struct MiniBrowserView: View {
             .padding(.bottom, chromeBottomInset + (overviewControls ? MiniBrowserChromeMetrics.overviewDockLift : 0))
             .animation(.spring(response: 0.24, dampingFraction: 0.82), value: overviewControls)
             .frame(maxWidth: .infinity)
+            // Air above a menu or list that fills the height: on an iPhone held
+            // sideways there is no status bar to keep it off the top edge.
+            .padding(.top, 8)
             .offset(y: chromeHidden ? 220 : 0)
             // The bar stays where it is while the page is pulled: the overview's
             // controls are separate buttons, so they only fade, never ride.
@@ -461,6 +484,9 @@ struct MiniBrowserView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
             pageFrame = $0
             paneWidth = $0.width
+            // Turning the iPhone changes the home indicator's strip
+            // (34pt upright, 21pt sideways); the bar follows it.
+            safeBottom = Self.windowSafeBottom()
         }
     }
 
@@ -501,11 +527,38 @@ struct MiniBrowserView: View {
                         .zIndex(5)
                 }
 
+                if let notice = model.actionNotice {
+                    BrowserActionNoticeView(
+                        notice: notice,
+                        scheme: barScheme,
+                        onAction: { model.runActionNotice(notice) },
+                        onDismiss: { model.dismissActionNotice() }
+                    )
+                    .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, model.pinNotice == nil ? 132 : 196)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .environment(\.colorScheme, barScheme)
+                    .zIndex(5)
+                }
+
+                if let hint = inbox.hint {
+                    receivedTabsToast(hint)
+                        .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, model.pinNotice == nil ? 132 : 196)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .environment(\.colorScheme, barScheme)
+                        .zIndex(5)
+                }
+
                 if let capsule = BrowserDownloadCapsule.content(for: downloads.tasks) {
                     downloadCapsule(capsule)
                         .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
                         .padding(.horizontal, 20)
-                        .padding(.bottom, model.pinNotice == nil ? 132 : 196)
+                        .padding(.bottom, 132
+                            + (model.pinNotice == nil ? 0 : 64)
+                            + (model.actionNotice == nil ? 0 : 64))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .environment(\.colorScheme, barScheme)
                         .zIndex(5)
@@ -565,6 +618,15 @@ struct MiniBrowserView: View {
             } message: {
                 Text("kept.close_all_message")
             }
+            .sheet(item: $sendTabTarget) { target in
+                SendToDeviceSheet(
+                    provider: SendTabProviders.current(),
+                    url: target.url,
+                    title: target.title
+                ) {
+                    sendTabTarget = nil
+                }
+            }
             .onChange(of: pageSwipe) { _, offset in
                 if offset < 0, pages.neighbours.next == nil, !revealingNewPage { revealingNewPage = true }
             }
@@ -608,6 +670,8 @@ struct MiniBrowserView: View {
             .animation(barMotion, value: barCollapsed)
             .animation(barMotion, value: model.findBarShown)
             .animation(.spring(response: 0.38, dampingFraction: 0.86), value: model.pinNotice != nil)
+            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: model.actionNotice?.id)
+            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: inbox.hint)
             .animation(.spring(response: 0.38, dampingFraction: 0.86), value: downloads.tasks.isEmpty)
             .animation(.easeInOut(duration: 0.25), value: model.themeColor)
             .navigationBarTitleDisplayMode(.inline)
@@ -615,6 +679,9 @@ struct MiniBrowserView: View {
             .tint(Palette.ink(scheme))
             .onAppear {
                 safeBottom = Self.windowSafeBottom()
+                // Tabs that arrived before this page was on screen join the
+                // open pages now, rather than waiting for a later arrival.
+                inbox.consume(into: pages)
                 // Opened from home for the overview, no page has asked for this.
                 if pages.active != nil, model.opensWithSearch {
                     isAddressFocused = true
@@ -639,6 +706,13 @@ struct MiniBrowserView: View {
             .onChange(of: model.pinNotice) { _, notice in
                 // The refusal toast sits above the collapsed bar. An open
                 // sheet would cover it, so a notice closes the menu.
+                guard notice != nil, model.menuExpanded else { return }
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                    model.collapseMenu()
+                }
+            }
+            .onChange(of: model.actionNotice?.id) { _, notice in
+                // Same as the refusal toast: an open sheet would cover it.
                 guard notice != nil, model.menuExpanded else { return }
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                     model.collapseMenu()
@@ -1600,6 +1674,30 @@ private extension MiniBrowserView {
 
     // MARK: - Pin Refusal Toast
 
+    /// Tabs another device sent here: the browser's own toast, so an arrival
+    /// reads like every other short message in the browser.
+    private func receivedTabsToast(_ text: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "laptopcomputer.and.iphone")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.primary)
+
+            Text(verbatim: text)
+                .zenFont(16, weight: .semibold, design: .rounded)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+        .liquidGlassCapsule(interactive: true)
+        .floatingGlassShadow(scheme: scheme)
+        .transition(.asymmetric(
+            insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.95)),
+            removal: .move(edge: .bottom).combined(with: .opacity)
+        ))
+        .accessibilityLabel(Text(verbatim: text))
+    }
+
     private func pinNoticeToast(_ text: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: model.pinNoticeSymbol)
@@ -1871,6 +1969,56 @@ private struct ReaderView: View {
     }
 }
 
+/// The browser's notice with one action, drawn above the bottom chrome: what
+/// the page tried on its own, and a way to go there after all. A small view of
+/// its own keeps the browser's body from nesting any deeper.
+private struct BrowserActionNoticeView: View {
+    let notice: BrowserActionNotice
+    let scheme: ColorScheme
+    let onAction: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(notice.message)
+                .zenFont(15, weight: .semibold, design: .rounded)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 4)
+
+            Button(action: onAction) {
+                Text(notice.actionTitle)
+                    .zenFont(14, weight: .bold, design: .rounded)
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.primary.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.primary.opacity(0.6))
+                    .padding(6)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Dismiss"))
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+        .liquidGlassCapsule(interactive: true)
+        .floatingGlassShadow(scheme: scheme)
+        .transition(.asymmetric(
+            insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.95)),
+            removal: .move(edge: .bottom).combined(with: .opacity)
+        ))
+    }
+}
+
 /// The browser's own history, over whatever is on screen: a page or the
 /// overview. One sheet with both histories: this phone's pages and the Zen
 /// archive. A modifier of its own so the browser's body stays one expression
@@ -1927,4 +2075,13 @@ private struct RecedingPageClip: Shape {
         guard radius > 0.5 else { return Path(rect.insetBy(dx: -2000, dy: -2000)) }
         return Path(roundedRect: rect, cornerRadius: radius, style: .continuous)
     }
+}
+
+/// The page the device sheet was opened for. Its address and title are taken
+/// when the menu row is tapped, so a later navigation cannot swap the page
+/// that is being sent.
+private struct SendTabTarget: Identifiable {
+    let id = UUID()
+    let url: URL
+    let title: String
 }

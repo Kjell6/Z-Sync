@@ -25,6 +25,15 @@ enum ExternalBrowser {
         }
     }
 
+    /// A web address offered to the app that claims it as a universal link.
+    /// Only that can take an http(s) address, so a site without an installed
+    /// app answers false and its page stays.
+    static func openUniversalLink(_ url: URL, completion: ((Bool) -> Void)? = nil) {
+        UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in
+            completion?(opened)
+        }
+    }
+
     /// Remembers a web address the app is about to send out. Only those can
     /// come back to Z-Sync once it holds the browser role.
     static func recordHandOff(_ url: URL, at date: Date = Date()) {

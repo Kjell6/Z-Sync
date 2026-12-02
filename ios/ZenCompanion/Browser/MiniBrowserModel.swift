@@ -393,6 +393,16 @@ struct AddressSuggestion: Identifiable, Equatable {
     }
 }
 
+/// A short notice with one action, drawn above the bottom chrome: the page
+/// did something on its own, and the reader can still go there after all.
+/// Generic on purpose: any feature can hand the browser model one of these.
+struct BrowserActionNotice: Identifiable {
+    let id = UUID()
+    let message: String
+    let actionTitle: String
+    let action: () -> Void
+}
+
 /// State owner for the mini-browser: web-view progress/URL state fed by KVO,
 /// the address field text, URL/search resolution and the pin-save banner state
 /// machine. Replaces the former `MiniBrowserState` + view state in
@@ -506,6 +516,8 @@ final class MiniBrowserModel {
     private(set) var dialogs: [BrowserDialog] = []
     /// SF Symbol shown with `pinNotice`.
     private(set) var pinNoticeSymbol = "pin.slash.fill"
+    /// A notice with a button, for something the page tried on its own.
+    var actionNotice: BrowserActionNotice?
 
     // MARK: Content blocking
     /// Ads and trackers blocked on the current page (close, not exact, on iOS).
@@ -530,6 +542,7 @@ final class MiniBrowserModel {
     @ObservationIgnored private var reloadScrollY: CGFloat?
     @ObservationIgnored private var pinBannerDismissTask: Task<Void, Never>?
     @ObservationIgnored private var pinNoticeDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var actionNoticeDismissTask: Task<Void, Never>?
     @ObservationIgnored private(set) var pinSaveTask: Task<Void, Never>?
 
     private(set) var initialURL: URL?
@@ -704,12 +717,40 @@ final class MiniBrowserModel {
         // A restored page can start without asking the navigation delegate
         // first, so its lists and scripts go on before the state comes back.
         if let url = pageURL { prepareBlocking(for: url) }
+        if let url = pageURL { addressText = BrowserInput.displayText(for: url) }
+        // Every page's first navigation starts here, so the sign-in cookies of
+        // the default store are back before its first request goes out: a
+        // site answering a missing session cookie signs the reader out for
+        // good. A private page has its own store and is never carried over.
+        guard !isPrivate else {
+            startLoading(view, history: history)
+            return
+        }
+        let cookies = BrowserSessionCookies.shared
+        guard !cookies.hasRestored else {
+            startLoading(view, history: history)
+            return
+        }
+        Task { @MainActor [weak self] in
+            await cookies.restore()
+            // A page put to sleep again in the meantime has its own web view
+            // by now, and this one must not start loading after it.
+            guard let self, self.webView === view else { return }
+            // An address the reader submitted while waiting has already
+            // started; the old page must not replace it.
+            guard view.url == nil, !view.isLoading else { return }
+            self.startLoading(view, history: history)
+        }
+    }
+
+    /// The first navigation of a woken page: its saved history when there is
+    /// one, its address otherwise.
+    private func startLoading(_ view: WKWebView, history: Any?) {
         if let history {
             view.interactionState = history
         } else if let url = pageURL {
             load(url: url)
         }
-        if let url = pageURL { addressText = BrowserInput.displayText(for: url) }
     }
 
     /// Lets the web view go and returns its history, so `wake` can bring it
@@ -764,7 +805,112 @@ final class MiniBrowserModel {
             urlOpener.open(url)
             return
         }
+        appLoadAt = CACurrentMediaTime()
         webView?.load(URLRequest(url: url))
+    }
+
+    /// When the app itself last sent the page somewhere (the address bar, a
+    /// synced tab, an allowed redirect): never a redirect to block.
+    @ObservationIgnored var appLoadAt: CFTimeInterval = 0
+
+    /// A popup or redirect the page tried without a tap: a notice says so,
+    /// with a button to go there after all.
+    func showBlockedNavigation(to url: URL, popup: Bool) {
+        let site = url.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? url.absoluteString
+        let message = popup ? "Popup blocked · \(site)" : "Redirect blocked · \(site)"
+        showActionNotice(BrowserActionNotice(message: message, actionTitle: "Open anyway") { [weak self] in
+            guard let self else { return }
+            if popup {
+                self.host?.openInNewPage(url, from: self)
+            } else {
+                self.load(url: url)
+            }
+        })
+    }
+
+    /// "Ask before opening apps" in Settings, read on every tap. Off by
+    /// default: a tapped link opens its app at once.
+    var asksBeforeOpeningApps: Bool {
+        preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
+    }
+
+    /// A tapped link to a known app's site, loaded here while asking is on:
+    /// the app is offered in a notice when it is installed.
+    func offerApp(for url: URL, appName: String, scheme: String) {
+        guard let probe = URL(string: "\(scheme)://"), UIApplication.shared.canOpenURL(probe) else { return }
+        showActionNotice(BrowserActionNotice(message: "Open in \(appName)?", actionTitle: "Open") { [weak self] in
+            self?.openInApp(url)
+        })
+    }
+
+    /// An app link the reader tapped, handed over after they agreed. [appName]
+    /// is nil for a scheme this browser does not recognise.
+    func confirmExternalOpen(_ url: URL, appName: String?) {
+        let message = appName.map { "Open in \($0)?" } ?? "Open in app?"
+        showActionNotice(BrowserActionNotice(message: message, actionTitle: "Open") { [weak self] in
+            self?.openExternally(url)
+        })
+    }
+
+    /// Offers the link to the app that owns its scheme. When nothing takes it
+    /// the page stays where it is and the toast says why - silently doing
+    /// nothing reads like a broken browser.
+    func openExternally(_ url: URL) {
+        ExternalBrowser.open(url) { [weak self] opened in
+            guard !opened else { return }
+            Task { @MainActor in
+                self?.showNotice(String(localized: "browser.link_unavailable"))
+            }
+        }
+    }
+
+    /// Long press → "Open in App": only an app claiming the web address may
+    /// take it, so a site whose app is not installed keeps its page. The
+    /// notice then offers to load the link here instead.
+    func openInApp(_ url: URL) {
+        ExternalBrowser.openUniversalLink(url) { [weak self] opened in
+            guard !opened else { return }
+            Task { @MainActor in
+                guard let self else { return }
+                self.showActionNotice(BrowserActionNotice(
+                    message: "No app opens this link",
+                    actionTitle: "Open here"
+                ) { [weak self] in
+                    self?.load(url: url)
+                })
+            }
+        }
+    }
+
+    /// Shows [notice] and takes it away again after a while, unless the reader
+    /// acts on it or closes it first.
+    func showActionNotice(_ notice: BrowserActionNotice, duration: TimeInterval = 6.0) {
+        actionNoticeDismissTask?.cancel()
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+            actionNotice = notice
+        }
+        actionNoticeDismissTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            dismissActionNotice()
+        }
+    }
+
+    /// The reader tapped the notice's button: run it, notice first. Only the
+    /// notice the reader saw runs; one a page put in its place meanwhile does not.
+    func runActionNotice(_ shown: BrowserActionNotice) {
+        guard let notice = actionNotice, notice.id == shown.id else { return }
+        dismissActionNotice()
+        notice.action()
+    }
+
+    func dismissActionNotice() {
+        actionNoticeDismissTask?.cancel()
+        actionNoticeDismissTask = nil
+        guard actionNotice != nil else { return }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            actionNotice = nil
+        }
     }
 
     func reload(fromTop: Bool = false) {
@@ -1321,9 +1467,10 @@ final class MiniBrowserModel {
         appliedDesktopViewport = requestsDesktopSite
         appliedForceDark = forceDarkState
         blocker.apply(configuration, to: controller)
-        // `apply` clears every user script, this one included.
+        // `apply` clears every user script, these included.
         BrowserGeolocation.addScript(to: controller)
         BrowserPageShow.addScript(to: controller)
+        BackgroundPlayback.addScript(to: controller)
         controller.addUserScript(WKUserScript(
             source: BlockedResourceReport.script,
             injectionTime: .atDocumentStart,

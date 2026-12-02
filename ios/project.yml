@@ -52,6 +52,31 @@ targets:
               - http
               - https
         UILaunchScreen: {}
+        # Asked with canOpenURL only while "Ask before opening apps" is on, to
+        # offer a known app for a link (BrowserNavigationPolicy.knownApps).
+        LSApplicationQueriesSchemes:
+          - youtube
+          - instagram
+          - twitter
+          - fb
+          - barcelona
+          - spotify
+          - whatsapp
+          - tg
+          - reddit
+          - linkedin
+          - pinterest
+          - tiktok
+          - discord
+          - twitch
+          - nflx
+          - soundcloud
+          - github
+          - zoomus
+          - music
+          - itms-apps
+          - maps
+          - comgooglemaps
         CFBundleDevelopmentRegion: en
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
@@ -66,11 +91,18 @@ targets:
         NSLocationWhenInUseUsageDescription: Websites you allow in the browser can use your location.
         # Asked only when a long press on an image saves it to the photo library.
         NSPhotoLibraryAddUsageDescription: Images you save from a website go to your photo library.
+        # A page's sound and video continue when the app is not in front.
+        UIBackgroundModes:
+          - audio
         # Downloads land in Documents, which Files shows under On My iPhone.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # iPhone turns to landscape too (no upside-down portrait, as on
+        # Apple's own iPhone apps); the wide-window layout from iPad applies.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown

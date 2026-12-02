@@ -109,6 +109,22 @@ object BrowserSettings {
     const val KEY_KEPT_PAGE_LIFETIME = "kept_page_lifetime"
     const val KEY_FORCE_DARK = "force_dark"
     const val KEY_FORCE_DARK_SCHEDULE = "force_dark_schedule"
+    const val KEY_ASK_BEFORE_APPS = "ask_before_opening_apps"
+
+    /**
+     * Whether a tapped link asks before it opens another app. Off (the
+     * default) opens the app at once, as Safari and Chrome do.
+     */
+    fun askBeforeOpeningApps(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ASK_BEFORE_APPS, false)
+
+    fun setAskBeforeOpeningApps(context: Context, ask: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ASK_BEFORE_APPS, ask)
+            .apply()
+    }
 
     fun get(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

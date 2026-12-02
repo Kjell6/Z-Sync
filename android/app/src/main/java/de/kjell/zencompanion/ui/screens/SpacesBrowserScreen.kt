@@ -87,7 +87,6 @@ fun SpacesBrowserScreen(
     onMoveTab: (String, String, String?) -> Unit,
     onPinTab: (String, String) -> Unit,
     onOpenBrowser: (url: String?, title: String?) -> Unit = { _, _ -> },
-    onDismissShareTip: () -> Unit = {},
     onDismissSyncSetupHint: () -> Unit = {},
     /** Width of the browser card that covers the spaces while it is open. */
     contentStartInset: Dp = 0.dp,
@@ -229,25 +228,6 @@ fun SpacesBrowserScreen(
                         Spacer(Modifier.homeBottomBarPadding())
                     }
                 }
-            }
-
-
-            // One-time share-extension tip, top overlay above everything.
-            androidx.compose.animation.AnimatedVisibility(
-                visible = state.showShareTip && spaces.isNotEmpty(),
-                enter = fadeIn() + androidx.compose.animation.slideInVertically(
-                    initialOffsetY = { -it },
-                ),
-                exit = fadeOut() + androidx.compose.animation.slideOutVertically(
-                    targetOffsetY = { -it },
-                ),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 8.dp, start = 16.dp, end = 16.dp)
-                    .widthIn(max = ZenLayout.MaxContentWidth),
-            ) {
-                ShareExtensionTip(onDismiss = onDismissShareTip)
             }
         }
     }

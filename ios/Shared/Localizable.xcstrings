@@ -177,6 +177,26 @@
         }
       }
     },
+    "blocking.cosmetic": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide ad spaces"
+          }
+        }
+      }
+    },
+    "blocking.cosmetic_detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hides the empty boxes left where ads were blocked."
+          }
+        }
+      }
+    },
     "blocking.off_in_settings": {
       "localizations": {
         "en": {
@@ -1434,6 +1454,16 @@
         }
       }
     },
+    "home.blocking_attribution": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ad and tracker lists from EasyList under CC BY-SA 3.0. Cookie banner handling from DuckDuckGo autoconsent under MPL 2.0."
+          }
+        }
+      }
+    },
     "home.disclaimer": {
       "localizations": {
         "en": {
@@ -1640,6 +1670,116 @@
       }
     },
     "PREFERENCES": {},
+    "send_tab.empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No other devices yet"
+          }
+        }
+      }
+    },
+    "send_tab.empty_detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to Zen or Firefox with the same account to send pages there."
+          }
+        }
+      }
+    },
+    "send_tab.error_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't find your devices"
+          }
+        }
+      }
+    },
+    "send_tab.hint_many": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d pages opened from %2$@"
+          }
+        }
+      }
+    },
+    "send_tab.hint_many_other": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d pages opened from other devices"
+          }
+        }
+      }
+    },
+    "send_tab.hint_one": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opened from %@"
+          }
+        }
+      }
+    },
+    "send_tab.hint_unknown": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opened from another device"
+          }
+        }
+      }
+    },
+    "send_tab.needs_reconnect": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device needs to sign in again before it can receive pages."
+          }
+        }
+      }
+    },
+    "send_tab.retry": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry"
+          }
+        }
+      }
+    },
+    "send_tab.sent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent"
+          }
+        }
+      }
+    },
+    "send_tab.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send to Device"
+          }
+        }
+      }
+    },
     "session.expired": {
       "extractionState": "manual",
       "localizations": {
@@ -1652,6 +1792,26 @@
       }
     },
     "Settings": {},
+    "settings.ask_before_apps": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask before opening apps"
+          }
+        }
+      }
+    },
+    "settings.ask_before_apps.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When off, a tapped link to an app like YouTube opens that app right away."
+          }
+        }
+      }
+    },
     "settings.clear_website_data": {
       "localizations": {
         "en": {
@@ -1668,26 +1828,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Removes cookies, site storage and site permissions. You will be signed out of websites. Open pages and your Zen data stay."
-          }
-        }
-      }
-    },
-    "settings.content_blocking.caption %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ad and tracker lists by EasyList, updated weekly. Last update: %@. Cookie banners are handled by DuckDuckGo’s autoconsent."
-          }
-        }
-      }
-    },
-    "settings.content_blocking.caption_undated": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ad and tracker lists by EasyList, updated weekly. Cookie banners are handled by DuckDuckGo’s autoconsent."
           }
         }
       }
@@ -2542,26 +2682,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Get your tabs syncing"
-          }
-        }
-      }
-    },
-    "sync.tip.share.body": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Share a link from any app and pick a space — it lands in your pinned tabs."
-          }
-        }
-      }
-    },
-    "sync.tip.share.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pin from any app"
           }
         }
       }

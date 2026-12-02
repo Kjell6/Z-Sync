@@ -240,17 +240,20 @@ object AccountStore {
 
     fun load(context: Context): AccountSnapshot? {
         cachedSnapshot?.let { return it }
+        // A clear() that runs while this read is on disk wins: the read must
+        // not cache (or return) the account that was just signed out.
+        val started = synchronized(this) { generation }
 
         val store = securePrefs(context)
         if (store != null) {
             val raw = runCatching { store.read(KEY_ACCOUNT) }.getOrNull()
             if (raw != null) {
                 val snapshot = decode(raw) ?: return null
-                synchronized(this) { cachedSnapshot = snapshot }
+                if (!cacheIfCurrent(snapshot, started)) return null
                 runCatching { legacyStore(context).delete() }
                 return snapshot
             }
-            return migrateLegacy(context, store)
+            return migrateLegacy(context, store, started)
         }
 
         // Secure storage unavailable: keep the plaintext snapshot in memory for
@@ -259,15 +262,46 @@ object AccountStore {
         val raw = runCatching { legacy.read(KEY_ACCOUNT) }.getOrNull()
         runCatching { legacy.delete() }
         val snapshot = raw?.let(::decode) ?: return null
-        synchronized(this) { cachedSnapshot = snapshot }
+        if (!cacheIfCurrent(snapshot, started)) return null
         return snapshot
     }
+
+    /**
+     * Like [load], but a storage read or decode failure throws
+     * [SyncError.StorageUnavailable] instead of reading as signed out. Only a
+     * confirmed absent account answers null. Send Tab's drain uses it, so a
+     * keystore hiccup cannot drop another account's arrivals.
+     */
+    internal fun loadStrict(context: Context): AccountSnapshot? {
+        cachedSnapshot?.let { return it }
+        val started = synchronized(this) { generation }
+        val store = securePrefs(context) ?: return load(context)
+        val raw = try {
+            store.read(KEY_ACCOUNT)
+        } catch (_: Exception) {
+            throw SyncError.StorageUnavailable
+        }
+        if (raw == null) {
+            // No key in the secure store: the one-time legacy import may still
+            // find one, exactly as [load] does.
+            return migrateLegacy(context, store, started)
+        }
+        val snapshot = decode(raw) ?: throw SyncError.StorageUnavailable
+        if (!cacheIfCurrent(snapshot, started)) return null
+        runCatching { legacyStore(context).delete() }
+        return snapshot
+    }
+
+    private fun cacheIfCurrent(snapshot: AccountSnapshot, started: Int): Boolean =
+        synchronized(this) {
+            (generation == started).also { if (it) cachedSnapshot = snapshot }
+        }
 
     /**
      * One-time import of `zen_secure_prefs_plain.xml` into the encrypted
      * store. The plaintext file is deleted whether or not the write succeeds.
      */
-    private fun migrateLegacy(context: Context, store: AccountPrefsStore): AccountSnapshot? {
+    private fun migrateLegacy(context: Context, store: AccountPrefsStore, started: Int): AccountSnapshot? {
         val legacy = legacyStore(context)
         val raw = runCatching { legacy.read(KEY_ACCOUNT) }.getOrNull() ?: return null
         val snapshot = decode(raw) ?: run {
@@ -279,7 +313,7 @@ object AccountStore {
         }.getOrDefault(false)
         runCatching { legacy.delete() }
         if (!persisted) return null
-        synchronized(this) { cachedSnapshot = snapshot }
+        if (!cacheIfCurrent(snapshot, started)) return null
         return snapshot
     }
 
@@ -287,15 +321,18 @@ object AccountStore {
         runCatching { AccountSnapshot.fromJSON(JSONObject(raw)) }.getOrNull()
 
     fun clear(context: Context) {
+        // One critical section with the removal: a load() that starts while
+        // this runs waits for it and then reads an empty store, and one that
+        // started earlier sees the new generation and caches nothing.
         synchronized(this) {
             generation++
             cachedSnapshot = null
             cachedCreds = null
+            // Always remove the persisted key, even when no instance was
+            // created in this process yet.
+            runCatching { securePrefs(context)?.remove(KEY_ACCOUNT) }
+            runCatching { legacyStore(context).delete() }
         }
-        // Always remove the persisted key, even when no instance was created
-        // in this process yet.
-        runCatching { securePrefs(context)?.remove(KEY_ACCOUNT) }
-        runCatching { legacyStore(context).delete() }
     }
 
     /** Persisted truth: reads the encrypted store, not just the memory cache. */

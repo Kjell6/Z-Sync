@@ -1,12 +1,31 @@
 package de.kjell.zencompanion.ui.browser
 
 import android.net.Uri
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceResponse
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.blockingSiteKey
+import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * The answer for a blocked request: the WebView turns a body it can't read
+ * into a network error, so the page's `fetch` fails and its `onerror` runs,
+ * the same as Safari's content blocker on iOS. An empty 200 would look like a
+ * request that worked, and pages (and blocker tests) would count it as loaded.
+ */
+internal fun blockedResponse(): WebResourceResponse =
+    WebResourceResponse("text/plain", "utf-8", UnreadableBody)
+
+private object UnreadableBody : InputStream() {
+    override fun available(): Int = throw IOException("blocked")
+    override fun read(): Int = throw IOException("blocked")
+    override fun read(b: ByteArray, off: Int, len: Int): Int = throw IOException("blocked")
+}
 
 /** What the card at the top of the browser menu says. */
 sealed interface BlockingCard {
@@ -118,7 +137,129 @@ class PageBlocker(
         val skip = settings.cookieBannerSitesOff() + listOfNotNull(originalHost?.let(::blockingSiteKey))
         return consentScriptSource(bundle, skip)
     }
+
+    /**
+     * The element rules for a frame's document as [COSMETIC_SCRIPT] reads them.
+     * The switch and the site's own off switch follow the top page; nothing
+     * applies while the page is shown as the original.
+     */
+    fun cosmeticCSS(frameHost: String?): String {
+        if (originalPage != null) return "[]"
+        return ContentBlocking.cosmeticCSS(frameHost, pageHost, settings)
+    }
 }
+
+/** The page's element-hiding rules, asked by [COSMETIC_SCRIPT] per document. */
+internal class CosmeticBridge(private val blocker: PageBlocker) {
+    @JavascriptInterface
+    fun css(host: String?): String = blocker.cosmeticCSS(host)
+}
+
+/**
+ * Builds one stylesheet per document from the ad list's element rules and
+ * inserts each chunk on its own, so a selector the browser rejects costs its
+ * chunk only. Runs in every frame; a frame with no rules gets "[]" and stops,
+ * while a page that opens before the lists are read asks again for a few
+ * seconds instead of leaving the rules unapplied.
+ */
+internal val COSMETIC_SCRIPT = """
+    (function () {
+      try {
+        if (window.__zenCosmeticApplied) return;
+        // A second injection waits for the loop already running instead of
+        // starting another one.
+        if (window.__zenCosmeticAsking) return;
+        window.__zenCosmeticAsking = true;
+        var attempts = 0;
+        function styleIn(parent) {
+          var style = document.createElement('style');
+          parent.appendChild(style);
+          return style;
+        }
+        function add(sheet, rule) {
+          try { sheet.insertRule(rule, sheet.cssRules.length); return true; } catch (e) { return false; }
+        }
+        function fill(sheet, chunks) {
+          for (var i = 0; i < chunks.length; i++) {
+            var chunk = String(chunks[i]);
+            if (add(sheet, chunk)) continue;
+            // One bad selector must not drop the rest of its chunk.
+            var body = chunk.lastIndexOf('{');
+            var selectors = (body >= 0 ? chunk.slice(0, body) : chunk).split(',\n');
+            for (var j = 0; j < selectors.length; j++) {
+              add(sheet, selectors[j] + '{display:none!important}');
+            }
+          }
+        }
+        // A page that allows only its own styles (`style-src 'self'`) blocks an
+        // inline <style>, but not a stylesheet the app builds. False when the
+        // WebView cannot build one.
+        function adopted(chunks) {
+          try {
+            if (typeof CSSStyleSheet !== 'function' || !document.adoptedStyleSheets) return false;
+            var sheet = new CSSStyleSheet();
+            fill(sheet, chunks);
+            document.adoptedStyleSheets = document.adoptedStyleSheets.concat(sheet);
+            return true;
+          } catch (e) { return false; }
+        }
+        // Marks the document by the outcome: applied, or free for a later
+        // injection to try again.
+        function settle(applied) {
+          if (applied) window.__zenCosmeticApplied = true;
+          else window.__zenCosmeticAsking = false;
+        }
+        // True when the rules reached the document, null when they wait for it.
+        function insert(chunks) {
+          var parent = document.head || document.documentElement;
+          if (!parent) {
+            document.addEventListener('DOMContentLoaded', function () { settle(insert(chunks) !== false); }, false);
+            return null;
+          }
+          if (adopted(chunks)) return true;
+          var text = chunks.join('\n');
+          var style = styleIn(parent);
+          var sheet = style.sheet || null;
+          if (sheet) {
+            fill(sheet, chunks);
+            return true;
+          }
+          // A strict page policy can leave the element without a sheet. Each
+          // chunk is a complete rule, so the text block still applies them
+          // where the policy allows a style element at all.
+          style.textContent = text;
+          if (style.sheet) return true;
+          // No sheet either way: the page cannot take the rules, and it is
+          // left as it is.
+          if (style.parentNode) style.parentNode.removeChild(style);
+          return false;
+        }
+        function ask() {
+          var raw = null;
+          try { raw = ZenCosmetic.css(location.hostname || ''); } catch (e) { return; }
+          // The lists may still be read at startup: keep asking for a few
+          // seconds, and only then say the rules were applied.
+          if (raw === 'loading') {
+            if (++attempts <= 20) { setTimeout(ask, 250); return; }
+            // Still not there: a later injection may try again.
+            window.__zenCosmeticAsking = false;
+            return;
+          }
+          var chunks = null;
+          try { chunks = JSON.parse(raw); } catch (e) { return; }
+          if (!chunks || !chunks.length) {
+            window.__zenCosmeticApplied = true;
+            return;
+          }
+          // A document that could not take the rules is not marked as applied:
+          // a later injection gets its chance.
+          var result = insert(chunks);
+          if (result !== null) settle(result);
+        }
+        ask();
+      } catch (e) {}
+    })()
+""".trimIndent()
 
 /**
  * Wraps the autoconsent bundle so it does nothing on the sites in [skip]. The

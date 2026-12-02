@@ -3,15 +3,43 @@ package de.kjell.zencompanion.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.webkit.WebView
+import de.kjell.zencompanion.ui.browser.PopupBlocking
 import de.kjell.zencompanion.ui.browser.isPageLocalDownload
 import de.kjell.zencompanion.ui.browser.isWebDownload
 
 internal enum class BrowserLinkAction {
     LOAD_IN_WEBVIEW,
-    OPEN_EXTERNALLY,
+
+    /** A tapped link whose app takes it at once, with no question. */
+    OPEN_NOW,
+
+    /** A tapped link to another app, confirmed first: "Ask before opening apps" is on. */
+    ASK,
 
     /** A page tried to open another app without a tap; drop it, as Chrome does. */
     BLOCK,
+}
+
+/**
+ * Schemes the reader asked for in the clearest way a page can offer: writing a
+ * mail, placing a call, opening a message thread. A tap on these goes straight
+ * to the system's app, as it always has.
+ */
+private val DIRECT_APP_SCHEMES = setOf("mailto", "tel", "sms", "smsto", "mms")
+
+/** The long-press menu item for a link another app claims. */
+internal const val OPEN_IN_APP_LABEL = "Open in App"
+
+/** The notice's button for a link that opens another app. */
+internal const val OPEN_IN_APP_ACTION = "Open"
+
+/**
+ * The notice for a tapped link that leaves the browser: "Open in Instagram?",
+ * or "Open in app?" when no app answered the scheme.
+ */
+internal fun openInAppMessage(appLabel: String?): String {
+    val label = appLabel?.trim()?.takeIf { it.isNotEmpty() }
+    return if (label == null) "Open in app?" else "Open in $label?"
 }
 
 /**
@@ -33,38 +61,67 @@ internal fun loadsInWebView(url: String): Boolean =
 /** True when a URL with [scheme] loads in the WebView instead of another app. */
 internal fun isWebScheme(scheme: String?): Boolean = scheme == null || scheme.lowercase() in WEB_SCHEMES
 
+/**
+ * How the WebView answers a navigation by scheme and by what the page did.
+ *
+ * An `http`/`https` link loads here; whether its app takes it instead is
+ * [webLinkAction]'s question. Another scheme only leaves the app from a tap
+ * in the main frame — a page can start it on its own, which is dropped, as is
+ * a tap inside an iframe. A tap on a mail, dialer or messages scheme goes
+ * straight out; a link to any other app opens it at once, or is confirmed
+ * first when [askBeforeApps] is on.
+ */
 internal fun browserLinkAction(
     scheme: String?,
-    isRedirect: Boolean,
     hasGesture: Boolean,
     isMainFrame: Boolean,
-    resolvedPackage: String?,
-    browserPackages: Set<String>,
-    ownPackage: String,
+    askBeforeApps: Boolean,
 ): BrowserLinkAction {
     val normalizedScheme = scheme?.lowercase()
-    if (normalizedScheme == null || normalizedScheme !in WEB_SCHEMES) {
-        // Another app opens only from a tap in the main frame; a tap inside an
-        // iframe is dropped, matching the iOS policy.
-        return if (hasGesture && isMainFrame) {
-            BrowserLinkAction.OPEN_EXTERNALLY
-        } else {
-            BrowserLinkAction.BLOCK
-        }
-    }
-    if (normalizedScheme != "http" && normalizedScheme != "https") {
+    if (normalizedScheme == null || normalizedScheme in WEB_SCHEMES) {
         return BrowserLinkAction.LOAD_IN_WEBVIEW
     }
-    if (isRedirect || !hasGesture) {
-        return BrowserLinkAction.LOAD_IN_WEBVIEW
+    if (!hasGesture || !isMainFrame) return BrowserLinkAction.BLOCK
+    return if (normalizedScheme in DIRECT_APP_SCHEMES || !askBeforeApps) {
+        BrowserLinkAction.OPEN_NOW
+    } else {
+        BrowserLinkAction.ASK
     }
-    if (resolvedPackage == null || resolvedPackage == ownPackage) {
-        return BrowserLinkAction.LOAD_IN_WEBVIEW
-    }
-    if (resolvedPackage in browserPackages) {
-        return BrowserLinkAction.LOAD_IN_WEBVIEW
-    }
-    return BrowserLinkAction.OPEN_EXTERNALLY
+}
+
+/**
+ * Whether a tapped web link goes to the app installed for it (an app link,
+ * such as YouTube for `youtube.com`), as Chrome and Safari hand it over.
+ * Only a tap in the main frame that leads to another site counts: a page
+ * moving on its own, a frame, or a link within the site the reader is on
+ * stays in the browser.
+ *
+ * [OPEN_NOW][BrowserLinkAction.OPEN_NOW] means "try the app": the system
+ * finds it, and the link loads here when there is none. Asking needs the app
+ * first, so [hasApp] is asked only then, and last, since it queries the system.
+ */
+internal fun webLinkAction(
+    fromUrl: String?,
+    toUrl: String,
+    hasGesture: Boolean,
+    isMainFrame: Boolean,
+    askBeforeApps: Boolean,
+    hasApp: () -> Boolean,
+): BrowserLinkAction {
+    if (!hasGesture || !isMainFrame) return BrowserLinkAction.LOAD_IN_WEBVIEW
+    val target = webHost(toUrl) ?: return BrowserLinkAction.LOAD_IN_WEBVIEW
+    val current = fromUrl?.let(::webHost)
+    if (current != null && PopupBlocking.isSameSite(current, target)) return BrowserLinkAction.LOAD_IN_WEBVIEW
+    if (!askBeforeApps) return BrowserLinkAction.OPEN_NOW
+    return if (hasApp()) BrowserLinkAction.ASK else BrowserLinkAction.LOAD_IN_WEBVIEW
+}
+
+/** The host of an `http`/`https` address, or null; plain Java, so tests run it. */
+private fun webHost(url: String): String? {
+    val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return null
+    val scheme = uri.scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") return null
+    return uri.host?.lowercase()?.takeIf { it.isNotEmpty() }
 }
 
 /**

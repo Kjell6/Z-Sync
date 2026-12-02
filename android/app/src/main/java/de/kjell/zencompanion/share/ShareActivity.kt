@@ -1,6 +1,5 @@
 package de.kjell.zencompanion.share
 
-import de.kjell.zencompanion.util.ScreenOrientation
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -10,8 +9,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import de.kjell.zencompanion.sync.SendTabProviders
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.util.Haptics
 
@@ -25,8 +26,6 @@ class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // No configChanges here: a fold recreates the activity, so this runs again.
-        ScreenOrientation.applyTo(this)
 
         val (sharedUrl, title) = extractShared()
 
@@ -41,6 +40,7 @@ class ShareActivity : ComponentActivity() {
                     ),
                 )
                 val state by viewModel.state.collectAsState()
+                val sendTabProvider = remember { SendTabProviders.create(applicationContext) }
 
                 LaunchedEffect(viewModel) {
                     viewModel.events.collect { event ->
@@ -72,6 +72,7 @@ class ShareActivity : ComponentActivity() {
                     onSelectSaveKind = viewModel::selectSaveKind,
                     onSave = viewModel::save,
                     onCancel = viewModel::cancel,
+                    sendTabProvider = sendTabProvider,
                 )
             }
         }

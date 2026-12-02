@@ -134,6 +134,30 @@ enum AccountStore {
 
     static var isDemo: Bool { load()?.isDemo == true }
 
+    /// The account exactly as the Keychain holds it, bypassing this process's
+    /// cached copy. The app and the ShareExtension each keep a cache, so a
+    /// sign-out in the other process is only visible through a fresh read.
+    /// Send Tab's cross-process commit checks use it; nothing else should.
+    static func loadFromKeychain() -> AccountSnapshot? {
+        guard let data = secureStore.read() else { return nil }
+        // Corrupt or unreadable payload: fail closed, as `load()` does.
+        return try? JSONDecoder().decode(AccountSnapshot.self, from: data)
+    }
+
+    /// The same fresh read, but tells "no account" from "couldn't read".
+    /// Nil only for an absent item; a Keychain failure or an undecodable
+    /// payload throws, so a caller never mistakes it for a sign-out.
+    static func loadFromKeychainOrThrow() throws -> AccountSnapshot? {
+        guard let data = secureStore.read() else {
+            if secureStore.lastReadWasTransientFailure { throw SyncError.storageUnavailable }
+            return nil
+        }
+        guard let snapshot = try? JSONDecoder().decode(AccountSnapshot.self, from: data) else {
+            throw SyncError.storageUnavailable
+        }
+        return snapshot
+    }
+
     static func connect() async throws -> SyncClient {
         let started = currentGeneration
         guard let account = load(), !account.isDemo else { throw SyncError.notSignedIn }

@@ -410,15 +410,6 @@ final class BrowserModelTests: XCTestCase {
         XCTAssertFalse(model.snapshot.hasSyncedTabs)
     }
 
-    func testReviewPromptSkippedWhileShareTipIsShowing() {
-        let model = makeModel(FakeSpacesRepository())
-        model.snapshot = snapshotWithPinnedTab()
-        model.showShareTip = true
-
-        model.requestReviewIfEligible()
-        XCTAssertFalse(model.reviewPromptPending)
-    }
-
     func testReviewPromptSkippedInDemo() {
         let model = BrowserModel(
             account: account(isDemo: true),
@@ -430,19 +421,6 @@ final class BrowserModelTests: XCTestCase {
 
         model.requestReviewIfEligible()
         XCTAssertFalse(model.reviewPromptPending)
-    }
-
-    func testReviewPromptAfterShareTipDismiss() {
-        let model = makeModel(FakeSpacesRepository())
-        model.snapshot = snapshotWithPinnedTab()
-        model.showShareTip = true
-        model.requestReviewIfEligible()
-        XCTAssertFalse(model.reviewPromptPending)
-
-        model.dismissShareTip()
-        XCTAssertFalse(model.showShareTip)
-        model.requestReviewIfEligible()
-        XCTAssertTrue(model.reviewPromptPending)
     }
 
     func testConsiderReviewPromptArmsWithoutFiringImmediately() {

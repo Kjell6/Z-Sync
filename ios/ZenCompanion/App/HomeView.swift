@@ -56,6 +56,9 @@ struct HomeView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.reloadIfSignedOut() }
+            // The app may be ended while away: the browser's session cookies
+            // go to their backup now, so the reader's sign-ins come back.
+            if phase == .background { BrowserSessionCookies.checkpointOnBackground() }
         }
         // A link that opens Z-Sync: a web link from another app, or the app's
         // own zsync:// link from a Shortcut. It opens in the in-app browser at

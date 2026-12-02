@@ -89,6 +89,9 @@ final class SessionModel {
             try accounts.save(snapshot)
             account = snapshot
             sessionNotice = nil
+            // Best effort: registering now makes this phone show up in Zen and
+            // Firefox as a send target without waiting for the next launch.
+            Task { try? await SendTabService.shared.registerIfNeeded() }
             return nil
         } catch {
             return error.zenUserMessage

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
@@ -49,6 +50,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.KeptPageLifetime
@@ -252,6 +254,19 @@ internal fun SettingsPagesBody(
     }
 
     ZenListGroup {
+        // Read and written straight away: the browser asks it on every tap.
+        var askBeforeApps by remember { mutableStateOf(BrowserSettings.askBeforeOpeningApps(context)) }
+        ZenSwitchListItem(
+            headline = stringResource(R.string.settings_ask_before_apps),
+            supportingText = stringResource(R.string.settings_ask_before_apps_subtitle),
+            icon = Icons.Outlined.Apps,
+            checked = askBeforeApps,
+            onCheckedChange = {
+                askBeforeApps = it
+                BrowserSettings.setAskBeforeOpeningApps(context, it)
+            },
+        )
+
         // As the default browser, "open in the default browser" would only
         // open Z-Sync again, so the row goes. The stored choice stays and
         // comes back with the row once another app takes the role.

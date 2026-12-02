@@ -26,6 +26,8 @@ struct SpacesBrowserView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
+    /// Compact on an iPhone held sideways, which hides the status bar.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.requestReview) private var requestReview
     @State private var model: BrowserModel
 
@@ -280,6 +282,8 @@ struct SpacesBrowserView: View {
                                             nextSharesEssentials: nextSharesEssentials,
                                             scheme: spaceScheme,
                                             containerWidth: min(width, SpacesLayout.maxWidth),
+                                            pagerWidth: width,
+                                            pagerSpace: SpacesPagerSpace.name,
                                             essentialsColumns: model.essentialsColumns,
                                             onRefresh: {
                                                 await model.manualRefresh()
@@ -310,7 +314,12 @@ struct SpacesBrowserView: View {
                                 }
                                 .scrollTargetLayout()
                             }
-                            .scrollTargetBehavior(.paging)
+                            // Snap to the pages themselves, not to the
+                            // scroll view's width: sideways on iPhone the
+                            // scroll view reaches into the side safe areas,
+                            // so `.paging` steps further than a page is wide
+                            // and every later space lands further left.
+                            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
                             // A new width builds a new pager. Paging keeps its
                             // offset in points, so after the width changes
                             // (full-screen spaces on or off, rotating, iPhone
@@ -383,6 +392,10 @@ struct SpacesBrowserView: View {
                 // 30pt on a phone with a home indicator: the inset minus a
                 // hair, so the dock hugs the safe-area edge without falling
                 // into the indicator or the display corners.
+                // Sideways an iPhone has no status bar and no top safe area,
+                // and the first row would sit against the glass. The demo
+                // banner is a strip of its own and may touch it.
+                .padding(.top, verticalSizeClass == .compact && !isDemo ? 8 : 0)
                 .padding(.bottom, BottomDock.padding)
                 .ignoresSafeArea(.container, edges: .bottom)
                 // The browser card covers the leading strip.
@@ -400,15 +413,6 @@ struct SpacesBrowserView: View {
         }
         // Keyboard from the mini-browser sheet must not lift the space switcher.
         .ignoresSafeArea(.keyboard)
-        .overlay(alignment: .top) {
-            if isSignedIn, model.showShareTip, !model.snapshot.spaces.isEmpty {
-                ShareExtensionTip(scheme: scheme) {
-                    model.dismissShareTip()
-                }
-                .padding(.horizontal, 16)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .account:
@@ -465,6 +469,7 @@ struct SpacesBrowserView: View {
             isAskingBlocker = true
         }
         .task(id: model.isSignedIn) { await model.initialLoad() }
+        .task { await receiveSendTabs() }
         .onChange(of: account?.uid) { _, _ in
             // The sign-in sheet can replace the session under this screen.
             // The browser model follows the account; the open pages do not go
@@ -516,6 +521,9 @@ struct SpacesBrowserView: View {
             guard phase == .active else { return }
             openPages.closeExpired()
             Task { await model.sceneBecameActive() }
+            // Other devices' tabs arrive the same way: the app asks whenever
+            // it comes back, and what it finds opens in the browser.
+            Task { await receiveSendTabs() }
         }
         .onChange(of: model.launchPending) { _, pending in
             guard let pending else { return }
@@ -534,6 +542,23 @@ struct SpacesBrowserView: View {
     }
 
     private var openPages: OpenPagesStore { .shared }
+
+    /// Polls the account for tabs other devices sent here and opens them.
+    /// Signed out there is no account and demo mode has no server to ask;
+    /// every failure is silent, since a missing tab is not worth a message.
+    /// The browser is the drawer's card here, always up: the newest arrival
+    /// becomes its page, brought back over the spaces.
+    private func receiveSendTabs() async {
+        guard isSignedIn, !isDemo else { return }
+        // The save capability follows the account before a page is opened, so
+        // an arrival is kept the same way a tapped tab is.
+        prepareOpenPages()
+        let opened = await SendTabInbox.shared.receive(pages: openPages, provider: SendTabProviders.current())
+        guard opened > 0, openPages.active != nil else { return }
+        // A sheet would cover the page, like every other way into the browser.
+        if activeSheet != nil { activeSheet = nil }
+        drawer.showRequestedPage()
+    }
 
     /// Brings the shared page store in line with this session before it opens
     /// a browser: normal saves follow the synced capability, and saving at all
@@ -858,12 +883,14 @@ private struct SkeletonShimmer: ViewModifier {
     @State private var bright = false
 
     func body(content: Content) -> some View {
+        // The endless animation is scoped to the opacity alone. Attached to
+        // the whole view, it also took up a size or position change made in
+        // the same update (the skeleton appearing while the screen turned) and
+        // swung the tiles back and forth forever.
         content
-            .opacity(reduceMotion ? 1 : (bright ? 1 : 0.72))
-            .animation(
-                reduceMotion ? nil : .easeInOut(duration: 2.8).repeatForever(autoreverses: true),
-                value: bright
-            )
+            .animation(reduceMotion ? nil : .easeInOut(duration: 2.8).repeatForever(autoreverses: true)) {
+                $0.opacity(reduceMotion ? 1 : (bright ? 1 : 0.72))
+            }
             .onAppear {
                 guard !reduceMotion else { return }
                 bright = true

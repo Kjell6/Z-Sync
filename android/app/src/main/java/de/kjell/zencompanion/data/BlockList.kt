@@ -24,8 +24,6 @@ class BlockList(
     private val allowedPages: Set<String>,
     /** The list's own version line, e.g. `202610242150`. */
     val version: String?,
-    /** The list's "Last modified" line, e.g. `24 Oct 2026 21:50 UTC`. */
-    val lastModified: String?,
 ) {
     val ruleCount: Int get() = anywhere.size + thirdParty.size
 
@@ -71,13 +69,11 @@ class BlockList(
             val allowedOn = HashMap<String, MutableSet<String>>()
             val allowedPages = HashSet<String>()
             var version: String? = null
-            var lastModified: String? = null
 
             text.lineSequence().forEach { raw ->
                 val line = raw.trim()
                 if (line.startsWith("!")) {
                     if (version == null) version = line.headerValue("! Version:")
-                    if (lastModified == null) lastModified = line.headerValue("! Last modified:")
                     return@forEach
                 }
                 val match = domainRule.matchEntire(line.lowercase()) ?: return@forEach
@@ -128,12 +124,31 @@ class BlockList(
                 allowedOn = allowedOn,
                 allowedPages = allowedPages,
                 version = version,
-                lastModified = lastModified,
             )
         }
 
-        private fun String.headerValue(prefix: String): String? =
-            if (startsWith(prefix, ignoreCase = true)) substring(prefix.length).trim().ifEmpty { null } else null
+        /**
+         * The list's version from its header alone, the same value [parse]
+         * finds, without reading the rules. Stops at the first rule line.
+         */
+        fun headerVersion(reader: java.io.Reader): String? {
+            val lines = (reader as? java.io.BufferedReader ?: reader.buffered()).lineSequence()
+            for (raw in lines) {
+                val line = raw.trim()
+                if (line.isEmpty() || line.startsWith("[")) continue
+                if (!line.startsWith("!")) return null
+                line.headerValue("! Version:")?.let { return it }
+            }
+            return null
+        }
+
+        /** `! Version: 1` and Peter Lowe's `!Version: 1` both name a value. */
+        private fun String.headerValue(prefix: String): String? {
+            val name = prefix.trimStart('!').trim()
+            val rest = removePrefix("!").trimStart()
+            if (!rest.startsWith(name, ignoreCase = true)) return null
+            return rest.substring(name.length).trim().ifEmpty { null }
+        }
 
         /** `a.b.example.com`, `b.example.com`, `example.com`: never the bare top-level domain. */
         internal fun suffixes(host: String): Sequence<String> = sequence {
@@ -180,9 +195,15 @@ class BlockList(
          */
         internal fun isSameSite(a: String, b: String): Boolean = siteOf(a) == siteOf(b)
 
+        private val ipv4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
+
         private fun siteOf(host: String): String {
-            val labels = host.split('.')
-            if (labels.size <= 2) return host
+            // A trailing dot is the DNS root, and an address has no labels to
+            // share: the whole address is the site, as on iOS.
+            val name = host.trimEnd('.')
+            if (name.isEmpty() || ':' in name || ipv4.matches(name)) return name
+            val labels = name.split('.')
+            if (labels.size <= 2) return name
             val countryDomain = labels.last().length == 2
             val genericSecondLevel = labels[labels.size - 2] in genericSecondLevelLabels
             val completeSuffix = labels.takeLast(2).joinToString(".") in countrySecondLevelSuffixes

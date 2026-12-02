@@ -1,6 +1,9 @@
 package de.kjell.zencompanion.ui.screens
 
+import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
+import de.kjell.zencompanion.ui.browser.AppLoadClock
+import de.kjell.zencompanion.ui.browser.BrowserActionNotice
 import de.kjell.zencompanion.ui.theme.PaperDark
 import de.kjell.zencompanion.ui.theme.PrivateInk
 import de.kjell.zencompanion.ui.theme.ZenLayout
@@ -9,6 +12,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.print.PrintManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
@@ -143,6 +147,7 @@ import androidx.core.view.WindowCompat
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.util.FriendlyError
 import de.kjell.zencompanion.sync.ZenSpaces
+import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.BrowserRepository
 import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.AddressEditExit
@@ -165,9 +170,13 @@ import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
+import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
+import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
+import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
+import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
@@ -229,6 +238,8 @@ fun MiniBrowserScreen(
     forceDark: Boolean,
     /** Always, or only while the device is dark. */
     forceDarkSchedule: ForceDarkSchedule,
+    /** Sends the current page to another device of this account. */
+    sendTabProvider: SendTabProvider,
     /** The browser goes with nothing left on screen. */
     onDismiss: () -> Unit,
     /** The deck's Settings button; nil on screens without a settings sheet. */
@@ -347,7 +358,7 @@ fun MiniBrowserScreen(
     /** Where the page has to be to lie exactly on its card. */
     fun cardPose(): PageCardPose? {
         if (screen.width <= 0f || screen.height <= 0f) return null
-        val deck = PageDeckGeometry(screen, pages.store.pages.value.size, bottomBand, topBand)
+        val deck = PageDeckGeometry(screen, pages.store.pages.value.size, bottomBand, topBand, density.density)
         val place = activeDeckIndex().toFloat()
         val card = deck.frame(place, place)
         val scale = card.width / screen.width
@@ -664,7 +675,7 @@ fun MiniBrowserScreen(
         overviewControls = false
         val count = pages.store.pages.value.size
         val last = (count - 1).coerceAtLeast(0).toFloat()
-        val card = PageDeckGeometry(screen, count, bottomBand, topBand).frame(last, last - 1f)
+        val card = PageDeckGeometry(screen, count, bottomBand, topBand, density.density).frame(last, last - 1f)
         val scale = if (screen.width > 0f) card.width / screen.width else 1f
         floatCorner = deckCardCorner / scale
         floatCardScale = scale
@@ -734,6 +745,7 @@ fun MiniBrowserScreen(
         val active = pages.active
         val view = active?.webView
         val page = if (active != null && view != null) {
+            AppLoadClock.mark(view)
             view.loadUrl(url)
             pages.store.page(active.id)
         } else {
@@ -840,6 +852,7 @@ fun MiniBrowserScreen(
                     browserRepository = browserRepository,
                     forceDark = forceDark,
                     forceDarkSchedule = forceDarkSchedule,
+                    sendTabProvider = sendTabProvider,
                     chromeAlpha = { chromeAlpha.value },
                     // A new page flies in on its own color, not on its way there.
                     colorArrives = excludedCardId != null,
@@ -1133,6 +1146,8 @@ private fun BrowserPageScreen(
     browserRepository: BrowserRepository,
     forceDark: Boolean,
     forceDarkSchedule: ForceDarkSchedule,
+    /** Sends the current page to another device of this account. */
+    sendTabProvider: SendTabProvider,
     /** The bar's opacity: it goes as the page becomes a card. */
     chromeAlpha: () -> Float,
     /** The page's color is there at once, with no blend from the page before. */
@@ -1167,6 +1182,8 @@ private fun BrowserPageScreen(
     val pageGapPx = with(LocalDensity.current) { PageGap.toPx() }
     /** The link or image a long press is asking about. */
     var hitMenu by remember { mutableStateOf<BrowserHitMenu?>(null) }
+    /** The page being sent to another device, address and title. */
+    var sendTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     // One set for the screen: a page's file bridge and its download must match.
     val requests = rememberBrowserPageRequests(pages)
     // Keyed: a collector carried over to another page reads the old page's
@@ -1306,7 +1323,10 @@ private fun BrowserPageScreen(
     fun openAddressTarget(target: String) {
         if (target.isEmpty()) return
         if (loadsInWebView(target)) {
-            webView?.loadUrl(target)
+            webView?.let { view ->
+                AppLoadClock.mark(view)
+                view.loadUrl(target)
+            }
         } else if (!openURLExternally(context, Uri.parse(target))) {
             // An address that names another app's scheme never reaches the
             // WebView.
@@ -1764,6 +1784,42 @@ private fun BrowserPageScreen(
                     NoticeBanner(notice = shownNotice)
                 }
 
+                // A blocked popup or redirect: a small pill with its action and
+                // a close, above the bar. Keep the last one while it animates out.
+                var shownActionNotice by remember { mutableStateOf<BrowserActionNotice?>(null) }
+                LaunchedEffect(state.actionNotice) {
+                    state.actionNotice?.let { shownActionNotice = it }
+                }
+                val actionNoticeLift = when {
+                    state.showPinBanner && downloadTasks.isNotEmpty() -> 128.dp
+                    state.showPinBanner || downloadTasks.isNotEmpty() -> 64.dp
+                    else -> 0.dp
+                }
+                // With the bar tucked away the page runs to the screen's edge,
+                // so nothing else keeps the pill off the gesture bar: it takes
+                // the navigation inset itself. With the bar shown, the bar's own
+                // height already covers it.
+                val actionNoticeInset = if (barVisible) 0.dp else navigationBarInset
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.actionNotice != null,
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            bottom = 16.dp + actionNoticeLift + actionNoticeInset,
+                            start = 20.dp,
+                            end = 20.dp,
+                        )
+                        .widthIn(max = ZenLayout.MaxContentWidth),
+                ) {
+                    BrowserActionNoticeBanner(
+                        notice = shownActionNotice,
+                        onAction = { viewModel.runActionNotice(shownActionNotice) },
+                        onDismiss = viewModel::dismissActionNotice,
+                    )
+                }
+
                 // The browser's downloads, above the bar. The capsule rides
                 // over the pin banner so the two never cover each other.
                 val capsuleLift by animateDpAsState(
@@ -1825,6 +1881,16 @@ private fun BrowserPageScreen(
                         onClose = onLeave,
                         leavesToSpaces = LocalSpacesDrawer.current != null,
                         onNewPage = openNewPageFromBar,
+                        canSendToDevice = SendToDeviceMenu.isVisible(
+                            signedIn = signedIn,
+                            isPrivate = session.isPrivate,
+                            url = effectiveUrl,
+                        ),
+                        onSendToDevice = {
+                            Haptics.perform(context, Haptics.Kind.SELECTION)
+                            viewModel.collapseMenu()
+                            sendTarget = effectiveUrl to state.currentTitle
+                        },
                         pageCount = pageCount,
                         onOpenPages = onOpenOverview,
                         canReturnToOpener = pages.canReturnToOpener(session.id),
@@ -1963,8 +2029,25 @@ private fun BrowserPageScreen(
     }
 
     hitMenu?.let { menu ->
+        // A web link another app claims (an app link) offers that app, but
+        // only when the reader asks for it from this menu. From Android 11 on
+        // the system finds the app when asked to open it, so every web link
+        // offers it; a link no app takes says so then.
+        val canOpenInApp = remember(menu.link) {
+            menu.link != null && (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ||
+                    nonBrowserApp(context, Uri.parse(menu.link)) != null
+                )
+        }
         LinkMenu(
             menu = menu,
+            canOpenInApp = canOpenInApp,
+            onOpenInApp = {
+                hitMenu = null
+                menu.link?.let { link ->
+                    if (!openURLInApp(context, Uri.parse(link))) viewModel.onLinkUnavailable()
+                }
+            },
             onOpenInNewPage = {
                 hitMenu = null
                 menu.link?.let { link ->
@@ -2012,6 +2095,16 @@ private fun BrowserPageScreen(
                 menu.image?.let { copyLink(context, it) }
             },
             onDismiss = { hitMenu = null },
+        )
+    }
+
+    sendTarget?.let { target ->
+        SendToDeviceSheet(
+            provider = sendTabProvider,
+            url = target.first,
+            title = target.second,
+            onDismiss = { sendTarget = null },
+            onSent = { sendTarget = null },
         )
     }
 
@@ -2095,6 +2188,14 @@ private fun PageStack(
     BackHandler(enabled = requests.isFullscreen && LocalSpacesDrawer.current?.isOpen != true) {
         requests.exitFullscreen()
     }
+    // While that video plays, leaving the app may enter Picture in Picture.
+    LaunchedEffect(requests.isFullscreen) {
+        PictureInPicture.fullscreenChanged(requests.isFullscreen)
+    }
+    DisposableEffect(Unit) {
+        // The screen leaving ends the video's full screen with it.
+        onDispose { PictureInPicture.fullscreenChanged(false) }
+    }
     // A blank page is the bare plate, in the app's paper: the same background
     // the Settings sheet uses, not a darker version of it.
     val surface = MaterialTheme.colorScheme.surface
@@ -2170,11 +2271,32 @@ private fun PageStack(
                         takePopup = { session.pendingPopup.also { session.pendingPopup = null } },
                         onWebViewCreated = { session.webView = it },
                         onWebViewReleased = { pages.webViewReleased(session, it) },
-                        onOpenPopup = { message ->
+                        onOpenPopup = { message, appOffer ->
                             pages.capture(session)
-                            pages.open(null, openerId = session.id, popup = message)
+                            pages.open(null, openerId = session.id, popup = message, appOffer = appOffer)
                         },
                         onCloseWindow = { pages.close(session.id) },
+                        onBlockedPopup = { url ->
+                            // "Open anyway" opens it like a window would: a page
+                            // of its own, still opened from this one.
+                            viewModel.onPopupBlocked(url) {
+                                pages.capture(session)
+                                pages.open(url, openerId = session.id)
+                            }
+                        },
+                        onBlockedRedirect = { url ->
+                            // "Open anyway" sends this page there, as the app's
+                            // own load, so the next hop is the page's business.
+                            viewModel.onRedirectBlocked(url) {
+                                session.webView?.let { view ->
+                                    AppLoadClock.mark(view)
+                                    view.loadUrl(url)
+                                }
+                            }
+                        },
+                        onExternalAppRequested = { appLabel, open ->
+                            viewModel.onExternalAppRequested(appLabel, open)
+                        },
                         onHitLongPress = onHitLongPress,
                         onPageLoaded = { pages.pageLoaded(session) },
                         onPageDrawn = { session.paintCount++ },
@@ -2388,6 +2510,62 @@ private fun NoticeBanner(notice: MiniBrowserViewModel.Notice?) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+        }
+    }
+}
+
+/**
+ * A short notice with one action, such as a blocked popup's "Open anyway".
+ * Small and unobtrusive, like the other browser chrome notices, and generic
+ * enough for a later "Open in Instagram?".
+ */
+@Composable
+private fun BrowserActionNoticeBanner(
+    notice: BrowserActionNotice?,
+    onAction: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (notice == null) return
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 8.dp,
+        tonalElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = notice.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            TextButton(onClick = onAction) {
+                Text(
+                    text = notice.actionLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                )
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Dismiss",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }

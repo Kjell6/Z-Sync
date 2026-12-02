@@ -1,5 +1,18 @@
 import Foundation
 
+/// A device call the account refused with a protocol errno the caller acts on.
+/// errno 123 means the device record this app saved no longer exists on the
+/// account; errno 124 means the session already owns a device record (e.g. a
+/// create succeeded but its response was lost). Everything else keeps its
+/// usual error mapping.
+struct FxADeviceError: Error, Equatable {
+    static let unknownDevice = 123
+    static let deviceSessionConflict = 124
+
+    let errno: Int
+    let message: String
+}
+
 /// Official Mozilla Accounts auth-server + Sync token-server protocol
 /// (onepw + BrowserID), same path Firefox uses for Sync 1.5.
 actor FxAClient {
@@ -129,6 +142,30 @@ actor FxAClient {
         )
     }
 
+    /// A device-command call on the auth server (`/v1/account/device*`),
+    /// authenticated with Hawk and the account's session token exactly like
+    /// `destroySession` — no extra OAuth scope. `path` is relative to the
+    /// `/v1` base, e.g. "account/devices".
+    func deviceAPI(
+        path: String,
+        method: String,
+        json: [String: Any]? = nil,
+        sessionTokenHex: String
+    ) async throws -> Any {
+        let token = try FxACrypto.unhex(sessionTokenHex)
+        guard let url = URL(string: Self.authBase.absoluteString + "/" + path) else {
+            throw SyncError.auth("Invalid account device path.")
+        }
+        return try await hawkAny(
+            url: url,
+            method: method,
+            token: token,
+            tokenType: "sessionToken",
+            json: json,
+            deviceContext: true
+        )
+    }
+
     private func hawkJSON(
         url: URL,
         method: String,
@@ -145,7 +182,8 @@ actor FxAClient {
         method: String,
         token: Data,
         tokenType: String,
-        json: [String: Any]?
+        json: [String: Any]?,
+        deviceContext: Bool = false
     ) async throws -> Any {
         let material = FxACrypto.tokenMaterial(token: token, type: tokenType)
         var headers: [String: String] = [
@@ -171,6 +209,17 @@ actor FxAClient {
         let parsed = try? JSONSerialization.jsonObject(with: response.body)
         let obj = parsed as? [String: Any] ?? [:]
         guard (200..<300).contains(response.statusCode) else {
+            // A device call can fail with a protocol errno the caller acts on:
+            // 123 (unknown device) means the saved device record is gone, 124
+            // (device session conflict) that the session already owns one.
+            if deviceContext,
+               let errno = obj["errno"] as? Int,
+               errno == FxADeviceError.unknownDevice || errno == FxADeviceError.deviceSessionConflict {
+                throw FxADeviceError(
+                    errno: errno,
+                    message: (obj["message"] as? String) ?? "Device registration refused"
+                )
+            }
             // D3 parity: auth-server failures go through the same errno
             // mapping as every other path, so an errno 103 body surfaces as
             // `.totpRequired` here too instead of a plain auth error.

@@ -76,6 +76,10 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// The overview is up. The dock stays in place and its outer controls turn
     /// into the overview's: one set of buttons, never two stacked on each other.
     var overviewShown = false
+    /// Whether the page menu offers "Send to Device": signed in, on a web
+    /// page, never in private browsing.
+    var canSendToDevice = false
+    var onSendToDevice: () -> Void = {}
     /// Whether a page is open behind the overview, so there is a browser to leave.
     var onNewPage: () -> Void = {}
     /// Opens the browser's own history from the overview.
@@ -170,10 +174,13 @@ struct MiniBrowserChrome<NavBar: View>: View {
     var body: some View {
         VStack(spacing: MiniBrowserChromeMetrics.rowSpacing) {
             if menuOpen {
-                menuPanel
-                    .frame(maxWidth: .infinity)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .floatingGlassPanel(cornerRadius: 26)
+                // The menu opens from the bar under the thumb, so when it has
+                // to scroll (an iPhone held sideways) it starts at the bottom.
+                ScrollsWhenTall(anchor: .bottom) {
+                    menuPanel
+                        .frame(maxWidth: .infinity)
+                }
+                .floatingGlassPanel(cornerRadius: 26)
                     // Grows out of the bar it sits on: quick, and with enough
                     // travel to read as a card unfolding rather than a fade.
                     .transition(
@@ -192,10 +199,16 @@ struct MiniBrowserChrome<NavBar: View>: View {
             // field never loses the keyboard.
             VStack(spacing: 4) {
                 if addressEditing, !model.suggestionRows.isEmpty {
-                    suggestionList
-                        .frame(maxWidth: .infinity)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .transition(.opacity)
+                    // The best match is the top row: a list that has to scroll
+                    // shows it first, and scrolling never drops the keyboard.
+                    // On an iPhone held sideways the screen is shorter than the
+                    // list, so it scrolls there instead of running off the top.
+                    ScrollsWhenTall(anchor: .top) {
+                        suggestionList
+                            .frame(maxWidth: .infinity)
+                    }
+                    .scrollDismissesKeyboard(.never)
+                    .transition(.opacity)
                 }
 
                 navBar()
@@ -609,6 +622,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
             }
             .liftCard(scheme)
 
+            if canSendToDevice {
+                sendToDeviceRow
+                    .liftCard(scheme)
+            }
+
             actionRow
 
             if model.showPinBanner, canSave {
@@ -995,6 +1013,33 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
         .buttonStyle(CardPressStyle())
         .disabled(model.blockingHost == nil)
+    }
+
+    /// Sends this page to another of the account's devices. Its own card, like
+    /// Site Settings: one destination, and the device list opens over the page.
+    private var sendToDeviceRow: some View {
+        Button {
+            withAnimation(motion) { model.collapseMenu() }
+            onSendToDevice()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "laptopcomputer.and.iphone")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 24)
+                    .foregroundStyle(Color.primary)
+                Text("send_tab.title")
+                    .zenFont(16, weight: .medium, design: .rounded)
+                    .foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.primary.opacity(0.35))
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardPressStyle())
     }
 
     private var rowDivider: some View {
@@ -1789,5 +1834,27 @@ private struct AddressLabel: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Its content at its own height while it fits above the bar, a scroll view
+/// of the height that is left once it does not. In portrait the menu and the
+/// suggestions always fit; on an iPhone held sideways, more so with the
+/// keyboard up, the screen is shorter than either, and without this they ran
+/// off its top edge.
+private struct ScrollsWhenTall<Content: View>: View {
+    var anchor: UnitPoint
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content()
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView(.vertical) {
+                content()
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .defaultScrollAnchor(anchor)
+        }
     }
 }

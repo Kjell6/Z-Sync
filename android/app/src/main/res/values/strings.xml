@@ -14,6 +14,7 @@
     <string name="demo_exit">Exit sample data</string>
     <string name="demo_logo_hint">App icon</string>
     <string name="home_license_attribution">Icons from Zen Browser under MPL 2.0.</string>
+    <string name="home_blocking_attribution">Ad and tracker lists from EasyList under CC BY-SA 3.0. Cookie banner handling from DuckDuckGo autoconsent under MPL 2.0.</string>
 
     <string name="legal_privacy">Privacy Policy</string>
     <string name="legal_feedback">Ideas &amp; Bug Reports</string>
@@ -57,8 +58,6 @@
     <string name="sync_setup_step3_body">Pull down on the main screen to refresh. Your spaces, pinned tabs, and essentials will appear as soon as they sync.</string>
     <string name="sync_setup_note">Mozilla account sync alone doesn\'t include pinned tabs and workspaces — the sidebar sync switch is what powers this app.</string>
     <string name="sync_setup_refresh">Refresh now</string>
-    <string name="sync_tip_share_title">Pin from any app</string>
-    <string name="sync_tip_share_body">Share a link from any app and pick a space — it lands in your pinned tabs.</string>
     <string name="common_dismiss">Dismiss</string>
 
     <string name="tabs_empty">No tabs here yet.</string>
@@ -119,6 +118,19 @@
     <string name="share_no_spaces">No spaces to pin into yet. Turn on “Sync your sidebar across devices” on your desktop, then try again.</string>
     <string name="share_workspace">Space</string>
 
+    <!-- Send to Device -->
+    <string name="send_tab_title">Send to Device</string>
+    <string name="send_tab_empty">No other devices yet</string>
+    <string name="send_tab_empty_detail">Sign in to Zen or Firefox with the same account to send pages there.</string>
+    <string name="send_tab_error_title">Couldn\'t find your devices</string>
+    <string name="send_tab_retry">Retry</string>
+    <string name="send_tab_sent">Sent</string>
+    <string name="send_tab_needs_reconnect">This device needs to sign in again before it can receive pages.</string>
+    <string name="send_tab_hint_one">Opened from %1$s</string>
+    <string name="send_tab_hint_unknown">Opened from another device</string>
+    <string name="send_tab_hint_many">%1$d pages opened from %2$s</string>
+    <string name="send_tab_hint_many_other">%1$d pages opened from other devices</string>
+
     <string name="settings_title">Settings</string>
     <string name="settings_search_engine">Search Engine</string>
     <string name="settings_search_engine_add_action">Add custom search engine</string>
@@ -148,6 +160,8 @@
     <string name="settings_kept_lifetime_week">After a week</string>
     <string name="settings_kept_lifetime_month">After a month</string>
     <string name="settings_external_browser">Open tabs in default browser</string>
+    <string name="settings_ask_before_apps">Ask before opening apps</string>
+    <string name="settings_ask_before_apps_subtitle">When off, a tapped link to an app like YouTube opens that app right away.</string>
     <string name="settings_default_browser">Default browser</string>
     <string name="settings_default_browser_subtitle">Open links from other apps in Z-Sync</string>
     <string name="settings_default_browser_value">Z-Sync</string>
@@ -289,10 +303,10 @@
     <string name="blocking_trackers">Block trackers</string>
     <string name="blocking_cookie_banners">Block cookie banners</string>
     <string name="blocking_cookie_banners_detail">Answers \"Reject all\" for you</string>
+    <string name="blocking_cosmetic">Hide ad spaces</string>
+    <string name="blocking_cosmetic_detail">Hides the empty boxes left where ads were blocked.</string>
     <string name="blocking_off_in_settings">Off in Settings</string>
     <string name="site_settings_footer">Only for %s. To change blocking everywhere, open Settings.</string>
-    <string name="settings_content_blocking_caption">Ad and tracker lists by EasyList, updated weekly. Last update: %s. Cookie banners are handled by DuckDuckGo\'s autoconsent.</string>
-    <string name="settings_content_blocking_caption_undated">Ad and tracker lists by EasyList, updated weekly. Cookie banners are handled by DuckDuckGo\'s autoconsent.</string>
     <string name="blocking_setup_title">Block ads and trackers?</string>
     <string name="blocking_setup_body">Pages you open in Z-Sync load without ads and trackers, and cookie banners are refused for you.</string>
     <string name="blocking_setup_continue">Continue</string>
@@ -354,6 +368,12 @@
     <string name="site_permission_block">Block</string>
     <string name="settings_clear_website_data">Clear Website Data</string>
     <string name="settings_clear_website_data_message">Removes cookies, site storage and site permissions. You will be signed out of websites. Open pages and your Zen data stay.</string>
+
+    <!-- Playback that outlasts the app's screen -->
+    <string name="browser_media_channel">Browser playback</string>
+    <string name="browser_media_channel_description">Shows what is playing in the browser and lets you stop it.</string>
+    <string name="browser_media_playing">Playing in the browser</string>
+    <string name="browser_media_pause">Pause</string>
 
     <!-- Browsing history -->
     <string name="history_title">Browsing History</string>

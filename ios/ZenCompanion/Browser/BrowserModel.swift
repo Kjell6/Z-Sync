@@ -51,7 +51,6 @@ final class BrowserModel {
     /// Dedicated zero-spaces state (desktop sync not enabled / empty account),
     /// distinct from network errors in `loadError`.
     var zeroSpaces = false
-    var showShareTip = false
     /// The "nothing synced yet" setup card is dismissible; the flag survives
     /// launches until the user signs out.
     var syncSetupHintDismissed: Bool
@@ -273,7 +272,6 @@ final class BrowserModel {
         loadError = nil
         zeroSpaces = false
         deleteError = nil
-        showShareTip = false
         // A search should not pop over the home the moment the reader signs
         // out; the launch choice is for the next cold start.
         launchPending = nil
@@ -382,7 +380,6 @@ final class BrowserModel {
                 restoreSelection(min(selectedIndex, fresh.spaces.count - 1))
             }
             persistSelectedSpace()
-            maybeShowShareTip()
             considerReviewPrompt()
         } catch {
             Self.log.error("reload failed: \(String(describing: error), privacy: .public)")
@@ -488,28 +485,6 @@ final class BrowserModel {
         launchPending = nil
     }
 
-    // MARK: - Tips
-
-    /// One-time, dismissable tip about pinning from other apps via the share
-    /// extension. Delayed further so the user first takes in their spaces.
-    func maybeShowShareTip() {
-        guard !isDemo else { return }
-        guard !preferences.bool(PreferenceKeys.didShowShareExtensionTip, scope: .standard) else { return }
-        guard !snapshot.spaces.isEmpty else { return }
-        preferences.setBool(true, PreferenceKeys.didShowShareExtensionTip, scope: .standard)
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(4))
-            withAnimation(.easeOut(duration: 0.35)) { showShareTip = true }
-        }
-    }
-
-    func dismissShareTip() {
-        withAnimation(.easeOut(duration: 0.25)) { showShareTip = false }
-        if reviewWaitElapsed {
-            requestReviewIfEligible()
-        }
-    }
-
     // MARK: - In-app review
 
     /// Native StoreKit stars dialog. Apple decides whether it actually
@@ -546,18 +521,16 @@ final class BrowserModel {
         reviewPromptTask = Task { @MainActor in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            reviewWaitElapsed = true
             requestReviewIfEligible()
         }
     }
 
-    /// Ask once, after the aha: real synced tabs are on screen, no setup
-    /// card, no share-extension tip covering the spaces.
+    /// Ask once, after the aha: real synced tabs are on screen and no setup
+    /// card covers the spaces.
     func requestReviewIfEligible() {
         guard !isDemo else { return }
         guard !preferences.bool(PreferenceKeys.didRequestReview, scope: .standard) else { return }
         guard snapshot.hasSyncedTabs else { return }
-        guard !showShareTip else { return }
         guard !showSyncSetupHint else { return }
         guard !loading else { return }
         preferences.setBool(true, PreferenceKeys.didRequestReview, scope: .standard)

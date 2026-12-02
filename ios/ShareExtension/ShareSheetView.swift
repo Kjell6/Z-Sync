@@ -10,6 +10,9 @@ struct ShareSheetView: View {
 
     @Environment(\.colorScheme) private var scheme
     @State private var model: ShareModel
+    /// The page is being sent to another device: the list takes the picker's
+    /// place, and a successful send finishes the whole share.
+    @State private var deviceModel: SendToDeviceModel?
 
     init(
         itemProviders: [NSItemProvider],
@@ -68,7 +71,11 @@ struct ShareSheetView: View {
                     run: {}
                 )
             case .pick, .saving:
-                picker
+                if let deviceModel {
+                    sendToDevice(deviceModel)
+                } else {
+                    picker
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,6 +121,14 @@ struct ShareSheetView: View {
         ViewThatFits(in: .vertical) {
             pickerContent
             ScrollView { pickerContent }
+        }
+        // The device list has its own corner, out of Pin's way.
+        .overlay(alignment: .topTrailing) {
+            if model.url != nil {
+                sendToDeviceIcon
+                    .padding(.top, 20)
+                    .padding(.trailing, 24)
+            }
         }
     }
 
@@ -220,6 +235,84 @@ struct ShareSheetView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 28)
         }
+    }
+
+    /// The way into the device list, beside the page and out of Pin's way: a
+    /// small round chip in the sheet's corner, filled like the destination
+    /// pill. It opens the same list the page menu does, inside the extension.
+    private var sendToDeviceIcon: some View {
+        SendToDeviceIconButton(
+            inkScheme: effectiveScheme,
+            isEnabled: model.phase != .saving
+        ) {
+            guard let url = model.url else { return }
+            deviceModel = SendToDeviceModel(
+                provider: SendTabProviders.current(),
+                url: url,
+                title: model.pageTitle
+            )
+        }
+    }
+
+    /// The device list with the share sheet's own chrome: back to Pin, the
+    /// page being sent, and Cancel. A successful send finishes the share the
+    /// way a successful pin does.
+    private func sendToDevice(_ deviceModel: SendToDeviceModel) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                Button {
+                    self.deviceModel = nil
+                } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Palette.ink(effectiveScheme))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressedButtonStyle())
+                .accessibilityLabel(Text("browser.back"))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("send_tab.title")
+                        .zenFont(20, weight: .bold, design: .rounded)
+                        .foregroundStyle(Palette.ink(effectiveScheme))
+                    Text(verbatim: deviceModel.headline)
+                        .zenFont(14, design: .rounded)
+                        .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 10)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 20)
+            .padding(.top, 20)
+
+            // The list alone scrolls once the sheet is short of room, so the
+            // header (back and the page being sent) and Cancel stay put.
+            ViewThatFits(in: .vertical) {
+                SendToDeviceContent(model: deviceModel, inkScheme: effectiveScheme)
+                ScrollView(.vertical) {
+                    SendToDeviceContent(model: deviceModel, inkScheme: effectiveScheme)
+                }
+            }
+
+            Spacer(minLength: 16)
+
+            Button(action: cancel) {
+                Text("common.cancel")
+                    .zenFont(16, weight: .medium, design: .rounded)
+                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressedButtonStyle())
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+        .onAppear { deviceModel.onFinished = finish }
     }
 
     private func status(title: String, detail: String, systemImage: String? = nil, action: String?, run: @escaping () -> Void) -> some View {

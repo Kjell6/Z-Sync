@@ -1,10 +1,11 @@
 package de.kjell.zencompanion
 
-import de.kjell.zencompanion.util.ScreenOrientation
-import android.content.res.Configuration
+import android.app.PictureInPictureParams
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
@@ -13,6 +14,9 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -46,6 +50,8 @@ import de.kjell.zencompanion.review.PlayInAppReview
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.AppViewModel
 import de.kjell.zencompanion.ui.browser.BrowserPages
+import de.kjell.zencompanion.ui.browser.BackgroundPlayback
+import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.screens.DrawerMotion
@@ -70,10 +76,14 @@ import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.OnboardingStore
 import de.kjell.zencompanion.ui.screens.OnboardingScreen
+import de.kjell.zencompanion.ui.sendtab.SendTabHintBanner
+import de.kjell.zencompanion.ui.sendtab.SendTabHints
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.ZenTheme
+import de.kjell.zencompanion.ui.theme.ZenLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -110,7 +120,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ScreenOrientation.applyTo(this)
         appViewModel = ViewModelProvider(this, AppViewModel.Factory(applicationContext))
             .get(AppViewModel::class.java)
         enableEdgeToEdge()
@@ -131,13 +140,6 @@ class MainActivity : ComponentActivity() {
                 SpacesBrowserRoot(viewModel = viewModel)
             }
         }
-    }
-
-    // The activity handles size changes itself (see the manifest), so folding
-    // or unfolding lands here instead of recreating it.
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        ScreenOrientation.applyTo(this)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -169,6 +171,37 @@ class MainActivity : ComponentActivity() {
         val address = incomingWebLink(intent?.action, intent?.scheme, intent?.dataString) ?: return
         appViewModel.openLinkFromAnotherApp(address)
     }
+
+    /**
+     * A fullscreen web video goes Picture in Picture when the reader leaves the
+     * app, and nothing else does. The video already sits on the window above
+     * Compose, so the PiP window shows it as it is.
+     */
+    override fun onResume() {
+        super.onResume()
+        // A playback service the system refused to start in the background
+        // gets its second chance now that the app is in front.
+        BackgroundPlayback.appResumed()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 12 and later enter on their own, from the params below.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
+        if (!PictureInPicture.fullscreenVideoActive || isInPictureInPictureMode) return
+        runCatching { enterPictureInPictureMode(pictureInPictureParams(active = true)) }
+    }
+
+    /** Tells the system, as a fullscreen video starts and ends, when leaving may enter PiP. */
+    internal fun setPictureInPictureReady(ready: Boolean) {
+        runCatching { setPictureInPictureParams(pictureInPictureParams(ready)) }
+    }
+
+    private fun pictureInPictureParams(active: Boolean): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(active)
+        return builder.build()
+    }
 }
 
 @Composable
@@ -197,6 +230,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         )
     }
     val pages = remember { BrowserPages.shared(context, viewModel.browserRepository) }
+    /** The short line after tabs arrived from another device. */
+    var sendHint by remember { mutableStateOf<de.kjell.zencompanion.ui.sendtab.SendTabHint?>(null) }
     val incomingLink by viewModel.incomingLink.collectAsState()
     // "Open app to" is where the app already is on the first frame, instead of
     // coming in after the start: the spaces open, or the page is showing. A
@@ -224,6 +259,13 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // The browser's pin path follows the account, including a sign-out that
     // happened while a page stayed open.
     SideEffect { pages.setSignedIn(signedIn) }
+
+    // Android 12 and later: a fullscreen video over the page makes leaving the
+    // app enter Picture in Picture. On older versions `onUserLeaveHint` asks.
+    val pictureInPictureReady = PictureInPicture.fullscreenVideoActive
+    LaunchedEffect(pictureInPictureReady) {
+        (context as? MainActivity)?.setPictureInPictureReady(pictureInPictureReady)
+    }
 
     LaunchedEffect(Unit) {
         viewModel.reviewRequests.collect {
@@ -314,12 +356,20 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                     viewModel.appCameToForeground()
                     pages.closeExpired()
                 }
+                // Start and every return to the foreground: collect tabs other
+                // devices sent while the app was away (or just now).
+                Lifecycle.Event.ON_RESUME -> viewModel.receiveSentTabs()
                 Lifecycle.Event.ON_STOP ->
                     if ((context as? Activity)?.isChangingConfigurations != true) {
                         pages.appWentToBackground()
                         // The browser is never left now: a pin still waiting to
                         // save goes through even if the process ends here.
                         pages.saveStayingPages()
+                        // The system may end the app while it is away. A
+                        // sign-in a page made after it finished loading (a
+                        // cookie set by script) would otherwise wait for the
+                        // web view's own write and could be lost.
+                        android.webkit.CookieManager.getInstance().flush()
                     }
                 else -> Unit
             }
@@ -383,6 +433,31 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         null
     }
 
+    // Tabs another device sent: every one becomes an open page, the newest
+    // last and therefore on screen. The browser is the app's screen now, so
+    // the newest opens in it and the spaces get out of the way.
+    LaunchedEffect(Unit) {
+        viewModel.receivedTabs.collect { batch ->
+            // Polled for the account that has since signed out: never open it.
+            if (viewModel.isStaleReceivedTabs(batch.generation)) return@collect
+            val tabs = batch.tabs
+            // The newest arrives through the browser, which puts it on top;
+            // the earlier ones wait beside it as open pages.
+            tabs.dropLast(1).forEach { tab -> pages.open(tab.url, tab.title) }
+            sendHint = SendTabHints.forTabs(tabs)
+            tabs.lastOrNull()?.let { newest ->
+                showSettings = false
+                openBrowser(newest.url, newest.title)
+            }
+        }
+    }
+
+    LaunchedEffect(sendHint) {
+        if (sendHint == null) return@LaunchedEffect
+        delay(3_000)
+        sendHint = null
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val widthPx = constraints.maxWidth.toFloat()
@@ -411,7 +486,6 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onMoveTab = { id, spaceId, folderId -> viewModel.moveTab(id, spaceId, folderId) },
             onPinTab = { id, spaceId -> viewModel.pinTab(id, spaceId) },
             onOpenBrowser = { url, title -> openBrowser(url, title, openedFromSpace = url != null) },
-            onDismissShareTip = { viewModel.dismissShareTip() },
             onDismissSyncSetupHint = { viewModel.dismissSyncSetupHint() },
             // The browser card covers this strip while the spaces are open.
             contentStartInset = widthDp - travelDp,
@@ -444,6 +518,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 browserRepository = viewModel.browserRepository,
                 forceDark = preferences.forceDark,
                 forceDarkSchedule = preferences.forceDarkSchedule,
+                sendTabProvider = viewModel.sendTabProvider,
                 onDismiss = {},
                 onOpenSettings = { showSettings = true },
                 zenArchive = zenArchive,
@@ -490,7 +565,20 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 },
             )
         }
+
+        // Above the browser, never in the way of a touch.
+        sendHint?.let { hint ->
+            SendTabHintBanner(
+                hint = hint,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 16.dp, start = 20.dp, end = 20.dp)
+                    .widthIn(max = ZenLayout.MaxContentWidth),
+            )
+        }
     }
+
 
     if (showSettings) {
         SettingsSheet(

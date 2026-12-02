@@ -75,6 +75,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -282,6 +283,9 @@ internal fun MiniBrowserBar(
     viewModel: MiniBrowserViewModel,
     /** Signed out there is no pin control and no save confirmation. */
     signedIn: Boolean,
+    /** The menu offers "Send to Device" for this page. */
+    canSendToDevice: Boolean,
+    onSendToDevice: () -> Unit,
     onClose: () -> Unit,
     /** The spaces lie behind the browser: the middle of the dock opens a new page. */
     leavesToSpaces: Boolean = false,
@@ -462,6 +466,8 @@ internal fun MiniBrowserBar(
                                     canKeep = canKeep,
                                     onToggleKeep = onToggleKeep,
                                     signedIn = signedIn,
+                                    canSendToDevice = canSendToDevice,
+                                    onSendToDevice = onSendToDevice,
                                     canPin = canPin,
                                     canPrint = canPrint,
                                     onPrint = onPrint,
@@ -1711,6 +1717,8 @@ private fun ExpandedMenu(
     state: MiniBrowserViewModel.State,
     viewModel: MiniBrowserViewModel,
     signedIn: Boolean,
+    canSendToDevice: Boolean,
+    onSendToDevice: () -> Unit,
     showsKeep: Boolean,
     isKept: Boolean,
     canKeep: Boolean,
@@ -1749,13 +1757,15 @@ private fun ExpandedMenu(
 
         // The page tools: one menu group, so the rows round off together and
         // morph under the finger like every other menu in the app.
-        val toolCount = (if (showsKeep) 1 else 0) + 5
-        val keepIndex = if (showsKeep) 0 else -1
-        val copyIndex = if (showsKeep) 1 else 0
-        val readerIndex = copyIndex + 1
-        val printIndex = readerIndex + 1
-        val desktopIndex = printIndex + 1
-        val zoomIndex = desktopIndex + 1
+        var toolIndex = 0
+        val keepIndex = if (showsKeep) toolIndex++ else -1
+        val copyIndex = toolIndex++
+        val sendIndex = if (canSendToDevice) toolIndex++ else -1
+        val readerIndex = toolIndex++
+        val printIndex = toolIndex++
+        val desktopIndex = toolIndex++
+        val zoomIndex = toolIndex++
+        val toolCount = toolIndex
         ZenMenuGroup(index = toolsGroup, count = groupCount) {
             if (showsKeep) {
                 ZenMenuItem(
@@ -1794,6 +1804,15 @@ private fun ExpandedMenu(
                     )
                 },
             )
+            if (canSendToDevice) {
+                ZenMenuItem(
+                    text = { Text(stringResource(R.string.send_tab_title)) },
+                    onClick = onSendToDevice,
+                    index = sendIndex,
+                    count = toolCount,
+                    leadingIcon = { Icon(Icons.Outlined.Devices, contentDescription = null) },
+                )
+            }
             ZenMenuItem(
                 text = { Text(stringResource(R.string.browser_reader)) },
                 onClick = viewModel::toggleReader,

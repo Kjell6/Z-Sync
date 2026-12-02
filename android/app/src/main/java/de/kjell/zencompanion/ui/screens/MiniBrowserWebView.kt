@@ -111,6 +111,12 @@ internal fun MiniBrowserWebView(
     savedHistory: () -> Bundle?,
     /** The `window.open` this WebView answers, if it is a popup's page. */
     takePopup: () -> Message?,
+    /**
+     * A link chosen while the page slept, if one is waiting. It loads after the
+     * page's own back/forward list is restored, so it lands on top of that list
+     * and Back returns to the page the reader left.
+     */
+    takeWakeLoad: () -> String? = { null },
     onWebViewCreated: (WebView) -> Unit,
     /** The WebView is about to be destroyed. */
     onWebViewReleased: (WebView) -> Unit,
@@ -230,6 +236,8 @@ internal fun MiniBrowserWebView(
             // WebView exists: its window starts loading the moment it is handed over.
             val popup = takePopup()
             val history = savedHistory()
+            // Read before the WebView loads: what it was showing comes first.
+            val wakeLoad = takeWakeLoad()
             // A popup's window is the opener's WebContents, which arrives after
             // the WebView and its scripts do: see `installPageScripts` and the
             // hand injection in the WebView client.
@@ -929,16 +937,20 @@ internal fun MiniBrowserWebView(
                     // them too, and the client injects both by hand as each of
                     // its documents starts (the scripts run once per document).
                     installPageScripts(this)
-                } else if (history != null && restoreState(history) != null) {
-                    // Back on its own page, with its Back and Forward.
-                } else if (loadTarget.isNotEmpty()) {
-                    if (isWebScheme(Uri.parse(loadTarget).scheme)) {
-                        AppLoadClock.mark(this)
-                        loadUrl(loadTarget)
-                    } else if (!openURLExternally(ctx, Uri.parse(loadTarget))) {
-                        // A saved or shared address that names another app's scheme.
-                        post { linkUnavailable() }
+                } else {
+                    val restored = history != null && restoreState(history) != null
+                    if (!restored && wakeLoad == null && loadTarget.isNotEmpty()) {
+                        if (isWebScheme(Uri.parse(loadTarget).scheme)) {
+                            AppLoadClock.mark(this)
+                            loadUrl(loadTarget)
+                        } else if (!openURLExternally(ctx, Uri.parse(loadTarget))) {
+                            // A saved or shared address that names another app's scheme.
+                            post { linkUnavailable() }
+                        }
                     }
+                    // A link chosen while the page slept comes after what it was
+                    // showing: one more entry, as an awake loadUrl would leave.
+                    wakeLoad?.let(::loadUrl)
                 }
             }
             onWebViewCreated(webView)

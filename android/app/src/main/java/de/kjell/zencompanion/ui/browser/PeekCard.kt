@@ -276,6 +276,9 @@ fun SpacePeekOverlay(
     // could never reach the open threshold on a dense screen.
     val upClampPx = with(density) { 140.dp.toPx() }
     val downClampPx = with(density) { 400.dp.toPx() }
+    // A flick is measured in dp per second too, so it is the same gesture on
+    // every screen.
+    val flickPx = with(density) { 900.dp.toPx() }
     val densityContext = context
 
     BoxWithConstraints(
@@ -475,10 +478,10 @@ fun SpacePeekOverlay(
                             onDragStopped = { velocity ->
                                 if (exit == null && shown) {
                                     val dy = dragY
-                                    if (dy > downClosePx || (dy > 0 && velocity > 900f)) {
+                                    if (dy > downClosePx || (dy > 0 && velocity > flickPx)) {
                                         dragY = 0f
                                         close()
-                                    } else if (-dy > upOpenPx || (dy < 0 && velocity < -900f)) {
+                                    } else if (-dy > upOpenPx || (dy < 0 && velocity < -flickPx)) {
                                         dragY = 0f
                                         openAsPage()
                                     } else {

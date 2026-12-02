@@ -2108,6 +2108,7 @@ private fun PageStack(
                         pageThemeColor = state.siteThemeColor,
                         savedHistory = { pages.takeHistory(session) },
                         takePopup = { session.pendingPopup.also { session.pendingPopup = null } },
+                        takeWakeLoad = { session.wakeLoad.also { session.wakeLoad = null } },
                         onWebViewCreated = { view ->
                             session.webView = view
                             // A title the page script writes after the load

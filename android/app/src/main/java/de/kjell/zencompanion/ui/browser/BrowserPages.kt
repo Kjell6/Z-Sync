@@ -171,6 +171,12 @@ class PageSession(
     var historyLoaded = false
     /** `window.open` waiting for this page's WebView. */
     var pendingPopup: Message? = null
+    /**
+     * A link chosen while the page slept. It is newer than what the page was
+     * showing, so it loads on top of the restored back/forward list (Back then
+     * returns to the page the reader left), not in place of it.
+     */
+    var wakeLoad: String? = null
     /** A new page goes straight into the address field, once. */
     var opensWithSearch = false
     /** Private: see [OpenPage.privateProfile]. */
@@ -531,22 +537,9 @@ class BrowserPages(
         session.webView?.pausePage()
         // A private preview keeps its own profile, so the page it becomes still
         // has the sign-ins it browsed with. A public one stays public.
-        val page = open(url, title, openedFromSpace = false, profile = session.privateProfile)
-        // The preview stayed out of history; now that it is a page, it is one
-        // visit, recorded once (its own load is that same visit).
-        recordFirstVisit(page, url, title.orEmpty())
-        return page
-    }
-
-    /**
-     * A preview that becomes a page: its address goes into history now, and its
-     * own first load does not record it a second time.
-     */
-    private fun recordFirstVisit(session: PageSession, url: String, title: String) {
-        if (session.isPrivate) return
-        val address = historyAddress(url) ?: return
-        session.lastVisit = address
-        BrowserHistory.record(address, title)
+        // No history here: the page records its visit the way every page does,
+        // once its own load succeeds. A load that fails is no visit.
+        return open(url, title, openedFromSpace = false, profile = session.privateProfile)
     }
 
     /**
@@ -575,10 +568,11 @@ class BrowserPages(
         // before it takes the new address.
         if (active?.id != opener.id) activate(opener.id)
         if (!url.isNullOrEmpty()) {
-            // A page still asleep has no WebView yet: it wakes on this address,
-            // which is the one its WebView then loads.
+            // A page still asleep has no WebView yet. It restores its own
+            // back/forward list as it wakes, so the link is left for the wake:
+            // loaded on top of that list, as an awake loadUrl would.
             val view = opener.webView
-            if (view != null) view.loadUrl(url) else opener.viewModel.revealPage(url)
+            if (view != null) view.loadUrl(url) else opener.wakeLoad = url
         }
         return false
     }
@@ -613,6 +607,8 @@ class BrowserPages(
         // Off screen at once, even before the next frame says so: the download
         // question may not be claimed by a page the reader has left.
         session.onScreen = false
+        // A link armed for a wake that never came does not wait for a later one.
+        session.wakeLoad = null
         session.viewModel.commitPendingPinSave()
         session.viewModel.collapseMenu()
         saveHistory(session)

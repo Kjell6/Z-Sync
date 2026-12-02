@@ -79,18 +79,40 @@ struct PageDeckGeometry {
     /// screen's own: a card is the page alone, shorter than the screen.
     private static let middle: CGFloat = 0.52
 
+    /// Kept clear above the focused card for its icon and name.
+    private static let headerReserve: CGFloat = 44
+    /// Kept clear below it for the overview's buttons.
+    private static let dockReserve: CGFloat = 100
+
+    /// The largest scale at which the card still fits between its name and
+    /// the buttons. Only a short screen needs it: an iPhone held sideways,
+    /// where the usual scale ran the card under the buttons.
+    private var fitScale: CGFloat {
+        guard pageHeight > 0 else { return Self.focusScale }
+        return max(0.3, (screen.height - Self.headerReserve - Self.dockReserve) / pageHeight)
+    }
+
+    private var focusScale: CGFloat { min(Self.focusScale, fitScale) }
+
+    /// The focused card's middle: the usual place, or the middle of the room
+    /// between name and buttons once the card has to shrink to fit.
+    private var middleY: CGFloat {
+        guard fitScale < Self.focusScale else { return screen.height * Self.middle }
+        return (Self.headerReserve + screen.height - Self.dockReserve) / 2
+    }
+
     var cardSize: CGSize {
-        CGSize(width: screen.width * Self.focusScale, height: pageHeight * Self.focusScale)
+        CGSize(width: screen.width * focusScale, height: pageHeight * focusScale)
     }
 
     func frame(index: CGFloat, focus: CGFloat) -> CGRect {
         let offset = index - focus
-        let scale = Self.focusScale + Self.scaleStep * min(2, max(-4, offset))
+        let scale = focusScale + Self.scaleStep * min(2, max(-4, offset))
         let size = CGSize(width: screen.width * scale, height: pageHeight * scale)
         let left = screen.width * Self.left(at: min(3, offset))
         return CGRect(
             x: left + endShift(focus: focus),
-            y: screen.height * Self.middle - size.height / 2,
+            y: middleY - size.height / 2,
             width: size.width,
             height: size.height
         )

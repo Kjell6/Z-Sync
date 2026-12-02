@@ -26,9 +26,6 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
-    <!-- The portrait lock below would otherwise make portrait screens a requirement;
-         large screens are released from it in ScreenOrientation, so it is optional. -->
-    <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
 
     <queries>
         <intent>
@@ -507,7 +504,6 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize"
@@ -561,7 +557,6 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:taskAffinity=""
-            android:screenOrientation="portrait"
             android:theme="@style/Theme.ZenCompanion.Share">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

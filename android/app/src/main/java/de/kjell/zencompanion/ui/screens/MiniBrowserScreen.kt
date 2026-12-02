@@ -337,7 +337,7 @@ fun MiniBrowserScreen(
     /** Where the page has to be to lie exactly on its card. */
     fun cardPose(): PageCardPose? {
         if (screen.width <= 0f || screen.height <= 0f) return null
-        val deck = PageDeckGeometry(screen, pages.store.pages.value.size, bottomBand, topBand)
+        val deck = PageDeckGeometry(screen, pages.store.pages.value.size, bottomBand, topBand, density.density)
         val place = activeDeckIndex().toFloat()
         val card = deck.frame(place, place)
         val scale = card.width / screen.width
@@ -588,7 +588,7 @@ fun MiniBrowserScreen(
         overviewControls = false
         val count = pages.store.pages.value.size
         val last = (count - 1).coerceAtLeast(0).toFloat()
-        val card = PageDeckGeometry(screen, count, bottomBand, topBand).frame(last, last - 1f)
+        val card = PageDeckGeometry(screen, count, bottomBand, topBand, density.density).frame(last, last - 1f)
         val scale = if (screen.width > 0f) card.width / screen.width else 1f
         floatCorner = deckCardCorner / scale
         floatCardScale = scale

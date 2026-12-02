@@ -123,10 +123,13 @@ struct MiniBrowserChrome<NavBar: View>: View {
     var body: some View {
         VStack(spacing: MiniBrowserChromeMetrics.rowSpacing) {
             if menuOpen {
-                menuPanel
-                    .frame(maxWidth: .infinity)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .floatingGlassPanel(cornerRadius: 26)
+                // The menu opens from the bar under the thumb, so when it has
+                // to scroll (an iPhone held sideways) it starts at the bottom.
+                ScrollsWhenTall(anchor: .bottom) {
+                    menuPanel
+                        .frame(maxWidth: .infinity)
+                }
+                .floatingGlassPanel(cornerRadius: 26)
                     // Grows out of the bar it sits on: quick, and with enough
                     // travel to read as a card unfolding rather than a fade.
                     .transition(
@@ -142,10 +145,14 @@ struct MiniBrowserChrome<NavBar: View>: View {
             // Only while the address field is open. The list grows out of the
             // bar the same way the page menu does, and shares its glass.
             if addressEditing, !model.suggestionRows.isEmpty {
-                suggestionList
-                    .frame(maxWidth: .infinity)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .floatingGlassPanel(cornerRadius: 26)
+                // The best match is the top row: a list that has to scroll
+                // shows it first. Scrolling never drops the keyboard.
+                ScrollsWhenTall(anchor: .top) {
+                    suggestionList
+                        .frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.never)
+                .floatingGlassPanel(cornerRadius: 26)
                     .transition(reduceMotion ? AnyTransition.opacity : .asymmetric(
                         insertion: .scale(scale: 0.88, anchor: .bottom)
                             .combined(with: .opacity),
@@ -1529,6 +1536,28 @@ private extension BlockingCard {
         case .blocked, .hidden: return "blocking.card.restore"
         case .showingOriginal: return "blocking.card.block_again"
         case .offForSite: return "blocking.card.open_site_settings"
+        }
+    }
+}
+
+/// Its content at its own height while it fits above the bar, a scroll view
+/// of the height that is left once it does not. In portrait the menu and the
+/// suggestions always fit; on an iPhone held sideways, more so with the
+/// keyboard up, the screen is shorter than either, and without this they ran
+/// off its top edge.
+private struct ScrollsWhenTall<Content: View>: View {
+    var anchor: UnitPoint
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content()
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView(.vertical) {
+                content()
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .defaultScrollAnchor(anchor)
         }
     }
 }

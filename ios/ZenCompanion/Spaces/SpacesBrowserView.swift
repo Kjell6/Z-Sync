@@ -32,8 +32,13 @@ struct SpacesBrowserView: View {
     /// The hidden demo unlock behind the card's app mark and title.
     var onDemoTap: () -> Void = {}
 
+    /// The space pager's coordinate space; pages measure their swipe in it.
+    private static let pagerSpace = "spacesPager"
+
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
+    /// Compact on an iPhone held sideways, which hides the status bar.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.requestReview) private var requestReview
     @State private var model: BrowserModel
 
@@ -220,6 +225,8 @@ struct SpacesBrowserView: View {
                                             nextSharesEssentials: nextSharesEssentials,
                                             scheme: spaceScheme,
                                             containerWidth: min(width, SpacesLayout.maxWidth),
+                                            pagerWidth: width,
+                                            pagerSpace: Self.pagerSpace,
                                             essentialsColumns: model.essentialsColumns,
                                             onRefresh: {
                                                 await model.manualRefresh()
@@ -250,7 +257,13 @@ struct SpacesBrowserView: View {
                                 }
                                 .scrollTargetLayout()
                             }
-                            .scrollTargetBehavior(.paging)
+                            // Snap to the pages themselves, not to the
+                            // scroll view's width: sideways on iPhone the
+                            // scroll view reaches into the side safe areas,
+                            // so `.paging` steps further than a page is wide
+                            // and every later space lands further left.
+                            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+                            .coordinateSpace(.named(Self.pagerSpace))
                             // A scroll view draws on into the safe area beside
                             // it. iPhone Duo keeps its status bar and camera in
                             // a strip at the side, where the next space would
@@ -316,6 +329,10 @@ struct SpacesBrowserView: View {
                 // 30pt on a phone with a home indicator: the inset minus a
                 // hair, so the dock hugs the safe-area edge without falling
                 // into the indicator or the display corners.
+                // Sideways an iPhone has no status bar and no top safe area,
+                // and the first row would sit against the glass. The demo
+                // banner is a strip of its own and may touch it.
+                .padding(.top, verticalSizeClass == .compact && !isDemo ? 8 : 0)
                 .padding(.bottom, BottomDock.padding)
                 .ignoresSafeArea(.container, edges: .bottom)
             }
@@ -905,12 +922,14 @@ private struct SkeletonShimmer: ViewModifier {
     @State private var bright = false
 
     func body(content: Content) -> some View {
+        // The endless animation is scoped to the opacity alone. Attached to
+        // the whole view, it also took up a size or position change made in
+        // the same update (the skeleton appearing while the screen turned) and
+        // swung the tiles back and forth forever.
         content
-            .opacity(reduceMotion ? 1 : (bright ? 1 : 0.72))
-            .animation(
-                reduceMotion ? nil : .easeInOut(duration: 2.8).repeatForever(autoreverses: true),
-                value: bright
-            )
+            .animation(reduceMotion ? nil : .easeInOut(duration: 2.8).repeatForever(autoreverses: true)) {
+                $0.opacity(reduceMotion ? 1 : (bright ? 1 : 0.72))
+            }
             .onAppear {
                 guard !reduceMotion else { return }
                 bright = true

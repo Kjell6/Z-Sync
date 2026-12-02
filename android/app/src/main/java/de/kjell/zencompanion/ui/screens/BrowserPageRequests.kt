@@ -1,6 +1,5 @@
 package de.kjell.zencompanion.ui.screens
 
-import de.kjell.zencompanion.util.ScreenOrientation
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -460,7 +459,7 @@ internal class BrowserPageRequests(
 
 /**
  * A video on the whole display. It sits on the window, above Compose, and turns
- * with the phone: the app itself stays upright.
+ * with the phone even where the system's rotation lock holds the app upright.
  */
 private class Fullscreen(
     private val activity: Activity,
@@ -485,9 +484,9 @@ private class Fullscreen(
         decor.removeView(frame)
         frame.removeAllViews()
         bars.show(WindowInsetsCompat.Type.systemBars())
-        // Back to the screen's own rule rather than what was set before: the
-        // device may have been folded or unfolded while the video played.
-        activity.requestedOrientation = ScreenOrientation.requestedFor(activity)
+        // Back to the app's own rule: any orientation, as the system's
+        // rotation lock allows.
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
 }
 

@@ -1712,6 +1712,26 @@
         }
       }
     },
+    "settings.peek_space_tabs": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview tabs from spaces"
+          }
+        }
+      }
+    },
+    "settings.peek_space_tabs.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabs you open from a space float above it. Open them as a page only when you need them."
+          }
+        }
+      }
+    },
     "settings.privacy_blocking": {
       "localizations": {
         "en": {

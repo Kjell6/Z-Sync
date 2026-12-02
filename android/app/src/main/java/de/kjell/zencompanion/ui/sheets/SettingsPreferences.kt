@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -74,7 +76,6 @@ import de.kjell.zencompanion.ui.theme.ZenMenuCheck
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
-import java.util.Locale
 
 /** Small uppercase label above a card. */
 @Composable
@@ -143,7 +144,8 @@ internal fun SettingsTranslationBody() {
     var language by remember { mutableStateOf(TranslationSettings.targetLanguage(context)) }
     var auto by remember { mutableStateOf(TranslationSettings.autoEnabled(context)) }
     var choosingLanguage by remember { mutableStateOf(false) }
-    val phoneLanguage = Locale.getDefault().language
+    // Read through the composition, so a locale change recomposes the list.
+    val phoneLanguage = LocalConfiguration.current.locales[0].language
     // Every model ML Kit has, named the same way on every phone.
     val languages = remember {
         TranslateLanguage.getAllLanguages().sortedBy(::translationLanguageEnglishName)
@@ -320,6 +322,7 @@ internal fun SettingsSearchBody(
 internal fun SettingsPagesBody(
     preferences: PreferencesState,
     onSetKeepOnlyChosenPages: (Boolean) -> Unit,
+    onSetPeekSpaceTabs: (Boolean) -> Unit,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
     onSetAlwaysOpenExternally: (Boolean) -> Unit,
 ) {
@@ -375,6 +378,16 @@ internal fun SettingsPagesBody(
                 }
             }
         }
+    }
+
+    ZenListGroup {
+        ZenSwitchListItem(
+            headline = stringResource(R.string.settings_peek_space_tabs),
+            supportingText = stringResource(R.string.settings_peek_space_tabs_subtitle),
+            icon = Icons.Outlined.Layers,
+            checked = preferences.peekSpaceTabs,
+            onCheckedChange = onSetPeekSpaceTabs,
+        )
     }
 
     ZenListGroup {

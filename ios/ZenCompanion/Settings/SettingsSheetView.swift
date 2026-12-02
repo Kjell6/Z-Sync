@@ -624,6 +624,16 @@ private struct PagesSettingsPage: View {
                 SettingsHairline(scheme: scheme)
 
                 SettingsToggleRow(
+                    title: "settings.peek_space_tabs",
+                    systemImage: "rectangle.portrait.on.rectangle.portrait",
+                    scheme: scheme,
+                    subtitle: "settings.peek_space_tabs.subtitle",
+                    isOn: $model.peekSpaceTabs
+                )
+
+                SettingsHairline(scheme: scheme)
+
+                SettingsToggleRow(
                     title: "settings.external_browser",
                     systemImage: "safari",
                     scheme: scheme,

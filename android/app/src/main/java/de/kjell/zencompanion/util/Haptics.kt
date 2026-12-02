@@ -14,7 +14,7 @@ import android.os.VibratorManager
  *  - UINotificationFeedbackGenerator(.error)       → REJECT
  */
 object Haptics {
-    enum class Kind { SELECTION, CONFIRM, REJECT }
+    enum class Kind { SELECTION, CONFIRM, LONG_PRESS, REJECT }
 
     fun perform(context: Context, kind: Kind) {
         val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -41,6 +41,8 @@ object Haptics {
                         vibrator.vibrate(VibrationEffect.createOneShot(18, 160))
                     }
                 }
+                // The medium impact of a long press, the same on every version.
+                Kind.LONG_PRESS -> vibrator.vibrate(VibrationEffect.createOneShot(24, 180))
                 Kind.REJECT -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK))

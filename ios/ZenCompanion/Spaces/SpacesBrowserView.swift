@@ -78,6 +78,13 @@ struct SpacesBrowserView: View {
     /// The browser that waits for the content-blocking answer, so its first
     /// page already loads with the reader's choice.
     @State private var browserWaitingForBlocker: BrowserTabSession?
+    /// How far along a peek card is. The card and its scrim share it, so they
+    /// fade in and out as one; both are gone once the peek is.
+    @State private var peekShown = false
+    @State private var peekExit: SpacePeekExit?
+    /// Bumped when the scrim is tapped, so the card runs its own close
+    /// animation instead of vanishing.
+    @State private var peekCloseRequests = 0
 
     init(
         account: AccountSnapshot?,
@@ -335,6 +342,25 @@ struct SpacesBrowserView: View {
                 .padding(.top, verticalSizeClass == .compact && !isDemo ? 8 : 0)
                 .padding(.bottom, BottomDock.padding)
                 .ignoresSafeArea(.container, edges: .bottom)
+
+                // A tab asked for from a space, floating over it until the
+                // reader closes it or opens it as a page (see `SpacePeekCard`).
+                if let peek = spacePeek {
+                    SpacePeekScrim(shown: peekShown, exit: peekExit) {
+                        peekCloseRequests += 1
+                    }
+
+                    SpacePeekOverlay(
+                        peek: peek,
+                        scheme: effectiveScheme,
+                        openLabel: "Open as page",
+                        shown: $peekShown,
+                        exit: $peekExit,
+                        closeRequest: peekCloseRequests,
+                        onClose: { closePeek() },
+                        onOpen: { openPeekAsPage() }
+                    )
+                }
             }
         }
         // Keyboard from the mini-browser sheet must not lift the space switcher.
@@ -407,6 +433,8 @@ struct SpacesBrowserView: View {
                         pendingStaleReload = false
                         Task { await model.reload() }
                     }
+                    // The cover went: a link's preview cannot outlive it.
+                    openPages.endLinkPeek()
                 }
         }
         .task(id: model.isSignedIn) { await model.initialLoad() }
@@ -626,7 +654,50 @@ struct SpacesBrowserView: View {
             ExternalBrowser.open(url)
             return
         }
+        // With previews on, a tap on a tab leaves the spaces open and floats
+        // the page over them instead. The first page still waits behind the
+        // content-blocking question, like every other way in.
+        if peekSpaceTabs, ContentBlocker.shared.asked {
+            prepareOpenPages()
+            openPages.startPeek(url: url, title: tab.displayTitle)
+            return
+        }
         presentBrowser(url: url, title: tab.displayTitle, space: space, openedFromSpace: true)
+    }
+
+    /// "Preview tabs from spaces": a standard-defaults choice, read at the tap
+    /// so a change in Settings applies without leaving the screen.
+    private var peekSpaceTabs: Bool {
+        AppServices.preferences.bool(PreferenceKeys.peekSpaceTabs, scope: .standard)
+    }
+
+    /// A peek from a space, drawn here. A link's peek belongs to the browser,
+    /// which covers this screen, and is drawn there.
+    private var spacePeek: MiniBrowserModel? {
+        guard case .space? = openPages.peekOrigin else { return nil }
+        return openPages.peek
+    }
+
+    /// The preview became a page: it keeps its live web view, so nothing
+    /// loads again, and the browser comes back over the spaces on that page.
+    private func openPeekAsPage() {
+        prepareOpenPages()
+        let opened = openPages.openPeekAsPage()
+        resetPeekChrome()
+        guard opened != nil else { return }
+        show(BrowserTabSession(space: model.activeSpace))
+    }
+
+    /// Lets the preview go and clears the card's fade state, so the next one
+    /// starts from nothing.
+    private func closePeek() {
+        openPages.endPeek()
+        resetPeekChrome()
+    }
+
+    private func resetPeekChrome() {
+        peekShown = false
+        peekExit = nil
     }
 
     private func openNewTab(in space: ZenSpace) {
@@ -651,8 +722,13 @@ struct SpacesBrowserView: View {
     }
 
     /// The first browser waits for the content-blocking question; every
-    /// later one opens at once.
+    /// later one opens at once. Any preview still up ends first, so no live
+    /// preview is left hidden behind the cover; the preview's own "Open as
+    /// page" has already taken it down, and this call does nothing then.
     private func show(_ session: BrowserTabSession) {
+        openPages.endPeek()
+        // The card's own fade state starts from nothing for the next peek.
+        resetPeekChrome()
         if ContentBlocker.shared.asked {
             presentCover { browserSession = session }
         } else {

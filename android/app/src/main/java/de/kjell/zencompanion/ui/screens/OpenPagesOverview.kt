@@ -1045,20 +1045,19 @@ private fun PageCardMenu(
     }
 }
 
-/** Long press on a link or an image in a page: the same grouped menus, in a dialog. */
+/**
+ * Long press on an image in a page, with no link around it: its own actions in
+ * a dialog. A link peeks in the floating card instead.
+ */
 @Composable
-internal fun LinkMenu(
+internal fun ImageMenu(
     menu: BrowserHitMenu,
-    /** Another app claims the link, so the menu offers it. */
-    canOpenInApp: Boolean,
-    onOpenInApp: () -> Unit,
-    onOpenInNewPage: () -> Unit,
-    onCopy: () -> Unit,
-    onShare: () -> Unit,
     onSaveImage: () -> Unit,
     onOpenImageInNewPage: () -> Unit,
     onCopyImage: () -> Unit,
     onDismiss: () -> Unit,
+    /** A preview has no browser downloads behind it: it offers no Save. */
+    saveImage: Boolean = menu.canSaveImage,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1067,61 +1066,19 @@ internal fun LinkMenu(
         },
         text = {
             Column(Modifier.fillMaxWidth()) {
-                val link = menu.link
-                if (link != null) {
-                    val linkActionCount = if (canOpenInApp) 4 else 3
-                    var linkActionIndex = 0
-                    ZenMenuGroup(index = 0, count = if (menu.hasImageActions) 2 else 1) {
-                        ZenMenuItem(
-                            text = { Text(stringResource(R.string.browser_open_in_new_page)) },
-                            onClick = onOpenInNewPage,
-                            index = linkActionIndex++,
-                            count = linkActionCount,
-                        )
-                        // The app that claims the link, right below the browser's
-                        // own page: the reader picked this menu on purpose.
-                        if (canOpenInApp) {
-                            ZenMenuItem(
-                                text = { Text(OPEN_IN_APP_LABEL) },
-                                onClick = onOpenInApp,
-                                index = linkActionIndex++,
-                                count = linkActionCount,
-                            )
-                        }
-                        ZenMenuItem(
-                            text = { Text(stringResource(R.string.kept_copy_link)) },
-                            onClick = onCopy,
-                            index = linkActionIndex++,
-                            count = linkActionCount,
-                        )
-                        ZenMenuItem(
-                            text = { Text(stringResource(R.string.browser_share)) },
-                            onClick = onShare,
-                            index = linkActionIndex++,
-                            count = linkActionCount,
-                        )
-                    }
+                val imageActions = buildList {
+                    if (saveImage) add(R.string.browser_image_save to onSaveImage)
+                    if (menu.canOpenImage) add(R.string.browser_image_open to onOpenImageInNewPage)
+                    if (menu.canCopyImage) add(R.string.browser_image_copy to onCopyImage)
                 }
-                if (menu.hasImageActions) {
-                    // The image's own actions sit below the link's, as two groups.
-                    if (link != null) ZenMenuGroupGap()
-                    val imageActions = buildList {
-                        if (menu.canSaveImage) add(R.string.browser_image_save to onSaveImage)
-                        if (menu.canOpenImage) add(R.string.browser_image_open to onOpenImageInNewPage)
-                        if (menu.canCopyImage) add(R.string.browser_image_copy to onCopyImage)
-                    }
-                    ZenMenuGroup(
-                        index = if (link != null) 1 else 0,
-                        count = if (link != null) 2 else 1,
-                    ) {
-                        imageActions.forEachIndexed { index, (label, action) ->
-                            ZenMenuItem(
-                                text = { Text(stringResource(label)) },
-                                onClick = action,
-                                index = index,
-                                count = imageActions.size,
-                            )
-                        }
+                ZenMenuGroup(index = 0, count = 1) {
+                    imageActions.forEachIndexed { index, (label, action) ->
+                        ZenMenuItem(
+                            text = { Text(stringResource(label)) },
+                            onClick = action,
+                            index = index,
+                            count = imageActions.size,
+                        )
                     }
                 }
             }

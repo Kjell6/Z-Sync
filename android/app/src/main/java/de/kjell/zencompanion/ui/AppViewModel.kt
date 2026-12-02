@@ -187,6 +187,8 @@ data class PreferencesState(
     val openIntoSearch: Boolean = false,
     /** Only the pages the user keeps stay open. */
     val keepOnlyChosenPages: Boolean = false,
+    /** A tab tapped in a space floats over the spaces as a preview card. */
+    val peekSpaceTabs: Boolean = false,
     /** How long an open page stays once it was last used. */
     val keptPageLifetime: KeptPageLifetime = KeptPageLifetime.MONTH,
 )
@@ -205,6 +207,7 @@ interface PreferencesRepository {
     fun setToolbarPlacement(placement: ToolbarPlacement)
     fun setOpenIntoSearch(enabled: Boolean)
     fun setKeepOnlyChosenPages(enabled: Boolean)
+    fun setPeekSpaceTabs(enabled: Boolean)
     fun setKeptPageLifetime(lifetime: KeptPageLifetime)
     fun syncSetupHintDismissed(): Boolean
     fun setSyncSetupHintDismissed(dismissed: Boolean)
@@ -227,6 +230,7 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         toolbarPlacement = BrowserSettings.getToolbarPlacement(context),
         openIntoSearch = BrowserSettings.getOpenIntoSearch(context),
         keepOnlyChosenPages = BrowserSettings.getKeepOnlyChosenPages(context),
+        peekSpaceTabs = BrowserSettings.getPeekSpaceTabs(context),
         keptPageLifetime = BrowserSettings.getKeptPageLifetime(context),
     )
 
@@ -250,6 +254,9 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
 
     override fun setKeepOnlyChosenPages(enabled: Boolean) =
         BrowserSettings.setKeepOnlyChosenPages(context, enabled)
+
+    override fun setPeekSpaceTabs(enabled: Boolean) =
+        BrowserSettings.setPeekSpaceTabs(context, enabled)
 
     override fun setKeptPageLifetime(lifetime: KeptPageLifetime) =
         BrowserSettings.setKeptPageLifetime(context, lifetime)
@@ -927,6 +934,11 @@ class AppViewModel(
     fun setKeepOnlyChosenPages(enabled: Boolean) {
         preferencesRepository.setKeepOnlyChosenPages(enabled)
         _preferences.value = _preferences.value.copy(keepOnlyChosenPages = enabled)
+    }
+
+    fun setPeekSpaceTabs(enabled: Boolean) {
+        preferencesRepository.setPeekSpaceTabs(enabled)
+        _preferences.value = _preferences.value.copy(peekSpaceTabs = enabled)
     }
 
     fun setKeptPageLifetime(lifetime: KeptPageLifetime) {

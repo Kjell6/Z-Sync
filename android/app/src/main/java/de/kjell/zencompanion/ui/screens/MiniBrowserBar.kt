@@ -1105,7 +1105,7 @@ internal fun OverviewDock(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DockButton(
+internal fun DockButton(
     icon: ImageVector,
     description: String,
     tint: Color,

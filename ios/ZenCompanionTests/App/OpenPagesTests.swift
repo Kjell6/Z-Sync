@@ -420,6 +420,59 @@ final class OpenPagesTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
+    // MARK: - Previews and history
+
+    /// A history of its own, so a recorded visit does not reach the app's file.
+    private func makeHistory() -> BrowserHistoryStore {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathComponent("history.json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        return BrowserHistoryStore(fileURL: file, saveDelay: .zero)
+    }
+
+    /// A store whose pages record into [history].
+    private func store(history: BrowserHistoryStore) -> OpenPagesStore {
+        let preferences = FakePreferences()
+        return OpenPagesStore(
+            directory: tempDirectory(),
+            preferences: preferences,
+            now: Date.init,
+            makeModel: {
+                MiniBrowserModel(initialURL: $0, preferences: preferences, history: history)
+            }
+        )
+    }
+
+    /// A preview is looked at, not opened: its load leaves no browser history.
+    func testAPreviewLeavesNoHistory() {
+        let history = makeHistory()
+        let pages = store(history: history)
+        pages.startPeek(url: a, title: nil)
+        pages.peek?.updateCurrentURL(a)
+
+        pages.peek?.recordVisit()
+
+        XCTAssertTrue(history.visits.isEmpty)
+    }
+
+    /// Opened as a page, the address it shows is recorded, exactly once.
+    func testAPreviewOpenedAsAPageIsRecordedOnce() {
+        let history = makeHistory()
+        let pages = store(history: history)
+        pages.startPeek(url: a, title: nil)
+        pages.peek?.updateCurrentURL(a)
+
+        let page = pages.openPeekAsPage()
+
+        XCTAssertEqual(page?.url, a)
+        XCTAssertEqual(history.visits.map(\.url), [a.absoluteString])
+        XCTAssertEqual(history.visits.first?.visits, 1)
+
+        page?.model.recordVisit()
+        XCTAssertEqual(history.visits.count, 1, "A later load of the same page adds no second entry")
+    }
+
     // MARK: - Private pages
 
     /// Each private page has its own store: a sign-in in one never shows in another.
@@ -442,5 +495,27 @@ final class OpenPagesTests: XCTestCase {
         webView = nil
         PrivateBrowsing.discard(id)
         try await Task.sleep(for: .milliseconds(500))
+    }
+
+    /// A private link preview shares its opener's store: the store is in use
+    /// while the preview is up, and goes with the preview.
+    func testAPrivatePreviewKeepsItsStoreUntilItEnds() {
+        let pages = store(preferences: choosing())
+        let opener = pages.open(url: a)
+        let id = UUID()
+        opener.model.makePrivate(id)
+        _ = PrivateBrowsing.dataStore(id)
+        addTeardownBlock { PrivateBrowsing.discard(id) }
+
+        pages.startPeek(url: b, title: nil, origin: .link(from: opener.model))
+        XCTAssertEqual(pages.peek?.privateDataID, id, "The preview shares the opener's store")
+
+        // The opener closes while the card is up: its store is still needed.
+        pages.endBrowserSession()
+        XCTAssertTrue(pages.pages.isEmpty)
+        XCTAssertTrue(PrivateBrowsing.holds(id))
+
+        pages.endPeek()
+        XCTAssertFalse(PrivateBrowsing.holds(id), "The store went with the preview")
     }
 }

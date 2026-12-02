@@ -86,6 +86,7 @@ object BrowserSettings {
     const val KEY_TOOLBAR_PLACEMENT = "toolbar_placement"
     const val KEY_OPEN_INTO_SEARCH = "open_into_search"
     const val KEY_KEEP_ONLY_CHOSEN_PAGES = "keep_only_chosen_pages"
+    const val KEY_PEEK_SPACE_TABS = "peek_space_tabs"
     const val KEY_KEPT_PAGE_LIFETIME = "kept_page_lifetime"
     const val KEY_ASK_BEFORE_APPS = "ask_before_opening_apps"
 
@@ -178,6 +179,18 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_KEEP_ONLY_CHOSEN_PAGES, enabled)
+            .apply()
+    }
+
+    /** Whether a tab tapped in a space floats over the spaces as a preview; off when never chosen. */
+    fun getPeekSpaceTabs(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PEEK_SPACE_TABS, false)
+
+    fun setPeekSpaceTabs(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PEEK_SPACE_TABS, enabled)
             .apply()
     }
 

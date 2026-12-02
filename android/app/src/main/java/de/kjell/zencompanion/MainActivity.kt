@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.motion.springStiffness
 import androidx.compose.ui.platform.LocalContext
@@ -50,7 +52,10 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.AppViewModel
 import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
+import de.kjell.zencompanion.ui.browser.PeekOrigin
 import de.kjell.zencompanion.ui.browser.PictureInPicture
+import de.kjell.zencompanion.ui.browser.SpacePeekOverlay
+import de.kjell.zencompanion.ui.browser.SpacePeekScrim
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.screens.MiniBrowserScreen
@@ -260,6 +265,21 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     /** The short line after tabs arrived from another device. */
     var sendHint by remember { mutableStateOf<de.kjell.zencompanion.ui.sendtab.SendTabHint?>(null) }
 
+    // A preview from the spaces or from a long-pressed link: whether its card
+    // and scrim have come in, and a bump that asks for their close animation
+    // (a tap on the scrim or Back).
+    val peek = pages.peek
+    // A space's preview dims the spaces; a link's dims the browser under it.
+    val peekFromSpace = pages.peekOrigin !is PeekOrigin.Link
+    var peekShown by remember { mutableStateOf(false) }
+    var peekCloseRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(peek) {
+        if (peek == null) {
+            peekShown = false
+            peekCloseRequest = 0
+        }
+    }
+
     // The browser's pin path follows the account, including a sign-out that
     // happened while a page stayed open.
     SideEffect { pages.setSignedIn(signedIn) }
@@ -331,6 +351,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             awaitSettledFrames()
             coverOffset.animateTo(0f, BrowserCoverIn)
         } else if (browserComposed) {
+            // A link's preview belongs to the browser it dims: it goes with it.
+            pages.endPeek()
             if (!reducedMotion) {
                 // Leaving shoots the page for the overview, which costs a frame.
                 awaitSettledFrames()
@@ -363,8 +385,16 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             !DefaultBrowser.isDefault(context)
         ) {
             openURLExternally(context, url)
+        } else if (url != null && openedFromSpace && preferences.peekSpaceTabs && blockingAsked) {
+            // "Preview tabs from spaces": the tab floats over the spaces
+            // instead of opening, until the reader opens or closes it.
+            pages.updateSpaces(spaces, currentSpace.id)
+            pages.startPeek(url, title)
         } else {
             // Back before the last browser has slid away: its pages go first.
+            // A preview left behind another way (a link from another app, a
+            // sent tab, the + button) goes too: the browser is what is wanted.
+            pages.endPeek()
             finishLeaving()
             pages.updateSpaces(spaces, currentSpace.id)
             pages.open(url, title, openedFromSpace)
@@ -438,7 +468,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             val tabs = batch.tabs
             // Back before the pages land. A pending departure ends the browser
             // session, and doing it after the pages opened would close the
-            // batch that just arrived.
+            // batch that just arrived. A preview up over the spaces goes too:
+            // the pages that arrived are what the reader is here for.
+            pages.endPeek()
             finishLeaving()
             tabs.forEach { tab -> pages.open(tab.url, tab.title) }
             sendHint = SendTabHints.forTabs(tabs)
@@ -458,6 +490,10 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     }
 
     Box(Modifier.fillMaxSize()) {
+        // A preview is the only thing a screen reader reaches while it is up:
+        // the spaces (or the page) behind it are dimmed, not offered.
+        val behindPeek = if (peek != null) Modifier.clearAndSetSemantics { } else Modifier
+        Box(Modifier.fillMaxSize().then(behindPeek)) {
         SpacesBrowserScreen(
             signedIn = signedIn,
             isDemo = session?.isDemo == true,
@@ -479,11 +515,14 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onOpenBrowser = { url, title -> openBrowser(url, title, openedFromSpace = url != null) },
             pageCount = openPages.size,
             onOpenPages = {
+                // The overview is the browser: a preview up over the spaces goes.
+                pages.endPeek()
                 finishLeaving()
                 activeBrowserLaunch = BrowserLaunch(null, null, overview = true)
             },
             onDismissSyncSetupHint = { viewModel.dismissSyncSetupHint() },
         )
+        }
 
         if (showOnboarding) {
             OnboardingScreen(
@@ -503,7 +542,10 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { translationY = coverOffset.value * size.height },
+                    .graphicsLayer { translationY = coverOffset.value * size.height }
+                    // Under a link's preview: dimmed, and out of the screen
+                    // reader's way while the card owns the screen.
+                    .then(if (peek != null) Modifier.clearAndSetSemantics { } else Modifier),
             ) {
                 // Keyed by launch: a link that arrives while the last browser is
                 // showing (its overview or history up) starts a browser of its own
@@ -545,6 +587,58 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             }
         }
 
+        // Over whatever the preview came from, under the card: the gaps beside
+        // the card's rounded corners are dimmed too. Inside this Box the browser
+        // cover is composed first, so a link's scrim dims the browser as well.
+        if (peek != null) {
+            SpacePeekScrim(
+                shown = peekShown,
+                onTap = { peekCloseRequest += 1 },
+            )
+        }
+
+        // The top layer while a preview is up: the page and the glass controls
+        // float over the spaces or over the browser. Main has no drawer strip,
+        // so the card keeps its 12dp margins on both sides.
+        if (peek != null) {
+            SpacePeekOverlay(
+                peek = peek,
+                stripWidth = 0.dp,
+                closeRequest = peekCloseRequest,
+                openLabelRes = if (peekFromSpace) {
+                    R.string.browser_open_as_page
+                } else {
+                    R.string.browser_open_here
+                },
+                onPeekLink = { url -> pages.peekLink(url, peek) },
+                onShown = { peekShown = true },
+                onDismissing = { peekShown = false },
+                onClose = { pages.endPeek() },
+                onOpen = {
+                    if (peekFromSpace) {
+                        val url = peek.webView?.url
+                            ?: peek.viewModel.state.value.currentUrl.ifEmpty { peek.startUrl }
+                        val title = peek.viewModel.state.value.currentTitle
+                        if (pages.openPeekAsPage() != null) {
+                            activeBrowserLaunch = BrowserLaunch(url, title, overview = false)
+                        }
+                    } else if (pages.openPeekInPlace()) {
+                        // The page the link came from was closed while the card
+                        // was up, so the link became a page of its own. A
+                        // browser already up follows its active page by itself.
+                        if (activeBrowserLaunch == null) {
+                            activeBrowserLaunch = BrowserLaunch(
+                                peek.webView?.url ?: peek.viewModel.state.value.currentUrl
+                                    .ifEmpty { peek.startUrl },
+                                peek.viewModel.state.value.currentTitle,
+                                overview = false,
+                            )
+                        }
+                    }
+                },
+            )
+        }
+
         // Above the page and the overview, never in the way of a touch.
         sendHint?.let { hint ->
             SendTabHintBanner(
@@ -557,6 +651,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             )
         }
     }
+
+    // Back with a preview up closes the preview first.
+    BackHandler(enabled = peek != null) { peekCloseRequest += 1 }
 
     if (showActivity && signedIn) {
         SyncedActivitySheet(
@@ -590,6 +687,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onSetToolbarPlacement = { viewModel.setToolbarPlacement(it) },
             onSetOpenIntoSearch = { viewModel.setOpenIntoSearch(it) },
             onSetKeepOnlyChosenPages = { viewModel.setKeepOnlyChosenPages(it) },
+            onSetPeekSpaceTabs = { viewModel.setPeekSpaceTabs(it) },
             onSetKeptPageLifetime = { viewModel.setKeptPageLifetime(it) },
             onClearWebsiteData = { de.kjell.zencompanion.ui.browser.clearBrowserWebsiteData(context) },
             onSignOut = {

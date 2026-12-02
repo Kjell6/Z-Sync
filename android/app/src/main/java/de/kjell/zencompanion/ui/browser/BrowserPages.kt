@@ -288,7 +288,7 @@ class BrowserPages(
             sessions.remove(id)
             shotBitmaps.remove(id)
             // A private page takes its website data with it, however it went.
-            PrivateBrowsing.releaseAllExcept(store.privateProfiles())
+            PrivateBrowsing.releaseAllExcept(profilesInUse())
         }
         PrivateBrowsing.startUp(store.privateProfiles())
     }
@@ -407,7 +407,17 @@ class BrowserPages(
         peekOrigin = null
         session.viewModel.commitPendingPinSave()
         session.webView?.pausePage()
+        // A private preview kept its page's profile alive; with both gone, the
+        // profile's website data goes too.
+        if (session.privateProfile != null) PrivateBrowsing.releaseAllExcept(profilesInUse())
     }
+
+    /**
+     * The private profiles still needed: the pages' own and the preview's, so
+     * a preview outliving the page it came from keeps that page's sign-ins.
+     */
+    private fun profilesInUse(): Set<String> =
+        store.privateProfiles() + listOfNotNull(peek?.privateProfile)
 
     /**
      * Opens the preview as a real page. It joins the pages at the front and
@@ -573,7 +583,7 @@ class BrowserPages(
         session.makePrivate(profile)
         store.setPrivate(session.id, profile)
         session.webViewGeneration++
-        if (!isPrivate) PrivateBrowsing.releaseAllExcept(store.privateProfiles())
+        if (!isPrivate) PrivateBrowsing.releaseAllExcept(profilesInUse())
     }
 
     fun closeAll() {

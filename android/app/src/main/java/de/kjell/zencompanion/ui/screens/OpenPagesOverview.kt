@@ -141,9 +141,35 @@ internal class PageDeckGeometry(
     private val bottomBand: Float,
     /** The status bar's strip above the page: no part of a card either. */
     private val topBand: Float = 0f,
+    /** Pixels per dp, for the room kept clear around the focused card. */
+    density: Float = 1f,
 ) {
     private val pageHeight = max(0f, screen.height - bottomBand - topBand)
-    val cardSize = Size(screen.width * FocusScale, pageHeight * FocusScale)
+    private val headerReserve = HeaderReserveDp * density
+    private val dockReserve = DockReserveDp * density
+
+    /**
+     * The largest scale at which the card still fits between its name and the
+     * overview's buttons. Only a short screen needs it: a phone held sideways,
+     * where the usual scale ran the card under the buttons.
+     */
+    private val fitScale =
+        if (pageHeight > 0f) max(0.3f, (screen.height - headerReserve - dockReserve) / pageHeight) else FocusScale
+    private val focusScale = min(FocusScale, fitScale)
+
+    /**
+     * The usual place while the card clears its name and the buttons there,
+     * otherwise the middle of the room between them. A short window can need
+     * the move before the card has to shrink.
+     */
+    private val middleY: Float = run {
+        val usual = screen.height * Middle
+        val half = pageHeight * focusScale / 2f
+        val clears = usual - half >= headerReserve && usual + half <= screen.height - dockReserve
+        if (clears) usual else (headerReserve + screen.height - dockReserve) / 2f
+    }
+
+    val cardSize = Size(screen.width * focusScale, pageHeight * focusScale)
 
     /** Where a page sits at full size. */
     val pageFrame = Rect(0f, topBand, screen.width, topBand + pageHeight)
@@ -151,11 +177,11 @@ internal class PageDeckGeometry(
     /** [cards] is fractional while one leaves, so the deck's end moves with it. */
     fun frame(index: Float, focus: Float, cards: Float = count.toFloat()): Rect {
         val offset = index - focus
-        val scale = FocusScale + ScaleStep * offset.coerceIn(-4f, 2f)
+        val scale = focusScale + ScaleStep * offset.coerceIn(-4f, 2f)
         val width = screen.width * scale
         val height = pageHeight * scale
         val left = screen.width * left(min(3f, offset)) + endShift(focus, cards)
-        val top = screen.height * Middle - height / 2
+        val top = middleY - height / 2
         return Rect(left, top, left + width, top + height)
     }
 
@@ -184,6 +210,10 @@ internal class PageDeckGeometry(
         private const val AheadGrowth = 2.29f
         /** A little below the screen's middle: a card is the page alone, shorter than the screen. */
         private const val Middle = 0.52f
+        /** Kept clear above the focused card for its icon and name. */
+        private const val HeaderReserveDp = 44f
+        /** Kept clear below it for the overview's buttons. */
+        private const val DockReserveDp = 100f
     }
 }
 
@@ -294,6 +324,7 @@ internal fun OpenPagesOverview(
             cards.size,
             bottomBandPx,
             topInsetPx,
+            LocalDensity.current.density,
         )
         val density = LocalDensity.current
         val cardWidth = with(density) { deck.cardSize.width.toDp() }

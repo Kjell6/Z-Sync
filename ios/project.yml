@@ -97,8 +97,12 @@ targets:
         # Downloads land in Documents, which Files shows under On My iPhone.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # iPhone turns to landscape too (no upside-down portrait, as on
+        # Apple's own iPhone apps); the wide-window layout from iPad applies.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown

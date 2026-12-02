@@ -24,6 +24,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -50,6 +55,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -104,6 +110,12 @@ fun OnboardingScreen(onFinish: () -> Unit) {
         scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
     }
 
+    // A phone held sideways: too short to stack picture, headline and button,
+    // so each page puts its picture beside its headline instead.
+    val configuration = LocalConfiguration.current
+    val sideways = configuration.screenWidthDp > configuration.screenHeightDp &&
+        configuration.screenHeightDp < SidewaysMaxHeightDp
+
     val wash = zen.coral.copy(alpha = if (zen.isDark) 0.16f else 0.09f).compositeOver(zen.paper)
     Box(
         Modifier
@@ -117,20 +129,19 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                // Sideways, the camera cutout sits at a side edge; keep the
+                // column and Skip outside it in both directions.
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .wrapContentWidth()
-                .widthIn(max = ZenLayout.MaxContentWidth),
+                .widthIn(max = if (sideways) SidewaysMaxWidth else ZenLayout.MaxContentWidth),
         ) {
             // Skip floats over the pages, so a card's shadow can reach up under
             // it instead of being cut at the pages' top edge.
             Box(Modifier.weight(1f).fillMaxWidth()) {
             HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
-                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Spacer(Modifier.height(48.dp))
+                val illustration: @Composable (Modifier) -> Unit = { modifier ->
                     Box(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .clearAndSetSemantics {},
+                        modifier.clearAndSetSemantics {},
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         when (page) {
@@ -139,6 +150,8 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                             else -> BrowserIllustration()
                         }
                     }
+                }
+                val headline: @Composable (Modifier) -> Unit = { modifier ->
                     Text(
                         stringResource(
                             when (page) {
@@ -152,11 +165,25 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                         lineHeight = 35.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .padding(horizontal = 24.dp)
-                            .padding(top = 20.dp)
-                            .semantics { heading() },
+                        modifier = modifier.semantics { heading() },
                     )
+                }
+                if (sideways) {
+                    // Skip keeps its row at the top; the picture and the
+                    // headline share what is left, side by side.
+                    Row(
+                        Modifier.fillMaxSize().padding(top = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        illustration(Modifier.weight(1f).fillMaxHeight())
+                        headline(Modifier.weight(1f).padding(horizontal = 16.dp))
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Spacer(Modifier.height(48.dp))
+                        illustration(Modifier.weight(1f).fillMaxWidth())
+                        headline(Modifier.padding(horizontal = 24.dp).padding(top = 20.dp))
+                    }
                 }
             }
             Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.End) {
@@ -189,7 +216,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 22.dp, bottom = 28.dp)
+                    .padding(top = if (sideways) 10.dp else 22.dp, bottom = if (sideways) 14.dp else 28.dp)
                     .semantics { contentDescription = pageLabel },
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             ) {
@@ -214,7 +241,11 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                         scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
                     }
                 },
-                modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 16.dp),
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .widthIn(max = ZenLayout.MaxContentWidth)
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 16.dp),
             )
         }
     }
@@ -274,6 +305,12 @@ private val SpacesCardHeight = 452.dp
 /** Room around a card so a fade or a scale never cuts its shadow. */
 private val ShadowRoom = 28.dp
 
+/** Below this height (dp) a wider-than-tall screen gets the side-by-side pages. */
+private const val SidewaysMaxHeightDp = 500
+
+/** The side-by-side pages may run wider than the usual column. */
+private val SidewaysMaxWidth = 760.dp
+
 /**
  * The spaces screen in small, built like the real one: essentials, a space
  * with its tabs, and at the bottom the space switcher and the action bar. It
@@ -285,7 +322,7 @@ private fun SpacesIllustration(zen: ZenColors) {
     // short screen shrinks it evenly toward the middle.
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val available = maxHeight - ShadowRoom * 2
-        val scale = (available / SpacesCardHeight).coerceIn(0.5f, 1f)
+        val scale = (available / SpacesCardHeight).coerceIn(0.3f, 1f)
         Box(
             Modifier
                 .requiredSize(SpacesCardWidth, SpacesCardHeight)
@@ -417,6 +454,30 @@ private const val SHARE_SHEET_RATIO = 1440f / 768f
  */
 @Composable
 private fun ShareIllustration(zen: ZenColors) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (maxHeight < ShareNaturalHeight) {
+            // A phone held sideways: shrunk as a whole about its middle, like
+            // the other two pictures, instead of cut at the top.
+            val scale = maxHeight / ShareNaturalHeight
+            Box(
+                Modifier
+                    .requiredSize(maxWidth, ShareNaturalHeight)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    },
+            ) { SharePicture(zen) }
+        } else {
+            SharePicture(zen)
+        }
+    }
+}
+
+/** The least height the share picture lays out in without running over its top. */
+private val ShareNaturalHeight = 440.dp
+
+@Composable
+private fun SharePicture(zen: ZenColors) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Box(
             Modifier
@@ -509,7 +570,7 @@ private const val BROWSER_MAX_SCALE = 0.68f
 @Composable
 private fun BrowserIllustration() {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val scale = ((maxHeight - ShadowRoom * 2) / BrowserPageHeight).coerceIn(0.35f, BROWSER_MAX_SCALE)
+        val scale = ((maxHeight - ShadowRoom * 2) / BrowserPageHeight).coerceIn(0.2f, BROWSER_MAX_SCALE)
         Box(
             Modifier
                 .requiredSize(BrowserPageWidth + 200.dp, BrowserPageHeight)

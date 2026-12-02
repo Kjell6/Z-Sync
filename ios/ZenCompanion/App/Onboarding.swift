@@ -37,7 +37,12 @@ struct OnboardingView: View {
     let onFinish: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    /// Compact on an iPhone held sideways: too short to stack picture,
+    /// headline and button, so each page puts its picture beside its headline.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var page = 0
+
+    private var sideways: Bool { verticalSizeClass == .compact }
 
     private enum Page: Int, CaseIterable {
         case spaces, share, browser
@@ -61,18 +66,21 @@ struct OnboardingView: View {
                 .overlay(alignment: .topTrailing) { skipButton }
 
             dots
-                .padding(.top, 22)
-                .padding(.bottom, 28)
+                .padding(.top, sideways ? 10 : 22)
+                .padding(.bottom, sideways ? 14 : 28)
 
             continueButton
+                .frame(maxWidth: SpacesLayout.maxWidth)
         }
-        // The same centred column as the spaces screen on a wide display.
-        .frame(maxWidth: SpacesLayout.maxWidth)
+        // The same centred column as the spaces screen on a wide display;
+        // sideways the picture and the headline share a wider one.
+        .frame(maxWidth: sideways ? Self.sidewaysMaxWidth : SpacesLayout.maxWidth)
         .frame(maxWidth: .infinity)
         .background(backdrop.ignoresSafeArea())
     }
 
     private static let skipRowHeight: CGFloat = 44
+    private static let sidewaysMaxWidth: CGFloat = 760
 
     private var skipButton: some View {
                 Button(action: onFinish) {
@@ -96,24 +104,44 @@ struct OnboardingView: View {
     private var pages: some View {
             TabView(selection: $page) {
                 ForEach(Page.allCases, id: \.rawValue) { item in
-                    VStack(spacing: 0) {
-                        Color.clear.frame(height: Self.skipRowHeight)
-                        illustration(item)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .accessibilityHidden(true)
-                        Text(item.title)
-                            .zenFont(30, weight: .bold, design: .rounded)
-                            .foregroundStyle(Palette.ink(scheme))
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 24)
-                            .padding(.top, 20)
-                            .accessibilityAddTraits(.isHeader)
+                    Group {
+                        if sideways {
+                            // Skip keeps its row at the top; the picture and
+                            // the headline share what is left, side by side.
+                            HStack(spacing: 0) {
+                                illustration(item)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .accessibilityHidden(true)
+                                headline(item)
+                                    .padding(.horizontal, 16)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .padding(.top, Self.skipRowHeight)
+                        } else {
+                            VStack(spacing: 0) {
+                                Color.clear.frame(height: Self.skipRowHeight)
+                                illustration(item)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .accessibilityHidden(true)
+                                headline(item)
+                                    .padding(.horizontal, 24)
+                                    .padding(.top, 20)
+                            }
+                        }
                     }
                     .tag(item.rawValue)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+    }
+
+    private func headline(_ item: Page) -> some View {
+        Text(item.title)
+            .zenFont(30, weight: .bold, design: .rounded)
+            .foregroundStyle(Palette.ink(scheme))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var continueButton: some View {
@@ -236,7 +264,7 @@ private struct OnboardingSpacesIllustration: View {
     var body: some View {
         GeometryReader { geo in
             let available = geo.size.height - 2 * Self.shadowRoom
-            let scale = min(1, max(0.5, available / Self.cardSize.height))
+            let scale = min(1, max(0.3, available / Self.cardSize.height))
             // Centred in the space above the headline; scaled about its
             // centre, so a short screen shrinks it evenly toward the middle.
             card
@@ -362,8 +390,25 @@ private struct OnboardingShareIllustration: View {
     private static let sheetHeight: CGFloat = width * 1216 / 1608
     /// Room around the card for its shadow, kept inside the fade's mask.
     private static let shadowRoom: CGFloat = 32
+    /// The least height the picture lays out in without running over its top.
+    private static let naturalHeight: CGFloat = 440
 
     var body: some View {
+        GeometryReader { geo in
+            if geo.size.height < Self.naturalHeight {
+                // An iPhone held sideways: shrunk as a whole about its middle,
+                // like the other two pictures, instead of cut at the top.
+                picture
+                    .frame(width: geo.size.width, height: Self.naturalHeight)
+                    .scaleEffect(geo.size.height / Self.naturalHeight)
+                    .frame(width: geo.size.width, height: geo.size.height)
+            } else {
+                picture
+            }
+        }
+    }
+
+    private var picture: some View {
         ZStack(alignment: .bottom) {
             saveScreen
             Image("OnboardingShareSheet")
@@ -452,7 +497,7 @@ private struct OnboardingBrowserIllustration: View {
     var body: some View {
         GeometryReader { geo in
             let available = geo.size.height - 2 * Self.shadowRoom
-            let scale = min(Self.maxScale, max(0.35, available / Self.pageSize.height))
+            let scale = min(Self.maxScale, max(0.2, available / Self.pageSize.height))
             ZStack {
                 tabSwitcher
                     .rotationEffect(.degrees(-8))

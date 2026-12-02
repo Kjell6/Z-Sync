@@ -13,6 +13,14 @@ struct SpacePageContainer: View {
     let nextSharesEssentials: Bool
     let scheme: ColorScheme
     let containerWidth: CGFloat
+    /// Width of one pager page. Wider than `containerWidth` when the window
+    /// is wider than the centred column (iPad, iPhone sideways); a swipe then
+    /// moves the page by this much.
+    var pagerWidth: CGFloat? = nil
+    /// Name of the pager's coordinate space. The page position is measured
+    /// against the pager, not the screen, so side safe areas and the column
+    /// inset do not read as a swipe.
+    var pagerSpace: String? = nil
     /// How many essentials share a grid row (Advanced setting).
     var essentialsColumns: EssentialsColumns = .automatic
     var onRefresh: () async -> Void = {}
@@ -24,13 +32,17 @@ struct SpacePageContainer: View {
 
     var body: some View {
         GeometryReader { pageGeo in
-            let minX = pageGeo.frame(in: .global).minX
+            // How far the page has been swiped from its resting place: 0 when
+            // it fills the pager, ±pageWidth when it has just left it.
+            let pageWidth = pagerWidth ?? containerWidth
+            let columnInset = (pageWidth - containerWidth) / 2
+            let minX = pageGeo.frame(in: pagerSpace.map { .named($0) } ?? .global).minX - columnInset
 
-            // Page is only active on-screen when within (-containerWidth, containerWidth)
-            let isVisible: Bool = (minX > -containerWidth + 0.5 && minX < containerWidth - 0.5)
+            // Page is only active on-screen when within (-pageWidth, pageWidth)
+            let isVisible: Bool = (minX > -pageWidth + 0.5 && minX < pageWidth - 0.5)
 
             // Pin essentials ONLY when this space is actively on screen and being swiped to the left towards a space with an identical grid
-            let isPinning: Bool = (minX < -0.5 && minX > -containerWidth + 0.5 && nextSharesEssentials)
+            let isPinning: Bool = (minX < -0.5 && minX > -pageWidth + 0.5 && nextSharesEssentials)
 
             // When swiping towards a previous space with an identical grid,
             // the left neighbor is already pinning its essentials on screen.

@@ -282,6 +282,9 @@ struct MiniBrowserView: View {
             .padding(.bottom, chromeBottomInset + (overviewControls ? MiniBrowserChromeMetrics.overviewDockLift : 0))
             .animation(.spring(response: 0.24, dampingFraction: 0.82), value: overviewControls)
             .frame(maxWidth: .infinity)
+            // Air above a menu or list that fills the height: on an iPhone held
+            // sideways there is no status bar to keep it off the top edge.
+            .padding(.top, 8)
             .offset(y: chromeHidden ? 220 : 0)
             // The bar stays where it is while the page is pulled: the overview's
             // controls are separate buttons, so they only fade, never ride.
@@ -382,6 +385,9 @@ struct MiniBrowserView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                     pageFrame = $0
                     paneWidth = $0.width
+                    // Turning the iPhone changes the home indicator's strip
+                    // (34pt upright, 21pt sideways); the bar follows it.
+                    safeBottom = Self.windowSafeBottom()
                 }
                 .zIndex(pageFloats ? 2 : 0)
 

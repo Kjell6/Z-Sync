@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.motion.springStiffness
 import androidx.compose.ui.platform.LocalContext
@@ -484,6 +485,10 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     }
 
     Box(Modifier.fillMaxSize()) {
+        // A preview is the only thing a screen reader reaches while it is up:
+        // the spaces (or the page) behind it are dimmed, not offered.
+        val behindPeek = if (peek != null) Modifier.clearAndSetSemantics { } else Modifier
+        Box(Modifier.fillMaxSize().then(behindPeek)) {
         SpacesBrowserScreen(
             signedIn = signedIn,
             isDemo = session?.isDemo == true,
@@ -510,6 +515,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             },
             onDismissSyncSetupHint = { viewModel.dismissSyncSetupHint() },
         )
+        }
 
         if (showOnboarding) {
             OnboardingScreen(
@@ -529,7 +535,10 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { translationY = coverOffset.value * size.height },
+                    .graphicsLayer { translationY = coverOffset.value * size.height }
+                    // Under a link's preview: dimmed, and out of the screen
+                    // reader's way while the card owns the screen.
+                    .then(if (peek != null) Modifier.clearAndSetSemantics { } else Modifier),
             ) {
                 // Keyed by launch: a link that arrives while the last browser is
                 // showing (its overview or history up) starts a browser of its own
@@ -606,8 +615,18 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                         if (pages.openPeekAsPage() != null) {
                             activeBrowserLaunch = BrowserLaunch(url, title, overview = false)
                         }
-                    } else {
-                        pages.openPeekInPlace()
+                    } else if (pages.openPeekInPlace()) {
+                        // The page the link came from was closed while the card
+                        // was up, so the link became a page of its own. A
+                        // browser already up follows its active page by itself.
+                        if (activeBrowserLaunch == null) {
+                            activeBrowserLaunch = BrowserLaunch(
+                                peek.webView?.url ?: peek.viewModel.state.value.currentUrl
+                                    .ifEmpty { peek.startUrl },
+                                peek.viewModel.state.value.currentTitle,
+                                overview = false,
+                            )
+                        }
                     }
                 },
             )

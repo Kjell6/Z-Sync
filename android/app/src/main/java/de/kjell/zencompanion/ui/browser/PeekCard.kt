@@ -8,6 +8,11 @@ import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -35,6 +40,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,6 +61,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +75,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
@@ -76,8 +86,11 @@ import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
+import de.kjell.zencompanion.ui.screens.BrowserActionNoticeBanner
+import de.kjell.zencompanion.ui.screens.BrowserHitMenu
 import de.kjell.zencompanion.ui.screens.BrowserPageError
 import de.kjell.zencompanion.ui.screens.DockButton
+import de.kjell.zencompanion.ui.screens.ImageMenu
 import de.kjell.zencompanion.ui.screens.MiniBrowserWebView
 import de.kjell.zencompanion.ui.screens.PageRequests
 import de.kjell.zencompanion.ui.screens.copyLink
@@ -88,6 +101,7 @@ import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.liftBorder
+import de.kjell.zencompanion.util.Haptics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -113,19 +127,20 @@ fun SpacePeekScrim(shown: Boolean, onTap: () -> Unit) {
         animationSpec = tween(200),
         label = "peekScrim",
     )
+    // A tap before the card has come in is swallowed, never passed to the
+    // tab underneath and never taken as a close: the reader has seen nothing
+    // yet, and the tap was meant for neither.
+    val close by rememberUpdatedState(onTap)
+    val open by rememberUpdatedState(shown)
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer { this.alpha = alpha }
             .background(Color.Black)
             .clearAndSetSemantics { }
-            .then(
-                if (shown) {
-                    Modifier.pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
-                } else {
-                    Modifier
-                },
-            ),
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { if (open) close() })
+            },
     )
 }
 
@@ -168,6 +183,11 @@ fun SpacePeekOverlay(
     var shown by remember { mutableStateOf(false) }
     var exit by remember { mutableStateOf<PeekExit?>(null) }
     var dragY by remember { mutableFloatStateOf(0f) }
+    // The image under a long press, in the same menu a page offers.
+    var hitMenu by remember { mutableStateOf<BrowserHitMenu?>(null) }
+    // A blocked popup, redirect or app hand-off, kept while it animates out.
+    var shownActionNotice by remember { mutableStateOf<BrowserActionNotice?>(null) }
+    val previewLabel = stringResource(R.string.browser_preview)
 
     val state by peek.viewModel.state.collectAsState()
     val blockingSettings by ContentBlocking.settings.collectAsState()
@@ -245,6 +265,10 @@ fun SpacePeekOverlay(
         if (closeRequest > 0) close()
     }
 
+    LaunchedEffect(state.actionNotice) {
+        state.actionNotice?.let { shownActionNotice = it }
+    }
+
     val density = LocalDensity.current
     val downClosePx = with(density) { 120.dp.toPx() }
     val upOpenPx = with(density) { 80.dp.toPx() }
@@ -266,6 +290,12 @@ fun SpacePeekOverlay(
                 .offset(x = stripWidth + PeekInset)
                 .width(cardWidth)
                 .height(cardHeight + PeekGroupRoom)
+                // The card is the only thing a screen reader reaches while it
+                // is up: one pane, read as a whole.
+                .semantics {
+                    this.paneTitle = previewLabel
+                    isTraversalGroup = true
+                }
                 .graphicsLayer {
                     this.alpha = fade.value
                     scaleX = scale.value
@@ -316,7 +346,9 @@ fun SpacePeekOverlay(
                 key(peek.webViewGeneration) {
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageAlpha }) {
                     MiniBrowserWebView(
-                        initialUrl = peek.startUrl,
+                        // After a renderer crash the replacement loads where the
+                        // reader had got to, not the link the peek began with.
+                        initialUrl = state.currentUrl.ifEmpty { peek.startUrl },
                         privateProfile = peek.privateProfile,
                         isAddressFocused = false,
                         desktopSite = false,
@@ -328,10 +360,32 @@ fun SpacePeekOverlay(
                         onWebViewReleased = { peek.webView = null },
                         onOpenPopup = { message, _ -> peek.openPopupInPlace(message) },
                         onCloseWindow = { close() },
-                        onBlockedPopup = { },
-                        onBlockedRedirect = { },
-                        onExternalAppRequested = { _, _ -> },
-                        onHitLongPress = { menu -> menu.link?.let(onPeekLink) },
+                        // The preview has no second window and no browser around
+                        // it, so everything the page asks for happens in the card
+                        // and says so there, as the same requests do in a page.
+                        onBlockedPopup = { url ->
+                            peek.viewModel.onPopupBlocked(url) {
+                                peek.webView?.loadUrl(url)
+                            }
+                        },
+                        onBlockedRedirect = { url ->
+                            peek.viewModel.onRedirectBlocked(url) {
+                                peek.webView?.let { view ->
+                                    AppLoadClock.mark(view)
+                                    view.loadUrl(url)
+                                }
+                            }
+                        },
+                        onExternalAppRequested = { appLabel, open ->
+                            peek.viewModel.onExternalAppRequested(appLabel, open)
+                        },
+                        onHitLongPress = { menu ->
+                            val link = menu.link
+                            Haptics.perform(context, Haptics.Kind.LONG_PRESS)
+                            // A web link keeps loading in the card; an image
+                            // without one gets the image menu a page shows.
+                            if (link != null) onPeekLink(link) else hitMenu = menu
+                        },
                         onLoadingChange = peek.viewModel::onLoadingChange,
                         onPageLoaded = { },
                         onPageDrawn = { peek.paintCount++ },
@@ -366,6 +420,26 @@ fun SpacePeekOverlay(
                     )
                     }
                 }
+
+                // A blocked popup, a redirect or a link leaving for another app
+                // says so in the card: there is no bar below it for the pill.
+                ZenTheme(darkTheme = controlsDark, jumps = true) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = state.actionNotice != null,
+                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(PeekInset)
+                            .widthIn(max = 420.dp),
+                    ) {
+                        BrowserActionNoticeBanner(
+                            notice = shownActionNotice,
+                            onAction = { peek.viewModel.runActionNotice(shownActionNotice) },
+                            onDismiss = peek.viewModel::dismissActionNotice,
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(PeekGap))
@@ -382,16 +456,18 @@ fun SpacePeekOverlay(
                 Box(
                     Modifier
                         .matchParentSize()
-                        .pointerInput(exit) {
-                            if (exit == null) detectTapGestures(onTap = { close() })
+                        // Touchable once the card has come in: a tap in the
+                        // band during the reveal is no tap on anything yet.
+                        .pointerInput(exit, shown) {
+                            if (exit == null && shown) detectTapGestures(onTap = { close() })
                         }
                         .draggable(
                             state = rememberDraggableState { delta ->
-                                if (exit == null) dragY = (dragY + delta).coerceIn(-140f, 400f)
+                                if (exit == null && shown) dragY = (dragY + delta).coerceIn(-140f, 400f)
                             },
                             orientation = Orientation.Vertical,
                             onDragStopped = { velocity ->
-                                if (exit == null) {
+                                if (exit == null && shown) {
                                     val dy = dragY
                                     if (dy > downClosePx || (dy > 0 && velocity > 900f)) {
                                         dragY = 0f
@@ -453,6 +529,26 @@ fun SpacePeekOverlay(
                 }
             }
         }
+    }
+
+    hitMenu?.let { menu ->
+        // An image without a link, as in a page: the card has no downloads of
+        // its own, so Save is left out, and the image itself opens in the card
+        // because that is the page the reader is on.
+        ImageMenu(
+            menu = menu,
+            saveImage = false,
+            onSaveImage = {},
+            onOpenImageInNewPage = {
+                hitMenu = null
+                menu.image?.let { peek.webView?.loadUrl(it) }
+            },
+            onCopyImage = {
+                hitMenu = null
+                menu.image?.let { copyLink(context, it) }
+            },
+            onDismiss = { hitMenu = null },
+        )
     }
 }
 
@@ -546,7 +642,8 @@ private const val RevealWaitMs = 450L
 
 /**
  * A preview's page requests: it has no browser chrome around it, so it grants
- * nothing and opens no sheets. Its own page still loads and draws.
+ * nothing and opens no sheets. Its own page still loads and draws. Nothing it
+ * asks for is left waiting on an answer that never comes.
  */
 private object PeekRequests : PageRequests {
     override fun askPermission(kinds: List<SitePermission>, host: String, done: (Boolean) -> Unit) =
@@ -554,6 +651,7 @@ private object PeekRequests : PageRequests {
 
     override fun httpLogin(prompt: BrowserPrompt.HttpLogin) = Unit
 
+    /** No browser downloads behind the card: the file is not saved. */
     override fun download(view: WebView, download: BrowserDownload) = Unit
 
     override fun askDownload(view: WebView, download: BrowserDownload) = Unit
@@ -565,7 +663,12 @@ private object PeekRequests : PageRequests {
     override fun chooseFiles(
         callback: ValueCallback<Array<Uri>>,
         params: WebChromeClient.FileChooserParams,
-    ): Boolean = false
+    ): Boolean {
+        // The page gets its "no file" now instead of waiting for a chooser
+        // that never opens.
+        callback.onReceiveValue(null)
+        return true
+    }
 
     override fun showFullscreen(view: View, callback: WebChromeClient.CustomViewCallback) = Unit
 

@@ -221,6 +221,7 @@
     <string name="browser_open_as_page">Open as page</string>
     <string name="browser_open_here">Open here</string>
     <string name="browser_close_preview">Close preview</string>
+    <string name="browser_preview">Preview</string>
     <string name="browser_close_menu">Close menu</string>
     <plurals name="browser_page_count">
         <item quantity="one">%d open page</item>

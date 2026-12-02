@@ -2190,7 +2190,7 @@ private fun NoticeBanner(notice: MiniBrowserViewModel.Notice?) {
  * enough for a later "Open in Instagram?".
  */
 @Composable
-private fun BrowserActionNoticeBanner(
+internal fun BrowserActionNoticeBanner(
     notice: BrowserActionNotice?,
     onAction: () -> Unit,
     onDismiss: () -> Unit,

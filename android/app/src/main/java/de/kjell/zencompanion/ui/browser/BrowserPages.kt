@@ -49,6 +49,9 @@ import org.json.JSONTokener
 
 private const val TITLE_LOOKUP_MS = 1_000L
 
+/** How long a preview's throwaway popup WebView may wait for an address. */
+private const val POPUP_SHIM_MS = 2_000L
+
 /**
  * A tapped link to an app's site, offered to the reader once "Ask before
  * opening apps" is on: the window it opens shows the question, so the page
@@ -148,15 +151,27 @@ class PageSession(
         }
         // A script's window.open has no link to read. The message gets a
         // throwaway WebView that hands its first address back to this page.
+        // Nothing else owns it and a blank popup never delivers an address, so
+        // it goes as soon as it has done its job; the timeout is the backstop
+        // for one that never navigates at all. Posted through a handler because
+        // a view that was never attached runs a `post` only once it is.
         val shim = WebView(view.context)
+        var gone = false
+        val dropShim = Runnable {
+            if (gone) return@Runnable
+            gone = true
+            runCatching { shim.destroy() }
+        }
         shim.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view2: WebView?, request: WebResourceRequest?): Boolean {
                 request?.url?.toString()?.let(view::loadUrl)
+                main.post(dropShim)
                 return true
             }
         }
         (message.obj as? WebView.WebViewTransport)?.webView = shim
         message.sendToTarget()
+        main.postDelayed(dropShim, POPUP_SHIM_MS)
     }
 
     init {
@@ -412,19 +427,35 @@ class BrowserPages(
     /**
      * A link preview taken into the page it was pressed in: that page becomes
      * the link, on the same page, so the open pages do not grow.
+     *
+     * When that page is gone (a sync snapshot closed it while the card was up)
+     * the link becomes a page of its own instead, so it is never dropped into a
+     * page that no longer exists and the browser is never left blank.
+     *
+     * @return true when the preview became a page of its own, which the browser
+     * then has to show.
      */
-    fun openPeekInPlace() {
+    fun openPeekInPlace(): Boolean {
         val origin = peekOrigin as? PeekOrigin.Link
         val preview = peek
         val url = preview?.webView?.url
             ?: preview?.viewModel?.state?.value?.currentUrl
             ?: preview?.startUrl
+        if (origin == null || store.page(origin.session.id) == null) {
+            return openPeekAsPage() != null
+        }
         endPeek()
-        val opener = origin?.session ?: return
+        val opener = origin.session
         // The page that becomes the link is the one the reader is on, awake
         // before it takes the new address.
         if (active?.id != opener.id) activate(opener.id)
-        if (!url.isNullOrEmpty()) opener.webView?.loadUrl(url)
+        if (!url.isNullOrEmpty()) {
+            // A page still asleep has no WebView yet: it wakes on this address,
+            // which is the one its WebView then loads.
+            val view = opener.webView
+            if (view != null) view.loadUrl(url) else opener.viewModel.revealPage(url)
+        }
+        return false
     }
 
     /**

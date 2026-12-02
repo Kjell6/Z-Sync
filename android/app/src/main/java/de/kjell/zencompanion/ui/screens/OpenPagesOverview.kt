@@ -1056,6 +1056,8 @@ internal fun ImageMenu(
     onOpenImageInNewPage: () -> Unit,
     onCopyImage: () -> Unit,
     onDismiss: () -> Unit,
+    /** A preview has no browser downloads behind it: it offers no Save. */
+    saveImage: Boolean = menu.canSaveImage,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1065,7 +1067,7 @@ internal fun ImageMenu(
         text = {
             Column(Modifier.fillMaxWidth()) {
                 val imageActions = buildList {
-                    if (menu.canSaveImage) add(R.string.browser_image_save to onSaveImage)
+                    if (saveImage) add(R.string.browser_image_save to onSaveImage)
                     if (menu.canOpenImage) add(R.string.browser_image_open to onOpenImageInNewPage)
                     if (menu.canCopyImage) add(R.string.browser_image_copy to onCopyImage)
                 }

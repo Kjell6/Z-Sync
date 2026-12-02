@@ -9,6 +9,9 @@ protocol MiniBrowserPageHost: AnyObject {
     /// built on WebKit's [configuration].
     func openPopup(from model: MiniBrowserModel, url: URL?, configuration: WKWebViewConfiguration) -> WKWebView?
     func openInNewPage(_ url: URL, from model: MiniBrowserModel)
+    /// A long press on a link: peek it over the browser, or inside the peek
+    /// when the link is in the peek itself.
+    func peekLink(_ url: URL, from model: MiniBrowserModel)
     /// `window.close()`.
     func pageRequestedClose(_ model: MiniBrowserModel)
     func pageDidChange(_ model: MiniBrowserModel)
@@ -137,6 +140,13 @@ enum KeptPagesPolicy {
     }
 }
 
+/// What a preview was opened from. A tab in the spaces opens as a page; a
+/// link long-pressed in a page takes over that page instead.
+enum PeekOrigin {
+    case space
+    case link(from: MiniBrowserModel)
+}
+
 /// Every page open on this phone, the one on screen and what stays on disk.
 ///
 /// The pages live here and not in the browser view, so they outlast it, the way
@@ -172,6 +182,8 @@ final class OpenPagesStore: MiniBrowserPageHost {
     /// page yet. It never enters `pages`, is never saved and keeps out of the
     /// tab switcher, so it either goes or becomes a real page.
     private(set) var peek: MiniBrowserModel?
+    /// Where the preview came from, so its controls know what opening means.
+    private(set) var peekOrigin: PeekOrigin?
 
     /// Whether this account can write normal tabs. Follows the synced browser.
     @ObservationIgnored var allowsNormalTabs = false {
@@ -303,16 +315,22 @@ final class OpenPagesStore: MiniBrowserPageHost {
         return insert(OpenPage(model: model, openedFromSpace: openedFromSpace, lastUsedAt: now()), after: nil)
     }
 
-    /// Shows `url` as a preview over the spaces. A preview already up goes.
-    /// It loads right away, so opening it as a page needs no second request.
-    func startPeek(url: URL, title: String?) {
+    /// Shows `url` as a preview. A preview already up goes. It loads right
+    /// away, so opening it needs no second request.
+    func startPeek(url: URL, title: String?, origin: PeekOrigin = .space) {
         endPeek()
         let model = makeModel(url)
         if let title { model.restore(title: title) }
         model.host = self
         model.allowsNormalTabs = allowsNormalTabs
         model.canSave = canSave
+        // A link from a private page is previewed privately, in that page's
+        // own store, so it sees the same sign-ins and leaves nothing behind.
+        if case .link(let opener) = origin {
+            model.inheritPrivacy(from: opener, sharingData: true)
+        }
         peek = model
+        peekOrigin = origin
         model.wake(history: nil)
     }
 
@@ -321,6 +339,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
     func endPeek() {
         guard let model = peek else { return }
         peek = nil
+        peekOrigin = nil
         model.didLeaveScreen()
         model.sleep()
     }
@@ -331,10 +350,27 @@ final class OpenPagesStore: MiniBrowserPageHost {
     func openPeekAsPage() -> OpenPage? {
         guard let model = peek else { return nil }
         peek = nil
+        peekOrigin = nil
         return insert(
             OpenPage(model: model, openedFromSpace: false, lastUsedAt: now()),
             after: nil
         )
+    }
+
+    /// A link preview taken into the page it was pressed in: that page becomes
+    /// the link instead of a new one opening.
+    func openPeekInPlace() {
+        guard case .link(let opener) = peekOrigin, let preview = peek, let url = preview.pageURL else {
+            endPeek()
+            return
+        }
+        endPeek()
+        // The page that becomes the link is the one the reader is on, awake
+        // before it takes the new address.
+        if let page = pages.first(where: { $0.model === opener }), page.id != activeID {
+            activate(page.id)
+        }
+        opener.load(url: url)
     }
 
     private func insert(_ page: OpenPage, after opener: OpenPage?) -> OpenPage {
@@ -579,6 +615,16 @@ final class OpenPagesStore: MiniBrowserPageHost {
         newModel.inheritPrivacy(from: model, sharingData: false)
         let page = OpenPage(model: newModel, openerID: opener?.id, lastUsedAt: now())
         _ = insert(page, after: opener)
+    }
+
+    /// A long press on a link. From a page it peeks the link over the browser;
+    /// inside the preview it loads there, so the reader can go on browsing it.
+    func peekLink(_ url: URL, from model: MiniBrowserModel) {
+        if peek === model {
+            model.load(url: url)
+            return
+        }
+        startPeek(url: url, title: nil, origin: .link(from: model))
     }
 
     func pageRequestedClose(_ model: MiniBrowserModel) {

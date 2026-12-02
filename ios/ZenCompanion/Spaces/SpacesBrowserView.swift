@@ -345,7 +345,7 @@ struct SpacesBrowserView: View {
 
                 // A tab asked for from a space, floating over it until the
                 // reader closes it or opens it as a page (see `SpacePeekCard`).
-                if let peek = openPages.peek {
+                if let peek = spacePeek {
                     SpacePeekScrim(shown: peekShown, exit: peekExit) {
                         peekCloseRequests += 1
                     }
@@ -667,6 +667,13 @@ struct SpacesBrowserView: View {
     /// so a change in Settings applies without leaving the screen.
     private var peekSpaceTabs: Bool {
         AppServices.preferences.bool(PreferenceKeys.peekSpaceTabs, scope: .standard)
+    }
+
+    /// A peek from a space, drawn here. A link's peek belongs to the browser,
+    /// which covers this screen, and is drawn there.
+    private var spacePeek: MiniBrowserModel? {
+        guard case .space? = openPages.peekOrigin else { return nil }
+        return openPages.peek
     }
 
     /// The preview became a page: it keeps its live web view, so nothing

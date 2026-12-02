@@ -484,6 +484,8 @@ struct MiniBrowserView: View {
             .ignoresSafeArea(edges: .bottom)
             .ignoresSafeArea(.keyboard)
             .presentationBackground(pages.active == nil ? Palette.background(scheme) : barBackground)
+            // A long-pressed link previews over the browser, chrome included.
+            .overlay { LinkPeekPresenter(pages: pages, scheme: scheme) }
             .modifier(BrowserDialogPresenter(model: model))
             .modifier(BrowserHistoryPresenter(isPresented: $historyShown, onOpen: openVisit))
             .confirmationDialog(

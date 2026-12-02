@@ -72,6 +72,67 @@ struct SpacePeekOverlay: View {
     }
 }
 
+/// The link preview over the browser. The browser is a full-screen cover, so
+/// it sits above the spaces and draws its own card, over the chrome too.
+/// Renders nothing unless a link peek is up.
+struct LinkPeekPresenter: View {
+    let pages: OpenPagesStore
+    let scheme: ColorScheme
+
+    var body: some View {
+        if let peek = pages.peek, case .link = pages.peekOrigin {
+            LinkPeekLayer(peek: peek, pages: pages, scheme: scheme)
+        }
+    }
+}
+
+/// The card and scrim a long-pressed link floats in, with their own show/exit
+/// state: the next preview starts from nothing.
+private struct LinkPeekLayer: View {
+    let peek: MiniBrowserModel
+    let pages: OpenPagesStore
+    let scheme: ColorScheme
+
+    @State private var shown = false
+    @State private var exit: SpacePeekExit?
+    @State private var closeRequests = 0
+
+    var body: some View {
+        ZStack {
+            SpacePeekScrim(shown: shown, exit: exit) {
+                closeRequests += 1
+            }
+
+            SpacePeekOverlay(
+                peek: peek,
+                scheme: scheme,
+                openLabel: "Open here",
+                shown: $shown,
+                exit: $exit,
+                closeRequest: closeRequests,
+                onClose: { closePeek() },
+                onOpen: { openPeek() }
+            )
+        }
+    }
+
+    /// The link takes over the page it was pressed in; no new page opens.
+    private func openPeek() {
+        pages.openPeekInPlace()
+        reset()
+    }
+
+    private func closePeek() {
+        pages.endPeek()
+        reset()
+    }
+
+    private func reset() {
+        shown = false
+        exit = nil
+    }
+}
+
 /// The preview card itself: the page, with the two glass controls floating
 /// under it. Drag their band down to close it, up to open it as a page; the
 /// buttons do the same.

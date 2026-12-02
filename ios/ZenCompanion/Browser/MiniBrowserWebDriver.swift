@@ -67,6 +67,9 @@ enum PrivateBrowsing {
 final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Weak: the model owns this driver and its web view.
     private weak var model: MiniBrowserModel?
+    /// The link a long press just peeked, so the press's release does not
+    /// follow it as well.
+    private var peekedLink: (url: URL, at: Date)?
     private var progressObservation: NSKeyValueObservation?
     /// A page load (and its server redirects) is under way. Redirects while
     /// a page loads are part of reaching it, never blocked.
@@ -241,39 +244,31 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// Long press on a link. The system's own actions stay; a web link gains
-    /// the one action only this browser can offer.
+    /// Long press on a link. A web link opens as a preview over the browser
+    /// instead of offering a menu; anything else keeps the system's own
+    /// behaviour. The empty configuration is what stops WebKit's own link
+    /// menu from coming up with the peek.
     func webView(
         _ webView: WKWebView,
         contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
         completionHandler: @escaping (UIContextMenuConfiguration?) -> Void
     ) {
-        guard let url = BrowserNavigationPolicy.sameTabURL(elementInfo.linkURL), model?.host != nil else {
+        guard let url = BrowserNavigationPolicy.sameTabURL(elementInfo.linkURL),
+              let model, let host = model.host else {
             completionHandler(nil)
             return
         }
-        completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] suggested in
-            let open = UIAction(
-                title: String(localized: "browser.open_in_new_page"),
-                image: UIImage(systemName: "plus.square.on.square")
-            ) { _ in
-                MainActor.assumeIsolated {
-                    guard let model = self?.model else { return }
-                    model.host?.openInNewPage(url, from: model)
-                }
-            }
-            // A web link may also be a universal link: the app it names opens
-            // it, and the page stays when none does (see `openInApp`).
-            let openInApp = UIAction(
-                title: "Open in App",
-                image: UIImage(systemName: "arrow.up.forward.app")
-            ) { _ in
-                MainActor.assumeIsolated {
-                    self?.model?.openInApp(url)
-                }
-            }
-            return UIMenu(children: [open, openInApp] + suggested)
-        })
+        // The empty configuration keeps the system's preview and menu away,
+        // but WebKit then treats the lift as a tap: the link it peeked must
+        // not be followed in the page under the card.
+        peekedLink = (url, Date())
+        completionHandler(
+            UIContextMenuConfiguration(identifier: nil, previewProvider: nil, actionProvider: { _ in nil })
+        )
+        AppServices.haptics.mediumImpact()
+        MainActor.assumeIsolated {
+            host.peekLink(url, from: model)
+        }
     }
 
     // MARK: - What a page asks of the reader
@@ -440,6 +435,17 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         // `<a download>`, `blob:` files included.
         if navigationAction.shouldPerformDownload {
             decisionHandler(.download, preferences)
+            return
+        }
+        // A long-pressed link already shows as a preview: the lift that ends
+        // the press must not follow it in the page behind the card too.
+        if navigationAction.navigationType == .linkActivated,
+           let url = navigationAction.request.url,
+           let peekedLink,
+           Date().timeIntervalSince(peekedLink.at) < 2,
+           PageTitle.sameDocument(peekedLink.url, url) {
+            self.peekedLink = nil
+            decisionHandler(.cancel, preferences)
             return
         }
         if navigationAction.targetFrame?.isMainFrame == true,

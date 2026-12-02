@@ -645,6 +645,53 @@ test("a run whose own write emptied an inline element is not offered again", asy
   assert.equal(paragraph.querySelector("b").textContent, "today");
 });
 
+test("a run keeps its trailing whitespace inline element intact", async function () {
+  // writeRun() leaves the run's trailing whitespace in its last node, so this
+  // bold element holds " " after the write, not "".
+  const page = setup('<p id="p">Compare 1 &lt; 2 <b>today </b></p>');
+  const paragraph = page.doc.getElementById("p");
+  const started = start(page);
+  assert.deepEqual(textsOf(started.units), ["Compare 1 < 2 today"]);
+
+  assert.equal(answer(page, started.units[0], "Vergelijk 1 < 2 vandaag"), 1);
+  assert.equal(paragraph.querySelector("b").textContent, " ");
+
+  // Whitespace the script wrote is still its own write: the element is no
+  // boundary and the pieces are not offered again.
+  await delay(500);
+  assert.deepEqual(requestsOf(page), []);
+  assert.equal(paragraph.textContent, "Vergelijk 1 < 2 vandaag ");
+
+  page.api.restore();
+  assert.equal(paragraph.textContent, "Compare 1 < 2 today ");
+});
+
+test("an emptied inline element splits a run again after the page edits it", async function () {
+  const page = setup('<p id="p">Compare 1 &lt; 2 <b>today</b> tail</p>');
+  const paragraph = page.doc.getElementById("p");
+  const started = start(page, { maxInFlight: 4 });
+  assert.deepEqual(textsOf(started.units), ["Compare 1 < 2 today tail"]);
+  assert.equal(answer(page, started.units[0], "Vergelijk 1 < 2 vandaag staart"), 1);
+  assert.equal(paragraph.querySelector("b").textContent, "");
+
+  // One scan reads the written run and records that the emptied element is its
+  // own write, so nothing is offered again.
+  await delay(500);
+  assert.deepEqual(requestsOf(page), []);
+
+  // The page then replaces the run's write and adds text after the emptied
+  // element. That record lasts one scan only: the next scan must see the broken
+  // run, treat the element as a boundary again and offer the text on both sides
+  // instead of keeping it as one unit.
+  paragraph.firstChild.nodeValue = "Nieuw begin";
+  paragraph.appendChild(page.doc.createTextNode(" extra"));
+  await delay(500);
+
+  const again = requestsOf(page);
+  assert.equal(again.length, 1);
+  assert.deepEqual(again[0].texts, ["Nieuw begin", "today", "tail extra"]);
+});
+
 test("the sample of a marked block has no markers", function () {
   const page = setup("<p>Hello <a href=\"#\">big</a> world</p>", { title: "Doc" });
   const started = start(page);
@@ -2285,6 +2332,24 @@ test("a hard exclusion on the root wins over a translate=yes descendant", functi
   // that ends collection, not the markup.
   const open = setup(markup);
   assert.deepEqual(textsOf(start(open).units), ["Tip", "Opted in", "Plain"]);
+});
+
+test("a notranslate class on the document root skips and holds back the title", function () {
+  // The class is a hard exclusion on <html>, so the title in <head> is not
+  // offered either, and no descriptor below it can opt back in.
+  const page = setup("<p>Hello</p>", { title: "Page title" });
+  page.doc.documentElement.classList.add("notranslate");
+  assert.deepEqual(textsOf(start(page).units), []);
+  assert.equal(page.api.prepare().count, 0);
+
+  // A title offered while the page was open is not written after the class
+  // arrives, the same rule the inherited translate="no" already follows.
+  const open = setup("<p>Hello</p>", { title: "Page title" });
+  const title = start(open).units[0];
+  assert.equal(title.text, "Page title");
+  open.doc.documentElement.classList.add("notranslate");
+  assert.equal(answer(open, title, "Seitentitel"), 0);
+  assert.equal(open.doc.title, "Page title");
 });
 
 test("an empty or bare translate attribute opts back in", function () {

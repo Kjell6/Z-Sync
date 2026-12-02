@@ -172,7 +172,8 @@ final class MiniBrowserModelTests: XCTestCase {
     /// A background tab has no session to translate with, so a site's "Always
     /// translate" waits for the page to come to the front instead of timing
     /// out quietly. Android does the same.
-    func testAnAlwaysTranslatedBackgroundTabStartsWhenItComesToTheFront() async {
+    func testAnAlwaysTranslatedBackgroundTabStartsWhenItComesToTheFront() async throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("Apple's session needs iOS 18.") }
         let script = CountingTranslationScript()
         let translator = PageTranslator(
             script: script,
@@ -211,7 +212,8 @@ final class MiniBrowserModelTests: XCTestCase {
     /// The page next to the one in front is woken so it can follow the finger,
     /// but it is not the tab on screen: its automatic run waits for the reader
     /// to swipe to it instead of asking for the session the front page owns.
-    func testANeighbourWokenInTheBackgroundWaitsForItsFirstLook() async {
+    func testANeighbourWokenInTheBackgroundWaitsForItsFirstLook() async throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("Apple's session needs iOS 18.") }
         let script = CountingTranslationScript()
         let translator = PageTranslator(
             script: script,
@@ -246,7 +248,8 @@ final class MiniBrowserModelTests: XCTestCase {
     /// WebKit hands a document back from its back/forward cache with the
     /// translated text and the script state it went away with. The tab starts
     /// it over, puts its own text back, and translates it again from the cache.
-    func testACachedDocumentStartsOverAndIsTranslatedAgain() async {
+    func testACachedDocumentStartsOverAndIsTranslatedAgain() async throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("Apple's session needs iOS 18.") }
         let script = CountingTranslationScript()
         let translator = PageTranslator(
             script: script,

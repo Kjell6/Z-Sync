@@ -91,10 +91,14 @@ final class PageTranslator {
     /// Counts documents, so an answer that arrives after a new one committed
     /// leaves the new document's state alone.
     @ObservationIgnored private var documentGeneration = 0
-    /// Whether anything of the run may have reached the page. Set before
-    /// results are sent: a write that fails can still have landed in part, so a
-    /// run that ends afterwards must leave the undo on offer.
-    @ObservationIgnored private var wroteToPage = false
+    /// Whether this document may hold translated text, whoever wrote it: its
+    /// own run, or one whose session was cancelled after it wrote and which a
+    /// later run picked up. Set before results are sent — a write that fails
+    /// can still have landed in part — and kept on the document rather than
+    /// the run in hand, since a run picking an already translated page up
+    /// writes nothing itself. Show original stays on offer while this is true.
+    /// Cleared when the page's own text comes back, and with the document.
+    @ObservationIgnored private var documentMayNeedUndo = false
     /// Whether the reader is looking at this page. Apple's session is handed to
     /// the page on screen only, so an automatic request made in a background
     /// tab waits for the tab to come to the front instead of timing out.
@@ -102,10 +106,11 @@ final class PageTranslator {
     /// A run asked for while the page was out of sight. It waits for the tab to
     /// come to the front instead of asking for a session that cannot arrive.
     @ObservationIgnored private var autoTranslationPending = false
-    /// Whether the request waiting for the page to come back is the reader's
-    /// own tap. A tap goes on as a tap; an automatic one asks the rules again
-    /// first, since they may have changed while the page was away.
-    @ObservationIgnored private var pendingRunIsManual = false
+    /// What asked for the request waiting for the page to come back: the
+    /// reader's tap, the site's rule, or the reader's rules. A deferred run
+    /// resumes as what asked for it, so a site rule never becomes the tap that
+    /// remembers the site.
+    @ObservationIgnored private var pendingRun: RunOrigin = .automatic
     /// The document that asked for it: one that committed since decides for
     /// itself, and its own rule check says what to do.
     @ObservationIgnored private var autoTranslationPendingDocument = 0
@@ -124,6 +129,26 @@ final class PageTranslator {
     @ObservationIgnored private(set) var rememberedSite: String?
     /// Its language, kept as [PageLanguage.normalized] names it.
     @ObservationIgnored private(set) var rememberedLanguage: String?
+
+    /// What asked for a run. A run deferred while the page was away resumes as
+    /// the same kind, so what it may do to the tab's memory does not change
+    /// with the wait.
+    private enum RunOrigin: Equatable {
+        /// The reader's own tap: the run may make the tab remember the site.
+        case manual
+        /// The site's "Always translate" rule, picked in the menu: it says
+        /// nothing about the reader wanting the site translated from then on.
+        case rule
+        /// The reader's rules or this tab's memory, without a tap.
+        case automatic
+        /// The return of a tab whose session was cancelled after it wrote: a
+        /// fresh run over a script run no translator answers any more.
+        case orphan
+
+        /// Nothing on screen asked for it: a page that stays as it is says
+        /// nothing, and no toast is shown.
+        var isQuiet: Bool { self == .automatic || self == .orphan }
+    }
 
     private struct Job {
         let run: Int
@@ -256,14 +281,14 @@ final class PageTranslator {
     /// Collects the page's text, recognises its language and starts a run. The
     /// session host takes over once Apple's session arrives.
     func translate() async {
-        await start(quiet: false, remembers: true)
+        await start(.manual)
     }
 
     /// The site's "Always translate" rule asked for the page, not the reader.
     /// It starts the same run a tap does, but says nothing about the reader
     /// wanting the site translated from then on.
     func translateFromRule() async {
-        await start(quiet: false)
+        await start(.rule)
     }
 
     /// The same on the reader's behalf rather than their tap: a page that
@@ -274,7 +299,7 @@ final class PageTranslator {
     func autoTranslate(trigger: PageTranslationTrigger = .rules) async {
         // A remembered site keeps being remembered by its own runs: that is
         // what carries the translation on to its next page without a tap.
-        await start(quiet: true, trigger: trigger, remembers: trigger == .rememberedSite)
+        await start(.automatic, trigger: trigger)
     }
 
     /// The tab came to the front. A translation the rules asked for while the
@@ -300,8 +325,8 @@ final class PageTranslator {
         resumesWhenCancelled = job != nil
         guard autoTranslationPending else { return }
         autoTranslationPending = false
-        let manual = pendingRunIsManual
-        pendingRunIsManual = false
+        let pending = pendingRun
+        pendingRun = .automatic
         // The request belongs to the document that made it: one that committed
         // since was dropped by `reset`, and its own rule check decides for it.
         guard autoTranslationPendingDocument == documentGeneration else { return }
@@ -312,14 +337,19 @@ final class PageTranslator {
             // in between, the site's memory may have ended, and the page may
             // have moved on.
             guard let self, self.documentGeneration == document else { return }
-            // The reader's tap is not the rules' to re-ask: it goes on as the
-            // reader asked, on the page they are looking at now.
-            if manual {
+            switch pending {
+            case .manual:
+                // The reader's tap is not the rules' to re-ask: it goes on as
+                // the reader asked, on the page they are looking at now.
                 await self.translate()
-                return
+            case .rule:
+                // The site's rule is the reader's pick for this site, and it
+                // goes on as a rule run: never as the tap that remembers it.
+                await self.translateFromRule()
+            case .automatic, .orphan:
+                guard let trigger = autoTranslation() else { return }
+                await self.autoTranslate(trigger: trigger)
             }
-            guard let trigger = autoTranslation() else { return }
-            await self.autoTranslate(trigger: trigger)
         }
     }
 
@@ -362,17 +392,14 @@ final class PageTranslator {
         _ = try? await script.eager()
     }
 
-    private func start(
-        quiet: Bool,
-        trigger: PageTranslationTrigger = .rules,
-        remembers: Bool = false,
-        resuming: Bool = false
-    ) async {
+    private func start(_ origin: RunOrigin, trigger: PageTranslationTrigger = .rules) async {
+        let quiet = origin.isQuiet
+        let remembers = origin == .manual || (origin == .automatic && trigger == .rememberedSite)
         // The reader showed the original of this document: automatic
         // translation must not put it back, even when a page that was still
-        // loading asked after the undo answered. A tap, and automatic
-        // translation on the next document, are not affected.
-        if quiet, autoOptedOut { return }
+        // loading asked after the undo answered. A tap, a rule, and a run
+        // picking up a page that was already translated are not affected.
+        if origin == .automatic, autoOptedOut { return }
         switch state {
         case .idle, .failed:
             break
@@ -384,15 +411,22 @@ final class PageTranslator {
             // A translated page is only started over by the return of a tab
             // whose session ended mid-run: the page's script still runs, and
             // the cache makes what was already written instant.
-            guard resuming, job == nil else { return }
+            guard origin == .orphan, job == nil else { return }
         }
         // A background tab has no session to translate with, so the run waits
         // for the reader to look at the page instead of asking for one that
         // cannot arrive.
         if quiet, !isPageOnScreen {
+            // A page that was already picked up keeps its translated text and
+            // its orphan marker: the next look retries it, whatever the rules
+            // say.
+            if origin == .orphan {
+                state = .translated
+                return
+            }
             autoTranslationPending = true
             autoTranslationPendingDocument = documentGeneration
-            pendingRunIsManual = false
+            pendingRun = .automatic
             return
         }
         // The reader asked again: the page may be translated once more.
@@ -443,7 +477,7 @@ final class PageTranslator {
         // translated: the return of its tab is not an undo.
         guard preparation.count > 0 else {
             endRun()
-            state = resuming ? .translated : .idle
+            state = (origin == .orphan || documentMayNeedUndo) ? .translated : .idle
             return
         }
 
@@ -468,11 +502,21 @@ final class PageTranslator {
         // session belongs to the page on screen: asking for one here would
         // leave a background tab waiting for a session that cannot arrive, and
         // a timeout would have nothing left to restart. The run waits for the
-        // tab to come back instead, the way a background automatic run does.
+        // tab to come back instead, as a background automatic run does.
         guard isPageOnScreen else {
             endRun()
+            // A run over a page this document already translated keeps its
+            // text and its orphan marker: the next look picks it up again,
+            // whatever the rules say.
+            if origin == .orphan {
+                state = .translated
+                orphanedRun = run
+                return
+            }
             state = .idle
-            pendingRunIsManual = !quiet
+            // The run resumes as what asked for it: a site rule stays a rule
+            // run, so it never becomes the tap that remembers the site.
+            pendingRun = origin
             autoTranslationPending = true
             autoTranslationPendingDocument = documentGeneration
             return
@@ -487,17 +531,22 @@ final class PageTranslator {
     /// the session for: a session that reaches this after a newer run published
     /// its request is not this run's, so it must not consume it.
     ///
+    /// Answers whether the session was taken. The host only ends the reads of
+    /// a session it got, so a refused one never stops the run in progress.
+    ///
     /// A session cancelled by the page leaving the screen ends its run: the
     /// text written so far stays, and the page's own row offers the undo.
     @available(iOS 18.0, *)
-    func resume(with engine: PageTextTranslating, requestID: UUID) async {
+    @discardableResult
+    func resume(with engine: PageTextTranslating, requestID: UUID) async -> Bool {
         guard let job, job.engine == nil,
-              let request = self.request, requestID == request.id else { return }
+              let request = self.request, requestID == request.id else { return false }
         timeout?.cancel()
         timeout = nil
         await startRun(engine: engine, run: job.run)
-        guard isCurrent(job.run) else { return }
+        guard isCurrent(job.run) else { return true }
         await holdSession(for: job.run)
+        return true
     }
 
     /// Back to the page as it was written. On this document automatic
@@ -531,7 +580,15 @@ final class PageTranslator {
     /// translate it from the cache almost at once.
     func resetForRestoredDocument(host: String?) async {
         reset(host: host)
-        _ = await restorePage()
+        let document = documentGeneration
+        let restored = await restorePage()
+        // A document that committed while the page was restored has its own
+        // state to answer for.
+        guard document == documentGeneration else { return }
+        // The document may still hold the translated text it went away with:
+        // Show original is offered again for another try.
+        state = restored ? .idle : .translated
+        documentMayNeedUndo = !restored
     }
 
     /// A new document: nothing on it is translated. No call into the page: the
@@ -550,7 +607,8 @@ final class PageTranslator {
         pageLanguage = nil
         autoOptedOut = false
         autoTranslationPending = false
-        pendingRunIsManual = false
+        pendingRun = .automatic
+        documentMayNeedUndo = false
         if let host, host.lowercased() != rememberedSite {
             forgetRememberedSite()
         }
@@ -701,7 +759,7 @@ final class PageTranslator {
             // page's text as written: the next run's undo is not this answer's
             // to offer.
             guard isCurrent(run) else { return }
-            wroteToPage = true
+            documentMayNeedUndo = true
             do {
                 try await deliver(known, run: run, request: ask.request)
             } catch {
@@ -732,7 +790,7 @@ final class PageTranslator {
                 guard !items.isEmpty else { return }
                 // Sending is what makes the undo necessary: a write that fails
                 // can still have landed in part.
-                self.wroteToPage = true
+                self.documentMayNeedUndo = true
                 try await self.deliver(items, run: run, request: ask.request)
             }
         } catch {
@@ -808,7 +866,6 @@ final class PageTranslator {
             remembers: remembers,
             engine: engine
         )
-        wroteToPage = false
         return lastRun
     }
 
@@ -878,10 +935,15 @@ final class PageTranslator {
                 sessionHold = continuation
             }
         } onCancel: {
-            // The page left the screen: its session went with it. What was
-            // written stays, and the row still offers the undo.
+            // The page left the screen: its session went with it, and the run
+            // must not let go of the session before its reads are over.
             Task { @MainActor [weak self] in
-                self?.sessionWasCancelled(run: run)
+                guard let self else { return }
+                // A batch read still in Apple's stream may step the session
+                // again when it comes back: it is ended and waited for first,
+                // since the view that owns the session is on its way out.
+                await self.job?.engine?.endSessionReads()
+                self.sessionWasCancelled(run: run)
             }
         }
     }
@@ -894,15 +956,17 @@ final class PageTranslator {
     /// it, since its lazy requests now have no translator behind them.
     private func sessionWasCancelled(run: Int) {
         guard isCurrent(run) else { return }
-        let wrote = wroteToPage
+        // The document may hold translated text from this run, or from the one
+        // it picked up: either way the undo has to be on offer.
+        let mayNeedUndo = documentMayNeedUndo
         endRun()
         switch state {
         case .preparing, .translating, .translated:
-            state = wrote ? .translated : .idle
+            state = mayNeedUndo ? .translated : .idle
         case .idle, .failed:
             break
         }
-        if wrote, state == .translated {
+        if mayNeedUndo, state == .translated {
             orphanedRun = run
             // The cancellation can land after the tab already came back, when
             // pageDidBecomeActive found nothing to resume: the page is in front
@@ -923,8 +987,10 @@ final class PageTranslator {
             // this waited: the orphan is then still this tab's to resume.
             guard let self, self.documentGeneration == document, self.isPageOnScreen,
                   self.orphanedRun != nil, self.state == .translated, self.job == nil else { return }
-            self.orphanedRun = nil
-            await self.start(quiet: true, resuming: true)
+            // The orphan marker goes with the run that picks the page up, not
+            // before it: a run that ends up deferred leaves it for the next
+            // look.
+            await self.start(.orphan)
         }
     }
 
@@ -933,7 +999,7 @@ final class PageTranslator {
     /// the undo cannot take back keeps Show original on offer.
     private func endCancelled(run: Int) async {
         guard isCurrent(run) else { return }
-        let wrote = wroteToPage
+        let mayNeedUndo = documentMayNeedUndo
         endRun()
         let document = documentGeneration
         let operation = lastRun
@@ -942,7 +1008,7 @@ final class PageTranslator {
             onRestoreHandled?()
             return
         }
-        state = (!restored && wrote) ? .translated : .idle
+        state = (!restored && mayNeedUndo) ? .translated : .idle
         onRestoreHandled?()
     }
 
@@ -977,9 +1043,10 @@ final class PageTranslator {
     /// automatic one just leaves the page as the reader found it.
     private func fail(_ failure: PageTranslationFailure, run: Int, quiet: Bool) async {
         guard isCurrent(run) else { return }
-        // A run can write a group and then fail: the page may hold translated
-        // text that the undo has to be able to take back.
-        let wrote = wroteToPage
+        // A run can write a group and then fail, or pick up a document that
+        // already has its text: either way the page may hold translated text
+        // that the undo has to be able to take back.
+        let mayNeedUndo = documentMayNeedUndo
         let language = pageLanguage
         endRun()
         state = quiet ? .idle : .failed(failure)
@@ -999,14 +1066,16 @@ final class PageTranslator {
         }
         // The original did not come back: the row keeps offering it for another
         // try instead of pretending the page is its own again.
-        if !restored, wrote { state = .translated }
+        if !restored, mayNeedUndo { state = .translated }
         onRestoreHandled?()
     }
 
     /// Puts the page's own text back and answers whether the page said it did.
+    /// The document needs no undo once it has its own text again.
     private func restorePage() async -> Bool {
         do {
             try await script.restore()
+            documentMayNeedUndo = false
             return true
         } catch {
             return false
@@ -1020,7 +1089,6 @@ final class PageTranslator {
         timeout = nil
         job = nil
         request = nil
-        wroteToPage = false
         orphanedRun = nil
         releaseSession()
     }

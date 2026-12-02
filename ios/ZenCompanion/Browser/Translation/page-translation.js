@@ -213,6 +213,9 @@
   var attrUnits = new WeakMap();
   var nodeOriginal = new WeakMap();
   var writtenText = new WeakMap();
+  // emptiedByRun() answers per run, and a run can cross thousands of inline
+  // elements. The result holds for one scan, so scan() gives it a fresh map.
+  var emptiedRunCache = null;
   // Text nodes whose page text replaced this script's write. The next scan
   // offers the unit again even when the new text matches an earlier request.
   var replacedText = new WeakSet();
@@ -502,6 +505,10 @@
    */
   function scan() {
     var out = [];
+    // emptiedByRun() verifies a whole run; share that work across the inline
+    // elements of one scan. A fresh map per scan means later page edits are
+    // still seen.
+    emptiedRunCache = new WeakMap();
 
     function inspect(element, targets) {
       var allInline = true;
@@ -734,6 +741,7 @@
       // page: only a plain translate="no" leaves room for a later opt-in.
       if (hardSkippedFrom(root)) {
         forgetExcluded(root);
+        emptiedRunCache = null;
         return out;
       }
       if (root === document.body) {
@@ -741,6 +749,7 @@
       }
       walk(root, translateOff(root));
     }
+    emptiedRunCache = null;
     return out;
   }
 
@@ -1376,7 +1385,12 @@
     }
     var unit = null;
     for (var i = 0; i < texts.length; i++) {
-      if (texts[i].nodeValue !== "" || writtenText.get(texts[i]) !== "") {
+      // writeRun() leaves "" in the nodes it empties and only the run's
+      // trailing whitespace in its last node, so both count as the run's own
+      // write. Anything else, or a value the page changed since, is a real
+      // boundary.
+      var live = texts[i].nodeValue;
+      if (live.trim() !== "" || writtenText.get(texts[i]) !== live) {
         return false;
       }
       var owner = nodeToUnit.get(texts[i]);
@@ -1385,7 +1399,19 @@
       }
       unit = owner;
     }
-    return !!unit && !!intactWrittenRange(unit);
+    if (!unit) {
+      return false;
+    }
+    // Every element the run emptied asks the same question: check the run once
+    // per scan instead of once per element.
+    if (emptiedRunCache && emptiedRunCache.has(unit)) {
+      return emptiedRunCache.get(unit);
+    }
+    var intact = !!intactWrittenRange(unit);
+    if (emptiedRunCache) {
+      emptiedRunCache.set(unit, intact);
+    }
+    return intact;
   }
 
   /**
@@ -1972,9 +1998,14 @@
     var replaced = false;
 
     // An inherited translate="no" on the document root skips the whole page,
-    // title included. A pending title is offered again when the attribute goes,
-    // even though its text did not change.
-    if (document.documentElement && translateOff(document.documentElement)) {
+    // title included; so does a hard exclusion on it (a "notranslate" class on
+    // <html>), which has no opt-in below it. A pending title is offered again
+    // when the exclusion goes, even though its text did not change.
+    if (
+      document.documentElement &&
+      (translateOff(document.documentElement) ||
+        hardSkippedFrom(document.documentElement))
+    ) {
       forgetOffer(titleUnit);
       return null;
     }
@@ -3444,7 +3475,15 @@
   // wherever they sit, and text without an opt-in still inherits the exclusion.
   function stillEligible(unit) {
     if (unit.kind === "title") {
-      return !(document.documentElement && translateOff(document.documentElement));
+      // The same rule syncTitle() collects with: an inherited translate="no"
+      // or a hard exclusion on the document root (a "notranslate" class on
+      // <html>) skips the title too, so a pending answer must not be written
+      // into it.
+      return !(
+        document.documentElement &&
+        (translateOff(document.documentElement) ||
+          hardSkippedFrom(document.documentElement))
+      );
     }
     if (unit.kind === "attr") {
       return !attributesSkipped(unit.element) && !ancestorNotranslate(unit.element);

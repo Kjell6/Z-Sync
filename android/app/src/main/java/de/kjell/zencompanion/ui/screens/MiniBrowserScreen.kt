@@ -175,6 +175,7 @@ import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.TranslationSettings
+import de.kjell.zencompanion.data.siteTranslationKey
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.components.nonBrowserApp
@@ -193,7 +194,6 @@ import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 import de.kjell.zencompanion.util.Haptics
 import de.kjell.zencompanion.util.PageTitle
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -1848,8 +1848,12 @@ private fun BrowserPageScreen(
                             // before it. Only a rule for the site the page
                             // really shows may act on the page, and end its
                             // memory; the failed site's rule is just saved.
-                            val shownHost = pageHost(effectiveUrl)?.lowercase(Locale.ROOT)
-                            if (shownHost != null && shownHost == session.translation.documentSite) {
+                            // The settings and the document are compared under
+                            // the rule's own key, the way rules are stored:
+                            // `www.` and case never split one site in two.
+                            val shownKey = pageHost(effectiveUrl)?.let(::siteTranslationKey)
+                            val documentKey = session.translation.documentSite?.let(::siteTranslationKey)
+                            if (shownKey != null && shownKey == documentKey) {
                                 // A site the reader said "Never" to is not this
                                 // tab's to translate by itself any more.
                                 session.translation.siteRuleChanged(rule)

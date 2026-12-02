@@ -1,5 +1,21 @@
 import Foundation
 
+/// The cache's clock: a monotonic time that keeps counting while the phone
+/// sleeps. `ProcessInfo.systemUptime` stops at the screen locking, which would
+/// let a site's answers outlive their ten minutes, and it is a required-reason
+/// API this app has no reason to call.
+private enum TranslationCacheClock {
+    /// The instant the cache counts from, taken once.
+    static let origin = ContinuousClock.now
+
+    /// Seconds since [origin], the unit the cache's lifetime is given in.
+    static func now() -> TimeInterval {
+        let elapsed = ContinuousClock.now - origin
+        return TimeInterval(elapsed.components.seconds)
+            + TimeInterval(elapsed.components.attoseconds) / 1e18
+    }
+}
+
 /// The translations a site already has, shared by every tab of the browser.
 ///
 /// Firefox keeps one of these per site instead of a page's own memo, and so
@@ -60,9 +76,10 @@ final class PageTranslationCache {
 
     private let limit: Int
     private let lifetime: TimeInterval
-    /// The clock the expiry reads, in seconds that only move forward, so a
-    /// phone whose date changes does not make every answer expire at once or
-    /// live forever. A test hands its own in.
+    /// The clock the expiry reads, in seconds that only move forward and keep
+    /// counting while the phone is asleep, so a phone whose date changes does
+    /// not make every answer expire at once or live forever. A test hands its
+    /// own in.
     private let now: () -> TimeInterval
 
     private var entries: [Key: Entry] = [:]
@@ -77,7 +94,7 @@ final class PageTranslationCache {
     init(
         limit: Int = PageTranslationCache.limit,
         lifetime: TimeInterval = PageTranslationCache.lifetime,
-        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        now: @escaping () -> TimeInterval = TranslationCacheClock.now
     ) {
         self.limit = limit
         self.lifetime = lifetime

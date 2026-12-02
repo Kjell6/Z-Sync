@@ -78,6 +78,14 @@ final class ApplePageTextTranslator: PageTextTranslating {
         }
     }
 
+    /// Ends the reads still on this session and waits for them. The run can
+    /// end while Apple is still streaming an answer — the page went away, a
+    /// new document took over, the reader undid the translation — and the
+    /// session must not be stepped after the view that hands it out is gone.
+    func endSessionReads() async {
+        await reads?.cancelAllAndWait()
+    }
+
     /// The framework's errors, in the ones the browser tells the reader about.
     static func mapped(_ error: Error) -> Error {
         // The reader dismissed the download view: the system throws a
@@ -206,10 +214,15 @@ private struct PageTranslationSessionHost: ViewModifier {
         return content
             .translationTask(configuration) { session in
                 guard let sessionRequestID else { return }
-                await translator.resume(
+                let taken = await translator.resume(
                     with: ApplePageTextTranslator(session: session, reads: reads),
                     requestID: sessionRequestID
                 )
+                // The closure that holds the session is ending: no batch read
+                // may step it afterwards. A session refused for an older
+                // request never read anything, and the current run's read is
+                // not this one's to end.
+                if taken { await reads.cancelAllAndWait() }
             }
             .onChange(of: translator.request, initial: true) { _, request in
                 // Also on first appearance: the browser may have been
@@ -218,6 +231,10 @@ private struct PageTranslationSessionHost: ViewModifier {
                 let source = request.map { Locale.Language(identifier: $0.source) }
                 let target = request.map { Locale.Language(identifier: $0.target) }
                 Task { @MainActor in
+                    // An older request's change finishing late is not the
+                    // newest run's to act on: ending the reads here would stop
+                    // the batch the newer request is waiting for.
+                    guard translator.request?.id == request?.id else { return }
                     // Apple treats using a session after its configuration
                     // changed as a fatal error. A batch read suspended on the
                     // old session would still step it after the change, so the

@@ -1232,7 +1232,9 @@ final class MiniBrowserModel {
         checkedAutoTranslation = false
         let generation = documentGeneration
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            // Another document may have committed before this ran: it starts
+            // over with its own state, not this document's.
+            guard let self, self.documentGeneration == generation else { return }
             await self.translation.resetForRestoredDocument(host: host)
             guard self.documentGeneration == generation else { return }
             self.translatePageIfNeeded()

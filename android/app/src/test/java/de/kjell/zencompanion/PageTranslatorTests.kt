@@ -179,17 +179,21 @@ class PageTranslatorTests {
         bridge.deliverGates[1] = first
         bridge.deliverGates[2] = second
 
+        // The first request holds its slot while its delivery waits, and a
+        // repeated id is the page asking for more than its budget even with
+        // a slot to spare: only the original text reaches the engine.
         translator.translateRequest(1, 1, listOf("one"))
-        translator.translateRequest(1, 2, listOf("two"))
-        advanceUntilIdle()
-        // Both slots are taken now: a third request and a repeated id are the
-        // page asking for more than its budget, and are dropped.
-        translator.translateRequest(1, 3, listOf("three"))
         translator.translateRequest(1, 1, listOf("again"))
+        advanceUntilIdle()
+        assertEquals(listOf("one"), engine.calls)
+
+        // Both slots are taken now: a third request is over the budget.
+        translator.translateRequest(1, 2, listOf("two"))
+        translator.translateRequest(1, 3, listOf("three"))
         advanceUntilIdle()
 
         assertTrue(bridge.delivers.isEmpty())
-        assertEquals(2, engine.calls.size)
+        assertEquals(listOf("one", "two"), engine.calls)
 
         // The first request finishes: its slot lets a new one in, while the
         // second is still outstanding.
@@ -205,7 +209,7 @@ class PageTranslatorTests {
         advanceUntilIdle()
         assertEquals(listOf(1, 4, 2), bridge.delivers.map { it.request })
         // The ignored ids never reached the engine.
-        assertEquals(3, engine.calls.size)
+        assertEquals(listOf("one", "two", "four"), engine.calls)
     }
 
     @Test
@@ -1278,6 +1282,46 @@ class PageTranslatorTests {
 
         assertTrue(bridge.begins.isEmpty())
         assertEquals(PageTranslationState.Idle, translator.state.value)
+    }
+
+    /**
+     * A run still being read is the same waiting page: the reader may set the
+     * site back to Default before preparation needs the screen, and then the
+     * run that was only waiting for its tab must not translate or ask for a
+     * download after all.
+     */
+    @Test
+    fun aRunStillBeingReadEndsWhenTheRulesStopAskingForIt() = runTest {
+        var active = false
+        var rule = SiteTranslationRule.ALWAYS
+        val gate = CompletableDeferred<Unit>()
+        val bridge = FakeBridge().apply { prepareGate = gate }
+        val packs = FakePacks(downloaded = false)
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            packs = packs,
+            isActive = { active },
+            currentSiteRule = { rule },
+        )
+
+        // The site says "Always", but its tab is in the background, so the run
+        // may not ask for a download yet and is still being read.
+        translator.autoTranslate(allowDownloadPrompt = false, trigger = PageTranslationTrigger.RULES)
+        advanceUntilIdle()
+        assertEquals(PageTranslationState.Preparing, translator.state.value)
+
+        // The reader sets the site back to Default while the page waits, and
+        // the tab comes on screen with nothing asking for it any more.
+        rule = SiteTranslationRule.DEFAULT
+        active = true
+        translator.pageBecameActive(null)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(PageTranslationState.Idle, translator.state.value)
+        assertTrue(bridge.begins.isEmpty())
+        assertTrue(packs.downloads.isEmpty())
     }
 
     /** The site's own memory still checks the page's language after waiting. */

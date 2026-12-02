@@ -278,6 +278,15 @@ class PageTranslator(
     private var activeSinceStart = false
 
     /**
+     * What asked for the page the last time it came on screen, or null when
+     * nothing did. A run whose preparation was still under way at that moment
+     * reads it before it goes on: the reader may have set a site back to
+     * Default while the page was in the background, and then there is nothing
+     * left to translate.
+     */
+    private var screenTrigger: PageTranslationTrigger? = null
+
+    /**
      * The site this tab translated, and the language its page was in. A new
      * document of the same site is translated again without a tap, the way
      * Safari keeps translating within a site. Nothing is written down, so a
@@ -371,10 +380,12 @@ class PageTranslator(
      * and the tab's memory again, since either may have changed while the page
      * was in the background, and null blocks the run. A run still being
      * prepared remembers the screen and hands its work on as soon as
-     * preparation reaches the point that needs it.
+     * preparation reaches the point that needs it, and it reads [trigger]
+     * there before it translates or asks for a download.
      */
     fun pageBecameActive(trigger: PageTranslationTrigger?) {
         activeSinceStart = true
+        screenTrigger = trigger
         if (!waitingForScreen) return
         waitingForScreen = false
         if (trigger == null) return
@@ -389,6 +400,7 @@ class PageTranslator(
     ) {
         waitingForScreen = false
         activeSinceStart = false
+        screenTrigger = null
         val target = translationLanguageCode(targetLanguage())
         if (target.isEmpty()) {
             _state.value = if (auto) {
@@ -466,6 +478,16 @@ class PageTranslator(
         // translate a page the reader said no to; a tap of their own does.
         // The script has not started a run yet, so there is nothing to undo.
         if (job.quiet && currentSiteRule() == SiteTranslationRule.NEVER) {
+            _state.value = PageTranslationState.Idle
+            endRun()
+            return
+        }
+        // The page came on screen while this run was still being read, and
+        // nothing asked for it then: the reader set the site back to Default
+        // (or stopped the page being translated by itself) while the tab was
+        // in the background. The run was only waiting for its screen, so it
+        // ends quietly instead of translating or asking for a download.
+        if (job.quiet && activeSinceStart && screenTrigger == null) {
             _state.value = PageTranslationState.Idle
             endRun()
             return
@@ -876,6 +898,7 @@ class PageTranslator(
         run++
         waitingForScreen = false
         activeSinceStart = false
+        screenTrigger = null
         endRun()
         scripting.documentChanged()
         // A new document holds none of the old one's translated text.

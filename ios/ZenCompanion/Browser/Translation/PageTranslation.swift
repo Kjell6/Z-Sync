@@ -29,6 +29,11 @@ protocol PageTextTranslating: AnyObject {
         _ texts: [String],
         each: @escaping @MainActor ([(index: Int, text: String)]) async throws -> Void
     ) async throws
+    /// Ends the batch reads still running on the engine's session and waits
+    /// for them. Apple's session may not be stepped again once the view that
+    /// holds it goes away, so its translator ends what it started before the
+    /// run lets go of the session.
+    func endSessionReads() async
 }
 
 /// Whether Apple can translate a pair of languages at all, and whether the
@@ -76,6 +81,11 @@ extension PageTranslationScripting {
     /// A page side with no run of its own has nothing to make eager. The web
     /// view implements this; the tests' fakes that do not need it leave it out.
     func eager() async throws -> Int { 0 }
+}
+
+extension PageTextTranslating {
+    /// A fake that reads nothing on a session ends at once.
+    func endSessionReads() async {}
 }
 
 /// What the page script answers when translation starts.
@@ -235,11 +245,12 @@ struct PageLanguage: Equatable, Sendable {
     }
 
     /// Whether two identifiers name the same language: the base code decides,
-    /// plus the script when both name one, so "en" and "en-US" match while
-    /// "zh-Hans" and "zh-Hant" stay apart.
+    /// plus the script both resolve to, so "en" and "en-US" match while
+    /// "zh-Hans" and "zh-Hant" stay apart. A region resolves the script it is
+    /// written in: "zh-TW" matches "zh-Hant" and differs from "zh-Hans".
     static func isSameLanguage(_ first: String, _ second: String) -> Bool {
         guard let one = baseCode(of: first), let other = baseCode(of: second), one == other else { return false }
-        guard let oneScript = scriptCode(of: first), let otherScript = scriptCode(of: second) else { return true }
+        guard let oneScript = resolvedScript(of: first), let otherScript = resolvedScript(of: second) else { return true }
         return oneScript.caseInsensitiveCompare(otherScript) == .orderedSame
     }
 

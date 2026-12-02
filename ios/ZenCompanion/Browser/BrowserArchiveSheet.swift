@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The browser's history sheet: this phone's pages and the Zen archive behind
-/// one switch. Signed out there is no archive, so only the phone's history
-/// stands and the switch is gone.
+/// The browser's archive: this phone's history and recently closed pages on
+/// one side, the Zen archive behind one switch. Signed out there is no archive
+/// to read, so only the phone's side stands and the switch is gone.
 ///
 /// Both lists keep their own content and search; the sheet owns the one
 /// navigation stack, so no second bar stacks under the first.
@@ -13,6 +13,7 @@ struct BrowserArchiveSheet: View {
     /// account to read it from, so the switch is hidden.
     var canSave = true
     var onOpen: (BrowserVisit) -> Void
+    var onOpenClosed: (ClosedPage) -> Void
     var onOpenURL: (URL, ZenSpace) -> Void
 
     private enum Source: String, CaseIterable, Identifiable {
@@ -37,10 +38,10 @@ struct BrowserArchiveSheet: View {
             sourceContent
                 .background(Palette.groupedBackground(scheme).ignoresSafeArea())
                 .navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(Text("archive.title"))
                 .toolbar {
-                    // With both histories the switch takes the title's place;
-                    // with only this phone's, the sheet carries the history's
-                    // own title there.
+                    // With both sides the switch takes the title's place; with
+                    // only this phone's, the sheet carries the title there.
                     ToolbarItem(placement: .principal) {
                         if canSave {
                             Picker("History source", selection: $source) {
@@ -51,7 +52,7 @@ struct BrowserArchiveSheet: View {
                             .pickerStyle(.segmented)
                             .frame(width: 200)
                         } else {
-                            Text("history.title")
+                            Text("archive.title")
                                 .zenFont(16, weight: .semibold, design: .rounded)
                         }
                     }
@@ -74,7 +75,16 @@ struct BrowserArchiveSheet: View {
                 embedded: true
             )
         } else {
-            BrowserHistoryView(onOpen: onOpen, embedded: true)
+            BrowserHistoryView(
+                onOpen: onOpen,
+                onOpenClosed: { page in
+                    // A reopened page is the browser's to show, so the sheet
+                    // goes, also when the list was pushed on top of it.
+                    onOpenClosed(page)
+                    dismiss()
+                },
+                embedded: true
+            )
         }
     }
 }

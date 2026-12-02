@@ -191,6 +191,9 @@ final class OpenPagesStore: MiniBrowserPageHost {
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let preferences: PreferencesStoring
     @ObservationIgnored private let now: () -> Date
+    /// Where a page that closes leaves its address for the archive. Injected
+    /// in tests, which never write the reader's own list.
+    @ObservationIgnored private let closedPages: ClosedPagesStore
     /// Page ids in the order the address bar swipes through, while switching.
     private var switchingOrder: [String]?
     @ObservationIgnored private var switchingRelease: Task<Void, Never>?
@@ -201,11 +204,13 @@ final class OpenPagesStore: MiniBrowserPageHost {
         directory: URL,
         preferences: PreferencesStoring = AppServices.preferences,
         now: @escaping () -> Date = Date.init,
+        closedPages: ClosedPagesStore? = nil,
         makeModel: @escaping @MainActor (URL?) -> MiniBrowserModel = { MiniBrowserModel(initialURL: $0) }
     ) {
         self.directory = directory
         self.preferences = preferences
         self.now = now
+        self.closedPages = closedPages ?? ClosedPagesStore.shared
         self.makeModel = makeModel
         pages = Self.read(from: directory).map { saved in
             let model = makeModel(saved.url)
@@ -414,19 +419,41 @@ final class OpenPagesStore: MiniBrowserPageHost {
         if case .back(let previousID) = ending {
             activate(previousID)
         }
-        close(id)
+        discardWithoutRecord(id)
         return active
     }
 
     // MARK: - Closing
 
-    /// Ends a page. Back on screen comes the page that opened it, otherwise
-    /// the one used last. Returns false when no page is left on screen.
+    /// Ends a page the reader closed: the menu, the card thrown away, the last
+    /// one of a close-all, `window.close()`. Back on screen comes the page that
+    /// opened it, otherwise the one used last. Returns false when no page is
+    /// left on screen.
     @discardableResult
     func close(_ id: String) -> Bool {
+        end(id, closedAs: .manual)
+    }
+
+    /// Ends a page the browser let go of itself, which the archive keeps too.
+    private func closeByItself(_ id: String) {
+        end(id, closedAs: .automatic)
+    }
+
+    /// Ends a page that did not close: one that moved into a space, or a new
+    /// tab nothing was ever loaded in. Neither belongs in the archive.
+    private func discardWithoutRecord(_ id: String) {
+        end(id, closedAs: nil)
+    }
+
+    /// Takes a page off the list, after writing it down when [reason] asks for
+    /// it. The page is written down while its address and title are still
+    /// there, before its model and files go.
+    @discardableResult
+    private func end(_ id: String, closedAs reason: ClosedPageReason?) -> Bool {
         guard let index = pages.firstIndex(where: { $0.id == id }) else { return activeID != nil }
         let page = pages[index]
         let wasActive = activeID == id
+        recordClosed(page, reason: reason)
         page.model.commitPendingPinSave()
         page.model.sleep()
         pages.remove(at: index)
@@ -448,7 +475,9 @@ final class OpenPagesStore: MiniBrowserPageHost {
     }
 
     /// Ends every page. The browser, if it was open, closes with them.
-    func closeAll() {        for page in pages {
+    func closeAll() {
+        for page in pages {
+            recordClosed(page, reason: .manual)
             page.model.commitPendingPinSave()
             page.model.sleep()
         }
@@ -457,6 +486,30 @@ final class OpenPagesStore: MiniBrowserPageHost {
         activeID = nil
         discardPrivateData(of: gone)
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// Writes a page down for the archive, before it is gone. A private page is
+    /// never written down, and only a web address is worth reopening.
+    private func recordClosed(_ page: OpenPage, reason: ClosedPageReason?) {
+        guard let reason, !page.model.isPrivate, let url = page.url else { return }
+        closedPages.record(
+            url: url,
+            title: PageTitle.usable(page.model.pageTitle, url: url),
+            reason: reason,
+            at: now()
+        )
+    }
+
+    /// A page the browser does not carry into its next session: "Keep only
+    /// chosen pages" let go of it, or there was nothing worth reopening. A page
+    /// that moved into a space has not closed, so it is left out.
+    private func recordDiscarded(_ page: OpenPage) {
+        let model = page.model
+        guard !PageTitle.sameDocument(model.pinnedURL, page.url) else { return }
+        let browsedAway = model.webView?.canGoBack ?? model.sleptWithBackHistory
+        guard !(page.openedFromSpace && !browsedAway) else { return }
+        guard model.pageError == nil else { return }
+        recordClosed(page, reason: .automatic)
     }
 
     /// Pages that stay let go of their web views; the others go.
@@ -470,6 +523,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
             if page.id == onScreen { page.lastUsedAt = now() }
             saveIfItStays(page)
             guard page.isKept else {
+                recordDiscarded(page)
                 page.model.sleep()
                 removeFiles(of: page)
                 continue
@@ -500,7 +554,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         guard let interval = KeptPageLifetime.stored(in: preferences).interval else { return }
         let deadline = now().addingTimeInterval(-interval)
         for page in pages where page.isKept && page.id != activeID && page.lastUsedAt <= deadline {
-            close(page.id)
+            closeByItself(page.id)
         }
     }
 
@@ -611,7 +665,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
             // Still on screen; it stays if the user browses on from here.
             release(page, byUser: false)
         } else {
-            close(page.id)
+            discardWithoutRecord(page.id)
         }
     }
 

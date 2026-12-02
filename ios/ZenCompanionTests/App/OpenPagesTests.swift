@@ -18,14 +18,30 @@ final class OpenPagesTests: XCTestCase {
     private func store(
         directory: URL? = nil,
         preferences: FakePreferences = FakePreferences(),
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        closedPages: ClosedPagesStore? = nil
     ) -> OpenPagesStore {
         OpenPagesStore(
             directory: directory ?? tempDirectory(),
             preferences: preferences,
             now: now,
+            closedPages: closedPages ?? closedStore(),
             makeModel: { MiniBrowserModel(initialURL: $0, preferences: preferences) }
         )
+    }
+
+    /// The archive's list for a test, on a file of its own so no test writes
+    /// the reader's own.
+    private func closedStore() -> ClosedPagesStore {
+        ClosedPagesStore(fileURL: tempFile(), saveDelay: .zero)
+    }
+
+    private func tempFile() -> URL {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent("closed-pages.json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        return file
     }
 
     private func choosing() -> FakePreferences {

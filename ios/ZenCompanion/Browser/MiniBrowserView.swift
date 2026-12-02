@@ -602,6 +602,7 @@ struct MiniBrowserView: View {
                 scheme: scheme,
                 canSave: canSave,
                 onOpen: openVisit,
+                onOpenClosed: openClosedPage,
                 onOpenURL: openArchiveURL
             ))
             .modifier(BrowserDownloadsPresenter(isPresented: $downloadsShown, onOpen: openDownloadPage))
@@ -1307,7 +1308,7 @@ private extension MiniBrowserView {
         }
     }
 
-    /// The browser's own history, opened from the overview's dock.
+    /// The browser's own archive, opened from the overview's dock.
     private func openHistory() {
         historyShown = true
     }
@@ -1361,6 +1362,16 @@ private extension MiniBrowserView {
         } else {
             page = pages.open(url: url)
         }
+        guard showOverview else { return }
+        closeOverview(to: page)
+    }
+
+    /// A page from the archive's recently closed list: it comes back as a page
+    /// of its own, never a private one, and leaves the list.
+    private func openClosedPage(_ closed: ClosedPage) {
+        guard let url = URL(string: closed.url) else { return }
+        ClosedPagesStore.shared.remove(id: closed.id)
+        let page = pages.open(url: url, title: closed.title)
         guard showOverview else { return }
         closeOverview(to: page)
     }
@@ -2019,16 +2030,17 @@ private struct BrowserActionNoticeView: View {
     }
 }
 
-/// The browser's own history, over whatever is on screen: a page or the
-/// overview. One sheet with both histories: this phone's pages and the Zen
-/// archive. A modifier of its own so the browser's body stays one expression
-/// the type checker can still read.
+/// The browser's archive, over whatever is on screen: a page or the overview.
+/// One sheet with both sides: this phone's history and closed pages, and the
+/// Zen archive. A modifier of its own so the browser's body stays one
+/// expression the type checker can still read.
 private struct BrowserArchivePresenter: ViewModifier {
     @Binding var isPresented: Bool
     var allSpaces: [ZenSpace]
     var scheme: ColorScheme
     var canSave: Bool
     var onOpen: (BrowserVisit) -> Void
+    var onOpenClosed: (ClosedPage) -> Void
     var onOpenURL: (URL) -> Void
 
     func body(content: Content) -> some View {
@@ -2038,6 +2050,7 @@ private struct BrowserArchivePresenter: ViewModifier {
                 scheme: scheme,
                 canSave: canSave,
                 onOpen: onOpen,
+                onOpenClosed: onOpenClosed,
                 onOpenURL: { url, _ in onOpenURL(url) }
             )
             .presentationDragIndicator(.visible)

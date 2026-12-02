@@ -6,6 +6,9 @@ struct BrowserHistoryView: View {
     /// Opens the picked page: in the page behind the sheet, or in a new one
     /// when the overview came up without a page.
     var onOpen: (BrowserVisit) -> Void
+    /// Opens a page from "Recently closed" as a new one; the archive sheet
+    /// closes itself around the call.
+    var onOpenClosed: (ClosedPage) -> Void = { _ in }
     /// Shown inside the archive sheet's own navigation stack: no stack of its
     /// own, no title and no Done, which the sheet keeps.
     var embedded = false
@@ -13,13 +16,24 @@ struct BrowserHistoryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var query = ""
+    @State private var confirmClearClosed = false
+
+    /// Closed pages stand above the history; the rest are a tap away.
+    private static let closedShown = 5
 
     private var store: BrowserHistoryStore { .shared }
+    private var closed: ClosedPagesStore { .shared }
 
     private var days: [(day: Date, visits: [BrowserVisit])] {
         let calendar = Calendar.current
         let grouped = Dictionary(grouping: store.search(query)) { calendar.startOfDay(for: $0.lastVisited) }
         return grouped.keys.sorted(by: >).map { ($0, grouped[$0] ?? []) }
+    }
+
+    /// The search field looks through the history; the closed pages keep their
+    /// own list behind "Show all".
+    private var closedEntries: [ClosedPage] {
+        query.isEmpty ? closed.entries : []
     }
 
     var body: some View {
@@ -40,6 +54,19 @@ struct BrowserHistoryView: View {
                 placement: .navigationBarDrawer(displayMode: .automatic),
                 prompt: Text("history.search")
             )
+            .confirmationDialog(
+                Text("archive.clear_title"),
+                isPresented: $confirmClearClosed,
+                titleVisibility: .visible
+            ) {
+                Button(role: .destructive) {
+                    closed.removeAll()
+                } label: {
+                    Text("archive.clear")
+                }
+            } message: {
+                Text("archive.clear_message")
+            }
             .toolbar {
                 if !embedded {
                     ToolbarItem(placement: .confirmationAction) {
@@ -54,12 +81,16 @@ struct BrowserHistoryView: View {
     @ViewBuilder
     private var content: some View {
         let days = days
-        if days.isEmpty {
+        let closed = closedEntries
+        if days.isEmpty && closed.isEmpty {
             emptyState
         } else {
             // A List, not a stack of cards: the swipe to delete an entry is the
             // system's own, and only a List has it.
             List {
+                if !closed.isEmpty {
+                    recentlyClosedSection(closed)
+                }
                 ForEach(days, id: \.day) { group in
                     Section {
                         ForEach(group.visits) { visit in
@@ -74,6 +105,63 @@ struct BrowserHistoryView: View {
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.immediately)
         }
+    }
+
+    /// The pages the browser closed, newest first, above the history. Five
+    /// stand here; the rest open on a list of their own.
+    private func recentlyClosedSection(_ entries: [ClosedPage]) -> some View {
+        Section {
+            ForEach(entries.prefix(Self.closedShown)) { page in
+                Button {
+                    onOpenClosed(page)
+                } label: {
+                    ClosedPageRow(page: page)
+                }
+                .buttonStyle(PressedButtonStyle())
+                .listRowBackground(Palette.cell(scheme))
+                .listRowSeparatorTint(Palette.separator(scheme))
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) {
+                        closed.remove(id: page.id)
+                    } label: {
+                        Label {
+                            Text("history.delete")
+                        } icon: {
+                            Image(systemName: "trash")
+                        }
+                    }
+                }
+            }
+            if entries.count > Self.closedShown {
+                NavigationLink {
+                    ClosedPagesView(onOpen: onOpenClosed)
+                } label: {
+                    Text("archive.show_all")
+                        .zenFont(15, weight: .medium, design: .rounded)
+                        .foregroundStyle(Palette.ink(scheme))
+                }
+                .listRowBackground(Palette.cell(scheme))
+                .listRowSeparatorTint(Palette.separator(scheme))
+            }
+            Button(role: .destructive) {
+                confirmClearClosed = true
+            } label: {
+                Text("archive.clear")
+                    .zenFont(15, weight: .medium, design: .rounded)
+            }
+            .listRowBackground(Palette.cell(scheme))
+            .listRowSeparatorTint(Palette.separator(scheme))
+        } header: {
+            sectionLabel("archive.recently_closed")
+        }
+    }
+
+    private func sectionLabel(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .zenFont(12, weight: .semibold, design: .rounded)
+            .tracking(0.8)
+            .foregroundStyle(Palette.ink(scheme).opacity(0.4))
+            .textCase(nil)
     }
 
     private func dayLabel(_ day: Date) -> some View {

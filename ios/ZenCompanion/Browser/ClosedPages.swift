@@ -18,6 +18,12 @@ struct ClosedPage: Codable, Identifiable, Equatable {
     var title: String?
     var closedAt: Date
     var reason: ClosedPageReason
+
+    /// The site's name as the history rows print it: no `www`, no scheme.
+    var host: String {
+        let host = URL(string: url)?.host ?? url
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
 }
 
 /// The pages closed in the browser, on this phone only: it never enters Zen's

@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -89,6 +90,7 @@ import androidx.compose.ui.window.DialogProperties
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.ZenLayout
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 /** A page that waits for the content-blocking answer, so it loads with the reader's choice. */
@@ -587,13 +589,19 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             )
         }
 
-        // The system back gesture runs along the browser strip while the
-        // spaces are open. Back there means "close the spaces" and nothing
-        // else: it is the app's, never the activity's. (PredictiveBackHandler
-        // reported the gesture as finished as soon as it began — the drawer
-        // closed under the finger and the activity then had no handler left —
-        // so the drawer takes the back on completion instead.)
-        BackHandler(enabled = drawer.isOpen && peek == null) { drawer.close() }
+        // After the browser, so it wins over the handlers inside it while the
+        // spaces are open. The gesture is the drawer's; back leaves the spaces.
+        PredictiveBackHandler(enabled = drawer.isOpen && peek == null) { progress ->
+            try {
+                progress.collect { event ->
+                    drawer.track(-event.progress * drawer.travelPx * 0.35f)
+                }
+                drawer.close()
+            } catch (cancelled: CancellationException) {
+                drawer.endTracking(0f)
+                throw cancelled
+            }
+        }
 
         // Back with a preview up closes the preview first.
         BackHandler(enabled = peek != null) { peekCloseRequest += 1 }

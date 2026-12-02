@@ -940,22 +940,6 @@ fun MiniBrowserScreen(
                         },
                     )
                 }
-                // The right screen edge is the spaces' grip, on a page as on the
-                // deck. Android gives that edge to the back gesture, so without
-                // it a leftward drag from the edge closes the page; the grip's
-                // strip is excluded from the system gesture, and the page stays.
-                // No handle is drawn over the page: the deck already shows it.
-                if (drawer != null && !pageFloats && !showOverview) {
-                    DrawerGrip(
-                        drawer = drawer,
-                        showsHandle = false,
-                        width = 24.dp,
-                        height = 192.dp,
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .zIndex(3f),
-                    )
-                }
             }
         }
 

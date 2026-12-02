@@ -488,6 +488,7 @@ struct MiniBrowserView: View {
             .overlay { LinkPeekPresenter(pages: pages, scheme: scheme) }
             .modifier(BrowserDialogPresenter(model: model))
             .modifier(BrowserHistoryPresenter(isPresented: $historyShown, onOpen: openVisit))
+            .modifier(PageTranslationTask(translator: model.translation))
             .confirmationDialog(
                 Text("kept.close_all_title"),
                 isPresented: $confirmCloseAll,

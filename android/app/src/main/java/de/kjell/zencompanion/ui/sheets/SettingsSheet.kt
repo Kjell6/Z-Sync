@@ -210,6 +210,16 @@ fun SettingsSheet(
                 }
                 return@ZenSheet
             }
+            SettingsPage.TRANSLATION -> {
+                SettingsSubpage(
+                    title = stringResource(R.string.settings_translation),
+                    onBack = { page = page.parent },
+                    onDone = onDone,
+                ) {
+                    SettingsTranslationBody()
+                }
+                return@ZenSheet
+            }
             SettingsPage.ADD_ENGINE -> {
                 // On success the screen calls onBack, which leads to Search.
                 SettingsAddSearchEngineScreen(
@@ -256,6 +266,7 @@ fun SettingsSheet(
                 onOpenSearch = { page = SettingsPage.SEARCH },
                 onOpenPages = { page = SettingsPage.PAGES },
                 onOpenPrivacy = { page = SettingsPage.PRIVACY },
+                onOpenTranslation = { page = SettingsPage.TRANSLATION },
             )
 
             SettingsLayoutSection(
@@ -475,7 +486,7 @@ private fun SettingsSaveKindCard(
 
 /** Which screen the sheet shows; [parent] is where Back leads. */
 private enum class SettingsPage {
-    MAIN, SEARCH, PAGES, PRIVACY, ADD_ENGINE;
+    MAIN, SEARCH, PAGES, PRIVACY, TRANSLATION, ADD_ENGINE;
 
     val parent: SettingsPage
         get() = if (this == ADD_ENGINE) SEARCH else MAIN

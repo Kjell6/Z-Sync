@@ -145,7 +145,13 @@ struct SiteSettingsControls: View {
     let host: String
     /// The page's answers: a private page's never reach the phone's.
     let permissions: SitePermissionStore
+    /// The site's own translation rule, in memory on a private page.
+    let rules: SiteTranslationRules
+    /// Only a page this app can translate is offered the choice.
+    let canTranslate: Bool
     let scheme: ColorScheme
+    /// The site's new translation rule, for the page currently open.
+    var onTranslationRuleChange: (SiteTranslationRule) -> Void = { _ in }
     /// The page reloads so the new switches apply to it.
     var onChange: () -> Void
 
@@ -169,10 +175,66 @@ struct SiteSettingsControls: View {
 
             SitePermissionRows(host: host, store: permissions)
 
+            if canTranslate {
+                SiteTranslationRow(host: host, rules: rules, onRuleChange: onTranslationRuleChange)
+            }
+
             Text("site_settings.footer \(site)")
                 .zenFont(13, design: .rounded)
                 .foregroundStyle(Color.primary.opacity(0.6))
                 .padding(.horizontal, 4)
+        }
+    }
+}
+
+/// Whether this site is translated on its own, in the same menu shape as the
+/// permission rows: Default follows the switch in Settings.
+private struct SiteTranslationRow: View {
+    let host: String
+    let rules: SiteTranslationRules
+    let onRuleChange: (SiteTranslationRule) -> Void
+
+    var body: some View {
+        let current = rules.rule(for: host)
+        HStack(spacing: 14) {
+            Image(systemName: "translate")
+                .zenFont(16)
+                .foregroundStyle(Color.primary.opacity(0.6))
+                .frame(width: 20)
+            Text("browser.translate.site")
+                .zenFont(16, weight: .medium, design: .rounded)
+            Spacer()
+            Menu {
+                option(.default, current: current)
+                option(.always, current: current)
+                option(.never, current: current)
+            } label: {
+                Text(Self.title(of: current))
+                    .zenFont(15, design: .rounded)
+                    .foregroundStyle(Color.primary.opacity(0.6))
+            }
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func option(_ rule: SiteTranslationRule, current: SiteTranslationRule) -> some View {
+        Button {
+            rules.set(rule, for: host)
+            onRuleChange(rule)
+        } label: {
+            if rule == current {
+                Label { Text(Self.title(of: rule)) } icon: { Image(systemName: "checkmark") }
+            } else {
+                Text(Self.title(of: rule))
+            }
+        }
+    }
+
+    private static func title(of rule: SiteTranslationRule) -> LocalizedStringKey {
+        switch rule {
+        case .default: "browser.translate.site.default"
+        case .always: "browser.translate.site.always"
+        case .never: "browser.translate.site.never"
         }
     }
 }

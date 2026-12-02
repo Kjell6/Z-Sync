@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 
 // MARK: - Settings sheet
 
@@ -303,6 +304,25 @@ struct SettingsSheet: View {
                     }
                 }
                 .buttonStyle(PressedButtonStyle())
+
+                // Nothing to choose where the engine cannot run: on iOS 17 the
+                // row is absent, as the browser's translate row is.
+                if PageTranslator.isAvailable {
+                    SettingsHairline(scheme: scheme)
+
+                    NavigationLink {
+                        TranslationSettingsPage(model: model, scheme: scheme)
+                    } label: {
+                        SettingsRow(
+                            title: "settings.translation",
+                            systemImage: "translate",
+                            scheme: scheme
+                        ) {
+                            SettingsChevron(scheme: scheme)
+                        }
+                    }
+                    .buttonStyle(PressedButtonStyle())
+                }
             }
             .liftCard(scheme)
         }
@@ -623,6 +643,137 @@ private struct PagesSettingsPage: View {
             .liftCard(scheme)
         }
     }
+}
+
+/// Translation: the language pages go into, and whether they are translated
+/// as they load. Both are the reader's own choices on this phone.
+private struct TranslationSettingsPage: View {
+    @Bindable var model: SettingsModel
+    let scheme: ColorScheme
+
+    /// The engine's languages, in English name order; empty until they load.
+    @State private var languages: [TranslationLanguageOption] = []
+
+    var body: some View {
+        SettingsSubpage(title: "settings.translation", scheme: scheme) {
+            VStack(spacing: 0) {
+                SettingsRow(title: "settings.translation.target", systemImage: "character.bubble", scheme: scheme) {
+                    Menu {
+                        Button {
+                            model.translationTargetLanguage = ""
+                        } label: {
+                            if model.translationTargetLanguage.isEmpty {
+                                Label { Text(phoneLanguageLabel) } icon: { Image(systemName: "checkmark") }
+                            } else {
+                                Text(phoneLanguageLabel)
+                            }
+                        }
+                        ForEach(languages) { language in
+                            Button {
+                                model.translationTargetLanguage = language.code
+                            } label: {
+                                if chosenTarget == language.code {
+                                    Label { Text(language.name) } icon: { Image(systemName: "checkmark") }
+                                } else {
+                                    Text(language.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        SettingsMenuValue(text: targetName, scheme: scheme)
+                    }
+                }
+
+                SettingsHairline(scheme: scheme)
+
+                SettingsToggleRow(
+                    title: "settings.translation.auto",
+                    systemImage: "text.page",
+                    scheme: scheme,
+                    isOn: $model.translatePagesAutomatically
+                )
+            }
+            .liftCard(scheme)
+
+            Text("settings.translation.footer")
+                .zenFont(13, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.6))
+                .padding(.horizontal, 4)
+        }
+        .task { await loadLanguages() }
+    }
+
+    /// "Phone language (German)": the default, and the language a new install
+    /// translates into.
+    private var phoneLanguageLabel: String {
+        String(
+            format: String(localized: "settings.translation.phone_language"),
+            PageLanguage.displayName(for: PageTranslationTarget.device.languageCode)
+        )
+    }
+
+    /// What the picker shows: the chosen language, or the phone's own.
+    private var targetName: String {
+        guard let chosen = chosenTarget else {
+            return PageLanguage.displayName(for: PageTranslationTarget.device.languageCode)
+        }
+        return languages.first { $0.code.caseInsensitiveCompare(chosen) == .orderedSame }?.name
+            ?? PageLanguage.displayName(for: chosen)
+    }
+
+    /// The stored choice, spelled the way the picker lists it: a stored plain
+    /// "zh" is Simplified Chinese, which is what Apple translates it as.
+    private var chosenTarget: String? {
+        let stored = model.translationTargetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stored.isEmpty else { return nil }
+        return PageTranslationTarget(languageCode: stored).languageCode
+    }
+
+    /// Apple's list of languages, once per visit. One entry per language and
+    /// script: Traditional and Simplified Chinese are two targets, not one.
+    private func loadLanguages() async {
+        guard #available(iOS 18.0, *) else { return }
+        let supported = await LanguageAvailability().supportedLanguages
+        var seen = Set<String>()
+        var options: [TranslationLanguageOption] = []
+        for language in supported {
+            guard let identifier = Self.identifier(of: language),
+                  let code = PageLanguage.translationTarget(of: identifier),
+                  seen.insert(code.lowercased()).inserted else { continue }
+            options.append(TranslationLanguageOption(code: code, name: Self.englishName(of: code)))
+        }
+        options.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        languages = options
+    }
+
+    /// The language and the script Apple lists it with, when that is a script
+    /// the language is not always written in: `Locale.Language.script` also
+    /// names the only script a language has ("Latn" for German), which no
+    /// reader picks.
+    private static func identifier(of language: Locale.Language) -> String? {
+        guard let code = language.languageCode?.identifier.lowercased(), !code.isEmpty else { return nil }
+        let usual = Locale.Language(identifier: code).script?.identifier
+        guard let script = language.script?.identifier, script != usual else { return code }
+        let lowercased = script.lowercased()
+        return "\(code)-\(lowercased.prefix(1).uppercased() + lowercased.dropFirst())"
+    }
+
+    /// English names, so the list reads the same whatever the phone's language.
+    private static func englishName(of identifier: String) -> String {
+        let locale = Locale(identifier: "en")
+        if let name = locale.localizedString(forIdentifier: identifier) { return name }
+        let code = PageLanguage.baseCode(of: identifier) ?? identifier
+        return locale.localizedString(forLanguageCode: code) ?? code
+    }
+}
+
+/// One language the engine can translate into.
+private struct TranslationLanguageOption: Identifiable, Equatable {
+    let code: String
+    /// The name in English.
+    let name: String
+
+    var id: String { code }
 }
 
 /// Privacy & blocking: the three blocking switches for every site, and

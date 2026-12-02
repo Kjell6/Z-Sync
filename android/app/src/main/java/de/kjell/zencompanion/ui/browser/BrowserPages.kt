@@ -22,15 +22,22 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.BrowserSettings
+import de.kjell.zencompanion.data.InMemorySiteTranslationRules
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.OpenPagesStore
 import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.data.SitePermissions
+import de.kjell.zencompanion.data.SiteTranslationRule
+import de.kjell.zencompanion.data.SiteTranslationRules
+import de.kjell.zencompanion.data.SiteTranslationRulesStore
 import de.kjell.zencompanion.data.historyAddress
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserRepository
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationFactory
+import de.kjell.zencompanion.ui.browser.translation.PageTranslator
 import de.kjell.zencompanion.ui.components.openURLInApp
+import de.kjell.zencompanion.ui.screens.pageHost
 import de.kjell.zencompanion.util.PageTitle
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -72,6 +79,15 @@ class PageSession(
     val viewModel: MiniBrowserViewModel,
     /** The address a page without history loads when it first gets a WebView. */
     var startUrl: String,
+    translationFactory: PageTranslationFactory,
+    /** The pages' scope: a translation outlives a rotation, like the page. */
+    translationScope: CoroutineScope,
+    /**
+     * Whether this page's tab is the active one. The download question is only
+     * shown on the page on screen, so it is asked when the run would claim the
+     * pair; [PageSession.onScreen] says nothing covers its view then.
+     */
+    isActive: () -> Boolean = { true },
 ) {
     private val main = Handler(Looper.getMainLooper())
     val blocker: PageBlocker = run {
@@ -83,6 +99,53 @@ class PageSession(
     }
 
     var webView by mutableStateOf<WebView?>(null)
+    /**
+     * A title the page changed after it loaded. WebChromeClient reports a
+     * title only while the document loads, so the page script's translated
+     * title reaches the bar through here instead. The WebView sets it.
+     */
+    var onLateTitle: ((String) -> Unit)? = null
+    /**
+     * The page's view is on screen: its tab is active and the tab overview is
+     * closed. The active page stays composed behind the overview, so being the
+     * active tab alone does not make the download question showable. The page
+     * stack keeps it current; true until the first frame says otherwise.
+     */
+    @Volatile
+    var onScreen: Boolean = true
+    /**
+     * This page's translation. Alive as long as the page, so a rotation or a
+     * sleeping page keeps what it was translated into.
+     */
+    val translation: PageTranslator = translationFactory.translator(
+        translationScope,
+        { webView },
+        onPageTitle = { title -> onLateTitle?.invoke(title) },
+        isActive = isActive,
+        // The claim point reads both: the tab has to be active and the page
+        // itself uncovered, since the overview or the reader can open while
+        // preparing. The same reader-aware condition guards the dialog.
+        isVisible = { onScreen && viewModel.state.value.readerArticle == null },
+        // A request that waited behind an undo is replayed only while the
+        // site still allows it; another tab may have marked it Never.
+        currentSiteRule = {
+            val url = webView?.url ?: viewModel.state.value.currentUrl
+            pageHost(url)?.let(translationRules::rule) ?: SiteTranslationRule.DEFAULT
+        },
+        // The address the page shows now: the site's cache is keyed by it, so
+        // Back, a reload and the site's next page read what this one learned.
+        // A private page has no site there: what it reads must not reach the
+        // cache that normal pages share, so it keeps nothing.
+        site = {
+            if (isPrivate) null else pageHost(webView?.url ?: viewModel.state.value.currentUrl)
+        },
+        // The page's host, private or not: the tab remembers the site it
+        // translated, and that memory is its own, never written down.
+        siteHost = { pageHost(webView?.url ?: viewModel.state.value.currentUrl) },
+        // Find reads its own match count off the page, so a run has to cover
+        // all of it while the bar is up, not only what is on screen.
+        isFinding = { viewModel.state.value.findVisible },
+    )
     /** The page as it last looked, for the overview. */
     var shot by mutableStateOf<ImageBitmap?>(null)
     /** Bumped when [shot] is let go, so a load still under way does not bring it back. */
@@ -116,15 +179,29 @@ class PageSession(
     val isPrivate: Boolean get() = privateProfile != null
     /** A private page's answers: its own, in memory only. */
     private var privateAnswers: SitePermissionStore? = null
+    /** The same for the page's translation rules. */
+    private var privateTranslationRules: SiteTranslationRules? = null
 
     fun makePrivate(profile: String?) {
         privateProfile = profile
         privateAnswers = null
+        privateTranslationRules = null
     }
 
     /** The phone's answers, or this private page's own. */
     val permissions: SitePermissionStore
         get() = if (isPrivate) privateAnswers ?: SitePermissionStore().also { privateAnswers = it } else SitePermissions
+    /**
+     * The phone's translation rules, or this private page's own: a private page
+     * reads nothing from the saved ones and writes nothing back. The global
+     * settings (target language, automatic) still apply to it.
+     */
+    val translationRules: SiteTranslationRules
+        get() = if (isPrivate) {
+            privateTranslationRules ?: InMemorySiteTranslationRules().also { privateTranslationRules = it }
+        } else {
+            SiteTranslationRulesStore
+        }
     /** The address last put in the history, so a reload or a wake is no new visit. */
     var lastVisit: String? = null
     /** The page's open questions, oldest first. Shown while it is on screen. */
@@ -237,6 +314,15 @@ class BrowserPages(
     private val sessions = HashMap<String, PageSession>()
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** One translation per page, built here so its engine loads once. */
+    private val translationFactory = PageTranslationFactory(context)
+
+    /**
+     * Translation runs with the pages, not the screen: a rotation does not stop
+     * it. Made on first use, so pages that never translate never touch Main.
+     */
+    private val translationScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+
     /** One write at a time, so two can't share a temp file or outrun a delete. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val writes = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
@@ -285,7 +371,9 @@ class BrowserPages(
         store.onPageRemoved = { id ->
             live.removeAll { it.id == id }
             recent.removeAll { it.id == id }
-            sessions.remove(id)
+            // A closed page's translation ends with it: no engine left holding
+            // models for text that can never come.
+            sessions.remove(id)?.translation?.reset()
             shotBitmaps.remove(id)
             // A private page takes its website data with it, however it went.
             PrivateBrowsing.releaseAllExcept(profilesInUse())
@@ -329,7 +417,15 @@ class BrowserPages(
             store.pinned(id, url, PageTitle::sameDocument)
             sessions[id]?.let(::holdReleasedShot)
         }
-        val session = PageSession(id, viewModel, page.url)
+        val session = PageSession(
+            id,
+            viewModel,
+            page.url,
+            translationFactory,
+            translationScope,
+            // The download question is only shown on the page on screen.
+            isActive = { active?.id == id },
+        )
         session.makePrivate(page.privateProfile)
         if (page.isKept) {
             // The history file is read once a WebView asks for it ([takeHistory]).
@@ -388,7 +484,7 @@ class BrowserPages(
             currentSpaceId = currentSpaceId,
             isSignedIn = { signedIn },
         )
-        val session = PageSession(id, viewModel, url)
+        val session = PageSession(id, viewModel, url, translationFactory, translationScope)
         session.opensWithSearch = false
         // A link from a private page is previewed privately, in that page's
         // own profile, so it sees the same sign-ins and leaves nothing behind.
@@ -514,6 +610,9 @@ class BrowserPages(
     /** The page leaves the screen: its sound stops and its pin goes through. */
     private fun leaveScreen(id: String?) {
         val session = id?.let { sessions[it] } ?: return
+        // Off screen at once, even before the next frame says so: the download
+        // question may not be claimed by a page the reader has left.
+        session.onScreen = false
         session.viewModel.commitPendingPinSave()
         session.viewModel.collapseMenu()
         saveHistory(session)
@@ -587,6 +686,9 @@ class BrowserPages(
     }
 
     fun closeAll() {
+        // Every page's translation ends before its session goes: closing all
+        // pages is not a reset, so nothing of the old tab stays on the scope.
+        sessions.values.forEach { it.translation.reset() }
         store.closeAll()
         live.clear()
         recent.clear()
@@ -621,10 +723,24 @@ class BrowserPages(
         if (session.webView === view) {
             session.dismissPrompts()
             saveHistory(session)
+            // The document goes with this view: no engine may stay holding
+            // models for messages a page without a view cannot send.
+            session.translation.reset()
             session.webView = null
             // A file the page was still reading has nowhere to land now.
             onPageLeft?.invoke(session.id)
         }
+    }
+
+    /**
+     * The renderer of [session]'s page is gone. The view is still the session's
+     * here, so the engine is looking at the document that just died: it ends
+     * with it instead of waiting for it to come back.
+     */
+    fun rendererGone(session: PageSession) {
+        session.translation.reset()
+        session.webView = null
+        session.webViewGeneration++
     }
 
     /**

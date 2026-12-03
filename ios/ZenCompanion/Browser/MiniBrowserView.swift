@@ -1754,24 +1754,7 @@ private extension MiniBrowserView {
     }
 
     private func pinNoticeToast(_ text: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: model.pinNoticeSymbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.primary)
-
-            Text(text)
-                .zenFont(16, weight: .semibold, design: .rounded)
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-        }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 48)
-        .liquidGlassCapsule(interactive: true)
-        .floatingGlassShadow(scheme: scheme)
-        .transition(.asymmetric(
-            insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.95)),
-            removal: .move(edge: .bottom).combined(with: .opacity)
-        ))
+        BrowserPlainNoticeView(text: text, symbol: model.pinNoticeSymbol, scheme: scheme)
     }
 
     // MARK: - Download Capsule
@@ -2063,6 +2046,36 @@ struct BrowserActionNoticeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Dismiss"))
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+        .liquidGlassCapsule(interactive: true)
+        .floatingGlassShadow(scheme: scheme)
+        .transition(.asymmetric(
+            insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.95)),
+            removal: .move(edge: .bottom).combined(with: .opacity)
+        ))
+    }
+}
+
+/// The browser's plain toast, drawn above the bottom chrome: a refusal or a
+/// dead end with no action to take (an app link nothing can open). Shared with
+/// the preview card, which has no chrome of its own to draw one on.
+struct BrowserPlainNoticeView: View {
+    let text: String
+    let symbol: String
+    let scheme: ColorScheme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.primary)
+
+            Text(text)
+                .zenFont(16, weight: .semibold, design: .rounded)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 48)

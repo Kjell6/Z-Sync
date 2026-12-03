@@ -211,11 +211,28 @@ private struct SpacePeekCard: View {
                         onDismiss: { peek.dismissActionNotice() }
                     )
                     .padding(.horizontal, 16)
+                    // The browser puts its action notice above the plain one;
+                    // keep that order when both are up.
+                    .padding(.bottom, peek.pinNotice == nil ? 16 : 72)
+                    .zIndex(2)
+                }
+
+                // Plain notices (a tapped app link nothing can open) have no
+                // chrome to sit above in here, so the card draws the browser's
+                // toast itself. It auto-dismisses in the model as it always did.
+                if let text = peek.pinNotice {
+                    BrowserPlainNoticeView(
+                        text: text,
+                        symbol: peek.pinNoticeSymbol,
+                        scheme: scheme
+                    )
+                    .padding(.horizontal, 16)
                     .padding(.bottom, 16)
                     .zIndex(1)
                 }
             }
             .animation(.spring(response: 0.38, dampingFraction: 0.86), value: peek.actionNotice?.id)
+            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: peek.pinNotice)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(shape)
             .shadow(color: .black.opacity(0.35), radius: 30, y: 12)

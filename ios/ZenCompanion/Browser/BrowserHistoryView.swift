@@ -1,27 +1,19 @@
 import SwiftUI
 
-/// The pages opened in this browser, newest first and grouped by day. One card
-/// per day, app colours only, and the list's own swipe to delete an entry.
+/// The browsing history page of the archive: the pages opened in this
+/// browser, newest first and grouped by day. One card per day, app colours
+/// only, and the list's own swipe to delete an entry.
+///
+/// It is pushed inside the archive sheet's navigation stack, behind the "…"
+/// menu, so it keeps no stack and no Done of its own: the sheet owns both.
 struct BrowserHistoryView: View {
-    /// Opens the picked page: in the page behind the sheet, or in a new one
-    /// when the overview came up without a page.
+    /// Opens the picked page; the archive sheet closes itself around the call.
     var onOpen: (BrowserVisit) -> Void
-    /// Opens a page from "Recently closed" as a new one; the archive sheet
-    /// closes itself around the call.
-    var onOpenClosed: (ClosedPage) -> Void = { _ in }
-    /// Shown inside the archive sheet's own navigation stack: no stack of its
-    /// own, no title and no Done, which the sheet keeps.
-    var embedded = false
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var query = ""
 
-    /// Closed pages stand above the history; the rest are a tap away.
-    private static let closedShown = 5
-
     private var store: BrowserHistoryStore { .shared }
-    private var closed: ClosedPagesStore { .shared }
 
     private var days: [(day: Date, visits: [BrowserVisit])] {
         let calendar = Calendar.current
@@ -29,61 +21,35 @@ struct BrowserHistoryView: View {
         return grouped.keys.sorted(by: >).map { ($0, grouped[$0] ?? []) }
     }
 
-    /// The search field looks through the history; the closed pages keep their
-    /// own list behind "Show all".
-    private var closedEntries: [ClosedPage] {
-        query.isEmpty ? closed.entries : []
-    }
-
     var body: some View {
-        if embedded {
-            pane
-        } else {
-            NavigationStack { pane }
-        }
-    }
-
-    private var pane: some View {
         content
             .background(Palette.groupedBackground(scheme).ignoresSafeArea())
-            .navigationTitle(embedded ? Text(verbatim: "") : Text("history.title"))
+            .navigationTitle(Text(verbatim: "History"))
             .navigationBarTitleDisplayMode(.inline)
+            // Always, not automatic: inside the sheet the drawer otherwise
+            // stayed hidden in portrait, leaving no way to search the history.
             .searchable(
                 text: $query,
-                placement: .navigationBarDrawer(displayMode: .automatic),
+                placement: .navigationBarDrawer(displayMode: .always),
                 prompt: Text("history.search")
             )
-            .toolbar {
-                if !embedded {
-                    ToolbarItem(placement: .confirmationAction) {
-                        ToolbarIconButton(systemName: "xmark", accessibilityKey: "common.done") {
-                            dismiss()
-                        }
-                    }
-                }
-            }
     }
 
     @ViewBuilder
     private var content: some View {
-        let days = days
-        let closed = closedEntries
-        if days.isEmpty && closed.isEmpty {
+        if days.isEmpty {
             emptyState
         } else {
             // A List, not a stack of cards: the swipe to delete an entry is the
             // system's own, and only a List has it.
             List {
-                if !closed.isEmpty {
-                    recentlyClosedSection(closed)
-                }
                 ForEach(days, id: \.day) { group in
                     Section {
                         ForEach(group.visits) { visit in
                             row(visit)
                         }
                     } header: {
-                        dayLabel(group.day)
+                        ArchiveDayHeader(day: group.day)
                     }
                 }
             }
@@ -93,60 +59,10 @@ struct BrowserHistoryView: View {
         }
     }
 
-    /// The pages the browser closed, newest first, above the history. Five
-    /// stand here; the rest open on a list of their own.
-    private func recentlyClosedSection(_ entries: [ClosedPage]) -> some View {
-        Section {
-            ForEach(entries.prefix(Self.closedShown)) { page in
-                SwipeToDeleteRow(
-                    scheme: scheme,
-                    onOpen: { onOpenClosed(page) },
-                    onDelete: { closed.remove(id: page.id) }
-                ) {
-                    ClosedPageRow(page: page)
-                }
-                .listRowBackground(Palette.cell(scheme))
-                .listRowSeparatorTint(Palette.separator(scheme))
-            }
-            if entries.count > Self.closedShown {
-                NavigationLink {
-                    ClosedPagesView(onOpen: onOpenClosed)
-                } label: {
-                    Text("archive.show_all")
-                        .zenFont(15, weight: .medium, design: .rounded)
-                        .foregroundStyle(Palette.ink(scheme))
-                }
-                .listRowBackground(Palette.cell(scheme))
-                .listRowSeparatorTint(Palette.separator(scheme))
-            }
-        } header: {
-            sectionLabel("archive.recently_closed")
-        }
-    }
-
-    private func sectionLabel(_ title: LocalizedStringKey) -> some View {
-        Text(title)
-            .zenFont(12, weight: .semibold, design: .rounded)
-            .tracking(0.8)
-            .foregroundStyle(Palette.ink(scheme).opacity(0.4))
-            .textCase(nil)
-    }
-
-    private func dayLabel(_ day: Date) -> some View {
-        Text(verbatim: HistoryDayHeader.text(for: day))
-            .zenFont(12, weight: .semibold, design: .rounded)
-            .tracking(0.8)
-            .foregroundStyle(Palette.ink(scheme).opacity(0.4))
-            .textCase(nil)
-    }
-
     private func row(_ visit: BrowserVisit) -> some View {
         SwipeToDeleteRow(
             scheme: scheme,
-            onOpen: {
-                onOpen(visit)
-                dismiss()
-            },
+            onOpen: { onOpen(visit) },
             onDelete: { store.remove(visit) }
         ) {
             HStack(spacing: 12) {
@@ -187,6 +103,22 @@ struct BrowserHistoryView: View {
                 .padding(.horizontal, 32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The day above a group of archive rows, shared by the closed tabs and the
+/// history so both screens read alike.
+struct ArchiveDayHeader: View {
+    let day: Date
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text(verbatim: HistoryDayHeader.text(for: day))
+            .zenFont(12, weight: .semibold, design: .rounded)
+            .tracking(0.8)
+            .foregroundStyle(Palette.ink(scheme).opacity(0.4))
+            .textCase(nil)
     }
 }
 

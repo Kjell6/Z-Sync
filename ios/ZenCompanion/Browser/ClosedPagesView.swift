@@ -39,9 +39,11 @@ struct ClosedPageRow: View {
     }
 }
 
-/// Every page in "Recently closed", for the "Show all" row under the newest
-/// few. It is pushed inside the archive sheet's own navigation stack, so it
-/// carries no stack of its own.
+/// The archive's first screen: every page this phone closed, newest first and
+/// grouped under the day it closed.
+///
+/// It is the archive sheet's root, so it builds no navigation stack of its
+/// own and leaves the title to the sheet; the history is pushed on top of it.
 struct ClosedPagesView: View {
     /// Opens a page as a new one, out of the list.
     var onOpen: (ClosedPage) -> Void
@@ -50,45 +52,80 @@ struct ClosedPagesView: View {
 
     private var store: ClosedPagesStore { .shared }
 
+    /// Today, yesterday, and so on, each holding the pages closed that day.
+    /// `entries` is newest first, so every day keeps that order.
+    private var days: [(day: Date, pages: [ClosedPage])] {
+        let calendar = Calendar.current
+        let grouped = Dictionary(grouping: store.entries) {
+            calendar.startOfDay(for: $0.closedAt)
+        }
+        return grouped.keys.sorted(by: >).map { ($0, grouped[$0] ?? []) }
+    }
+
     var body: some View {
         content
             .background(Palette.groupedBackground(scheme).ignoresSafeArea())
-            .navigationTitle(Text("archive.recently_closed"))
-            .navigationBarTitleDisplayMode(.inline)
     }
 
     @ViewBuilder
     private var content: some View {
         if store.entries.isEmpty {
-            VStack(spacing: 10) {
-                Image(systemName: "archivebox")
-                    .font(.system(size: 30, weight: .medium))
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.3))
-                Text("archive.empty")
-                    .zenFont(15, weight: .medium, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.55))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            emptyState
         } else {
             // A List, not a stack of cards: the rows keep the card's shape and
             // the swipe to delete an entry stays inside it.
             List {
-                ForEach(store.entries) { page in
-                    SwipeToDeleteRow(
-                        scheme: scheme,
-                        onOpen: { onOpen(page) },
-                        onDelete: { store.remove(id: page.id) }
-                    ) {
-                        ClosedPageRow(page: page)
+                Section { heading }
+                ForEach(days, id: \.day) { group in
+                    Section {
+                        ForEach(group.pages) { page in
+                            row(page)
+                        }
+                    } header: {
+                        ArchiveDayHeader(day: group.day)
                     }
-                    .listRowBackground(Palette.cell(scheme))
-                    .listRowSeparatorTint(Palette.separator(scheme))
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
         }
+    }
+
+    /// The screen's own heading, above the day headers. English, like the rest
+    /// of the app. It scrolls away with the rows; the sheet's bar keeps "Archive".
+    private var heading: some View {
+        Text(verbatim: "Closed Tabs")
+            .zenFont(22, weight: .semibold, design: .rounded)
+            .foregroundStyle(Palette.ink(scheme))
+            .accessibilityAddTraits(.isHeader)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
+    }
+
+    private func row(_ page: ClosedPage) -> some View {
+        SwipeToDeleteRow(
+            scheme: scheme,
+            onOpen: { onOpen(page) },
+            onDelete: { store.remove(id: page.id) }
+        ) {
+            ClosedPageRow(page: page)
+        }
+        .listRowBackground(Palette.cell(scheme))
+        .listRowSeparatorTint(Palette.separator(scheme))
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "archivebox")
+                .font(.system(size: 30, weight: .medium))
+                .foregroundStyle(Palette.ink(scheme).opacity(0.3))
+            Text(verbatim: "No closed tabs")
+                .zenFont(15, weight: .medium, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.55))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

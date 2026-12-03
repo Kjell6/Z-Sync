@@ -2089,9 +2089,9 @@ struct BrowserPlainNoticeView: View {
 }
 
 /// The browser's archive, over whatever is on screen: a page or the overview.
-/// One sheet with both sides: this phone's history and closed pages, and the
-/// Zen archive. A modifier of its own so the browser's body stays one
-/// expression the type checker can still read.
+/// One sheet with this phone's closed tabs, and the history behind its "…"
+/// menu. A modifier of its own so the browser's body stays one expression the
+/// type checker can still read.
 private struct BrowserArchivePresenter: ViewModifier {
     @Binding var isPresented: Bool
     var allSpaces: [ZenSpace]

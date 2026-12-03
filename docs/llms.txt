@@ -7,7 +7,7 @@
 - An independent companion app for people who use Zen Browser on the desktop and want the same tabs, spaces, folders and essentials on their phone.
 - It syncs over Firefox Sync, using the user's own Mozilla account. There is no Z-Sync server in between.
 - Changes travel both ways: a tab saved on the phone appears in the desktop browser, and the other way round.
-- Free, ad-free, open source under the MIT licence.
+- Free, ad-free, open source under the GNU GPL v3.
 
 ## Facts
 

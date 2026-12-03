@@ -53,7 +53,7 @@ Z-Sync is free and ad-free. If you'd like to say thanks:
 
 ## License
 
-Copyright (c) 2026 Kjell Behrends. [MIT License](LICENSE).
+Copyright (c) 2026 Kjell Behrends. [GNU GPL v3](LICENSE). The Z-Sync name, logo and app icon are not covered by the license; forks must ship under their own name and icon. Details, and the MIT License of versions before 2 December 2026, are in [NOTICE.md](NOTICE.md).
 
 Icons from Zen Browser are [MPL 2.0](https://www.mozilla.org/MPL/2.0/).
 

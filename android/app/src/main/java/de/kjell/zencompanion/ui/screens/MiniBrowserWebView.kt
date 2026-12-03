@@ -19,6 +19,8 @@ import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -192,6 +194,12 @@ internal fun MiniBrowserWebView(
     forceDark: Boolean,
     /** Always, or only while the device itself is dark. */
     forceDarkSchedule: ForceDarkSchedule,
+    /**
+     * Answer a page's JavaScript dialogs with the fallback answer and show
+     * none. A preview card does this: a native dialog would cover the card,
+     * and the page it belongs to with it.
+     */
+    answerJavaScriptDialogsInline: Boolean = false,
 ) {
     // The factory runs once; read the live callbacks instead of the first values.
     val addressFocused by rememberUpdatedState(isAddressFocused)
@@ -734,6 +742,58 @@ internal fun MiniBrowserWebView(
                     )
                 }
                 webChromeClient = object : WebChromeClient() {
+                    // The fallback answer for a preview: alert is acknowledged,
+                    // confirm is false, prompt is null, and leaving is allowed.
+                    // The normal browser keeps its native dialogs.
+                    override fun onJsAlert(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?,
+                    ): Boolean {
+                        if (!answerJavaScriptDialogsInline) return super.onJsAlert(view, url, message, result)
+                        result?.confirm()
+                        return true
+                    }
+
+                    override fun onJsConfirm(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?,
+                    ): Boolean {
+                        if (!answerJavaScriptDialogsInline) return super.onJsConfirm(view, url, message, result)
+                        result?.cancel()
+                        return true
+                    }
+
+                    override fun onJsPrompt(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        defaultValue: String?,
+                        result: JsPromptResult?,
+                    ): Boolean {
+                        if (!answerJavaScriptDialogsInline) {
+                            return super.onJsPrompt(view, url, message, defaultValue, result)
+                        }
+                        result?.cancel()
+                        return true
+                    }
+
+                    override fun onJsBeforeUnload(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?,
+                    ): Boolean {
+                        if (!answerJavaScriptDialogsInline) {
+                            return super.onJsBeforeUnload(view, url, message, result)
+                        }
+                        result?.confirm()
+                        return true
+                    }
+
                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                         onProgressChange(newProgress / 100f)
                     }

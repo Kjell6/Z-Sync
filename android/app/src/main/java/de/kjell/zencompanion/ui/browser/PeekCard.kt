@@ -367,6 +367,9 @@ fun SpacePeekOverlay(
                         pageThemeColor = state.siteThemeColor,
                         savedHistory = { null },
                         takePopup = { null },
+                        // The card answers the page's alert/confirm/prompt
+                        // itself, as iOS does: nothing may cover the preview.
+                        answerJavaScriptDialogsInline = true,
                         onWebViewCreated = { peek.webView = it },
                         onWebViewReleased = { peek.webView = null },
                         onOpenPopup = { message, _ -> peek.openPopupInPlace(message) },

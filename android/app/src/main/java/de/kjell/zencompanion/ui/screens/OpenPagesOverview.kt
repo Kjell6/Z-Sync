@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -116,6 +117,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /**
@@ -324,6 +326,12 @@ internal fun OpenPagesOverview(
         )
     }
     var liftedId by remember { mutableStateOf<String?>(null) }
+    /**
+     * The card a fling's spring is still settling on, while one is. A spring
+     * left to run would carry the cards on inside the browser card while the
+     * spaces move it aside, so the drawer ends it here ([stopDeckSettle]).
+     */
+    var settleTarget by remember { mutableStateOf<Float?>(null) }
     /** The card already on its way out: nothing may throw a second one after it. */
     var throwingId by remember { mutableStateOf<String?>(null) }
     val lift = remember { DragValue(0f) }
@@ -339,7 +347,28 @@ internal fun OpenPagesOverview(
 
     LaunchedEffect(cards.size) {
         val last = (cards.size - 1).coerceAtLeast(0).toFloat()
-        if (focus.value > last) focus.snap(last)
+        if (focus.value > last) {
+            settleTarget = null
+            focus.snap(last)
+        }
+    }
+
+    /** Ends a fling still on its way, on the card it was going to. */
+    fun stopDeckSettle() {
+        val target = settleTarget ?: return
+        settleTarget = null
+        focus.snap(target)
+    }
+
+    // A flick can still be settling when the spaces are grabbed: the deck ends
+    // it at once, so the cards do not glide on inside the browser card while
+    // the drawer slides it aside. Watched as a snapshot flow, so a swipe never
+    // recomposes the deck.
+    LaunchedEffect(drawer) {
+        val spaces = drawer ?: return@LaunchedEffect
+        snapshotFlow { spaces.isTracking || spaces.isOpen }
+            .filter { it }
+            .collect { stopDeckSettle() }
     }
 
     BoxWithConstraints(
@@ -386,6 +415,8 @@ internal fun OpenPagesOverview(
             if (index < 0) return
             throwingId = page.id
             liftedId = page.id
+            // The throw takes the deck's focus over; no fling is left to end.
+            settleTarget = null
             scope.launch {
                 try {
                     launch { gap.animateTo(1f, spring(stiffness = 500f, visibilityThreshold = 0.002f)) }
@@ -538,6 +569,7 @@ internal fun OpenPagesOverview(
                                     }
                                     if (outcome == DeckTouch.TAP) {
                                         touchedIndex?.let { index ->
+                                            settleTarget = null
                                             scope.launch { focus.animateTo(index.toFloat(), DeckOpenSpring) }
                                             onOpen(list[index])
                                         }
@@ -555,7 +587,13 @@ internal fun OpenPagesOverview(
                                     // The last card; with no cards the empty overview's own place.
                                     val last = (list.size - 1).coerceAtLeast(0).toFloat()
                                     if (axis == DeckDrag.UP) liftedId = list[touchedIndex!!].id
+                                    // The finger has the deck again: a fling still
+                                    // settling is over.
+                                    settleTarget = null
                                     var pulledAway = false
+                                    // This finger went on from the last card into the
+                                    // spaces: the drawer is the one moving now.
+                                    var pulledDrawer = false
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         val change = event.changes.firstOrNull { it.id == down.id }
@@ -578,10 +616,17 @@ internal fun OpenPagesOverview(
                                                 val rootX = rootOf(change.position).x
                                                 val pull = (startFocus - last) * heldSpan - (rootX - downRoot.x)
                                                 val spaces = currentDrawer
-                                                if (spaces != null && (pull > 0f || spaces.isTracking)) {
+                                                // Once the spaces move, the swipe is
+                                                // theirs: a finger on the deck must not
+                                                // page it behind a card already sliding
+                                                // aside, and must not track them twice.
+                                                val spacesTakeSwipe =
+                                                    spaces != null && (spaces.isTracking || spaces.progress > 0f)
+                                                if (spaces != null && (pulledDrawer || pull > 0f)) {
+                                                    pulledDrawer = true
                                                     focus.snap(last)
                                                     spaces.track(pull.coerceAtLeast(0f))
-                                                } else {
+                                                } else if (!spacesTakeSwipe) {
                                                     val raw = startFocus - moved.x / heldSpan
                                                     val banded = when {
                                                         raw < 0f -> raw * 0.3f
@@ -615,22 +660,33 @@ internal fun OpenPagesOverview(
                                     when (axis) {
                                         DeckDrag.SIDEWAYS -> {
                                             val spaces = currentDrawer
-                                            if (spaces != null && spaces.isTracking) {
+                                            if (spaces != null && pulledDrawer && spaces.isTracking) {
                                                 // The finger lets the spaces go; the deck rests on
                                                 // its last card, with no coast of its own.
                                                 spaces.endTracking(-speed.x)
                                                 focus.snap(last)
+                                            } else if (spaces != null && (spaces.isTracking || spaces.progress > 0f)) {
+                                                // The spaces own this swipe and settle it
+                                                // themselves: no fling of the deck's own.
                                             } else {
                                                 val cardsPerSecond = -speed.x / heldSpan
                                                 val settled = kotlin.math.round(focus.value)
                                                 val coasted = kotlin.math.round(focus.value + cardsPerSecond * 0.18f)
                                                 val target = coasted.coerceIn(settled - 4f, settled + 4f).coerceIn(0f, last)
+                                                // Told to the spaces, so opening them ends
+                                                // this glide on the card it was going to.
+                                                val mine = target
+                                                settleTarget = mine
                                                 scope.launch {
-                                                    focus.animateTo(
-                                                        target,
-                                                        spring(stiffness = 220f, visibilityThreshold = 0.002f),
-                                                        initialVelocity = cardsPerSecond,
-                                                    )
+                                                    try {
+                                                        focus.animateTo(
+                                                            target,
+                                                            spring(stiffness = 220f, visibilityThreshold = 0.002f),
+                                                            initialVelocity = cardsPerSecond,
+                                                        )
+                                                    } finally {
+                                                        if (settleTarget == mine) settleTarget = null
+                                                    }
                                                 }
                                             }
                                         }
@@ -702,6 +758,7 @@ internal fun OpenPagesOverview(
                         onMenuOpen = { menuCardId = page.id },
                         onMenuDismiss = { menuCardId = null },
                         onOpen = {
+                            settleTarget = null
                             scope.launch { focus.animateTo(index.toFloat(), DeckOpenSpring) }
                             onOpen(page)
                         },

@@ -69,28 +69,25 @@ enum Palette {
             : Color.black.opacity(0.07)
     }
 
+    /// The app's foreground colour: pure white in Dark, pure black in Light.
+    /// It was a warm cream/near-black pair once; the cream is gone from the
+    /// design language, so text and glyphs use the plain iOS extremes now.
     static func ink(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 243 / 255, green: 236 / 255, blue: 230 / 255)
-            : Color(red: 46 / 255, green: 46 / 255, blue: 46 / 255)
+        scheme == .dark ? .white : .black
     }
 
     /// Foreground for content placed on top of `coral` (the brand capsule):
-    /// paper on the dark light-mode brand, near-black on the light dark-mode
-    /// brand. Both hold AA contrast regardless of what shows through the glass.
+    /// white on the dark light-mode brand, black on the light dark-mode brand.
+    /// Both hold AA contrast regardless of what shows through the glass.
     static func onCoral(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 31 / 255, green: 31 / 255, blue: 31 / 255)
-            : Color(red: 243 / 255, green: 236 / 255, blue: 230 / 255)
+        scheme == .dark ? .black : .white
     }
 
-    /// Labels on a filled `ink` pill. A token of its own, not `paper`: the
-    /// paper surface is cooler now, while a label keeps the warm near-white it
-    /// has always had. Its values match `onCoral` — both sit on a filled pill.
+    /// Labels on a filled `ink` pill. Its own token, not `paper`: the label
+    /// follows the foreground, not the surface. Its values match `onCoral` —
+    /// both sit on a filled pill and use iOS's plain white/black pair.
     static func onInk(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 31 / 255, green: 31 / 255, blue: 31 / 255)
-            : Color(red: 243 / 255, green: 236 / 255, blue: 230 / 255)
+        scheme == .dark ? .black : .white
     }
 
     static func lift(_ scheme: ColorScheme) -> Color {

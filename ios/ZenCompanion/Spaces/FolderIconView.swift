@@ -24,16 +24,19 @@ struct ZenFolderSidebarIcon: View {
         Palette.ink(scheme).opacity(0.85)
     }
 
+    /// The folder's own tones keep the cream out of the design language: the
+    /// back flap is a neutral light grey, the front a plain white, both
+    /// matching the iOS surfaces they sit on.
     private var backFillColor: Color {
         scheme == .dark
             ? Color(red: 0.16, green: 0.16, blue: 0.18)
-            : Color(red: 228 / 255, green: 222 / 255, blue: 216 / 255)
+            : Color(red: 229 / 255, green: 229 / 255, blue: 234 / 255)
     }
 
     private var frontFillColor: Color {
         scheme == .dark
             ? Color(red: 0.22, green: 0.22, blue: 0.25)
-            : Color(red: 243 / 255, green: 236 / 255, blue: 230 / 255)
+            : .white
     }
 
     var body: some View {

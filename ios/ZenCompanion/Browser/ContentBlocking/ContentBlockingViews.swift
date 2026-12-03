@@ -32,7 +32,7 @@ private struct BlockingSwitches: View {
     var onCosmeticChange: (Bool) -> Void = { _ in }
     /// Row ink. Inside the browser menu the rows sit on the panel's glass and
     /// follow the menu's own `Color.primary`; every other surface uses the
-    /// app's cream ink.
+    /// app's own ink.
     var ink: Color? = nil
     /// A grouped list passes `Palette.cell`; the menu leaves it nil and keeps
     /// the glass lift.

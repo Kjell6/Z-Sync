@@ -236,7 +236,9 @@ enum SpaceMenuIcon {
         let renderer = UIGraphicsImageRenderer(size: size)
         let clean = icon?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let isDark = scheme == .dark
-        let color: UIColor = inkColor ?? (isDark ? UIColor(red: 243/255, green: 236/255, blue: 230/255, alpha: 1) : UIColor(red: 46/255, green: 46/255, blue: 46/255, alpha: 1))
+        // Mirrors `Palette.ink`: pure white in Dark, pure black in Light. The
+        // warm cream it used to use is no longer part of the design language.
+        let color: UIColor = inkColor ?? (isDark ? .white : .black)
         
         if !clean.isEmpty {
             if let asset = ZenIconView.assetName(for: clean), let img = UIImage(named: asset) {

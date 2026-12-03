@@ -1,5 +1,7 @@
 import XCTest
 import Translation
+import UIKit
+import WebKit
 
 @testable import ZenCompanion
 
@@ -2674,5 +2676,368 @@ final class PageTranslatorTests: XCTestCase {
         XCTAssertNil(PageTranslationMessage.ready(from: ["type": "ready", "run": 0, "translated": 1, "failed": 0]))
         XCTAssertNil(PageTranslationMessage.ready(from: ["type": "ready", "run": 4, "translated": -1, "failed": 0]))
         XCTAssertNil(PageTranslationMessage.ready(from: ["type": "translate", "run": 4, "translated": 1, "failed": 0]))
+    }
+}
+
+// MARK: - Apple's own page translation, in an iOS app running on a Mac
+
+/// Drives the app's real translator with Apple's real `TranslationSession` over
+/// a real `WKWebView`. Apple documents that the iOS Simulator cannot translate,
+/// so this runs only in an iOS app on a Mac (a device also runs it; the skip is
+/// what the simulator run checks).
+///
+/// The languages must already be installed: the test never shows a download
+/// sheet. German → English is the pair the page fixtures use.
+@available(iOS 26.0, *)
+@MainActor
+final class PageTranslationOnMacTests: XCTestCase {
+    /// The page the fixtures live on: the app's cache needs a site, as the
+    /// browser's own tab names one.
+    private static let site = "translation-test.example"
+
+    private struct HarnessError: Error, CustomStringConvertible {
+        let description: String
+        init(_ description: String) { self.description = description }
+    }
+
+    private var webView: WKWebView?
+    private var translators: [PageTranslator] = []
+    private var sessionTasks: [Task<Void, Never>] = []
+
+    override func tearDown() async throws {
+        for translator in translators { translator.reset() }
+        translators.removeAll()
+        for task in sessionTasks { task.cancel() }
+        for task in sessionTasks { _ = await task.value }
+        sessionTasks.removeAll()
+        webView?.stopLoading()
+        webView = nil
+        try await super.tearDown()
+    }
+
+    // MARK: - The pair
+
+    private func requireGermanToEnglishInstalled() async throws {
+        guard ProcessInfo.processInfo.isiOSAppOnMac else {
+            throw XCTSkip("Apple's page translation needs a device or an iOS app on a Mac; the iOS Simulator cannot translate.")
+        }
+        let status = await LanguageAvailability().status(
+            from: Locale.Language(identifier: "de"),
+            to: Locale.Language(identifier: "en")
+        )
+        guard status == .installed else {
+            throw XCTSkip("German → English is \(Self.name(of: status)) on this Mac. Install both in System Settings → General → Language & Region → Translation Languages, then run this test again.")
+        }
+    }
+
+    private static func name(of status: LanguageAvailability.Status) -> String {
+        switch status {
+        case .installed: return "installed"
+        case .supported: return "supported but not installed"
+        case .unsupported: return "unsupported"
+        @unknown default: return "a status this build does not know"
+        }
+    }
+
+    // MARK: - A real page, wired as the browser wires it
+
+    private func makePage(_ html: String) async throws -> (webView: WKWebView, script: PageTranslationScriptRunner, translator: PageTranslator) {
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController = WKUserContentController()
+        let webView = WKWebView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 844),
+            configuration: configuration
+        )
+        // The real script, injected on demand into the browser's own world, and
+        // the real handler posting its requests back to the translator.
+        let script = PageTranslationScriptRunner()
+        script.webView = webView
+        let translator = PageTranslator(
+            script: script,
+            target: PageTranslationTarget(languageCode: "en"),
+            site: { [weak webView] in webView?.url?.host?.lowercased() ?? PageTranslationOnMacTests.site },
+            host: { PageTranslationOnMacTests.site },
+            cache: PageTranslationCache(),
+            preferences: AppServices.preferences,
+            sessionTimeout: .seconds(180)
+        )
+        configuration.userContentController.add(
+            PageTranslationHandler(translator: translator),
+            contentWorld: PageTranslationScriptRunner.world,
+            name: PageTranslationMessage.handlerName
+        )
+        self.webView = webView
+        translators.append(translator)
+        let address = "https://\(Self.site)/page"
+        webView.loadHTMLString(html, baseURL: URL(string: address))
+        guard await waitForDocument(webView, address: address) else {
+            XCTFail("The test page did not finish loading")
+            throw HarnessError("The test page did not finish loading")
+        }
+        return (webView, script, translator)
+    }
+
+    /// Starts the run with the app's own path and hands Apple's session over,
+    /// as `PageTranslationSessionHost` does from `translationTask`.
+    private func startRun(
+        on translator: PageTranslator,
+        automatic: Bool = false
+    ) async throws -> Task<Void, Never> {
+        if automatic {
+            await translator.autoTranslate(trigger: .rules)
+        } else {
+            await translator.translate()
+        }
+        guard let request = translator.request else {
+            XCTFail("The run did not ask for a session; state is \(translator.state)")
+            throw HarnessError("The run did not ask for a session")
+        }
+        let session = TranslationSession(
+            installedSource: Locale.Language(identifier: request.source),
+            target: Locale.Language(identifier: request.target)
+        )
+        let engine = ApplePageTextTranslator(session: session)
+        let task = Task { @MainActor in
+            _ = await translator.resume(with: engine, requestID: request.id)
+        }
+        sessionTasks.append(task)
+        let started = await waitUntil("the run to start", timeout: .seconds(60)) {
+            translator.state == .translating || translator.state == .translated
+        }
+        guard started else {
+            XCTFail("The run never started translating; state is \(translator.state)")
+            throw HarnessError("The run never started translating")
+        }
+        return task
+    }
+
+    private func waitUntil(
+        _ what: String,
+        timeout: Duration = .seconds(30),
+        _ condition: @MainActor () async -> Bool
+    ) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if await condition() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
+    /// A fresh web view's empty document already answers `complete`, so the
+    /// wait also demands the page's own address and some text: the load has
+    /// really happened.
+    private func waitForDocument(
+        _ webView: WKWebView,
+        address: String,
+        timeout: Duration = .seconds(20)
+    ) async -> Bool {
+        let source = "({ ready: document.readyState, href: location.href, "
+            + "text: document.body ? document.body.innerText.length : 0 })"
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if let value = try? await webView.evaluateJavaScript(source),
+               let info = value as? [String: Any],
+               (info["ready"] as? String) == "complete",
+               let href = info["href"] as? String, href.hasPrefix(address),
+               let text = (info["text"] as? NSNumber)?.intValue, text > 0 {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    // MARK: - Reading the page
+
+    private func bodyText(of webView: WKWebView) async -> String? {
+        ((try? await webView.evaluateJavaScript("document.body.innerText")) as? String)
+    }
+
+    private func javaScriptString(_ source: String, in webView: WKWebView) async -> String? {
+        ((try? await webView.evaluateJavaScript(source)) as? String)
+    }
+
+    private func javaScriptInt(_ source: String, in webView: WKWebView) async throws -> Int {
+        let value = try await webView.evaluateJavaScript(source)
+        guard let number = value as? NSNumber else {
+            throw HarnessError("The page answered \(String(describing: value)) instead of a number")
+        }
+        return number.intValue
+    }
+
+    /// Keeps each paragraph's own text in the page world, where the translation
+    /// script (in its own world) cannot see it.
+    private func captureParagraphOriginals(in webView: WKWebView) async {
+        _ = try? await webView.evaluateJavaScript(
+            "window.__pageTranslatorOriginalParagraphs = Array.from(document.querySelectorAll('p'), function (p) { return p.textContent; });"
+        )
+    }
+
+    private func changedParagraphs(in webView: WKWebView) async -> Int {
+        let source = "(window.__pageTranslatorOriginalParagraphs || []).filter("
+            + "function (text, i) { var p = document.querySelectorAll('p')[i]; return p && p.textContent !== text; }"
+            + ").length"
+        return ((try? await webView.evaluateJavaScript(source)) as? NSNumber)?.intValue ?? 0
+    }
+
+    // MARK: - The pages
+
+    private static let germanPage = """
+    <!DOCTYPE html>
+    <html lang="de">
+    <head><meta charset="utf-8"><title>Mein Zuhause</title></head>
+    <body>
+    <h1>Willkommen zu Hause</h1>
+    <p id="intro">Das Haus ist groß und der Garten ist schön. Die Familie wohnt seit vielen Jahren dort und freut sich über die ruhige Straße.</p>
+    <p id="nested">Das <strong>Haus</strong> ist <em>sehr</em> alt und hat viele kleine Fenster.</p>
+    <p id="link">Bitte <a id="more" href="https://example.com/mehr">klicken Sie hier</a>, um mehr über das Haus und den Garten zu erfahren.</p>
+    </body>
+    </html>
+    """
+
+    private static func longGermanPage(paragraphs: Int) -> String {
+        var body = ""
+        for index in 0..<paragraphs {
+            body += "<p id=\"p\(index)\">Absatz Nummer \(index + 1): Das große Haus steht in einem schönen Garten, und viele Bäume wachsen ringsum. Die Familie wohnt seit vielen Jahren dort und freut sich über die ruhige Straße vor der Tür.</p>\n"
+        }
+        return """
+        <!DOCTYPE html>
+        <html lang="de">
+        <head><meta charset="utf-8"><title>Ein langer Text</title></head>
+        <body><h1>Ein langer Text</h1>
+        \(body)</body>
+        </html>
+        """
+    }
+
+    // MARK: - The tests
+
+    func testAPageTranslatesRestoresExactlyAndTranslatesAgainOnAMac() async throws {
+        try await requireGermanToEnglishInstalled()
+        let page = try await makePage(Self.germanPage)
+        let webView = page.webView
+        let translator = page.translator
+
+        let originalBody = await bodyText(of: webView) ?? ""
+        let originalTitle = await javaScriptString("document.title", in: webView) ?? ""
+        XCTAssertFalse(originalBody.isEmpty)
+        XCTAssertEqual(originalTitle, "Mein Zuhause")
+        XCTAssertTrue(originalBody.contains("Haus"))
+
+        // The reader's tap on the translation row.
+        _ = try await startRun(on: translator)
+        // The test's web view is never scrolled by a reader: make the run cover
+        // the whole page, the path the find bar uses in the app.
+        translator.findInPageOpened()
+
+        let translated = await waitUntil("the page to be in English", timeout: .seconds(180)) {
+            let text = await self.bodyText(of: webView) ?? ""
+            return text.contains("house") && text.contains("garden") && !text.contains("Haus")
+        }
+        let body = await bodyText(of: webView) ?? ""
+        XCTAssertTrue(translated, "The page did not translate; body starts: \(body.prefix(400))")
+        XCTAssertFalse(body.contains("Haus"), "German text stayed on the page: \(body.prefix(400))")
+        XCTAssertTrue(body.lowercased().contains("house"))
+        XCTAssertTrue(body.lowercased().contains("garden"))
+        XCTAssertTrue(body.lowercased().contains("click"), "The link text did not translate")
+        XCTAssertTrue(body.lowercased().contains("welcome"), "The heading did not translate")
+
+        let title = await javaScriptString("document.title", in: webView) ?? ""
+        XCTAssertNotEqual(title, "Mein Zuhause", "The document title did not translate")
+        XCTAssertFalse(title.contains("Zuhause"))
+
+        let linkHref = await javaScriptString("document.querySelector('#more')?.getAttribute('href')", in: webView)
+        XCTAssertEqual(linkHref, "https://example.com/mehr", "The link's address changed")
+        let paragraphs = try await javaScriptInt("document.querySelectorAll('p').length", in: webView)
+        XCTAssertEqual(paragraphs, 3, "The page structure changed")
+        let strongCount = try await javaScriptInt("document.querySelectorAll('#nested strong').length", in: webView)
+        let emphasisCount = try await javaScriptInt("document.querySelectorAll('#nested em').length", in: webView)
+        XCTAssertEqual(strongCount, 1, "The nested inline element was lost")
+        XCTAssertEqual(emphasisCount, 1, "The nested inline element was lost")
+        let strong = await javaScriptString("document.querySelector('#nested strong')?.innerText", in: webView) ?? ""
+        XCTAssertTrue(strong.lowercased().contains("house"), "The nested inline element kept its German text: \(strong)")
+
+        // Show original puts the exact German back.
+        await translator.showOriginal()
+        XCTAssertEqual(translator.state, .idle)
+        let restoredBody = await bodyText(of: webView) ?? ""
+        let restoredTitle = await javaScriptString("document.title", in: webView) ?? ""
+        XCTAssertEqual(restoredBody, originalBody, "Show original did not restore the page's own text")
+        XCTAssertEqual(restoredTitle, originalTitle)
+
+        // A second run translates the page again without an error.
+        _ = try await startRun(on: translator)
+        translator.findInPageOpened()
+        let translatedAgain = await waitUntil("the page to be in English again", timeout: .seconds(180)) {
+            let text = await self.bodyText(of: webView) ?? ""
+            return text.contains("house") && !text.contains("Haus")
+        }
+        let secondBody = await bodyText(of: webView) ?? ""
+        XCTAssertTrue(translatedAgain, "The second run did not translate the page; body starts: \(secondBody.prefix(400))")
+        XCTAssertEqual(translator.state, .translated)
+    }
+
+    func testTheAutomaticRulePathTranslatesWithoutATapOnAMac() async throws {
+        try await requireGermanToEnglishInstalled()
+        let page = try await makePage(Self.germanPage)
+        let webView = page.webView
+        let translator = page.translator
+
+        // No tap: the site's "Always translate" rule (or the Settings switch)
+        // asks for this run, and its failure would stay quiet.
+        _ = try await startRun(on: translator, automatic: true)
+        translator.findInPageOpened()
+
+        let translated = await waitUntil("the automatic run to translate the page", timeout: .seconds(180)) {
+            let text = await self.bodyText(of: webView) ?? ""
+            return text.contains("house") && !text.contains("Haus")
+        }
+        let body = await bodyText(of: webView) ?? ""
+        XCTAssertTrue(translated, "The automatic run did not translate the page; body starts: \(body.prefix(400))")
+        XCTAssertEqual(translator.state, .translated)
+        XCTAssertNil(translator.rememberedSite, "A rule run must not remember the site as the reader's wish")
+
+        await translator.showOriginal()
+        XCTAssertEqual(translator.state, .idle)
+    }
+
+    func testCancellingAMidRunLongPageLeavesNoHalfTranslatedTextOnAMac() async throws {
+        try await requireGermanToEnglishInstalled()
+        let paragraphs = 300
+        let page = try await makePage(Self.longGermanPage(paragraphs: paragraphs))
+        let webView = page.webView
+        let translator = page.translator
+
+        let paragraphCount = try await javaScriptInt("document.querySelectorAll('p').length", in: webView)
+        XCTAssertEqual(paragraphCount, paragraphs)
+        await captureParagraphOriginals(in: webView)
+
+        _ = try await startRun(on: translator)
+        translator.findInPageOpened()
+
+        let wrote = await waitUntil("the first paragraph to be translated", timeout: .seconds(180)) {
+            (await self.changedParagraphs(in: webView)) > 0
+        }
+        let changedBeforeCancel = await changedParagraphs(in: webView)
+        XCTAssertTrue(wrote, "No paragraph was translated before the cancel")
+        XCTAssertLessThan(changedBeforeCancel, paragraphs, "The whole page was translated before the cancel")
+        XCTAssertEqual(
+            translator.state,
+            .translating,
+            "The run had already ended before the cancel; state is \(translator.state)"
+        )
+
+        await translator.showOriginal()
+        XCTAssertEqual(translator.state, .idle, "Cancel did not end in the idle state")
+        XCTAssertNil(translator.request)
+
+        let changedAfterRestore = await changedParagraphs(in: webView)
+        XCTAssertEqual(changedAfterRestore, 0, "\(changedAfterRestore) paragraphs kept translated text after Show original")
+        let first = await javaScriptString("document.querySelector('#p0')?.innerText", in: webView) ?? ""
+        XCTAssertTrue(first.hasPrefix("Absatz Nummer 1:"), "The first paragraph was not restored: \(first.prefix(200))")
+        XCTAssertFalse(first.lowercased().contains("house"))
+        let restoredTitle = await javaScriptString("document.title", in: webView) ?? ""
+        XCTAssertEqual(restoredTitle, "Ein langer Text")
     }
 }

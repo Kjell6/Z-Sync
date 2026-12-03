@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -139,6 +140,11 @@ internal fun BrowserHistoryContent(
             .fillMaxSize()
             .background(zen.grouped),
     ) {
+        ArchivePageHeading(
+            text = stringResource(R.string.archive_history),
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
+
         // Filled field, app-toned instead of Material outline.
         TextField(
             value = query,
@@ -251,7 +257,7 @@ internal fun ClosedTabsContent(
                 .background(zen.grouped)
                 .padding(horizontal = 20.dp),
         ) {
-            ArchiveSectionLabel(text = heading, spaced = false)
+            ArchivePageHeading(text = heading)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -290,7 +296,7 @@ internal fun ClosedTabsContent(
             ),
         ) {
             item(key = CLOSED_HEADING_KEY) {
-                ArchiveSectionLabel(text = heading, spaced = false)
+                ArchivePageHeading(text = heading)
             }
             days.forEachIndexed { dayIndex, (day, group) ->
                 // One item per label and one per row: a day of closed pages
@@ -440,6 +446,26 @@ private const val CLOSED_HEADING_KEY = "archive-closed-tabs"
 @Composable
 private fun DayLabel(label: String, spaced: Boolean) {
     ArchiveSectionLabel(text = label, spaced = spaced)
+}
+
+/**
+ * A page's own title above its list, read the way iOS draws the archive page:
+ * large, bold, in the app's ink, with room before the first day label so it
+ * never passes for one of them. The same `headlineSmall` the Settings sheet
+ * uses for its page titles.
+ */
+@Composable
+private fun ArchivePageHeading(text: String, modifier: Modifier = Modifier) {
+    val zen = LocalZenColors.current
+    Text(
+        text = text,
+        style = MaterialTheme.typography.headlineSmall,
+        color = zen.ink,
+        modifier = modifier
+            .padding(start = 4.dp, top = 6.dp, bottom = 18.dp)
+            // A screen reader announces it as the page heading it is.
+            .semantics { heading() },
+    )
 }
 
 @Composable

@@ -100,10 +100,11 @@ internal fun BrowserArchiveSheet(
                         )
                     }
                 }
+                // The bar keeps the sheet's own name on both views; the page
+                // heading below the bar says which page is showing, the way the
+                // iOS sheet keeps "Archive" above its "Closed Tabs" title.
                 Text(
-                    text = stringResource(
-                        if (showsHistory) R.string.archive_history else R.string.archive_title,
-                    ),
+                    text = stringResource(R.string.archive_title),
                     style = ZenType.rounded(20, FontWeight.SemiBold),
                     color = zen.ink,
                     modifier = Modifier.weight(1f),

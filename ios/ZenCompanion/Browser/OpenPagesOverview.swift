@@ -384,6 +384,15 @@ struct OpenPagesOverview: View {
             .simultaneousGesture(deckGesture(deck))
             .simultaneousGesture(drawerPullGesture(deck))
             .modifier(OptionalDrawerDragCancellation(drawer: spacesDrawer, dragging: pullingDrawer))
+            // A flick can still be settling when the drawer is grabbed: the
+            // deck ends it at once, so it does not glide on inside the card
+            // while the card moves aside.
+            .onChange(of: spacesDrawer?.isTracking ?? false) { _, tracking in
+                if tracking { stopDeckSettle() }
+            }
+            .onChange(of: spacesDrawer?.isOpen ?? false) { _, open in
+                if open { stopDeckSettle() }
+            }
             // On the spaces drawer, the spaces open from here and only here.
             .overlay(alignment: .trailing) {
                 if let spacesDrawer, reveal > 0.99 {
@@ -490,6 +499,13 @@ struct OpenPagesOverview: View {
     private func deckGesture(_ deck: PageDeckGeometry) -> some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .named(Self.deckSpace))
             .onChanged { value in
+                // Once the drawer moves, the swipe is the drawer's: a flick's
+                // settle must not carry the deck on, and the pull's own first
+                // points must not page the deck behind an already moving card.
+                if let spacesDrawer, spacesDrawer.isTracking || spacesDrawer.progress > 0 {
+                    if dragAxis == .sideways { dragAxis = .ignored }
+                    return
+                }
                 if dragAxis == nil { chooseAxis(for: value, in: deck) }
                 switch dragAxis {
                 case .sideways:
@@ -500,7 +516,7 @@ struct OpenPagesOverview: View {
                     // moves aside instead (see `drawerPullGesture`) and the
                     // deck holds. While the card moves, this space moves with
                     // it, so the drawer's own pull decides, not this one.
-                    if let spacesDrawer, spacesDrawer.progress > 0 || position > last {
+                    if let spacesDrawer, position > last {
                         focus = last
                         return
                     }
@@ -518,12 +534,12 @@ struct OpenPagesOverview: View {
                 let axis = dragAxis
                 dragAxis = nil
                 dragStartFocus = nil
+                // The drawer settles the swipe it took over, from the card
+                // the deck was stopped on.
+                if let spacesDrawer, spacesDrawer.isTracking || spacesDrawer.progress > 0 { return }
                 switch axis {
                 case .sideways:
-                    // A swipe that ran on into the drawer leaves the deck where it is.
-                    let last = CGFloat(max(0, visiblePages.count - 1))
-                    let intoDrawer = spacesDrawer != nil && focus >= last && value.velocity.width < 0
-                    settle(velocity: intoDrawer ? 0 : value.velocity.width, in: deck)
+                    settle(velocity: value.velocity.width, in: deck)
                 case .up: releaseLift(value, in: deck)
                 default: break
                 }
@@ -538,7 +554,10 @@ struct OpenPagesOverview: View {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .updating($pullingDrawer) { _, pulling, _ in pulling = true }
             .onChanged { value in
-                guard let drawer = spacesDrawer, dragAxis == .sideways, let start = dragStartFocus else { return }
+                // The deck steps aside once the drawer is the one moving, but
+                // its finger is still the drawer's pull.
+                guard let drawer = spacesDrawer, let start = dragStartFocus,
+                      dragAxis == .sideways || drawer.isTracking else { return }
                 let last = CGFloat(max(0, visiblePages.count - 1))
                 // Points the finger has gone past the place where the deck
                 // reached its last card.
@@ -586,6 +605,29 @@ struct OpenPagesOverview: View {
         if position < 0 { return position * 0.3 }
         if position > last { return last + (position - last) * 0.3 }
         return position
+    }
+
+    /// Ends a settle still on its way, on the card it was going to. While the
+    /// drawer moves, the deck has to move as one piece with it; a spring that
+    /// went on would read as the cards scrolling inside the moving card.
+    private func stopDeckSettle() {
+        let rest = focus.rounded()
+        // The state already holds where the spring ends, so setting it again
+        // changes nothing. A hair past it, with animations off, is a real
+        // change: that update ends the spring at once, on its card. The exact
+        // card goes back on the next turn, unseen.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            focus = rest + 0.0001
+        }
+        DispatchQueue.main.async {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                focus = rest
+            }
+        }
     }
 
     /// The deck coasts on at the finger's speed and comes to rest on a card.

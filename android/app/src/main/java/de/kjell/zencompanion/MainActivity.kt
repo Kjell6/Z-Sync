@@ -362,9 +362,11 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         }
     }
 
-    // The answer came: the page that waited opens now, with the choice made.
+    // The answer came: the pages that waited load, and the page held for the
+    // answer opens now, with the choice made.
     LaunchedEffect(blockingAsked) {
         if (!blockingAsked) return@LaunchedEffect
+        pages.blockingAnswerGiven()
         val page = pendingPage ?: return@LaunchedEffect
         pendingPage = null
         openPage(page.url, page.title, page.openedFromSpace)
@@ -746,10 +748,11 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         WhatsNewSheet(onDismiss = { viewModel.dismissWhatsNew() })
     }
 
-    // Asked once, in front of the first page the reader opens from the spaces,
-    // however it opens — signed in or not. Back does nothing: Continue is the
-    // answer. The page that waited opens as soon as it is given.
-    if (!blockingAsked && pendingPage != null) {
+    // Asked once, in front of the first browser page the reader opens, however
+    // it opens — signed in or not, from the spaces or from the browser's own
+    // New Page. Back does nothing: Continue is the answer. The page that
+    // waited opens as soon as it is given.
+    if (!blockingAsked && (pendingPage != null || pages.waitsForBlockingAnswer)) {
         Dialog(
             onDismissRequest = {},
             properties = DialogProperties(

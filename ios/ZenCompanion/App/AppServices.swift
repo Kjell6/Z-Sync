@@ -32,6 +32,8 @@ enum PreferenceKeys {
     static let essentialsColumns = "essentials_columns"
     /// The spaces take the whole width, with a handle back to the browser.
     static let spacesFullScreen = "spaces_full_screen"
+    /// The browser shows only its lower bar; the upper row moves into the menu.
+    static let browserMinimalMode = "browserMinimalMode"
     /// The language pages are translated into; empty is the phone's own.
     static let translationTargetLanguage = "translation_target_language"
     /// Pages are translated as they load, without a tap.

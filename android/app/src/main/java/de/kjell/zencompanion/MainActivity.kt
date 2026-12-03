@@ -698,6 +698,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onSetKeptPageLifetime = { viewModel.setKeptPageLifetime(it) },
             onSetForceDark = { viewModel.setForceDark(it) },
             onSetForceDarkSchedule = { viewModel.setForceDarkSchedule(it) },
+            onSetBrowserMinimalMode = { viewModel.setBrowserMinimalMode(it) },
             onClearWebsiteData = { de.kjell.zencompanion.ui.browser.clearBrowserWebsiteData(context) },
             onSignOut = {
                 showSettings = false

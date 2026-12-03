@@ -1154,6 +1154,10 @@ private class FakePreferencesRepository : PreferencesRepository {
         state = state.copy(forceDarkSchedule = schedule)
     }
 
+    override fun setBrowserMinimalMode(enabled: Boolean) {
+        state = state.copy(browserMinimalMode = enabled)
+    }
+
     override fun syncSetupHintDismissed(): Boolean = syncSetupDismissedFlag
 
     override fun setSyncSetupHintDismissed(dismissed: Boolean) {

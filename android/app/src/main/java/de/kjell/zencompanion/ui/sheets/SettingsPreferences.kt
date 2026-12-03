@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -318,6 +319,7 @@ internal fun SettingsPagesBody(
     onSetAlwaysOpenExternally: (Boolean) -> Unit,
     onSetForceDark: (Boolean) -> Unit,
     onSetForceDarkSchedule: (ForceDarkSchedule) -> Unit,
+    onSetBrowserMinimalMode: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     // Asked in the role dialog or in the Settings app, so the rows update as
@@ -380,6 +382,16 @@ internal fun SettingsPagesBody(
             icon = Icons.Outlined.Layers,
             checked = preferences.peekSpaceTabs,
             onCheckedChange = onSetPeekSpaceTabs,
+        )
+    }
+
+    ZenListGroup {
+        ZenSwitchListItem(
+            headline = stringResource(R.string.settings_minimal_mode),
+            supportingText = stringResource(R.string.settings_minimal_mode_subtitle),
+            icon = Icons.Outlined.ViewAgenda,
+            checked = preferences.browserMinimalMode,
+            onCheckedChange = onSetBrowserMinimalMode,
         )
     }
 

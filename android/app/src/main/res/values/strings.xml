@@ -164,6 +164,8 @@
     <string name="settings_peek_space_tabs_subtitle">Tabs you open from a space float above it. Open them as a page only when you need them.</string>
     <string name="settings_ask_before_apps">Ask before opening apps</string>
     <string name="settings_ask_before_apps_subtitle">When off, a tapped link to an app like YouTube opens that app right away.</string>
+    <string name="settings_minimal_mode">Minimal mode</string>
+    <string name="settings_minimal_mode_subtitle">Shows only the lower bar. Back, forward, reload and the address move to the bottom of the ••• menu.</string>
     <string name="settings_default_browser">Default browser</string>
     <string name="settings_default_browser_subtitle">Open links from other apps in Z-Sync</string>
     <string name="settings_default_browser_value">Z-Sync</string>

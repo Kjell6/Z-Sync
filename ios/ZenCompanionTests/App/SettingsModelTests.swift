@@ -78,6 +78,19 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertFalse(makeModel(prefs).spacesFullScreen)
     }
 
+    // MARK: - Browser minimal mode
+
+    func testBrowserMinimalModeIsOffByDefaultAndPersists() {
+        let prefs = FakePreferences()
+        let model = makeModel(prefs)
+        XCTAssertFalse(model.browserMinimalMode)
+
+        model.browserMinimalMode = true
+
+        XCTAssertTrue(prefs.bool(PreferenceKeys.browserMinimalMode, scope: .standard))
+        XCTAssertTrue(makeModel(prefs).browserMinimalMode)
+    }
+
     // MARK: - Signed-out access
     func testSignedOutHidesTheRowsThatNeedAnAccount() {
         let access = SettingsAccess(isSignedIn: false)

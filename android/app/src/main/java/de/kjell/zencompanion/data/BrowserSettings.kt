@@ -111,6 +111,7 @@ object BrowserSettings {
     const val KEY_FORCE_DARK = "force_dark"
     const val KEY_FORCE_DARK_SCHEDULE = "force_dark_schedule"
     const val KEY_ASK_BEFORE_APPS = "ask_before_opening_apps"
+    const val KEY_MINIMAL_MODE = "browser_minimal_mode"
 
     /**
      * Whether a tapped link asks before it opens another app. Off (the
@@ -124,6 +125,21 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ASK_BEFORE_APPS, ask)
+            .apply()
+    }
+
+    /**
+     * Whether the browser shows only its lower bar, with back, forward,
+     * reload and the address in the page menu. Off when never chosen.
+     */
+    fun minimalMode(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MINIMAL_MODE, false)
+
+    fun setMinimalMode(context: Context, minimal: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_MINIMAL_MODE, minimal)
             .apply()
     }
 

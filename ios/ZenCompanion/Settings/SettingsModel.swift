@@ -178,6 +178,12 @@ final class SettingsModel {
         didSet { preferences.setBool(spacesFullScreen, PreferenceKeys.spacesFullScreen, scope: .standard) }
     }
 
+    /// The browser shows only its lower bar, with back, forward, reload and
+    /// the address in the page menu. Off by default; read by the browser screen.
+    var browserMinimalMode: Bool {
+        didSet { preferences.setBool(browserMinimalMode, PreferenceKeys.browserMinimalMode, scope: .standard) }
+    }
+
     /// The language pages are translated into. The empty string is the phone's
     /// own language, which is what a new install starts with.
     var translationTargetLanguage: String {
@@ -232,6 +238,7 @@ final class SettingsModel {
         self.forceDarkSchedule = ForceDarkSchedule.stored(in: preferences)
         self.essentialsColumns = Self.loadEssentialsColumns(preferences)
         self.spacesFullScreen = preferences.bool(PreferenceKeys.spacesFullScreen, scope: .standard)
+        self.browserMinimalMode = preferences.bool(PreferenceKeys.browserMinimalMode, scope: .standard)
         self.translationTargetLanguage =
             preferences.string(PreferenceKeys.translationTargetLanguage, scope: .standard) ?? ""
         self.translatePagesAutomatically =

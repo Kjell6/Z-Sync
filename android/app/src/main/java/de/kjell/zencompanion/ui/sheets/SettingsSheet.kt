@@ -117,6 +117,7 @@ fun SettingsSheet(
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
     onSetForceDark: (Boolean) -> Unit,
     onSetForceDarkSchedule: (ForceDarkSchedule) -> Unit,
+    onSetBrowserMinimalMode: (Boolean) -> Unit,
     onSignOut: () -> Unit,
     onOpenWhatsNew: () -> Unit,
     onDone: () -> Unit,
@@ -219,6 +220,7 @@ fun SettingsSheet(
                         onSetAlwaysOpenExternally = onSetAlwaysOpenExternally,
                         onSetForceDark = onSetForceDark,
                         onSetForceDarkSchedule = onSetForceDarkSchedule,
+                        onSetBrowserMinimalMode = onSetBrowserMinimalMode,
                     )
                 }
                 return@ZenSheet

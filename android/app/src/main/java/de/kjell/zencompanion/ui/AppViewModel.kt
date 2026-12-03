@@ -196,6 +196,8 @@ data class PreferencesState(
     val forceDark: Boolean = false,
     /** When force dark applies: always, or only while the device is dark. */
     val forceDarkSchedule: ForceDarkSchedule = ForceDarkSchedule.ALWAYS,
+    /** The browser shows only its lower bar; the upper row moves into the menu. */
+    val browserMinimalMode: Boolean = false,
 )
 
 /**
@@ -216,6 +218,7 @@ interface PreferencesRepository {
     fun setKeptPageLifetime(lifetime: KeptPageLifetime)
     fun setForceDark(enabled: Boolean)
     fun setForceDarkSchedule(schedule: ForceDarkSchedule)
+    fun setBrowserMinimalMode(enabled: Boolean)
     fun syncSetupHintDismissed(): Boolean
     fun setSyncSetupHintDismissed(dismissed: Boolean)
     fun didRequestReview(): Boolean
@@ -241,6 +244,7 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         keptPageLifetime = BrowserSettings.getKeptPageLifetime(context),
         forceDark = BrowserSettings.getForceDark(context),
         forceDarkSchedule = BrowserSettings.getForceDarkSchedule(context),
+        browserMinimalMode = BrowserSettings.minimalMode(context),
     )
 
     override fun setSearchEngine(engine: SearchEngine) = SearchEngines.set(context, engine)
@@ -274,6 +278,9 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
 
     override fun setForceDarkSchedule(schedule: ForceDarkSchedule) =
         BrowserSettings.setForceDarkSchedule(context, schedule)
+
+    override fun setBrowserMinimalMode(enabled: Boolean) =
+        BrowserSettings.setMinimalMode(context, enabled)
 
     override fun syncSetupHintDismissed(): Boolean =
         onboardingPrefs().getBoolean(KEY_DISMISSED_SYNC_SETUP, false)
@@ -968,6 +975,11 @@ class AppViewModel(
     fun setForceDarkSchedule(schedule: ForceDarkSchedule) {
         preferencesRepository.setForceDarkSchedule(schedule)
         _preferences.value = _preferences.value.copy(forceDarkSchedule = schedule)
+    }
+
+    fun setBrowserMinimalMode(enabled: Boolean) {
+        preferencesRepository.setBrowserMinimalMode(enabled)
+        _preferences.value = _preferences.value.copy(browserMinimalMode = enabled)
     }
 
     /**

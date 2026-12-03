@@ -3378,6 +3378,26 @@
         }
       }
     },
+    "settings.minimal_mode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimal mode"
+          }
+        }
+      }
+    },
+    "settings.minimal_mode.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows only the lower bar. Back, forward, reload and the address move to the bottom of the ••• menu."
+          }
+        }
+      }
+    },
     "settings.kept_lifetime": {
       "localizations": {
         "en": {

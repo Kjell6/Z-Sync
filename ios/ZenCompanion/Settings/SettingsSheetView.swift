@@ -709,6 +709,17 @@ private struct PagesSettingsPage: View {
                 )
             }
             .groupedCard(scheme)
+
+            VStack(spacing: 0) {
+                SettingsToggleRow(
+                    title: "settings.minimal_mode",
+                    systemImage: "rectangle.bottomthird.inset.filled",
+                    scheme: scheme,
+                    subtitle: "settings.minimal_mode.subtitle",
+                    isOn: $model.browserMinimalMode
+                )
+            }
+            .groupedCard(scheme)
         }
     }
 }

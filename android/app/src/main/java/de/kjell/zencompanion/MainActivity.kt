@@ -565,6 +565,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 browserRepository = viewModel.browserRepository,
                 forceDark = preferences.forceDark,
                 forceDarkSchedule = preferences.forceDarkSchedule,
+                minimalChrome = preferences.browserMinimalMode,
                 sendTabProvider = viewModel.sendTabProvider,
                 onDismiss = {},
                 onOpenSettings = { showSettings = true },

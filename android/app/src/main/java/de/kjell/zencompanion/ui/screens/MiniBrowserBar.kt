@@ -294,6 +294,11 @@ internal fun MiniBrowserBar(
     onClose: () -> Unit,
     /** The spaces lie behind the browser: the middle of the dock opens a new page. */
     leavesToSpaces: Boolean = false,
+    /**
+     * Minimal mode: the upper row is gone with a page on screen, and its
+     * controls move into the menu; only the dock stays.
+     */
+    hidesTopBar: Boolean = false,
     /** Open pages on this phone; the dock's button shows the count. */
     pageCount: Int,
     onOpenPages: () -> Unit,
@@ -382,6 +387,25 @@ internal fun MiniBrowserBar(
         label = "addressSheetCorner",
     )
     val sheetColor = zen.sheet
+    // In minimal mode the upper row's loading fill has no bar to live in: the
+    // same fill runs as a thin line along the top edge of the dock instead.
+    val dockFillWidth = remember { Animatable(0f) }
+    val dockFillAlpha = remember { Animatable(0f) }
+    val currentProgress by rememberUpdatedState(state.progress)
+    LaunchedEffect(hidesTopBar, state.isLoading) {
+        if (!hidesTopBar) return@LaunchedEffect
+        if (state.isLoading) {
+            dockFillWidth.snapTo(0f)
+            dockFillAlpha.snapTo(1f)
+            snapshotFlow { currentProgress }.collectLatest { next ->
+                if (next > dockFillWidth.value) dockFillWidth.animateTo(next, tween(250))
+            }
+        } else if (dockFillAlpha.value > 0f) {
+            dockFillWidth.animateTo(1f, tween(280))
+            dockFillAlpha.animateTo(0f, tween(300))
+            dockFillWidth.snapTo(0f)
+        }
+    }
     // The sheet comes and goes with the composer rather than popping in
     // under it.
     val sheetAlpha by animateFloatAsState(
@@ -477,6 +501,18 @@ internal fun MiniBrowserBar(
                                 ExpandedMenu(
                                     state = state,
                                     viewModel = viewModel,
+                                    hidesTopBar = hidesTopBar,
+                                    canGoBack = state.canGoBack || canReturnToOpener,
+                                    canGoForward = state.canGoForward,
+                                    effectiveUrl = effectiveUrl,
+                                    pageFailed = state.pageError != null,
+                                    title = state.currentTitle,
+                                    isLoading = state.isLoading,
+                                    onBack = if (state.canGoBack) onBack else onReturnToOpener,
+                                    onForward = onForward,
+                                    onReload = onReload,
+                                    onStop = onStop,
+                                    onBeginAddressEdit = onBeginAddressEdit,
                                     showsKeep = showsKeep,
                                     isKept = isKept,
                                     canKeep = canKeep,
@@ -550,6 +586,14 @@ internal fun MiniBrowserBar(
                 .drawBehind {
                     val fade = 1f - sheetAlpha
                     if (fade > 0f) drawRect(zen.background, alpha = fade)
+                    // Minimal mode: the loading fill above the dock, in the
+                    // same ink and with the same progress as the upper row's.
+                    if (hidesTopBar && dockFillAlpha.value > 0f) {
+                        drawRect(
+                            color = zen.ink.copy(alpha = 0.1f),
+                            size = Size(size.width * dockFillWidth.value, 2.dp.toPx()),
+                        )
+                    }
                 }
                 // The strip is painted full width; the controls in it keep to
                 // the centred column.
@@ -560,41 +604,44 @@ internal fun MiniBrowserBar(
                 .padding(start = 16.dp, end = 16.dp, top = TopGap),
             verticalArrangement = Arrangement.spacedBy(RowGap),
         ) {
-            // The bar turns into the composer in place.
-            Crossfade(
-                targetState = state.isAddressFocused,
-                animationSpec = tween(BarMorphMs),
-                label = "addressBar",
-            ) { composing ->
-                if (composing) {
-                    ComposerBar(
-                        addressText = addressText,
-                        onAddressTextChange = onAddressTextChange,
-                        focusRequester = focusRequester,
-                        onAddressFocusedChange = onAddressFocusedChange,
-                        onSubmitAddress = onSubmitAddress,
-                        onCancel = onCancelAddressEdit,
-                        barColor = barColor,
-                        isPrivate = isPrivate,
-                        onTogglePrivate = onTogglePrivate,
-                    )
-                } else {
-                    SwipeableNavBar(swipe = swipe) {
-                        NavBar(
-                            canGoBack = state.canGoBack || canReturnToOpener,
-                            canGoForward = state.canGoForward,
-                            effectiveUrl = effectiveUrl,
-                        pageFailed = state.pageError != null,
-                            title = state.currentTitle,
-                            isLoading = state.isLoading,
-                            progress = state.progress,
-                            onBack = if (state.canGoBack) onBack else onReturnToOpener,
-                            onForward = onForward,
-                            onReload = onReload,
-                            onStop = onStop,
-                            onBeginAddressEdit = onBeginAddressEdit,
+            // The bar turns into the composer in place. In minimal mode the
+            // upper slot only comes back while the address is edited.
+            if (!hidesTopBar) {
+                Crossfade(
+                    targetState = state.isAddressFocused,
+                    animationSpec = tween(BarMorphMs),
+                    label = "addressBar",
+                ) { composing ->
+                    if (composing) {
+                        ComposerBar(
+                            addressText = addressText,
+                            onAddressTextChange = onAddressTextChange,
+                            focusRequester = focusRequester,
+                            onAddressFocusedChange = onAddressFocusedChange,
+                            onSubmitAddress = onSubmitAddress,
+                            onCancel = onCancelAddressEdit,
                             barColor = barColor,
+                            isPrivate = isPrivate,
+                            onTogglePrivate = onTogglePrivate,
                         )
+                    } else {
+                        SwipeableNavBar(swipe = swipe) {
+                            NavBar(
+                                canGoBack = state.canGoBack || canReturnToOpener,
+                                canGoForward = state.canGoForward,
+                                effectiveUrl = effectiveUrl,
+                                pageFailed = state.pageError != null,
+                                title = state.currentTitle,
+                                isLoading = state.isLoading,
+                                progress = state.progress,
+                                onBack = if (state.canGoBack) onBack else onReturnToOpener,
+                                onForward = onForward,
+                                onReload = onReload,
+                                onStop = onStop,
+                                onBeginAddressEdit = onBeginAddressEdit,
+                                barColor = barColor,
+                            )
+                        }
                     }
                 }
             }
@@ -620,19 +667,29 @@ internal fun MiniBrowserBar(
                 },
             ) {
                 if (dockAlpha > 0f) {
-                    Dock(
-                        modifier = Modifier.graphicsLayer { alpha = dockAlpha },
-                        ink = zen.ink,
-                        pageCount = pageCount,
-                        onOpenPages = onOpenPages,
-                        onNewPage = onNewPage,
-                        onClose = onClose,
-                        leavesToSpaces = leavesToSpaces,
-                        menuOpen = state.menuExpanded,
-                        onToggleMenu = {
-                            if (state.menuExpanded) viewModel.collapseMenu() else viewModel.toggleMenu()
-                        },
-                    )
+                    val dock: @Composable () -> Unit = {
+                        Dock(
+                            modifier = Modifier.graphicsLayer { alpha = dockAlpha },
+                            ink = zen.ink,
+                            pageCount = pageCount,
+                            onOpenPages = onOpenPages,
+                            onNewPage = onNewPage,
+                            onClose = onClose,
+                            leavesToSpaces = leavesToSpaces,
+                            menuOpen = state.menuExpanded,
+                            onToggleMenu = {
+                                if (state.menuExpanded) viewModel.collapseMenu() else viewModel.toggleMenu()
+                            },
+                        )
+                    }
+                    if (hidesTopBar) {
+                        // Minimal mode: the dock is the only chrome, so the page
+                        // switch is dragged on it. It stays still — only the page
+                        // moves — and an upward drag does nothing here.
+                        SwipeTouchArea(swipe = swipe, allowsUp = false) { dock() }
+                    } else {
+                        dock()
+                    }
                 }
             }
         }
@@ -712,11 +769,15 @@ private fun Modifier.pane(shape: Shape, color: Color): Modifier = this
     .border(liftBorder(), shape)
 
 /** Height of the chrome's rows, without the air below the dock. */
-internal fun pageBottomBand(navigationInset: Dp): Dp =
-    CollapsedBarHeightBase + barBottomGap(navigationInset)
+internal fun pageBottomBand(navigationInset: Dp, minimal: Boolean = false): Dp =
+    collapsedBarHeight(minimal) + barBottomGap(navigationInset)
 
-internal val CollapsedBarHeightBase: Dp =
-    TopGap + BarHeight + RowGap + DockSide
+/**
+ * Height of the browser's chrome at rest, without the air below the dock: the
+ * upper row and its gap normally, the dock alone in minimal mode.
+ */
+internal fun collapsedBarHeight(minimal: Boolean): Dp =
+    if (minimal) TopGap + DockSide else TopGap + BarHeight + RowGap + DockSide
 
 // MARK: - Page bottom fade
 
@@ -834,6 +895,22 @@ internal object PageSwipeMotion {
     }
 }
 
+/**
+ * Which way a drag on the chrome is going, as plain numbers so it can be
+ * tested without a gesture. The same rule the bar has always used: up (only
+ * where the page may be pulled into the overview) unless the finger is mostly
+ * sideways.
+ */
+internal object ChromeSwipe {
+    enum class Drag { None, Sideways, Up }
+
+    fun classify(dx: Float, dy: Float, allowsUp: Boolean): Drag {
+        if (allowsUp && dy < 0f && abs(dy) > abs(dx)) return Drag.Up
+        if (abs(dx) > abs(dy) * 1.2f) return Drag.Sideways
+        return Drag.None
+    }
+}
+
 /** A neighbour's bar: what it shows when it is the real one. No address means the new page past the last one. */
 internal data class PeekBar(
     val url: String?,
@@ -852,70 +929,10 @@ private fun SwipeableNavBar(swipe: PageSwipe, bar: @Composable () -> Unit) {
         val span = current.span()
         return if (span > 0f) current.offset() * (barWidth + gap) / span else current.offset()
     }
-    // The bar moves and shrinks under the finger during a pull, so the pull is
-    // measured in window coordinates.
-    val barCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .onSizeChanged { barWidth = it.width }
-            .onGloballyPositioned { barCoordinates[0] = it }
-            .pointerInput(Unit) {
-                fun inWindow(position: Offset): Offset =
-                    barCoordinates[0]?.takeIf { it.isAttached }?.localToRoot(position) ?: position
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var moved = Offset.Zero
-                    val first = awaitTouchSlopOrCancellation(down.id) { change, over ->
-                        moved = over
-                        change.consume()
-                    } ?: return@awaitEachGesture
-                    val pulling = moved.y < 0f && abs(moved.y) > abs(moved.x)
-                    if (!pulling && abs(moved.x) <= abs(moved.y) * 1.2f) return@awaitEachGesture
-                    val velocity = VelocityTracker()
-                    if (pulling) {
-                        val origin = inWindow(first.position)
-                        velocity.addPosition(first.uptimeMillis, origin)
-                        current.onPullStart()
-                        var last = Offset.Zero
-                        while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                            if (change == null) {
-                                current.onPullEnd(PagePullEnd(last, 0f, cancelled = true))
-                                break
-                            }
-                            if (!change.pressed) {
-                                current.onPullEnd(PagePullEnd(last, velocity.calculateVelocity().y, cancelled = false))
-                                break
-                            }
-                            change.consume()
-                            val here = inWindow(change.position)
-                            velocity.addPosition(change.uptimeMillis, here)
-                            last = here - origin
-                            current.onPullChange(last)
-                        }
-                    } else {
-                        velocity.addPosition(first.uptimeMillis, first.position)
-                        current.onStart()
-                        current.onDrag(moved.x * current.span() / (barWidth + gap).coerceAtLeast(1f))
-                        while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                            if (change == null) {
-                                current.onEnd(0f)
-                                break
-                            }
-                            if (!change.pressed) {
-                                current.onEnd(velocity.calculateVelocity().x)
-                                break
-                            }
-                            val amount = change.positionChange().x
-                            change.consume()
-                            velocity.addPosition(change.uptimeMillis, change.position)
-                            current.onDrag(amount * current.span() / (barWidth + gap).coerceAtLeast(1f))
-                        }
-                    }
-                }
-            },
+    SwipeTouchArea(
+        swipe = swipe,
+        allowsUp = true,
+        modifier = Modifier.onSizeChanged { barWidth = it.width },
     ) {
         swipe.previous?.let { peek ->
             PeekNavBar(
@@ -943,6 +960,92 @@ private fun SwipeableNavBar(swipe: PageSwipe, bar: @Composable () -> Unit) {
             }
         }
         Box(Modifier.graphicsLayer { translationX = barOffset() }) { bar() }
+    }
+}
+
+/**
+ * The touch target the page switch is dragged on: the upper row normally, the
+ * dock in minimal mode. A pull upwards is only read where the page may leave
+ * into the overview ([allowsUp]); the dock passes `false`, so an upward drag
+ * there does nothing and only sideways moves the page. The chrome under the
+ * finger never moves itself.
+ */
+@Composable
+private fun SwipeTouchArea(
+    swipe: PageSwipe,
+    allowsUp: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val current by rememberUpdatedState(swipe)
+    var width by remember { mutableIntStateOf(0) }
+    // The bar moves and shrinks under the finger during a pull, so the pull is
+    // measured in window coordinates.
+    val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val gap = with(LocalDensity.current) { BarPeekGap.toPx() }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { width = it.width }
+            .onGloballyPositioned { coordinates[0] = it }
+            .pointerInput(allowsUp) {
+                fun inWindow(position: Offset): Offset =
+                    coordinates[0]?.takeIf { it.isAttached }?.localToRoot(position) ?: position
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var moved = Offset.Zero
+                    val first = awaitTouchSlopOrCancellation(down.id) { change, over ->
+                        moved = over
+                        change.consume()
+                    } ?: return@awaitEachGesture
+                    val kind = ChromeSwipe.classify(moved.x, moved.y, allowsUp)
+                    if (kind == ChromeSwipe.Drag.None) return@awaitEachGesture
+                    val velocity = VelocityTracker()
+                    if (kind == ChromeSwipe.Drag.Up) {
+                        val origin = inWindow(first.position)
+                        velocity.addPosition(first.uptimeMillis, origin)
+                        current.onPullStart()
+                        var last = Offset.Zero
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                current.onPullEnd(PagePullEnd(last, 0f, cancelled = true))
+                                break
+                            }
+                            if (!change.pressed) {
+                                current.onPullEnd(PagePullEnd(last, velocity.calculateVelocity().y, cancelled = false))
+                                break
+                            }
+                            change.consume()
+                            val here = inWindow(change.position)
+                            velocity.addPosition(change.uptimeMillis, here)
+                            last = here - origin
+                            current.onPullChange(last)
+                        }
+                    } else {
+                        velocity.addPosition(first.uptimeMillis, first.position)
+                        current.onStart()
+                        current.onDrag(moved.x * current.span() / (width + gap).coerceAtLeast(1f))
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                current.onEnd(0f)
+                                break
+                            }
+                            if (!change.pressed) {
+                                current.onEnd(velocity.calculateVelocity().x)
+                                break
+                            }
+                            val amount = change.positionChange().x
+                            change.consume()
+                            velocity.addPosition(change.uptimeMillis, change.position)
+                            current.onDrag(amount * current.span() / (width + gap).coerceAtLeast(1f))
+                        }
+                    }
+                }
+            },
+    ) {
+        content()
     }
 }
 
@@ -1075,6 +1178,44 @@ private fun NavBar(
                     drawRect(zen.ink.copy(alpha = 0.1f), size = size.copy(width = size.width * fillWidth.value))
                 },
         )
+        NavControls(
+            canGoBack = canGoBack,
+            canGoForward = canGoForward,
+            effectiveUrl = effectiveUrl,
+            pageFailed = pageFailed,
+            title = title,
+            isLoading = isLoading,
+            onBack = onBack,
+            onForward = onForward,
+            onReload = onReload,
+            onStop = onStop,
+            onBeginAddressEdit = onBeginAddressEdit,
+        )
+    }
+}
+
+/**
+ * The upper row's controls on their own: back and forward where they lead,
+ * the address target, the reload or stop, and the domain over them. Shared by
+ * the bar and, in minimal mode, the menu, so both read the same.
+ */
+@Composable
+private fun NavControls(
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    effectiveUrl: String,
+    pageFailed: Boolean,
+    title: String,
+    isLoading: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onReload: () -> Unit,
+    onStop: () -> Unit,
+    onBeginAddressEdit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val zen = LocalZenColors.current
+    Box(modifier = modifier.fillMaxWidth().height(BarHeight)) {
         // Back and forward only while they lead somewhere: most pages never
         // go forward, and the domain gets the room instead.
         Row(
@@ -1824,6 +1965,19 @@ private fun PrivateToggle(isPrivate: Boolean, onToggle: () -> Unit) {
 private fun ExpandedMenu(
     state: MiniBrowserViewModel.State,
     viewModel: MiniBrowserViewModel,
+    /** Minimal mode: the upper row's controls move here, as the last row. */
+    hidesTopBar: Boolean,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    effectiveUrl: String,
+    pageFailed: Boolean,
+    title: String,
+    isLoading: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onReload: () -> Unit,
+    onStop: () -> Unit,
+    onBeginAddressEdit: () -> Unit,
     signedIn: Boolean,
     canSendToDevice: Boolean,
     onSendToDevice: () -> Unit,
@@ -2110,6 +2264,41 @@ private fun ExpandedMenu(
                     enabled = canPin,
                 )
             }
+        }
+
+        // Minimal mode: the upper row's navigation, last and nearest the bar.
+        // Back, forward and reload act and close the menu like the other rows;
+        // the address opens the composer (which closes the menu itself).
+        if (hidesTopBar) {
+            NavControls(
+                canGoBack = canGoBack,
+                canGoForward = canGoForward,
+                effectiveUrl = effectiveUrl,
+                pageFailed = pageFailed,
+                title = title,
+                isLoading = isLoading,
+                onBack = {
+                    viewModel.collapseMenu()
+                    onBack()
+                },
+                onForward = {
+                    viewModel.collapseMenu()
+                    onForward()
+                },
+                onReload = {
+                    viewModel.collapseMenu()
+                    onReload()
+                },
+                onStop = {
+                    viewModel.collapseMenu()
+                    onStop()
+                },
+                // The composer is never a live field inside the menu: this is
+                // the same `beginAddressEdit` the bar's address tap makes, and
+                // it closes the menu so the composer opens in its own slot.
+                onBeginAddressEdit = onBeginAddressEdit,
+                modifier = Modifier.padding(top = RowGap),
+            )
         }
     }
 }

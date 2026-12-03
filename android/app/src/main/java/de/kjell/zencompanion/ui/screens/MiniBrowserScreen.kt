@@ -266,6 +266,8 @@ fun MiniBrowserScreen(
     forceDark: Boolean,
     /** Always, or only while the device is dark. */
     forceDarkSchedule: ForceDarkSchedule,
+    /** Minimal mode: the page keeps only the dock, with the rest in the menu. */
+    minimalChrome: Boolean = false,
     /** Sends the current page to another device of this account. */
     sendTabProvider: SendTabProvider,
     /** The browser goes with nothing left on screen. */
@@ -307,6 +309,10 @@ fun MiniBrowserScreen(
     }
     val openPages by pages.store.pages.collectAsState()
     val session = pages.active
+    // Minimal mode removes the page's upper row: the deck and the cards below
+    // it then leave only the dock's height free, the same as the page does.
+    val minimalPageBand = minimalChrome && drawer != null &&
+        openPages.firstOrNull { it.id == session?.id }?.url.orEmpty().isNotEmpty()
     // The reader covers this page the way the overview does: while it is open
     // the download question cannot be shown, so automatic preparation waits.
     val readerOpen = session?.let { active ->
@@ -337,7 +343,7 @@ fun MiniBrowserScreen(
     val statusBars = WindowInsets.statusBars
     val navigationInset = dockNavigationInset()
     val bottomBand = with(density) {
-        pageBottomBand(navigationInset).toPx()
+        pageBottomBand(navigationInset, minimalPageBand).toPx()
     }
     /** The status bar's strip above the page: a card leaves it out. */
     val topBand = statusBars.getTop(density).toFloat()
@@ -918,6 +924,7 @@ fun MiniBrowserScreen(
                     browserRepository = browserRepository,
                     forceDark = forceDark,
                     forceDarkSchedule = forceDarkSchedule,
+                    minimalChrome = minimalChrome,
                     sendTabProvider = sendTabProvider,
                     chromeAlpha = { chromeAlpha.value },
                     // A new page flies in on its own color, not on its way there.
@@ -1222,6 +1229,8 @@ private fun BrowserPageScreen(
     browserRepository: BrowserRepository,
     forceDark: Boolean,
     forceDarkSchedule: ForceDarkSchedule,
+    /** Minimal mode: the page keeps only the dock, with the rest in the menu. */
+    minimalChrome: Boolean,
     /** Sends the current page to another device of this account. */
     sendTabProvider: SendTabProvider,
     /** The bar's opacity: it goes as the page becomes a card. */
@@ -1540,6 +1549,15 @@ private fun BrowserPageScreen(
     // page keeps its own dark look.
     val showsEmptyPage = !session.isPrivate && session.isBlank(state)
 
+    // Minimal mode drops the page's upper row: only the dock stays. The
+    // standalone browser ends on its Close and has no menu to hold the row, so
+    // the setting is ignored there. An empty new tab keeps the bar, and while
+    // the address is edited the composer takes the upper slot as always.
+    val hidesTopBar = minimalChrome &&
+        LocalSpacesDrawer.current != null &&
+        effectiveUrl.isNotEmpty() &&
+        !state.isAddressFocused
+
     // The bar stays put while a sheet, a reader, the find bar or a banner is up.
     val barVisible = !barHidden ||
         state.isAddressFocused ||
@@ -1639,9 +1657,9 @@ private fun BrowserPageScreen(
     }
 
     val navigationBarInset = dockNavigationInset()
-    val collapsedBarHeight = CollapsedBarHeightBase + barBottomGap(navigationBarInset)
+    val reservedHeight = collapsedBarHeight(hidesTopBar) + barBottomGap(navigationBarInset)
     val reservedBottom by animateDpAsState(
-        targetValue = if (barVisible) collapsedBarHeight else 0.dp,
+        targetValue = if (barVisible) reservedHeight else 0.dp,
         // When the bar tucks away the page must take the space in one step.
         // Animating it made the web view grow in slices, with a band of empty
         // bar background left over below it the whole time.
@@ -2103,6 +2121,7 @@ private fun BrowserPageScreen(
                         signedIn = signedIn,
                         onClose = onLeave,
                         leavesToSpaces = LocalSpacesDrawer.current != null,
+                        hidesTopBar = hidesTopBar,
                         onNewPage = openNewPageFromBar,
                         canSendToDevice = SendToDeviceMenu.isVisible(
                             signedIn = signedIn,

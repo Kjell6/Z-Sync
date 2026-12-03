@@ -94,13 +94,20 @@ struct PageDeckGeometry {
 
     private var focusScale: CGFloat { min(Self.focusScale, fitScale) }
 
-    /// How far the fan of cards spreads sideways, as a share of the design's
-    /// own spread. Measured in fractions of the width, the fan spreads a card
-    /// right past the one in front on a short screen: sideways an iPhone left
-    /// two thirds of the neighbour visible, and a dark page behind a dark one
-    /// read as the focused card drawn twice. There the fan keeps to a share of
-    /// the card's *height* instead, which is what the eye reads as the card's
+    /// How far the cards behind tuck in, as a share of the design's own
+    /// spread. Measured in fractions of the width, the fan puts a card far
+    /// past the one in front on a short screen: sideways an iPhone left two
+    /// thirds of the neighbour visible, and a dark page behind a dark one read
+    /// as the focused card drawn twice. There the tuck keeps to a share of the
+    /// card's *height* instead, which is what the eye reads as the card's
     /// size. Upright the two agree and this is 1, so the deck looks as before.
+    ///
+    /// Only the cards behind use it. Compressed, the cards ahead of the focus
+    /// sat on top of it: on an iPad on its side the focused card was a narrow
+    /// strip under them, the next card was cut by the right edge, and the card
+    /// in the middle of the screen was not the one in focus. The cards ahead
+    /// have the whole screen's width to run off into, so they keep the spread
+    /// the design gives them, as they do on the iPhone upright.
     private var spreadScale: CGFloat {
         let naturalTuck = Self.behindSpread * screen.width * (1 - pow(Self.behindGrowth, -1))
         let wantedTuck = cardSize.height * Self.behindSliver
@@ -131,7 +138,11 @@ struct PageDeckGeometry {
         let offset = index - focus
         let scale = focusScale + Self.scaleStep * min(2, max(-4, offset))
         let size = CGSize(width: screen.width * scale, height: pageHeight * scale)
-        let left = screen.width * Self.left(at: min(3, offset), spread: spreadScale)
+        // Cards behind tuck in (`spreadScale`); the ones ahead keep the full
+        // spread, so they clear the middle of the focused card instead of
+        // lying on top of it (see `spreadScale`).
+        let spread = offset < 0 ? spreadScale : 1
+        let left = screen.width * Self.left(at: min(3, offset), spread: spread)
         return CGRect(
             x: left + endShift(focus: focus),
             y: middleY - size.height / 2,

@@ -469,8 +469,10 @@ internal class BrowserPageRequests(
 /**
  * A video on the whole display. It sits on the window, above Compose, and turns
  * with the phone even where the system's rotation lock holds the app upright.
+ * The page and the preview card share it: both put the same WebView's
+ * fullscreen view over everything.
  */
-private class Fullscreen(
+internal class Fullscreen(
     private val activity: Activity,
     view: View,
     val callback: WebChromeClient.CustomViewCallback,

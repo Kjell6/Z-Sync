@@ -2804,7 +2804,7 @@ private fun PinBanner(
 }
 
 @Composable
-private fun NoticeBanner(notice: MiniBrowserViewModel.Notice?) {
+internal fun NoticeBanner(notice: MiniBrowserViewModel.Notice?) {
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,

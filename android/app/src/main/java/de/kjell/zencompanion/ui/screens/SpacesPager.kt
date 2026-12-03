@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +35,7 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.components.EssentialsGrid
 import de.kjell.zencompanion.ui.motion.DampingSwitchSelect
 import de.kjell.zencompanion.ui.motion.StiffnessSwitchSelect
+import de.kjell.zencompanion.ui.theme.zenColors
 import de.kjell.zencompanion.util.Haptics
 import kotlin.math.abs
 
@@ -51,13 +52,14 @@ internal fun SpacesPager(
     onMoveTab: (String, String, String?) -> Unit,
     onPinTab: (String, String) -> Unit,
     onOpenUrl: (String, String?) -> Unit,
+    /** Owned by `SpacesBrowserScreen`, which reads the live position for the background. */
+    pagerState: PagerState,
+    /** The same live swipe the background uses, so the tiles change with it. */
+    swipe: State<SpaceSwipePosition>,
+    /** System dark mode, the fallback for spaces without a theme of their own. */
+    systemDark: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val pagerState = rememberPagerState(
-        initialPage = selectedIndex,
-        initialPageOffsetFraction = 0f,
-        pageCount = { spaces.size },
-    )
     val context = LocalContext.current
 
     // Keep the index and callback fresh inside the long-lived effect below:
@@ -174,6 +176,9 @@ internal fun SpacesPager(
             prevSharesEssentials = prevSharesEssentials,
             nextSharesEssentials = nextSharesEssentials,
             pagerState = pagerState,
+            spaces = spaces,
+            swipe = swipe,
+            systemDark = systemDark,
             onDeleteTab = onDeleteTab,
             onRenameTab = onRenameTab,
             onMoveTab = { tabId, folderId -> onMoveTab(tabId, spaces[index].id, folderId) },
@@ -184,6 +189,34 @@ internal fun SpacesPager(
         }
     }
 }
+
+/**
+ * The two spaces a live pager position sits between, and how far into the
+ * second one it has moved. [position] is `currentPage + currentPageOffsetFraction`
+ * (Compose's offset fraction grows as the next page comes in), clamped here to
+ * the page range.
+ */
+internal data class SpaceSwipePosition(val fromIndex: Int, val toIndex: Int, val fraction: Float)
+
+internal fun spaceSwipePosition(position: Float, count: Int): SpaceSwipePosition {
+    if (count <= 0) return SpaceSwipePosition(0, 0, 0f)
+    val clamped = position.coerceIn(0f, (count - 1).toFloat())
+    val from = clamped.toInt().coerceIn(0, count - 1)
+    return SpaceSwipePosition(
+        fromIndex = from,
+        toIndex = (from + 1).coerceAtMost(count - 1),
+        fraction = clamped - from,
+    )
+}
+
+/**
+ * Essentials style for the swipe-blended backdrop. The background mixes the
+ * two spaces' grounds evenly, so its luminance crosses halfway through the
+ * page; the tiles follow that exact fraction. Spaces of the same polarity
+ * never flip, however far the swipe goes.
+ */
+internal fun swipeEssentialsAreDark(fromDark: Boolean, toDark: Boolean, fraction: Float): Boolean =
+    if (fromDark == toDark) fromDark else if (fraction < 0.5f) fromDark else toDark
 
 /**
  * Two pages share one pinned essentials grid exactly when their effective tab
@@ -243,6 +276,9 @@ internal fun SpacePageContainer(
     prevSharesEssentials: Boolean,
     nextSharesEssentials: Boolean,
     pagerState: PagerState,
+    spaces: List<ZenSpaces.ZenSpace>,
+    swipe: State<SpaceSwipePosition>,
+    systemDark: Boolean,
     onDeleteTab: (String) -> Unit,
     onRenameTab: (String, String) -> Unit,
     onMoveTab: (String, String?) -> Unit,
@@ -267,10 +303,12 @@ internal fun SpacePageContainer(
                     .offset { IntOffset(xOffsetPx.toInt(), 0) }
                     .alpha(gridOpacity),
             ) {
-                EssentialsGrid(
+                SwipeEssentialsGrid(
                     tabs = essentials,
                     columns = essentialsColumns,
-                    modifier = Modifier.fillMaxWidth(),
+                    spaces = spaces,
+                    swipe = swipe,
+                    systemDark = systemDark,
                     onOpenUrl = onOpenUrl,
                     onRenameTab = onRenameTab,
                 )
@@ -286,4 +324,34 @@ internal fun SpacePageContainer(
             onOpenUrl = onOpenUrl,
         )
     }
+}
+
+/**
+ * One page's essentials, lifted for the backdrop under the finger. Reads the
+ * live swipe here, in its own recompose scope: the grid changes on the same
+ * frame as the background while the rest of the page keeps its composition.
+ */
+@Composable
+private fun SwipeEssentialsGrid(
+    tabs: List<ZenSpaces.ZenTab>,
+    columns: EssentialsColumns,
+    spaces: List<ZenSpaces.ZenSpace>,
+    swipe: State<SpaceSwipePosition>,
+    systemDark: Boolean,
+    onOpenUrl: (String, String?) -> Unit,
+    onRenameTab: (String, String) -> Unit,
+) {
+    val position = swipe.value
+    val fromDark = spaces.getOrNull(position.fromIndex)?.theme?.isDarkTheme ?: systemDark
+    val toDark = spaces.getOrNull(position.toIndex)?.theme?.isDarkTheme ?: systemDark
+    val tileDark = swipeEssentialsAreDark(fromDark, toDark, position.fraction)
+    EssentialsGrid(
+        tabs = tabs,
+        columns = columns,
+        modifier = Modifier.fillMaxWidth(),
+        onOpenUrl = onOpenUrl,
+        onRenameTab = onRenameTab,
+        tileLift = zenColors(tileDark).lift,
+        tileDark = tileDark,
+    )
 }

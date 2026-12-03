@@ -20,9 +20,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,8 +43,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.EssentialsColumns
+import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserState
 import de.kjell.zencompanion.ui.components.ZenSpaceGradientBackground
+import de.kjell.zencompanion.ui.components.ZenSpaceSwipeBackground
 import de.kjell.zencompanion.ui.sheets.SyncSetupSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenTheme
@@ -95,7 +100,28 @@ fun SpacesBrowserScreen(
     val spaces = state.snapshot.spaces
     val currentTheme = spaces.getOrNull(state.selectedIndex)?.theme
     var showSyncSetup by remember { mutableStateOf(false) }
-    val isDark = currentTheme?.isDarkTheme ?: isSystemInDarkTheme()
+    val systemDark = isSystemInDarkTheme()
+    val isDark = currentTheme?.isDarkTheme ?: systemDark
+    // Owned here, not in the pager, so the background below can read the live
+    // offset and blend with the finger. Created on the first composition, when
+    // the cached snapshot (and the restored index) is already in state.
+    val pagerState = rememberPagerState(
+        initialPage = state.selectedIndex.coerceIn(0, (spaces.size - 1).coerceAtLeast(0)),
+        initialPageOffsetFraction = 0f,
+        pageCount = { spaces.size },
+    )
+    // The live pager position, and with it the background blend and the
+    // essentials' lift. Kept as a State so only the background and the
+    // essentials read it: the rest of the screen does not recompose per frame
+    // while a swipe is in flight.
+    val swipe = remember(pagerState, spaces) {
+        derivedStateOf {
+            spaceSwipePosition(
+                pagerState.currentPage + pagerState.currentPageOffsetFraction,
+                spaces.size,
+            )
+        }
+    }
     // Resolved once per snapshot so adjacent pages are compared by their
     // effective essentials grid, not just by container guid.
     val essentialsBySpace = remember(state.snapshot) {
@@ -105,8 +131,13 @@ fun SpacesBrowserScreen(
     }
 
     Box(modifier.fillMaxSize()) {
-        // Gradient background follows the selected space and stays stable across theme toggles
-        ZenSpaceGradientBackground(theme = currentTheme, darkenDots = isDark)
+        SpacesBackdrop(
+            swipe = swipe,
+            spaces = spaces,
+            systemDark = systemDark,
+            settledTheme = currentTheme,
+            settledIsDark = isDark,
+        )
 
         ZenTheme(darkTheme = isDark) {
             Column(
@@ -200,6 +231,9 @@ fun SpacesBrowserScreen(
                             onMoveTab = onMoveTab,
                             onPinTab = onPinTab,
                             onOpenUrl = { url, title -> onOpenBrowser(url, title) },
+                            pagerState = pagerState,
+                            swipe = swipe,
+                            systemDark = systemDark,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -246,6 +280,37 @@ fun SpacesBrowserScreen(
             },
         )
     }
+}
+
+/**
+ * The backdrop for the live pager position: the two spaces the swipe sits
+ * between, blended by how far the finger has carried the page. Reads [swipe]
+ * in its own composition, so a drag repaints the background without
+ * recomposing the screen in front of it.
+ */
+@Composable
+private fun SpacesBackdrop(
+    swipe: State<SpaceSwipePosition>,
+    spaces: List<ZenSpaces.ZenSpace>,
+    systemDark: Boolean,
+    settledTheme: ZenSpaces.ZenSpaceTheme?,
+    settledIsDark: Boolean,
+) {
+    if (spaces.isEmpty()) {
+        // Nothing to swipe between: the selected space's own backdrop.
+        ZenSpaceGradientBackground(theme = settledTheme, darkenDots = settledIsDark)
+        return
+    }
+    val position = swipe.value
+    val fromTheme = spaces.getOrNull(position.fromIndex)?.theme
+    val toTheme = spaces.getOrNull(position.toIndex)?.theme
+    ZenSpaceSwipeBackground(
+        from = fromTheme,
+        to = toTheme,
+        fromDark = fromTheme?.isDarkTheme ?: systemDark,
+        toDark = toTheme?.isDarkTheme ?: systemDark,
+        fraction = position.fraction,
+    )
 }
 
 /**

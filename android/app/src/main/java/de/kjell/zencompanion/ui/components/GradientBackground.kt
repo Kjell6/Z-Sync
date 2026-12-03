@@ -84,6 +84,57 @@ fun ZenSpaceGradientBackground(
     }
 }
 
+/**
+ * The background of a swipe in flight: the incoming space's finished backdrop
+ * drawn over the outgoing one at [fraction]. Both snapshots are opaque, so the
+ * overlap is a straight per-pixel blend and the colour follows the finger,
+ * instead of the 280ms crossfade a settled theme change gets.
+ */
+@Composable
+fun ZenSpaceSwipeBackground(
+    from: ZenSpaces.ZenSpaceTheme?,
+    to: ZenSpaces.ZenSpaceTheme?,
+    fromDark: Boolean,
+    toDark: Boolean,
+    fraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    val f = fraction.coerceIn(0f, 1f)
+    val fromTexture = from?.texture ?: 0.0
+    val toTexture = to?.texture ?: 0.0
+    val texture = fromTexture + (toTexture - fromTexture) * f
+    // Both snapshots sit on the same plate the settled background uses (the
+    // app's own space colour), so a swipe never changes the ground itself.
+    val space = LocalZenColors.current.space
+
+    Box(modifier.fillMaxSize()) {
+        // The outgoing backdrop stays fully opaque underneath; only the
+        // incoming one is faded in on top. Fading both would let the window
+        // behind show through mid-swipe and dip the whole screen.
+        ThemeBackgroundSnapshot(
+            space = space,
+            backdrop = ThemeBackdrop(from, fromDark),
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (f > 0f) {
+            ThemeBackgroundSnapshot(
+                space = space,
+                backdrop = ThemeBackdrop(to, toDark),
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    alpha = f
+                    compositingStrategy = CompositingStrategy.Offscreen
+                },
+            )
+        }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .noise((0.022 + texture.coerceIn(0.0, 1.0) * 0.04).toFloat()),
+        )
+    }
+}
+
 /** A space theme together with the darkening it is drawn with. */
 private data class ThemeBackdrop(val theme: ZenSpaces.ZenSpaceTheme?, val darken: Boolean)
 

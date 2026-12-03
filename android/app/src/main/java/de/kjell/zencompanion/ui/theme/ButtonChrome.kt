@@ -63,13 +63,11 @@ internal fun liftBorder(): BorderStroke = BorderStroke(LiftRimWidth, liftRimColo
  * in a dense grid, where the full card rim would read as a grid of outlines.
  */
 @Composable
-internal fun essentialRimBorder(): BorderStroke {
-    val zen = LocalZenColors.current
-    return BorderStroke(
+internal fun essentialRimBorder(isDark: Boolean = LocalZenColors.current.isDark): BorderStroke =
+    BorderStroke(
         LiftRimWidth,
-        (if (zen.isDark) Color.White else Color.Black).copy(alpha = EssentialRimAlpha),
+        (if (isDark) Color.White else Color.Black).copy(alpha = EssentialRimAlpha),
     )
-}
 
 /** Flat hairline, just above the lift fill. */
 @Composable

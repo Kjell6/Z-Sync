@@ -7,6 +7,7 @@ import de.kjell.zencompanion.ui.browser.translation.PageTextTranslating
 import de.kjell.zencompanion.ui.browser.translation.PageTitleReports
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationCache
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationFailure
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationDownloadTimeoutMs
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationMaxEngineCalls
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationMaxInFlight
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationMaxRequestTexts
@@ -774,6 +775,48 @@ class PageTranslatorTests {
         translator.translate()
         advanceUntilIdle()
         assertTrue(translator.state.value is PageTranslationState.NeedsDownload)
+    }
+
+    @Test
+    fun aDownloadWithNoNetworkEndsAsAFailedRun() = runTest {
+        // The packs refuse at once when the phone has no usable network, so the
+        // run ends without the long safety timeout ever coming into play.
+        val bridge = FakeBridge()
+        val packs = FakePacks(downloaded = false, downloadFails = true)
+        val translator = pageTranslator(bridge, FakeEngine(), packs = packs)
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.confirmDownload()
+        advanceUntilIdle()
+
+        assertTrue(bridge.begins.isEmpty())
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+        assertEquals(1, bridge.restores)
+    }
+
+    @Test
+    fun aDownloadThatNeverCompletesEndsAsAFailedRun() = runTest {
+        // Offline, ML Kit's download task can stay pending for ever: the run
+        // must end anyway, and the page must be left alone.
+        val packs = FakePacks(downloaded = false, downloadGate = CompletableDeferred())
+        val bridge = FakeBridge()
+        val translator = pageTranslator(
+            bridge,
+            FakeEngine(),
+            packs = packs,
+            downloadTimeoutMs = 15_000L,
+        )
+        translator.translate()
+        advanceUntilIdle()
+
+        translator.confirmDownload()
+        advanceUntilIdle()
+
+        assertEquals(listOf("en"), packs.downloads)
+        assertTrue(bridge.begins.isEmpty())
+        assertEquals(PageTranslationState.Failed(PageTranslationFailure.ENGINE), translator.state.value)
+        assertEquals(1, bridge.restores)
     }
 
     @Test
@@ -1920,6 +1963,7 @@ class PageTranslatorTests {
         siteHost: () -> String? = site,
         cache: PageTranslationCache = PageTranslationCache(),
         isFinding: () -> Boolean = { false },
+        downloadTimeoutMs: Long = PageTranslationDownloadTimeoutMs,
     ): PageTranslator = PageTranslator(
         scope = translationScope(),
         scripting = scripting,
@@ -1936,6 +1980,7 @@ class PageTranslatorTests {
         siteHost = siteHost,
         cache = cache,
         isFinding = isFinding,
+        downloadTimeoutMs = downloadTimeoutMs,
     )
 
     /**
@@ -2060,6 +2105,8 @@ class PageTranslatorTests {
         private val downloaded: Boolean = true,
         /** Holds the first pack's download open, so a test can end the run. */
         private val downloadGate: CompletableDeferred<Unit>? = null,
+        /** Refuses at once, as the packs do on a phone with no usable network. */
+        private val downloadFails: Boolean = false,
     ) : LanguagePacks {
         val downloads = mutableListOf<String>()
 
@@ -2079,6 +2126,7 @@ class PageTranslatorTests {
 
         override suspend fun download(lang: String) {
             downloads += lang
+            if (downloadFails) error("no usable network")
             if (downloads.size == 1) downloadGate?.await()
         }
     }

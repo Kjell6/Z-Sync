@@ -1,5 +1,8 @@
 package de.kjell.zencompanion.ui.browser.translation
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
@@ -9,6 +12,7 @@ import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
+import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -19,8 +23,11 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  * downloaded per language when the reader agrees to it. Nothing here sends
  * page text anywhere.
  */
-class MlKitPageTranslation {
-    val packs: LanguagePacks = MlKitLanguagePacks()
+class MlKitPageTranslation(context: Context) {
+    /** The application's context: the packs outlive the screen that made them. */
+    private val appContext = context.applicationContext
+
+    val packs: LanguagePacks = MlKitLanguagePacks(appContext)
     val detecting: LanguageDetecting = MlKitLanguageDetecting()
 
     /** Whether ML Kit translates [language] at all. */
@@ -49,7 +56,7 @@ private class MlKitPageTextTranslating(source: String, target: String) : PageTex
 }
 
 /** The translation models on the device; downloads only when asked. */
-private class MlKitLanguagePacks : LanguagePacks {
+private class MlKitLanguagePacks(private val context: Context) : LanguagePacks {
     // Looked up on first use: ML Kit is not set up where no page is translated.
     private val manager by lazy { RemoteModelManager.getInstance() }
 
@@ -63,9 +70,30 @@ private class MlKitLanguagePacks : LanguagePacks {
         if (mlKitLanguage(lang) == TranslateLanguage.ENGLISH) return
         val model = model(lang)
         if (manager.isModelDownloaded(model).await()) return
+        // Offline, Play services hands back a download task that stays pending
+        // instead of failing, so waiting for it would leave the menu on
+        // "Cancel translation" for ever. A device with no usable network gets
+        // the failure at once instead; the run's own safety timeout covers a
+        // network that drops mid-download.
+        if (!hasUsableNetwork()) {
+            throw IOException("No network to download the $lang language pack.")
+        }
         // No Wi-Fi requirement: about 30 MB is the reader's call, on whatever
         // connection they are on.
         manager.download(model, DownloadConditions.Builder().build()).await()
+    }
+
+    /**
+     * Whether the phone has a network at all. Only a missing network fails
+     * here: a network the system has not validated (a strict DNS, some VPNs)
+     * may still download, so ML Kit is left to answer, under the run's
+     * safety timeout. Without the service, ML Kit is left to answer too.
+     */
+    private fun hasUsableNetwork(): Boolean {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return true
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     private fun model(lang: String) =

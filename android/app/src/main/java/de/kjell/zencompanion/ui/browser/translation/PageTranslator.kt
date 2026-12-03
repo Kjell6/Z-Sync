@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URI
 import java.util.Locale
 
@@ -157,6 +158,14 @@ enum class PageTranslationTrigger {
 private const val LanguageIdRetryDelayMs = 2_000L
 
 /**
+ * How long the language packs may take before the run gives up. This is only
+ * the safety net for a network that drops mid-download: an offline phone is
+ * answered at once by the packs themselves, and two ~30 MB models may honestly
+ * take minutes on a slow connection, so the cap is generous.
+ */
+const val PageTranslationDownloadTimeoutMs = 120_000L
+
+/**
  * One page's translation, from the tap on "Translate page" to "Show original".
  *
  * The page script owns the schedule: it reads the page, starts a run and asks
@@ -218,6 +227,11 @@ class PageTranslator(
     private val isFinding: () -> Boolean = { false },
     /** Shared by a page's translators, so a pair is asked about once per run. */
     private val automaticDownloads: TranslationDownloadPrompts = TranslationDownloadPrompts(),
+    /**
+     * How long both packs may take before the download is taken for failed.
+     * A test shrinks it; the reader waits at most this long offline.
+     */
+    private val downloadTimeoutMs: Long = PageTranslationDownloadTimeoutMs,
 ) {
     private val _state = MutableStateFlow<PageTranslationState>(PageTranslationState.Idle)
     val state: StateFlow<PageTranslationState> = _state.asStateFlow()
@@ -586,12 +600,18 @@ class PageTranslator(
         _state.value = PageTranslationState.Downloading
         scope.launch {
             val ok = try {
-                packs.download(needs.sourceLang)
-                // A run the reader ended while the first pack downloaded must
-                // not start the second: the new state has no use for it.
-                if (current != run) return@launch
-                packs.download(needs.targetLang)
-                true
+                // ML Kit has no answer to "offline" for a model download: the
+                // task it hands back can stay pending for ever. A timeout is
+                // the failure path the menu needs, so the run ends and the
+                // page stays as it was, as it does on iOS.
+                withTimeoutOrNull(downloadTimeoutMs) {
+                    packs.download(needs.sourceLang)
+                    // A run the reader ended while the first pack downloaded must
+                    // not start the second: the new state has no use for it.
+                    if (current != run) return@withTimeoutOrNull false
+                    packs.download(needs.targetLang)
+                    true
+                } ?: false
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

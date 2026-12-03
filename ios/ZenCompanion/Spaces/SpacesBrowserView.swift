@@ -77,6 +77,10 @@ struct SpacesBrowserView: View {
     /// Bumped when the scrim is tapped, so the card runs its own close
     /// animation instead of vanishing.
     @State private var peekCloseRequests = 0
+    /// Where the spaces pager stands between two spaces, for the background
+    /// and the content's tone. A swipe moves it every frame; nothing else here
+    /// reads it, so the pages are not rebuilt per frame.
+    @State private var swipe = SpaceSwipeState()
 
     /// A page to open once the content-blocking question is answered.
     private struct PendingPage {
@@ -130,6 +134,11 @@ struct SpacesBrowserView: View {
     private var isDemo: Bool { account?.isDemo == true }
 
     private var effectiveScheme: ColorScheme {
+        // The pager's blended tone first: the background melts with the finger,
+        // so the chrome on it has to change with the same blend rather than
+        // when the page finally settles. Without spaces there is no blend, only
+        // the system's tone.
+        if !model.snapshot.spaces.isEmpty, let blended = swipe.scheme { return blended }
         if let isDark = model.currentTheme?.isDarkTheme {
             return isDark ? .dark : .light
         }
@@ -215,9 +224,10 @@ struct SpacesBrowserView: View {
 
         return NavigationStack {
             ZStack {
-                ZenSpaceGradientBackground(
-                    theme: model.currentTheme,
-                    scheme: effectiveScheme,
+                SpaceBlendBackground(
+                    spaces: model.snapshot.spaces,
+                    swipe: swipe,
+                    systemScheme: scheme,
                     // TEST (dark-mode experiment): follow the system appearance
                     // so Light and Dark Mode visibly differ. Revert by deleting.
                     darkenDots: scheme == .dark
@@ -283,12 +293,7 @@ struct SpacesBrowserView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyHStack(spacing: 0) {
                                     ForEach(Array(model.snapshot.spaces.enumerated()), id: \.element.id) { index, space in
-                                        let spaceScheme: ColorScheme = {
-                                            if let isDark = space.theme?.isDarkTheme {
-                                                return isDark ? .dark : .light
-                                            }
-                                            return scheme
-                                        }()
+                                        let spaceScheme = SpaceBackgroundBlend.tone(of: space, system: scheme)
                                         let spaceEssentials = essentialsBySpace[index]
                                         let prevSharesEssentials = index > 0
                                             && essentialsGridsMatch(essentialsBySpace[index - 1], spaceEssentials)
@@ -299,7 +304,9 @@ struct SpacesBrowserView: View {
                                             essentials: spaceEssentials,
                                             prevSharesEssentials: prevSharesEssentials,
                                             nextSharesEssentials: nextSharesEssentials,
-                                            scheme: spaceScheme,
+                                            spaceScheme: spaceScheme,
+                                            index: index,
+                                            swipe: swipe,
                                             containerWidth: min(width, SpacesLayout.maxWidth),
                                             pagerWidth: width,
                                             pagerSpace: SpacesPagerSpace.name,
@@ -358,6 +365,19 @@ struct SpacesBrowserView: View {
                                 get: { model.selectedIndex },
                                 set: { if let val = $0 { model.selectSpace(val) } }
                             ))
+                            // The live swipe fraction: the background and the
+                            // content's tone follow this instead of the page
+                            // index, so neither can arrive after the other.
+                            .onPreferenceChange(SpacePageOffsetKey.self) { offsets in
+                                swipe.update(
+                                    offsets: offsets,
+                                    pageWidth: width,
+                                    spaces: model.snapshot.spaces,
+                                    systemScheme: scheme,
+                                    darkenDots: scheme == .dark,
+                                    fallback: model.selectedIndex
+                                )
+                            }
                             .onPagerSettleCompat { _, isIdle in
                                 model.pagerSettledChanged(isIdle)
                             }
@@ -914,6 +934,32 @@ struct SpacesBrowserView: View {
         .multilineTextAlignment(.center)
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - Background that melts with the swipe
+
+/// The spaces screen's background, mixed at the pager's live position. Reading
+/// the position here, and nowhere else in this file, keeps a moving finger from
+/// rebuilding the pages or the browser: only this layer follows it.
+private struct SpaceBlendBackground: View {
+    let spaces: [ZenSpace]
+    let swipe: SpaceSwipeState
+    let systemScheme: ColorScheme
+    let darkenDots: Bool
+
+    var body: some View {
+        if let blend = SpaceBackgroundBlend.at(
+            position: swipe.position,
+            spaces: spaces,
+            systemScheme: systemScheme,
+            darkenDots: darkenDots
+        ) {
+            ZenSpaceGradientBackground(blend: blend, darkenDots: darkenDots)
+        } else {
+            // No spaces: the plain paper, as before.
+            ZenSpaceGradientBackground(theme: nil, scheme: systemScheme, darkenDots: darkenDots)
+        }
     }
 }
 

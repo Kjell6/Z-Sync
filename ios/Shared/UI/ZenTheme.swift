@@ -22,9 +22,17 @@ enum Palette {
     /// The paper base under a space, and the ground of a grouped list. A
     /// space without its own colour shows this near-white tone.
     static func paper(_ scheme: ColorScheme) -> Color {
+        let value = paperValue(scheme)
+        return Color(red: value.red, green: value.green, blue: value.blue)
+    }
+
+    /// `paper` as components: a swipe blends the two tones in linear light
+    /// instead of switching between them at one instant, which needs the
+    /// numbers rather than a `Color`.
+    static func paperValue(_ scheme: ColorScheme) -> ZenColorValue {
         scheme == .dark
-            ? Color(red: 17 / 255, green: 20 / 255, blue: 18 / 255)
-            : Color(red: 243 / 255, green: 245 / 255, blue: 244 / 255)
+            ? ZenColorValue(r255: 17, g255: 20, b255: 18)
+            : ZenColorValue(r255: 243, g255: 245, b255: 244)
     }
 
     /// A sheet that fills the screen: opaque white in Light, the app's

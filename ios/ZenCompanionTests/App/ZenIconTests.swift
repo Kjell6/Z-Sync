@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import ZenCompanion
 
@@ -96,5 +97,134 @@ final class ZenIconAssetTests: XCTestCase {
         XCTAssertEqual(ZenIconView.assetName(for: "baseball.svg"), "zen-baseball")
         XCTAssertEqual(ZenIconView.assetName(for: "baseball.png"), "zen-baseball")
         XCTAssertNil(ZenIconView.assetName(for: "   "))
+    }
+}
+
+/// Covers the swipe blend in `ThemeViews.swift` (the same file as the icons
+/// above): two space backgrounds mixed by the pager's live position, which the
+/// spaces screen draws instead of crossfading two finished backgrounds.
+final class SpaceBackgroundBlendTests: XCTestCase {
+    private func space(_ hexes: [String], opacity: Double = 0.8) -> ZenSpace {
+        ZenSpace(
+            id: hexes.joined(),
+            name: "space",
+            theme: ZenSpaceTheme(gradientColors: hexes, opacity: opacity)
+        )
+    }
+
+    private func side(
+        _ space: ZenSpace, scheme: ColorScheme = .light, darken: Bool = false
+    ) -> SpaceBackgroundSide {
+        SpaceBackgroundSide(theme: space.theme, scheme: scheme, darkenDots: darken)
+    }
+
+    /// Either end of a swipe is exactly that space's own background, so a space
+    /// at rest looks the same as it did before the blend existed.
+    func testBlendAtEitherEndIsThatSpacesOwnBackground() {
+        let dark = space(["#1B3A4B", "#2E6B6B"])
+        let light = space(["#F7F1E7", "#E8D5BF"])
+
+        let start = SpaceBackgroundBlend.between(side(dark, scheme: .dark), side(light), fraction: 0)
+        assertDots(start.theme.dots, are: dark.theme?.dots ?? [])
+        XCTAssertEqual(start.scheme, .dark)
+
+        let end = SpaceBackgroundBlend.between(side(dark, scheme: .dark), side(light), fraction: 1)
+        assertDots(end.theme.dots, are: light.theme?.dots ?? [])
+        XCTAssertEqual(end.scheme, .light)
+    }
+
+    /// The linear-light round trip lands a hair off the exact hex, not a step.
+    private func assertDots(
+        _ dots: [ZenThemeDot],
+        are expected: [ZenThemeDot],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertEqual(dots.count, expected.count, file: file, line: line)
+        for (dot, want) in zip(dots, expected) {
+            XCTAssertEqual(dot.color.red, want.color.red, accuracy: 1e-6, file: file, line: line)
+            XCTAssertEqual(dot.color.green, want.color.green, accuracy: 1e-6, file: file, line: line)
+            XCTAssertEqual(dot.color.blue, want.color.blue, accuracy: 1e-6, file: file, line: line)
+        }
+    }
+
+    /// The paper melts in linear light: by the middle of a dark-to-light swipe
+    /// it has to be well past the sRGB halfway point, or the middle of every
+    /// such swipe reads as a dip.
+    func testMiddleOfTheSwipeIsLinearLightNotSRGB() {
+        let dark = SpaceBackgroundSide(theme: nil, scheme: .dark, darkenDots: false)
+        let light = SpaceBackgroundSide(theme: nil, scheme: .light, darkenDots: false)
+        let middle = SpaceBackgroundBlend.between(dark, light, fraction: 0.5)
+        let components = SpaceColourMix.mix(
+            Palette.paperValue(.dark), Palette.paperValue(.light), at: 0.5
+        )
+        XCTAssertEqual(Palette.paperValue(.dark).red, 17.0 / 255.0, accuracy: 0.001)
+        XCTAssertGreaterThan(components.red, 0.6)
+        XCTAssertGreaterThan(middle.opacity, 0.59)
+    }
+
+    /// The content's tone changes where the blended background's own grey
+    /// passes the 0.5 that decides a space's tone, not when the page settles.
+    func testToneChangesWhereTheBackgroundCrossesMidGrey() {
+        let dark = side(space(["#1B3A4B", "#2E6B6B"]), scheme: .dark)
+        let light = side(space(["#F7F1E7", "#E8D5BF"]), scheme: .light)
+
+        var flip: Double?
+        var previous = SpaceBackgroundBlend.between(dark, light, fraction: 0).scheme
+        for step in 1...200 {
+            let t = Double(step) / 200
+            let blend = SpaceBackgroundBlend.between(dark, light, fraction: t)
+            if blend.scheme != previous {
+                flip = t
+                previous = blend.scheme
+                break
+            }
+        }
+        guard let flip else { return XCTFail("the tone never changed") }
+
+        // The field the reader sees there: the base colour over the paper at
+        // the drawer's alpha.
+        let paper = SpaceColourMix.mix(dark.paper, light.paper, at: flip)
+        let base = SpaceColourMix.mix(dark.base, light.base, at: flip)
+        let raw = dark.rawOpacity + (light.rawOpacity - dark.rawOpacity) * flip
+        let grey = SpaceColourMix.grey(
+            SpaceColourMix.over(base, paper, alpha: SpaceBackgroundBlend.drawOpacity(raw))
+        )
+        XCTAssertEqual(grey, 0.5, accuracy: 0.02)
+        XCTAssertGreaterThan(flip, 0)
+        XCTAssertLessThan(flip, 1)
+    }
+
+    /// A pair with the same number of dots keeps that structure, so a two-dot
+    /// space at rest draws exactly the gradient it always did.
+    func testEqualThemesKeepTheirDotCount() {
+        let a = side(space(["#1B3A4B", "#2E6B6B"]))
+        let b = side(space(["#3D2B1F", "#C4785A"]))
+        XCTAssertEqual(SpaceBackgroundBlend.between(a, b, fraction: 0.3).theme.dots.count, 2)
+    }
+
+    /// A space without a theme is its paper: blending into it fades the other
+    /// space's gradient out instead of stacking a second one.
+    func testSpaceWithoutThemeBlendsIntoItsPaper() {
+        let plain = SpaceBackgroundSide(theme: nil, scheme: .light, darkenDots: false)
+        XCTAssertEqual(plain.dotCount, 0)
+        let plainBlend = SpaceBackgroundBlend.between(plain, plain, fraction: 0.5)
+        XCTAssertTrue(plainBlend.theme.dots.isEmpty)
+        XCTAssertEqual(plainBlend.scheme, .light)
+    }
+
+    /// The position picks the two spaces the swipe is between, and how far.
+    func testPositionPicksTheTwoNeighbouringSpaces() {
+        let spaces = [space(["#1B3A4B"]), space(["#F7F1E7"]), space(["#3D2B1F"])]
+        let blend = SpaceBackgroundBlend.at(
+            position: 1.5, spaces: spaces, systemScheme: .light, darkenDots: false
+        )
+        let expected = SpaceBackgroundBlend.between(
+            side(spaces[1], scheme: .light), side(spaces[2], scheme: .light), fraction: 0.5
+        )
+        XCTAssertEqual(blend?.theme.dots.map(\.color), expected.theme.dots.map(\.color))
+        XCTAssertNil(
+            SpaceBackgroundBlend.at(position: 0, spaces: [], systemScheme: .light, darkenDots: false)
+        )
     }
 }

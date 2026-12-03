@@ -28,6 +28,10 @@ struct MiniBrowserView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.spacesDrawer) private var spacesDrawer
+    /// "Minimal mode": the browser keeps only the dock, with the navigation
+    /// row moved into the page menu. Live: toggling it in Settings applies to
+    /// the browser that is on screen.
+    @AppStorage(PreferenceKeys.browserMinimalMode) private var minimalMode = false
     /// Stands in for the frame between the last page going and the cover closing.
     @State private var placeholder = MiniBrowserModel(initialURL: nil)
     /// The native address field owns the real first responder; this mirrors it
@@ -176,6 +180,14 @@ struct MiniBrowserView: View {
     /// Keyboard focus, the tap that opens the composer, or the search-open first paint.
     private var addressEditing: Bool { editingAddress || isAddressFocused || startsInSearch }
 
+    /// Minimal mode takes the upper row away once a page is there, leaving
+    /// the dock alone. Editing the address brings the row back exactly as it
+    /// is normally: the field, the suggestions, and no dock. With no page
+    /// nothing changes.
+    private var hidesTopBar: Bool {
+        minimalMode && pages.active != nil && !addressEditing
+    }
+
     /// The bar rides above the keyboard while the address is edited, so the
     /// text being typed stays visible. Otherwise it sits on the screen bottom.
     /// The dock leaves before the keyboard has moved, so the bar holds its
@@ -239,6 +251,15 @@ struct MiniBrowserView: View {
 
     private var barMotion: Animation {
         reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.86)
+    }
+
+    /// How far a toast or pill sits above the screen bottom: the two-row
+    /// chrome's old fixed lift normally, and the dock it now sits on in
+    /// minimal mode.
+    private var noticeLift: CGFloat {
+        MiniBrowserChromeMetrics.toastLift(
+            minimal: hidesTopBar, bottomPadding: chromeBottomPadding
+        )
     }
 
     /// A page without a theme color takes the app's normal background, so the
@@ -331,6 +352,12 @@ struct MiniBrowserView: View {
                 onOpenDownloads: openDownloads,
                 onCloseAll: { confirmCloseAll = true },
                 onToggleMenu: { model.toggleMenu() },
+                hidesTopBar: hidesTopBar,
+                onBeginAddressEdit: beginAddressEditing,
+                onReturnToOpener: returnToOpener,
+                onSwipeStart: beginSwipe,
+                onSwipeMove: { pageSwipe = $0 },
+                onSwipeEnd: finishSwipe,
                 navBar: {
                     MiniBrowserTopBar(
                         model: model,
@@ -534,7 +561,7 @@ struct MiniBrowserView: View {
                     pinNoticeToast(notice)
                         .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
                         .padding(.horizontal, 20)
-                        .padding(.bottom, 132)
+                        .padding(.bottom, noticeLift)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .environment(\.colorScheme, barScheme)
                         .zIndex(5)
@@ -549,7 +576,7 @@ struct MiniBrowserView: View {
                     )
                     .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
                     .padding(.horizontal, 20)
-                    .padding(.bottom, model.pinNotice == nil ? 132 : 196)
+                    .padding(.bottom, model.pinNotice == nil ? noticeLift : noticeLift + 64)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .environment(\.colorScheme, barScheme)
                     .zIndex(5)
@@ -559,7 +586,7 @@ struct MiniBrowserView: View {
                     receivedTabsToast(hint)
                         .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
                         .padding(.horizontal, 20)
-                        .padding(.bottom, model.pinNotice == nil ? 132 : 196)
+                        .padding(.bottom, model.pinNotice == nil ? noticeLift : noticeLift + 64)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .environment(\.colorScheme, barScheme)
                         .zIndex(5)
@@ -569,7 +596,7 @@ struct MiniBrowserView: View {
                     downloadCapsule(capsule)
                         .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
                         .padding(.horizontal, 20)
-                        .padding(.bottom, 132
+                        .padding(.bottom, noticeLift
                             + (model.pinNotice == nil ? 0 : 64)
                             + (model.actionNotice == nil ? 0 : 64))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -881,7 +908,7 @@ struct MiniBrowserView: View {
         // Nothing to keep clear of while the chrome is away, the find bar's
         // turn included.
         guard !chromeHidden else { return 0 }
-        return MiniBrowserChromeMetrics.height(above: chromeBottomInset)
+        return MiniBrowserChromeMetrics.height(minimal: hidesTopBar, above: chromeBottomInset)
     }
 
     /// What waits past the last page: not a page yet, so it does not pretend to

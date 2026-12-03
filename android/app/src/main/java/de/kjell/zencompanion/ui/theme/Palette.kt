@@ -27,12 +27,15 @@ import androidx.compose.ui.unit.dp
 
 val Coral = Color(0xFF264540)
 val CoralDark = Color(0xFFA3CCC6)
-/** The cream: text and glyphs on coral, and the dark-mode ink. Never a surface. */
-val PaperLight = Color(0xFFF3ECE6)
-val PaperDark = Color(0xFF1F1F1F)
+/** Ink on the brand green: pure white, the ordinary white-on-dark pairing. Never a surface. */
+val OnBrandLight = Color(0xFFFFFFFF)
+/** Ink on the brand green in dark mode: pure black on the pale green. */
+val OnBrandDark = Color(0xFF000000)
+/** The private page's near-black plate. A surface only, never text or a glyph. */
+val PrivatePageDark = Color(0xFF1F1F1F)
 /** The ground under a space (iOS `Palette.paper`): the near-white a space
  *  without its own colour shows, and the plate every theme sits on. Not the
- *  cream above — that one is foreground only. */
+ *  white above — that one is foreground only. */
 val SpaceLight = Color(0xFFF3F5F4)
 val SpaceDark = Color(0xFF111412)
 /** The normal surface for chrome and pages: clean white with a faint green tint. */
@@ -48,9 +51,11 @@ val SheetDark = Color(0xFF1A1D1B)
 /** One card or cell on a grouped page. */
 val CellLight = Color(0xFFFFFFFF)
 val CellDark = Color(0xFF1E2220)
-val InkLight = Color(0xFF2E2E2E)
-val InkDark = Color(0xFFF3ECE6)
-/** Quiet text on a private page's dark surface: the system's white, not the warm ink. */
+/** Text and glyphs on light surfaces: plain black, not a tinted near-black. */
+val InkLight = Color(0xFF000000)
+/** Text and glyphs on dark surfaces: plain white, not the old warm cream. */
+val InkDark = Color(0xFFFFFFFF)
+/** Quiet text on a private page's dark surface: the system's white, dimmed. */
 val PrivateInk = Color.White.copy(alpha = 0.6f)
 val ErrorLight = Color(0xFFBA1A1A)
 val ErrorDark = Color(0xFFFFB4AB)
@@ -60,6 +65,8 @@ val FaviconPlaceholder = Color(0xFFE4E4E9)
 val FaviconPlaceholderDark = Color(0xFF2C2C2E)
 
 class ZenColors(
+    /** The ink that sits on the brand green or a filled ink pill: white in light
+     *  mode, black on the pale dark-mode green. Never a surface. */
     val paper: Color,
     val background: Color,
     val ink: Color,
@@ -95,7 +102,7 @@ class ZenColors(
 
 fun zenColors(isDark: Boolean): ZenColors = if (isDark) {
     ZenColors(
-        paper = PaperDark,
+        paper = OnBrandDark,
         background = BackgroundDark,
         ink = InkDark,
         lift = Color.White.copy(alpha = 0.07f),
@@ -109,7 +116,7 @@ fun zenColors(isDark: Boolean): ZenColors = if (isDark) {
     )
 } else {
     ZenColors(
-        paper = PaperLight,
+        paper = OnBrandLight,
         background = BackgroundLight,
         ink = InkLight,
         lift = Color.Black.copy(alpha = 0.06f),
@@ -142,7 +149,8 @@ fun ZenTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     /** The colors change at once, on this very frame, instead of blending over. */
     jumps: Boolean = false,
-    /** Dark, with the system's white for text and glyphs instead of the warm ink: a private page. */
+    /** Dark, with the system's white for text and glyphs: a private page.
+     *  The dark-mode ink is pure white too now, so this only names the intent. */
     systemInk: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -204,7 +212,7 @@ fun ZenTheme(
     val targetColorScheme = if (darkTheme) {
         darkColorScheme(
             primary = CoralDark,
-            onPrimary = PaperDark,
+            onPrimary = OnBrandDark,
             background = BackgroundDark,
             onBackground = darkInk,
             surface = BackgroundDark,
@@ -219,8 +227,8 @@ fun ZenTheme(
     } else {
         lightColorScheme(
             primary = Coral,
-            // iOS `onCoral`: the warm cream, not pure white.
-            onPrimary = PaperLight,
+            // iOS `onCoral`: plain white, the standard white-on-dark pairing.
+            onPrimary = OnBrandLight,
             background = BackgroundLight,
             onBackground = InkLight,
             surface = BackgroundLight,

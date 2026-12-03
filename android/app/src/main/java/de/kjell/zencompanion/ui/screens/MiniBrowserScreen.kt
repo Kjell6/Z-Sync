@@ -5,7 +5,7 @@ import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.BrowserActionNotice
 import de.kjell.zencompanion.ui.theme.BackgroundDark
-import de.kjell.zencompanion.ui.theme.PaperDark
+import de.kjell.zencompanion.ui.theme.PrivatePageDark
 import de.kjell.zencompanion.ui.theme.PrivateInk
 import de.kjell.zencompanion.ui.theme.ZenLayout
 import android.annotation.SuppressLint
@@ -869,7 +869,7 @@ fun MiniBrowserScreen(
                         .fillMaxSize()
                         .zIndex(-1f)
                         .graphicsLayer { alpha = privateCoverFade.value }
-                        .background(PaperDark),
+                        .background(PrivatePageDark),
                 )
             }
         }
@@ -1500,7 +1500,7 @@ private fun BrowserPageScreen(
     }
 
     // A private page is dark, whatever the system says.
-    val defaultSurface = if (session.isPrivate) PaperDark else MaterialTheme.colorScheme.surface
+    val defaultSurface = if (session.isPrivate) PrivatePageDark else MaterialTheme.colorScheme.surface
     // The error panel sits on the surface color. The failed load leaves the
     // previous page's color behind, so the bar ignores it while it shows.
     val targetBg = state.siteThemeColor.takeIf { state.pageError == null } ?: defaultSurface

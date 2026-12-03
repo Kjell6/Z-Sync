@@ -101,7 +101,7 @@ import de.kjell.zencompanion.ui.components.PinDestinationModel
 import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.NebelwaldBackground
-import de.kjell.zencompanion.ui.theme.PaperDark
+import de.kjell.zencompanion.ui.theme.PrivatePageDark
 import de.kjell.zencompanion.ui.theme.PrivateInk
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
@@ -1030,7 +1030,7 @@ internal fun PrivatePageCover(
     // Laid out at a card's size and only scaled to the size it is shown at, so
     // the name does not shift as the card takes over from the flying page.
     BoxWithConstraints(
-        modifier.fillMaxSize().background(PaperDark).padding(contentPadding),
+        modifier.fillMaxSize().background(PrivatePageDark).padding(contentPadding),
         contentAlignment = Alignment.Center,
     ) {
         val factor = maxWidth / PrivateCoverCardWidth

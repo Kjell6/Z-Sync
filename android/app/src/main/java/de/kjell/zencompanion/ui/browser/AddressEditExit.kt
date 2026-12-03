@@ -25,3 +25,15 @@ internal enum class AddressEditExit {
         }
     }
 }
+
+/**
+ * The order an ended edit closes in: the IME is told to hide first, then the
+ * empty page's way back starts, so the keys go down with the slide rather than
+ * when the composer happens to leave.
+ */
+internal object AddressEditClose {
+    fun run(hideKeyboard: () -> Unit, then: () -> Unit) {
+        hideKeyboard()
+        then()
+    }
+}

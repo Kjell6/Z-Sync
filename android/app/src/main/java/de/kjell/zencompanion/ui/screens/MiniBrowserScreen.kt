@@ -146,6 +146,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewFeature
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.util.FriendlyError
@@ -153,6 +154,7 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.BrowserRepository
 import de.kjell.zencompanion.ui.browser.BrowserDownload
+import de.kjell.zencompanion.ui.browser.AddressEditClose
 import de.kjell.zencompanion.ui.browser.AddressEditExit
 import de.kjell.zencompanion.ui.browser.BrowserDownloadCentre
 import de.kjell.zencompanion.ui.browser.BrowserPages
@@ -1241,6 +1243,16 @@ private fun BrowserPageScreen(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    // The view whose window owns the IME.
+    val hostView = LocalView.current
+    // Hide through the window's inset controller while the address field still
+    // holds the IME: the request must not wait for the composer to leave.
+    fun hideAddressKeyboard() {
+        context.activity()?.window?.let { window ->
+            WindowCompat.getInsetsController(window, hostView)
+                .hide(WindowInsetsCompat.Type.ime())
+        }
+    }
     // The spaces own Back while they are open: they close first.
     val drawerOpen = LocalSpacesDrawer.current?.isOpen == true
 
@@ -2119,9 +2131,13 @@ private fun BrowserPageScreen(
                         onAddressFocusedChange = viewModel::onAddressFocusChange,
                         onBeginAddressEdit = { if (!barGesture) viewModel.beginAddressEdit() },
                         onCancelAddressEdit = {
-                            viewModel.endAddressEdit()
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
+                            AddressEditClose.run(
+                                hideKeyboard = ::hideAddressKeyboard,
+                                then = {
+                                    viewModel.endAddressEdit()
+                                    focusManager.clearFocus()
+                                },
+                            )
                         },
                         onSubmitAddress = { input ->
                             val target = viewModel.submitAddress(input)

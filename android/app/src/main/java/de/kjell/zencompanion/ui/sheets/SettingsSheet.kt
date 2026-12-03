@@ -128,10 +128,6 @@ fun SettingsSheet(
         mutableStateOf(SettingsPage.MAIN)
     }
 
-    BackHandler(enabled = page != SettingsPage.MAIN) {
-        page = page.parent
-    }
-
     if (showSignOutDialog) {
         AlertDialog(
             onDismissRequest = { showSignOutDialog = false },
@@ -184,6 +180,14 @@ fun SettingsSheet(
         // The settings pages sit on the grouped fill; their cards are cells.
         containerColor = LocalZenColors.current.grouped,
     ) {
+        // Inside the sheet's content: the modal sheet's dialog owns Back at the
+        // window level, so a handler composed outside it never sees the press
+        // and Back closed the whole sheet instead of returning to the parent.
+        // On the root page the handler is off and the sheet's own dismiss runs.
+        BackHandler(enabled = page != SettingsPage.MAIN) {
+            page = page.parent
+        }
+
         when (page) {
             SettingsPage.MAIN -> Unit
             SettingsPage.SEARCH -> {

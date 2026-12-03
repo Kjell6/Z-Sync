@@ -651,4 +651,17 @@ final class OpenPagesTests: XCTestCase {
         pages.endPeek()
         XCTAssertFalse(PrivateBrowsing.holds(id), "The store went with the preview")
     }
+
+    /// The X on a new tab drops the keyboard before the slide starts. The
+    /// reverse order is what left the keyboard up until the slide finished.
+    func testTheKeyboardLetsGoBeforeThePageSlidesBack() {
+        var events: [String] = []
+
+        NewTabCloseTransition.run(
+            resign: { events.append("resign") },
+            slide: { events.append("slide") }
+        )
+
+        XCTAssertEqual(events, ["resign", "slide"])
+    }
 }

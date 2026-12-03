@@ -1650,8 +1650,18 @@ private extension MiniBrowserView {
     private func slideBack(from page: OpenPage) {
         pages.prepareNeighbours()
         peeking = true
-        // Resign first: the field goes once it has let go, so the keyboard
-        // leaves with the page instead of waiting for it.
+        NewTabCloseTransition.run(
+            // Let the field go now, while it is still in the hierarchy. Only
+            // clearing the focus state asks the field on the next runloop,
+            // after the composer has started to leave, and the keyboard then
+            // waited for the slide to finish before it dropped. Resigning here
+            // starts its dismissal with the slide.
+            resign: AddressKeyboard.resignNow,
+            slide: { slidePageBack(from: page) }
+        )
+    }
+
+    private func slidePageBack(from page: OpenPage) {
         endAddressEditing()
         withAnimation(
             .spring(duration: 0.34, bounce: 0),
@@ -2155,4 +2165,29 @@ private struct SendTabTarget: Identifiable {
     let id = UUID()
     let url: URL
     let title: String
+}
+
+/// Gives up the first responder now, so the keyboard starts down in the same
+/// frame as the animation that follows.
+@MainActor
+enum AddressKeyboard {
+    static func resignNow() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil,
+            from: nil,
+            for: nil
+        )
+    }
+}
+
+/// The order a new tab closes in: the keyboard lets go of the field first, then
+/// the page slides back. The slide is what the user sees; the resign has to
+/// happen before it starts, never when the field leaves the hierarchy.
+@MainActor
+enum NewTabCloseTransition {
+    static func run(resign: () -> Void, slide: () -> Void) {
+        resign()
+        slide()
+    }
 }

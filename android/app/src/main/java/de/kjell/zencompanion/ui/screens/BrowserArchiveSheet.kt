@@ -1,5 +1,6 @@
 package de.kjell.zencompanion.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,85 +10,87 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.ClosedPage
 import de.kjell.zencompanion.ui.sheets.SheetContentTopSpacing
-import de.kjell.zencompanion.ui.sheets.SyncedActivityContent
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.ZenMenu
+import de.kjell.zencompanion.ui.theme.ZenMenuGroup
+import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenType
 
-/** The two pages of the archive sheet: this phone's history, and the archive. */
-private const val PHONE_PAGE = 0
-private const val ZEN_PAGE = 1
+/** The sheet's two views: this phone's closed tabs, and its history behind them. */
+private const val CLOSED_VIEW = 0
+private const val HISTORY_VIEW = 1
 
 /**
- * The browser's archive: this phone's history and recently closed pages on
- * one side, the synced archive behind a switch. The switch sits under the
- * title; signed out there is only the phone's side, without it.
+ * The browser's archive, this phone's own: the pages it closed, grouped by
+ * day, and the pages it opened behind a "…" menu.
  *
- * "Show all" opens the whole recently-closed list in place, under a back row
- * of its own, the way the iOS sheet pushes it.
+ * Closing tabs is what the sheet is for, so they own the first screen. The
+ * history is a sub-view of the same sheet, with the back arrow and the system
+ * Back returning here before the sheet itself closes.
  *
- * The synced archive's content belongs to the account, so it is handed in
- * already built (see [SyncedActivityContent]); this sheet only shows it.
+ * The synced Zen archive is hidden for now — no switch and no page of its own;
+ * its content still lives in [de.kjell.zencompanion.ui.sheets.SyncedActivityContent]
+ * and can come back into this sheet.
  */
 @Composable
 internal fun BrowserArchiveSheet(
     signedIn: Boolean,
-    /** The Zen archive's content; nil signed out, or where there is no archive. */
+    /** The Zen archive's content; kept for when the archive returns to this sheet. */
     zenArchive: (@Composable (onOpenUrl: (String) -> Unit) -> Unit)? = null,
     onOpenUrl: (String) -> Unit,
-    /** A page from "Recently closed", reopened as a page of its own. */
+    /** A page from "Closed Tabs", reopened as a page of its own. */
     onOpenClosed: (ClosedPage) -> Unit,
     onClose: () -> Unit,
 ) {
     val zen = LocalZenColors.current
-    var page by rememberSaveable { mutableIntStateOf(PHONE_PAGE) }
-    var showsAllClosed by rememberSaveable { mutableStateOf(false) }
-    val archive = zenArchive?.takeIf { signedIn }
-    val showsSwitch = archive != null && !showsAllClosed
-    // Signed out, or without an archive, the phone's history is all there is.
-    val showsZen = showsSwitch && page == ZEN_PAGE
+    var view by rememberSaveable { mutableIntStateOf(CLOSED_VIEW) }
+    var menuOpen by remember { mutableStateOf(false) }
+    val showsHistory = view == HISTORY_VIEW
 
     // The sheet's own fill is the grouped ground: its shape stays the sheet's
     // (rounded, inset like Settings), instead of a plain rectangle painted
     // inside it.
     ZenSheet(onDismiss = onClose, skipPartiallyExpanded = true, containerColor = zen.grouped) {
+        // Inside the sheet's content: the modal sheet's dialog owns Back at the
+        // window level, so a handler composed outside it never sees the press.
+        BackHandler(enabled = showsHistory) { view = CLOSED_VIEW }
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        start = if (showsAllClosed) 8.dp else 20.dp,
+                        start = if (showsHistory) 8.dp else 20.dp,
                         end = 8.dp,
                         top = SheetContentTopSpacing,
                         bottom = 4.dp,
                     ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (showsAllClosed) {
+                if (showsHistory) {
                     IconButton(
-                        onClick = { showsAllClosed = false },
+                        onClick = { view = CLOSED_VIEW },
                         shapes = IconButtonDefaults.shapes(),
                     ) {
                         Icon(
@@ -99,12 +102,47 @@ internal fun BrowserArchiveSheet(
                 }
                 Text(
                     text = stringResource(
-                        if (showsAllClosed) R.string.archive_recently_closed else R.string.archive_title,
+                        if (showsHistory) R.string.archive_history else R.string.archive_title,
                     ),
                     style = ZenType.rounded(20, FontWeight.SemiBold),
                     color = zen.ink,
                     modifier = Modifier.weight(1f),
                 )
+                // History is a step away, never on the first screen: it would
+                // push the closed tabs down for something opened less often.
+                if (!showsHistory) {
+                    Box {
+                        IconButton(
+                            onClick = { menuOpen = true },
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MoreVert,
+                                contentDescription = stringResource(R.string.browser_more),
+                                tint = zen.ink,
+                            )
+                        }
+                        ZenMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                        ) {
+                            ZenMenuGroup(index = 0, count = 1) {
+                                ZenMenuItem(
+                                    text = { Text(stringResource(R.string.archive_history)) },
+                                    onClick = {
+                                        menuOpen = false
+                                        view = HISTORY_VIEW
+                                    },
+                                    index = 0,
+                                    count = 1,
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.History, contentDescription = null)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
                 IconButton(
                     onClick = onClose,
                     shapes = IconButtonDefaults.shapes(),
@@ -117,65 +155,17 @@ internal fun BrowserArchiveSheet(
                 }
             }
 
-            if (showsSwitch) {
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
-                ) {
-                    val colors = SegmentedButtonDefaults.colors(
-                        activeContainerColor = zen.ink,
-                        activeContentColor = zen.paper,
-                        inactiveContainerColor = zen.lift,
-                        inactiveContentColor = zen.ink,
-                        activeBorderColor = Color.Transparent,
-                        inactiveBorderColor = Color.Transparent,
-                    )
-                    SegmentedButton(
-                        selected = !showsZen,
-                        onClick = { page = PHONE_PAGE },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                        colors = colors,
-                        icon = {},
-                    ) {
-                        Text(
-                            text = stringResource(R.string.history_this_phone),
-                            style = ZenType.rounded(14, FontWeight.SemiBold),
-                        )
-                    }
-                    SegmentedButton(
-                        selected = showsZen,
-                        onClick = { page = ZEN_PAGE },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                        colors = colors,
-                        icon = {},
-                    ) {
-                        Text(
-                            text = stringResource(R.string.history_zen),
-                            style = ZenType.rounded(14, FontWeight.SemiBold),
-                        )
-                    }
-                }
-            }
-
+            // Taken out for now: the "This phone"/"Zen" switch and the synced
+            // archive page behind it; this sheet is this phone's alone.
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                val archivePage = archive.takeIf { showsZen }
-                when {
-                    showsAllClosed -> ClosedPagesContent(onOpen = onOpenClosed)
-                    archivePage != null -> {
-                        // The archive's content opens its links the way a history
-                        // entry does: the sheet closes and the page opens.
-                        archivePage { url -> onOpenUrl(url) }
-                    }
-                    else -> BrowserHistoryContent(
-                        onOpen = onOpenUrl,
-                        onOpenClosed = onOpenClosed,
-                        onShowAllClosed = { showsAllClosed = true },
-                    )
+                if (showsHistory) {
+                    BrowserHistoryContent(onOpen = onOpenUrl)
+                } else {
+                    ClosedTabsContent(onOpen = onOpenClosed)
                 }
             }
         }

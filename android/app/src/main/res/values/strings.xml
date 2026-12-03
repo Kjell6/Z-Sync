@@ -410,10 +410,10 @@
     <string name="history_today">Today</string>
     <string name="history_yesterday">Yesterday</string>
 
-    <!-- The browser's archive: recently closed pages above the history -->
+    <!-- The browser's archive: this phone's closed tabs, history behind a menu -->
     <string name="archive_title">Archive</string>
-    <string name="archive_recently_closed">Recently closed</string>
+    <string name="archive_closed_tabs">Closed Tabs</string>
+    <string name="archive_history">History</string>
+    <string name="archive_empty_closed">No closed tabs</string>
     <string name="archive_closed_automatically">Closed automatically</string>
-    <string name="archive_show_all">Show all</string>
-    <string name="archive_empty">Pages you close will show up here</string>
 </resources>

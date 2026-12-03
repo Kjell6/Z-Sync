@@ -363,7 +363,9 @@ internal fun OpenPagesOverview(
 
         // A card changed shape (the screen turned): a page drawn at the old
         // shape would be squeezed into this one and its content would show at
-        // the wrong scale. Draw the pages again at the card they now stand in.
+        // the wrong scale. Draw the pages again at the card they now stand in;
+        // this waits for their views to lay out at that size, since a picture
+        // asked for sooner is the page not drawn yet, white over all of it.
         LaunchedEffect(deck.cardSize) {
             pages.refreshShots(deck.cardSize.width, deck.cardSize.height)
         }

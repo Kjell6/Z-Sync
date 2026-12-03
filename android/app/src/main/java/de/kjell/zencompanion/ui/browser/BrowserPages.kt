@@ -50,6 +50,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -68,6 +69,13 @@ internal fun pictureMatches(width: Float, height: Float, otherWidth: Float, othe
     if (width <= 0f || height <= 0f || otherWidth <= 0f || otherHeight <= 0f) return false
     return abs(width / height - otherWidth / otherHeight) <= PICTURE_SHAPE_TOLERANCE
 }
+
+/**
+ * Whether every one of [pixels] is [colour]: a WebView asked for its picture
+ * before it has drawn since it changed size gives one flat field, white over
+ * all of it. That is not the page and must never replace a picture of it.
+ */
+internal fun pictureIsFlat(pixels: IntArray, colour: Int): Boolean = pixels.all { it == colour }
 
 /**
  * A tapped link to an app's site, offered to the reader once "Ask before
@@ -909,20 +917,37 @@ class BrowserPages(
      * bar and menus never end up in it.
      */
     fun capture(session: PageSession) {
-        val view = session.webView ?: return
+        drawShot(session)
+    }
+
+    /**
+     * Draws the page into [session.shot], and says whether a picture was kept.
+     *
+     * A WebView asked for its picture right after the screen turned has not
+     * laid out at the new size yet and draws one flat colour, usually white;
+     * storing that made the card white until the screen turned back. When the
+     * card already has a picture, this one is left alone instead, and the
+     * caller may ask again a moment later.
+     */
+    private fun drawShot(session: PageSession): Boolean {
+        val view = session.webView ?: return false
         val width = view.width
         val height = view.height
-        if (width <= 0 || height <= 0) return
+        if (width <= 0 || height <= 0) return false
         val scale = minOf(1f, SHOT_WIDTH_PX.toFloat() / width)
         val bitmap = runCatching {
             Bitmap.createBitmap((width * scale).toInt(), (height * scale).toInt(), Bitmap.Config.RGB_565)
-        }.getOrNull() ?: return
+        }.getOrNull() ?: return false
         val canvas = Canvas(bitmap)
         canvas.drawColor(android.graphics.Color.WHITE)
         canvas.scale(scale, scale)
         // A WebView draws in page coordinates; move to what is on screen.
         canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
         runCatching { view.draw(canvas) }
+        // Nothing drawn yet: the card keeps the picture it has rather than
+        // trade it for a blank. A page with no picture at all still gets this
+        // one, since there is nothing better for it to show.
+        if (session.shot != null && bitmap.isFlatColour()) return false
         // The screen turned: the picture the card was showing is of the other
         // shape, and the one being drawn is of this one. Keep both, so a page
         // that is asleep by the time it turns back can still show that shape.
@@ -940,6 +965,22 @@ class BrowserPages(
         } else {
             shotBitmaps[session.id] = bitmap
         }
+        return true
+    }
+
+    /**
+     * Whether [this] is one colour over all of it. Read a row at a time so a
+     * page with one line of text is never taken for blank.
+     */
+    private fun Bitmap.isFlatColour(): Boolean {
+        val row = IntArray(width)
+        getPixels(row, 0, width, 0, 0, width, 1)
+        val colour = row[0]
+        for (y in 0 until height) {
+            if (y > 0) getPixels(row, 0, width, 0, y, width, 1)
+            if (!pictureIsFlat(row, colour)) return false
+        }
+        return true
     }
 
     /**
@@ -1076,32 +1117,66 @@ class BrowserPages(
      * put the browser's pages to sleep when they open — so nothing can draw it
      * again; it shows the picture it had on the shape the card has now, if it
      * kept one, rather than the other shape squeezed thin.
+     *
+     * A view is not asked for its picture with the card: the WebView lays out
+     * at the new size a moment after the screen turns, and one drawn before
+     * that gives a flat white frame, which used to become the page's picture.
+     * The picture is taken once the view has the card's shape, and again if it
+     * still came out blank.
      */
-    fun refreshShots(cardWidthPx: Float, cardHeightPx: Float) {
+    suspend fun refreshShots(cardWidthPx: Float, cardHeightPx: Float) {
         if (cardWidthPx <= 0f || cardHeightPx <= 0f) return
+        val redraw = ArrayList<PageSession>()
         sessions.values.forEach { session ->
             val shot = session.shot ?: return@forEach
             if (pictureMatches(shot.width.toFloat(), shot.height.toFloat(), cardWidthPx, cardHeightPx)) {
                 return@forEach
             }
-            val view = session.webView
-            if (view != null && view.width > 0 && view.height > 0) {
-                // After the frame's layout: the view has its new size by then.
-                view.post { capture(session) }
-                return@forEach
-            }
-            val alt = session.shotAlt ?: return@forEach
-            if (!pictureMatches(alt.width.toFloat(), alt.height.toFloat(), cardWidthPx, cardHeightPx)) {
-                return@forEach
-            }
-            // Both pictures stay: a turn back finds the one it needs. The
-            // screen's picture also goes to disk, so a cold start on this
-            // shape comes back to the picture that fits it.
-            session.shotAlt = shot
-            session.shot = alt
-            session.shotStored = false
-            if (store.page(session.id)?.isKept == true) writeShot(session.id, alt.asAndroidBitmap())
+            // Whether the view has laid out at the new size yet says nothing
+            // here: the turn reaches this call before the WebView has it, and
+            // a page with a view is drawn again either way, after the wait
+            // below. Only a page with no view at all shows its other picture.
+            if (session.webView != null) redraw += session else showSleepingShot(session, cardWidthPx, cardHeightPx)
         }
+        var tries = 0
+        while (redraw.isNotEmpty() && tries < TURN_SHOT_TRIES) {
+            delay(if (tries == 0) TURN_LAYOUT_MS else TURN_SHOT_RETRY_MS)
+            // A session leaves the list once its picture is stored; one whose
+            // view is still at the old size waits for the next try.
+            redraw.retainAll { session ->
+                val view = session.webView
+                if (view == null) {
+                    // Fell asleep while waiting: nothing can draw it any more.
+                    showSleepingShot(session, cardWidthPx, cardHeightPx)
+                    return@retainAll false
+                }
+                if (view.width <= 0 || view.height <= 0) return@retainAll true
+                if (!pictureMatches(view.width.toFloat(), view.height.toFloat(), cardWidthPx, cardHeightPx)) {
+                    return@retainAll true
+                }
+                !drawShot(session)
+            }
+            tries++
+        }
+        // A view that never came back gives the card its other shape's picture
+        // rather than the old one squeezed thin.
+        redraw.forEach { showSleepingShot(it, cardWidthPx, cardHeightPx) }
+    }
+
+    /**
+     * A page the deck cannot draw again shows the picture it kept of this
+     * shape, if it has one. Both pictures stay: a turn back finds the one it
+     * needs. The screen's picture also goes to disk, so a cold start on this
+     * shape comes back to the picture that fits it.
+     */
+    private fun showSleepingShot(session: PageSession, cardWidthPx: Float, cardHeightPx: Float) {
+        val shot = session.shot ?: return
+        val alt = session.shotAlt ?: return
+        if (!pictureMatches(alt.width.toFloat(), alt.height.toFloat(), cardWidthPx, cardHeightPx)) return
+        session.shotAlt = shot
+        session.shot = alt
+        session.shotStored = false
+        if (store.page(session.id)?.isKept == true) writeShot(session.id, alt.asAndroidBitmap())
     }
 
     private fun launchOnMain(block: () -> Unit) {
@@ -1120,6 +1195,15 @@ class BrowserPages(
 
         /** Sharp enough to stand in for the whole page while it zooms. */
         private const val SHOT_WIDTH_PX = 720
+
+        /** How long the WebView takes to lay out at the new size after a turn. */
+        private const val TURN_LAYOUT_MS = 500L
+
+        /** Wait between tries at a picture the page had not drawn yet. */
+        private const val TURN_SHOT_RETRY_MS = 250L
+
+        /** How often a turned card's picture is asked for before its old one stays. */
+        private const val TURN_SHOT_TRIES = 6
 
         @Volatile private var shared: BrowserPages? = null
 

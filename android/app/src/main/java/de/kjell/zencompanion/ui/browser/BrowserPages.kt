@@ -60,6 +60,15 @@ private const val TITLE_LOOKUP_MS = 1_000L
 /** How long a preview's throwaway popup WebView may wait for an address. */
 private const val POPUP_SHIM_MS = 2_000L
 
+/** Pictures a hair off a card's shape are of it: the page and its card are cut alike. */
+private const val PICTURE_SHAPE_TOLERANCE = 0.03f
+
+/** Whether a picture of [width]×[height] is of the shape [otherWidth]×[otherHeight]. */
+internal fun pictureMatches(width: Float, height: Float, otherWidth: Float, otherHeight: Float): Boolean {
+    if (width <= 0f || height <= 0f || otherWidth <= 0f || otherHeight <= 0f) return false
+    return abs(width / height - otherWidth / otherHeight) <= PICTURE_SHAPE_TOLERANCE
+}
+
 /**
  * A tapped link to an app's site, offered to the reader once "Ask before
  * opening apps" is on: the window it opens shows the question, so the page
@@ -149,6 +158,12 @@ class PageSession(
     )
     /** The page as it last looked, for the overview. */
     var shot by mutableStateOf<ImageBitmap?>(null)
+    /**
+     * The picture from the screen's other shape. The screen can turn while the
+     * page sleeps, and a sleeping page cannot be drawn again; this is what its
+     * card showed on the shape it is turning back to.
+     */
+    var shotAlt: ImageBitmap? = null
     /** Bumped when [shot] is let go, so a load still under way does not bring it back. */
     var shotGeneration = 0
     /**
@@ -908,6 +923,14 @@ class BrowserPages(
         // A WebView draws in page coordinates; move to what is on screen.
         canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
         runCatching { view.draw(canvas) }
+        // The screen turned: the picture the card was showing is of the other
+        // shape, and the one being drawn is of this one. Keep both, so a page
+        // that is asleep by the time it turns back can still show that shape.
+        session.shot?.let { held ->
+            if (!pictureMatches(held.width.toFloat(), held.height.toFloat(), width.toFloat(), height.toFloat())) {
+                session.shotAlt = held
+            }
+        }
         session.shot = bitmap.asImageBitmap()
         session.shotStored = false
         if (store.page(session.id)?.isKept == true) {
@@ -1041,6 +1064,7 @@ class BrowserPages(
         if (session.shot != null && !(session.shotStored && store.snapshotFile(id).exists())) return
         session.shotGeneration++
         session.shot = null
+        session.shotAlt = null
         session.shotStored = false
     }
 
@@ -1048,21 +1072,35 @@ class BrowserPages(
      * The deck's cards changed shape (the screen turned): every page's picture
      * is of the shape it had and would be squeezed into the new card, showing
      * its content at the wrong scale. A page that still holds a view is drawn
-     * again at the size it has now; one that does not keeps the picture it has
-     * — there is nothing to draw it from, and a page with no picture at all
-     * would come back blank.
+     * again at the size it has now. One that does not is asleep — the spaces
+     * put the browser's pages to sleep when they open — so nothing can draw it
+     * again; it shows the picture it had on the shape the card has now, if it
+     * kept one, rather than the other shape squeezed thin.
      */
     fun refreshShots(cardWidthPx: Float, cardHeightPx: Float) {
         if (cardWidthPx <= 0f || cardHeightPx <= 0f) return
-        val wanted = cardWidthPx / cardHeightPx
         sessions.values.forEach { session ->
             val shot = session.shot ?: return@forEach
-            val held = shot.width.toFloat() / shot.height
-            if (abs(held - wanted) <= 0.03f) return@forEach
-            val view = session.webView ?: return@forEach
-            if (view.width <= 0 || view.height <= 0) return@forEach
-            // After the frame's layout: the view has its new size by then.
-            view.post { capture(session) }
+            if (pictureMatches(shot.width.toFloat(), shot.height.toFloat(), cardWidthPx, cardHeightPx)) {
+                return@forEach
+            }
+            val view = session.webView
+            if (view != null && view.width > 0 && view.height > 0) {
+                // After the frame's layout: the view has its new size by then.
+                view.post { capture(session) }
+                return@forEach
+            }
+            val alt = session.shotAlt ?: return@forEach
+            if (!pictureMatches(alt.width.toFloat(), alt.height.toFloat(), cardWidthPx, cardHeightPx)) {
+                return@forEach
+            }
+            // Both pictures stay: a turn back finds the one it needs. The
+            // screen's picture also goes to disk, so a cold start on this
+            // shape comes back to the picture that fits it.
+            session.shotAlt = shot
+            session.shot = alt
+            session.shotStored = false
+            if (store.page(session.id)?.isKept == true) writeShot(session.id, alt.asAndroidBitmap())
         }
     }
 

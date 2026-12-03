@@ -586,11 +586,12 @@ internal fun MiniBrowserBar(
                 .drawBehind {
                     val fade = 1f - sheetAlpha
                     if (fade > 0f) drawRect(zen.background, alpha = fade)
-                    // Minimal mode: the loading fill above the dock, in the
-                    // same ink and with the same progress as the upper row's.
+                    // Minimal mode: the loading fill above the dock, with the
+                    // same progress as the upper row's. A 2dp line needs a
+                    // stronger ink than the bar's wide fill to be seen at all.
                     if (hidesTopBar && dockFillAlpha.value > 0f) {
                         drawRect(
-                            color = zen.ink.copy(alpha = 0.1f),
+                            color = zen.ink.copy(alpha = 0.4f * dockFillAlpha.value),
                             size = Size(size.width * dockFillWidth.value, 2.dp.toPx()),
                         )
                     }

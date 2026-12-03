@@ -401,12 +401,13 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .padding(.horizontal, 7)
         .overlay(alignment: .top) {
             if hidesTopBar {
-                // The bar's whole fill has no bar to sit in: the same tint and
-                // the same progress, as a thin line on the dock's top edge.
+                // The bar's whole fill has no bar to sit in: the same progress
+                // as a thin line on the dock's top edge. A 2pt line needs a
+                // stronger tint than the bar's wide fill to be seen at all.
                 LoadingFill(
                     isLoading: model.isLoading,
                     progress: model.estimatedProgress,
-                    tint: ink.opacity(0.1)
+                    tint: ink.opacity(0.4)
                 )
                 .frame(height: 2)
                 .id(pages.active?.id)

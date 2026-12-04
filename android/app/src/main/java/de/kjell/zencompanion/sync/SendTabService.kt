@@ -326,7 +326,9 @@ class SendTabService internal constructor(
                 item.optLong("lastAccessTime", 0) to SendTabDevice(
                     id = id,
                     name = item.optString("name").takeIf { it.isNotEmpty() } ?: "Device",
-                    type = item.optString("type").takeIf { it.isNotEmpty() } ?: "desktop",
+                    // The account names the kind itself; a device that doesn't
+                    // say stays unstated rather than being called a desktop.
+                    type = item.optString("type"),
                     keysBlob = blob,
                 ),
             )

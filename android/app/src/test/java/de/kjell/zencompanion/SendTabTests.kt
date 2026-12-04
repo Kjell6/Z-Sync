@@ -16,6 +16,8 @@ import de.kjell.zencompanion.sync.SyncHttpRequest
 import de.kjell.zencompanion.sync.SyncHttpResponse
 import de.kjell.zencompanion.sync.SyncHttpTransport
 import de.kjell.zencompanion.sync.WebPushEce
+import de.kjell.zencompanion.ui.sheets.SendTabDeviceKind
+import de.kjell.zencompanion.ui.sheets.deviceKind
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -694,6 +696,65 @@ class SendTabTests {
     }
 
     // MARK: - Devices and sending
+
+    /**
+     * FxA's `type` is the only kind the account gives a device, so the row's
+     * icon is exactly that field: a desktop browser draws a laptop whatever
+     * its name says, and a device that states no kind draws the generic
+     * device rather than being assumed to be a desktop.
+     */
+    @Test
+    fun deviceListTypesDecideTheRowIcons() {
+        seed()
+        val blob = JSONObject().put(command, "blob")
+        val http = FakeHttpTransport()
+        http.enqueue(
+            ok(
+                JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("id", "twilight")
+                            .put("name", "kjell’s Twilight on Kjells-MacBook")
+                            .put("type", "desktop")
+                            .put("lastAccessTime", 400)
+                            .put("availableCommands", blob),
+                    )
+                    .put(
+                        JSONObject()
+                            .put("id", "pixel")
+                            .put("name", "Firefox on Pixel")
+                            .put("type", "mobile")
+                            .put("lastAccessTime", 300)
+                            .put("availableCommands", blob),
+                    )
+                    .put(
+                        JSONObject()
+                            .put("id", "pad")
+                            .put("name", "Firefox on iPad")
+                            .put("type", "tablet")
+                            .put("lastAccessTime", 200)
+                            .put("availableCommands", blob),
+                    )
+                    .put(
+                        JSONObject()
+                            .put("id", "mystery")
+                            .put("name", "Some device")
+                            .put("lastAccessTime", 100)
+                            .put("availableCommands", blob),
+                    ),
+            ),
+        )
+
+        val devices = runBlocking { service(http).devices() }
+        val byId = devices.associateBy { it.id }
+
+        assertEquals(listOf("twilight", "pixel", "pad", "mystery"), devices.map { it.id })
+        assertEquals("", byId.getValue("mystery").type)
+        assertEquals(SendTabDeviceKind.Laptop, deviceKind(byId.getValue("twilight").type))
+        assertEquals(SendTabDeviceKind.Phone, deviceKind(byId.getValue("pixel").type))
+        assertEquals(SendTabDeviceKind.Tablet, deviceKind(byId.getValue("pad").type))
+        assertEquals(SendTabDeviceKind.Device, deviceKind(byId.getValue("mystery").type))
+    }
 
     @Test
     fun sendsATabEncryptedForTheTargetDevice() {

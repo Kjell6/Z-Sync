@@ -4,6 +4,11 @@ import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import de.kjell.zencompanion.ui.components.EyesIcons
+import de.kjell.zencompanion.ui.components.GlassBackdrop
+import de.kjell.zencompanion.ui.components.GlassBackdropLayer
+import de.kjell.zencompanion.ui.components.LocalChromeGlass
+import de.kjell.zencompanion.ui.components.MenuChromeBlur
+import de.kjell.zencompanion.ui.components.glassFill
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
 import de.kjell.zencompanion.ui.theme.ZenLayout
@@ -106,6 +111,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
@@ -222,8 +228,8 @@ internal fun Color.nudgedForBar(amount: Float = 0.08f): Color {
 
 // MARK: - Metrics
 
-/** A solid surface, not glass: the platform has no Liquid Glass, so the bar is
- * a hard pane that sits on the page. */
+/** The chrome's shapes. Its surfaces are glass: the page's own pixels, blurred
+ *  and tinted, under a dome and a gradient rim (see `GlassSurface.kt`). */
 private val DockShape = RoundedCornerShape(20.dp)
 private val TileShape = RoundedCornerShape(16.dp)
 
@@ -294,10 +300,10 @@ private val DockInset = 7.dp
  *   [navigation bar]  back, forward, the domain, menu, reload
  *   [menu panel]      only while the menu is open: it grows above the bar
  *
- * Unlike iOS the surfaces are solid: no backdrop to blur at the page's edge
- * would read as glass anyway. The bar is wrapped in `ZenTheme(darkTheme =
- * isDark)` by the screen, so every color here follows the page rather than the
- * system theme.
+ * Unlike iOS's system material, the glass is made here: the page behind the
+ * chrome is captured and blurred, then tinted. The bar is wrapped in
+ * `ZenTheme(darkTheme = isDark)` by the screen, so every color here follows the
+ * chrome's scheme rather than the system theme.
  */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
@@ -481,12 +487,40 @@ internal fun MiniBrowserBar(
                 modifier = Modifier
                     .widthIn(max = ZenLayout.MaxContentWidth + 24.dp)
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = RowGap),
+                    .padding(start = 12.dp, end = 12.dp, bottom = RowGap)
+                    .glassFill(
+                        RoundedCornerShape(28.dp),
+                        fallback = MaterialTheme.colorScheme.surface,
+                    ),
                 shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surface,
+                color = Color.Transparent,
                 shadowElevation = 12.dp,
-                border = liftBorder(),
             ) {
+                Box {
+                    // The panel floats over the page: the captured page band
+                    // is its ground, blurred harder than the bar's.
+                    GlassBackdropLayer(Modifier.matchParentSize(), blur = MenuChromeBlur)
+                    // The menu's row cards are normally opaque `surfaceContainer`
+                    // cells. On the glass panel they become a thin white wash, so
+                    // the page's colour reads through the rows and the hairline
+                    // rims keep them grouped (iOS' translucent rows).
+                    val rowWash = if (zen.isDark) {
+                        Color.White.copy(alpha = 0.07f)
+                    } else {
+                        Color.White.copy(alpha = 0.20f)
+                    }
+                    MaterialTheme(
+                        colorScheme = MaterialTheme.colorScheme.copy(
+                            surfaceContainer = rowWash,
+                            surfaceContainerHigh = rowWash,
+                            surfaceContainerHighest = rowWash,
+                        ),
+                    ) {
+                    // Inside the panel there is no page to sample: the
+                    // minimal-mode row is lift on glass, never glass on glass.
+                    CompositionLocalProvider(
+                        LocalChromeGlass provides LocalChromeGlass.current?.copy(backdrop = null),
+                    ) {
                 Column(
                     modifier = Modifier
                         .verticalScroll(rememberScrollState())
@@ -557,6 +591,9 @@ internal fun MiniBrowserBar(
                             }
                         }
                 }
+                    }
+                    }
+                }
             }
         }
 
@@ -596,12 +633,9 @@ internal fun MiniBrowserBar(
             modifier = Modifier
                 .fillMaxWidth()
                 // The bar area has its own ground already (the page ends above
-                // it). Painting the chrome's surface here keeps the translucent
-                // tiles compositing against that surface instead of the page —
-                // the same role the page plays under iOS's floating glass, but
-                // an opaque fill, so it follows the chrome's scheme rather than
-                // the page's colour. While the address is edited, the sheet
-                // takes that ground over as it comes in.
+                // it). This fill sits behind the tinted glass surfaces, which
+                // bring the page's own pixels; it is what shows through the
+                // gaps between them and the tier-0 fallback.
                 .drawBehind {
                     val fade = 1f - sheetAlpha
                     if (fade > 0f) drawRect(zen.background, alpha = fade)
@@ -780,13 +814,11 @@ private val SuggestionSheetRunout = 700.dp
 private val SuggestionSheetShadow = 18.dp
 
 /**
- * A pane in the bar: same fill and hairline as the dock buttons, no shadow.
+ * A pane in the bar: the glass the dock buttons wear too, with no shadow.
  */
 @Composable
-private fun Modifier.pane(shape: Shape, color: Color): Modifier = this
-    .clip(shape)
-    .background(color)
-    .border(liftBorder(), shape)
+private fun Modifier.pane(shape: Shape, pageColor: Color, onGlass: Boolean = false): Modifier =
+    glassFill(shape, pageColor = pageColor, onGlass = onGlass)
 
 /** Height of the chrome's rows, without the air below the dock. */
 internal fun pageBottomBand(navigationInset: Dp, minimal: Boolean = false): Dp =
@@ -810,11 +842,9 @@ internal val PageBottomFadeHeight: Dp = 92.dp
  * `PageBottomFade`). Weak until close to the edge: a page's last line stays
  * readable, and only the strip right above the chrome is covered.
  *
- * A scrim, not a blur: Android has no backdrop blur for a page. The WebView is
- * an Android view outside the Compose layer tree, and a `RenderEffect` only
- * sees the node's own content, so there is nothing to sample the page from.
- * iOS blurs two layers of ultra-thin material; this paints their shape in the
- * chrome's own colour, which is what the wall below the ramp is anyway.
+ * With a [backdrop] the page is also progressively blurred into the glass:
+ * the captured band is drawn over the page with the same ramp as a mask, so
+ * the two meet in a blur rather than in a flat colour.
  *
  * Paints no background of its own and takes no touches.
  */
@@ -823,24 +853,44 @@ internal fun PageBottomFade(
     /** Read while drawing, so the ramp follows a page swipe without recomposing. */
     color: () -> Color,
     modifier: Modifier = Modifier,
+    /** The page pixels behind the chrome, when a capture is available. */
+    backdrop: GlassBackdrop? = null,
 ) {
     Box(
         modifier
             .fillMaxWidth()
             .height(PageBottomFadeHeight)
-            .drawBehind {
-                val wall = color()
-                drawRect(
-                    Brush.verticalGradient(
-                        *PageBottomFadeStops.map { (at, alpha) -> at to wall.copy(alpha = alpha) }
-                            .toTypedArray(),
-                        startY = 0f,
-                        endY = size.height,
-                    ),
-                )
-            }
             .clearAndSetSemantics { },
-    )
+    ) {
+        if (backdrop != null) {
+            GlassBackdropLayer(
+                modifier = Modifier.matchParentSize(),
+                backdrop = backdrop,
+                tint = false,
+                mask = Brush.verticalGradient(
+                    *PageBottomFadeStops.map { (at, alpha) ->
+                        at to Color.Black.copy(alpha = alpha * PageBottomFadeBlur)
+                    }.toTypedArray(),
+                ),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .drawBehind {
+                    val wall = color()
+                    drawRect(
+                        Brush.verticalGradient(
+                            *PageBottomFadeStops.map { (at, alpha) ->
+                                at to wall.copy(alpha = alpha * PageBottomFadeVeil)
+                            }.toTypedArray(),
+                            startY = 0f,
+                            endY = size.height,
+                        ),
+                    )
+                },
+        )
+    }
 }
 
 /**
@@ -856,6 +906,14 @@ private val PageBottomFadeStops: Array<Pair<Float, Float>> = arrayOf(
     0.88f to 0.8f,
     1f to 1f,
 )
+
+/** How much of the captured page the dissolve prints, at the last stop. */
+private const val PageBottomFadeBlur = 0.9f
+
+/** How much of the chrome's colour the dissolve lays down at the last stop.
+ *  Below 1 so the page meets the glass in the same blurred tone rather than
+ *  under an opaque wall. */
+private const val PageBottomFadeVeil = 0.72f
 
 // MARK: - Swipe between pages
 
@@ -1189,7 +1247,10 @@ private fun NavBar(
             fillWidth.snapTo(0f)
         }
     }
-    Box(modifier = modifier.fillMaxWidth().pane(DockShape, zen.lift)) {
+    Box(modifier = modifier.fillMaxWidth().pane(DockShape, barColor)) {
+        // The page's own pixels, blurred, under the tint: the bar reads as a
+        // pane of glass over the page rather than a plate on it.
+        GlassBackdropLayer(Modifier.matchParentSize())
         // Loading fills the whole bar from the left, behind its controls.
         Box(
             modifier = Modifier
@@ -1491,12 +1552,13 @@ private fun Dock(
             onClick = onOpenPages,
             modifier = Modifier
                 .size(DockSide)
+                .glassFill(DockShape)
                 .semantics { contentDescription = pagesDescription },
             shape = DockShape,
-            color = zen.lift,
-            border = liftBorder(),
+            color = Color.Transparent,
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                GlassBackdropLayer(Modifier.matchParentSize())
                 PageCountBadge(count = pageCount, color = ink.copy(alpha = 0.8f))
             }
         }
@@ -1653,6 +1715,7 @@ internal fun DockButton(
     val zen = LocalZenColors.current
     val content: @Composable () -> Unit = {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            GlassBackdropLayer(Modifier.matchParentSize())
             Icon(
                 imageVector = icon,
                 contentDescription = description,
@@ -1665,10 +1728,9 @@ internal fun DockButton(
         // A native Material surface: the theme's ripple and press motion.
         Surface(
             onClick = onClick,
-            modifier = modifier.size(width, height),
+            modifier = modifier.size(width, height).glassFill(DockShape),
             shape = DockShape,
-            color = zen.lift,
-            border = liftBorder(),
+            color = Color.Transparent,
             content = content,
         )
     } else {
@@ -1679,9 +1741,7 @@ internal fun DockButton(
             modifier = modifier
                 .size(width, height)
                 .rowPressFeedback(source)
-                .clip(DockShape)
-                .background(zen.lift)
-                .border(liftBorder(), DockShape)
+                .glassFill(DockShape)
                 .combinedClickable(
                     interactionSource = source,
                     indication = ripple(color = zen.ink),
@@ -1874,7 +1934,7 @@ private fun ComposerBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .pane(DockShape, zen.lift)
+            .pane(DockShape, barColor, onGlass = true)
             .padding(horizontal = 6.dp)
             .height(BarHeight),
         verticalAlignment = Alignment.CenterVertically,

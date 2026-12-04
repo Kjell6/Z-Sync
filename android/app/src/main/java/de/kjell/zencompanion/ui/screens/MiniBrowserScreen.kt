@@ -6,6 +6,7 @@ import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.BrowserActionNotice
 import de.kjell.zencompanion.ui.browser.ChromeBandCapture
 import de.kjell.zencompanion.ui.browser.GlassCapturePump
+import de.kjell.zencompanion.ui.browser.bandFrameFitsWindow
 import de.kjell.zencompanion.ui.browser.glassBackdropFrame
 import de.kjell.zencompanion.ui.browser.hasSecureWindow
 import de.kjell.zencompanion.ui.theme.BackgroundDark
@@ -143,6 +144,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -153,6 +155,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -1353,11 +1356,21 @@ private fun BrowserPageScreen(
             ?.toArgb()
             ?: android.graphics.Color.WHITE
         val image = glassCapture.capture(view, fill, glassExtensionPx)
-        // A blank capture (WebGL, a video surface) or a view not drawn yet
-        // falls back to the tint: the previous page's band must not linger.
-        glassBackdrop = image?.let {
-            GlassBackdrop(it, glassBackdropFrame(view, glassExtensionPx))
+        val frame = if (image != null) glassBackdropFrame(view, glassExtensionPx) else null
+        val root = view.rootView
+        // A blank capture (WebGL, a video surface), a view not drawn yet, or
+        // one the window does not show where it was captured — a page sliding
+        // in the pager, a WebView still laid out at its old size after a turn —
+        // has no band to draw: the tint alone is honest, and a band from
+        // somewhere else would put sharp or shifted page pixels under the
+        // chrome.
+        if (image == null || frame == null || root == null ||
+            !bandFrameFitsWindow(frame, view.width, IntSize(root.width, root.height), glassExtensionPx)
+        ) {
+            glassBackdrop = null
+            return
         }
+        glassBackdrop = GlassBackdrop(image, frame)
     }
     val captureGlassState = rememberUpdatedState<() -> Unit>(::captureGlassBand)
     val glassPump = remember {
@@ -1648,11 +1661,32 @@ private fun BrowserPageScreen(
         withFrameNanos { }
         glassPump.refreshNow()
         // A freshly committed page can return a blank first frame while its
-        // first paint lands; a few retries make the glass read from the page
-        // without waiting for the reader to scroll.
-        repeat(3) {
+        // first paint lands, and a page that is still sliding into place has
+        // no band yet; retrying for a couple of seconds makes the glass read
+        // from the page without waiting for the reader to scroll.
+        repeat(GlassCapturePump.RETRIES) {
             if (glassBackdrop != null) return@LaunchedEffect
-            delay(300)
+            delay(GlassCapturePump.RETRY_MS)
+            glassPump.refreshNow()
+        }
+    }
+
+    // A turn, a fold or a resized window changes where the page's pixels sit
+    // and how big the band is: a capture from the old shape can never line up
+    // with the chrome again. It is dropped at once — the plain tint is always
+    // its own size — and retaken when the WebView is laid out at the new one.
+    val pageWindowSize = LocalWindowInfo.current.containerSize
+    var capturedWindowSize by remember(session.id) { mutableStateOf(pageWindowSize) }
+    LaunchedEffect(pageWindowSize) {
+        if (capturedWindowSize == pageWindowSize) return@LaunchedEffect
+        capturedWindowSize = pageWindowSize
+        glassBackdrop = null
+        withFrameNanos { }
+        withFrameNanos { }
+        glassPump.refreshNow()
+        repeat(GlassCapturePump.RETRIES) {
+            if (glassBackdrop != null) return@LaunchedEffect
+            delay(GlassCapturePump.RETRY_MS)
             glassPump.refreshNow()
         }
     }

@@ -25,10 +25,16 @@ import androidx.compose.material3.SelectableMenuItemColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -51,6 +57,18 @@ internal fun ZenMenu(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // A menu is placed once, at the anchor it was opened from. A turn or a
+    // resized window moves that anchor, so an open menu closes instead of
+    // hanging where it used to be.
+    val windowSize = LocalWindowInfo.current.containerSize
+    var openedWindowSize by remember { mutableStateOf(windowSize) }
+    LaunchedEffect(windowSize) {
+        // A window that has not been measured yet says nothing about a turn.
+        if (windowSize.width <= 0 || windowSize.height <= 0) return@LaunchedEffect
+        if (openedWindowSize == windowSize) return@LaunchedEffect
+        openedWindowSize = windowSize
+        if (expanded) onDismissRequest()
+    }
     DropdownMenuPopup(
         expanded = expanded,
         onDismissRequest = onDismissRequest,

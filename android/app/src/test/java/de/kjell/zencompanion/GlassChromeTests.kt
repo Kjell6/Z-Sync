@@ -2,8 +2,10 @@ package de.kjell.zencompanion
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntSize
 import de.kjell.zencompanion.ui.browser.GlassRefresh
 import de.kjell.zencompanion.ui.browser.backdropOffset
+import de.kjell.zencompanion.ui.browser.bandFrameFitsWindow
 import de.kjell.zencompanion.ui.browser.captureIsBlank
 import de.kjell.zencompanion.ui.browser.percentile
 import org.junit.Assert.assertEquals
@@ -72,6 +74,58 @@ class GlassChromeTests {
         assertFalse(captureIsBlank(pixels))
         // A translucent capture that still shows colour is real content.
         assertFalse(captureIsBlank(intArrayOf(0x80FFFFFF.toInt(), 0x00000000, 0x80FFFFFF.toInt())))
+    }
+
+    @Test
+    fun aBandIsOnlyUsedWhenTheWindowShowsThePageThere() {
+        val window = IntSize(1080, 2400)
+        val extension = 250
+        // The page fills the window: the captured band belongs behind the chrome.
+        assertTrue(
+            bandFrameFitsWindow(
+                frame = Rect(0f, 132f, 1080f, 2400f + extension),
+                viewWidth = 1080,
+                window = window,
+                extensionPx = extension,
+            ),
+        )
+        // A page sliding in the pager is outside the window, so its band would
+        // land where the page is not.
+        assertFalse(
+            bandFrameFitsWindow(
+                frame = Rect(-1111f, 132f, -31f, 2400f + extension),
+                viewWidth = 1080,
+                window = window,
+                extensionPx = extension,
+            ),
+        )
+        // A WebView still laid out at the old landscape size cannot cover the
+        // portrait window; its band is stale, not a capture of this page.
+        assertFalse(
+            bandFrameFitsWindow(
+                frame = Rect(0f, 0f, 2400f, 1080f + extension),
+                viewWidth = 2400,
+                window = window,
+                extensionPx = extension,
+            ),
+        )
+        assertFalse(
+            bandFrameFitsWindow(
+                frame = Rect(0f, 132f, 1080f, 2600f + extension),
+                viewWidth = 1080,
+                window = window,
+                extensionPx = extension,
+            ),
+        )
+        // Nothing measured yet: no band.
+        assertFalse(
+            bandFrameFitsWindow(
+                frame = Rect(0f, 0f, 0f, 0f),
+                viewWidth = 0,
+                window = IntSize.Zero,
+                extensionPx = extension,
+            ),
+        )
     }
 
     @Test

@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntSize
 import de.kjell.zencompanion.ui.components.GlassBackdrop
 import de.kjell.zencompanion.ui.screens.activity
 import kotlin.math.roundToInt
@@ -123,6 +124,24 @@ internal fun glassBackdropFrame(view: WebView, extensionPx: Int): Rect {
         right = (location[0] + view.width).toFloat(),
         bottom = (location[1] + view.height + extensionPx).toFloat(),
     )
+}
+
+/**
+ * Whether a band captured at [frame] is the page as the window shows it. A
+ * page sliding in the pager sits outside the window, and a WebView that has not
+ * been laid out at its new size after a turn is bigger than it: both would put
+ * their pixels under the wrong part of the chrome.
+ */
+internal fun bandFrameFitsWindow(
+    frame: Rect,
+    viewWidth: Int,
+    window: IntSize,
+    extensionPx: Int,
+): Boolean {
+    if (viewWidth <= 0 || window.width <= 0 || window.height <= 0) return false
+    if (frame.left < 0f || frame.top < 0f) return false
+    if (frame.right > window.width + 1f) return false
+    return frame.bottom - extensionPx <= window.height + 1f
 }
 
 /** The window forbids its own pixels being copied (FLAG_SECURE): no capture. */
@@ -248,5 +267,12 @@ internal class GlassCapturePump(
 
     fun dispose() {
         handler.removeCallbacks(onPause)
+    }
+
+    companion object {
+        /** How many times a refresh retries while the page still has no band. */
+        const val RETRIES = 10
+        /** The gap between those retries: two seconds in all. */
+        const val RETRY_MS = 200L
     }
 }

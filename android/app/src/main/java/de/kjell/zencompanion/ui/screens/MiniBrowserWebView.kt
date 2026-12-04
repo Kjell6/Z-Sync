@@ -74,6 +74,7 @@ import de.kjell.zencompanion.ui.browser.POPUP_WINDOW_SCRIPT
 import de.kjell.zencompanion.ui.browser.PageBlocker
 import de.kjell.zencompanion.ui.browser.PopupBlocking
 import de.kjell.zencompanion.ui.browser.PopupWindowBridge
+import de.kjell.zencompanion.ui.browser.PopupWindowDecision
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.grantableResources
@@ -813,13 +814,6 @@ internal fun MiniBrowserWebView(
                         // window is sized, read from the same `window.open`.
                         // The window's first decision consumes it.
                         val report = popupWindows.take(SystemClock.uptimeMillis())
-                        // Windows a page opens on its own are dropped. One
-                        // that named an address still gets the notice that
-                        // opens it anyway, so the popup is not lost silently.
-                        if (!isUserGesture) {
-                            report?.url?.let { blockedPopup(it) }
-                            return false
-                        }
                         val hit = view.hitTestResult
                         val anchor = when (hit.type) {
                             // An anchor's `extra` is the address, an image
@@ -833,27 +827,37 @@ internal fun MiniBrowserWebView(
                         // only when the window is that very link: a script that
                         // rides a tap to another address is a popup. A typed
                         // `target=_blank` anchor makes no report, so it opens.
-                        val tapped = hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
-                            hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                        val tapped = isUserGesture && (
+                            hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                                hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                            )
                         val linkTapped = tapped && PopupBlocking.tapOpens(report?.url, anchor)
-                        // A sized window is a sign-in or payment window a
-                        // button opened. Anything else, at another site, is a
-                        // popup the page opened on its own.
+                        // A page's own window is not refused for having no
+                        // tap: the same-site, sized and blank rules keep it, and
+                        // a cross-site popup gets the notice that opens it
+                        // anyway instead of vanishing.
                         val target = report?.url
-                        if (report != null && target != null && PopupBlocking.blocksPopup(
+                        when (
+                            PopupBlocking.windowDecision(
+                                isUserGesture = isUserGesture,
                                 linkTapped = linkTapped,
+                                reported = report != null,
                                 fromUrl = view.url,
                                 toUrl = target,
-                                sized = report.sized,
+                                sized = report?.sized == true,
                             )
                         ) {
-                            blockedPopup(target)
-                            return false
+                            PopupWindowDecision.BLOCK -> {
+                                if (target != null) blockedPopup(target)
+                                return false
+                            }
+                            PopupWindowDecision.DROP -> return false
+                            PopupWindowDecision.OPEN -> Unit
                         }
                         // A popup aimed at another app's scheme goes to that app,
                         // never into a window we cannot render. A mail, dialer or
                         // messages scheme goes at once; anything else is confirmed.
-                        if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
+                        if (tapped && hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
                             val extra = hit.extra?.trim().orEmpty()
                             if (extra.isNotEmpty() && !loadsInWebView(extra)) {
                                 val uri = Uri.parse(extra)

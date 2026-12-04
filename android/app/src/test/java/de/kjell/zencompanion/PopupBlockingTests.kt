@@ -2,6 +2,8 @@ package de.kjell.zencompanion
 
 import de.kjell.zencompanion.ui.browser.POPUP_WINDOW_SCRIPT
 import de.kjell.zencompanion.ui.browser.PopupBlocking
+import de.kjell.zencompanion.ui.browser.PopupWindowDecision
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -131,6 +133,127 @@ class PopupBlockingTests {
         // A popup from a blank page has no site to compare against.
         assertFalse(PopupBlocking.blocksPopup(linkTapped = false, fromUrl = "about:blank", toUrl = "https://ads.other/", sized = false))
         assertFalse(PopupBlocking.blocksPopup(linkTapped = false, fromUrl = null, toUrl = "https://ads.other/", sized = false))
+    }
+
+    // MARK: - Window decisions
+
+    @Test
+    fun aSameSiteWindowOpensEvenWithoutATap() {
+        // `window.open('/target')` on the page's own site is not a popup.
+        assertEquals(
+            PopupWindowDecision.OPEN,
+            PopupBlocking.windowDecision(
+                isUserGesture = false,
+                linkTapped = false,
+                reported = true,
+                fromUrl = "http://192.168.178.30:8766/same-site-popup",
+                toUrl = "http://192.168.178.30:8766/target",
+                sized = false,
+            ),
+        )
+    }
+
+    @Test
+    fun aBlankWindowOpensInsteadOfVanishing() {
+        // `window.open('')`: no address, so no site to compare, and the page
+        // writes into the window afterwards.
+        assertEquals(
+            PopupWindowDecision.OPEN,
+            PopupBlocking.windowDecision(
+                isUserGesture = false,
+                linkTapped = false,
+                reported = true,
+                fromUrl = page,
+                toUrl = null,
+                sized = false,
+            ),
+        )
+    }
+
+    @Test
+    fun aCrossSiteScriptPopupIsBlockedWithItsTarget() {
+        assertEquals(
+            PopupWindowDecision.BLOCK,
+            PopupBlocking.windowDecision(
+                isUserGesture = false,
+                linkTapped = false,
+                reported = true,
+                fromUrl = page,
+                toUrl = "https://ads.other/x",
+                sized = false,
+            ),
+        )
+    }
+
+    @Test
+    fun aCrossSiteWindowFromAnIframeIsBlockedInsteadOfDropped() {
+        // The frame's own report names the target, so the notice can.
+        assertEquals(
+            PopupWindowDecision.BLOCK,
+            PopupBlocking.windowDecision(
+                isUserGesture = false,
+                linkTapped = false,
+                reported = true,
+                fromUrl = page,
+                toUrl = "https://ads.other/x",
+                sized = false,
+            ),
+        )
+    }
+
+    @Test
+    fun aWindowWithNoReportFollowsTheTap() {
+        // A typed `target=_blank` anchor reports nothing and opens; a page
+        // opening one on its own has nothing to name, so it is dropped.
+        assertEquals(
+            PopupWindowDecision.OPEN,
+            PopupBlocking.windowDecision(
+                isUserGesture = true,
+                linkTapped = false,
+                reported = false,
+                fromUrl = page,
+                toUrl = null,
+                sized = false,
+            ),
+        )
+        assertEquals(
+            PopupWindowDecision.DROP,
+            PopupBlocking.windowDecision(
+                isUserGesture = false,
+                linkTapped = false,
+                reported = false,
+                fromUrl = page,
+                toUrl = null,
+                sized = false,
+            ),
+        )
+    }
+
+    @Test
+    fun aTapOnlyOpensTheWindowItAskedFor() {
+        assertEquals(
+            PopupWindowDecision.OPEN,
+            PopupBlocking.windowDecision(
+                isUserGesture = true,
+                linkTapped = true,
+                reported = true,
+                fromUrl = page,
+                toUrl = "https://shop.other/",
+                sized = false,
+            ),
+        )
+        // A script riding the tap to another address is still a popup.
+        assertEquals(
+            PopupWindowDecision.BLOCK,
+            PopupBlocking.windowDecision(
+                isUserGesture = true,
+                linkTapped = false,
+                reported = true,
+                fromUrl = page,
+                toUrl = "https://ads.other/",
+                sized = false,
+            ),
+        )
     }
 
     // MARK: - Redirects

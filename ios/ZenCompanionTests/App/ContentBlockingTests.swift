@@ -174,9 +174,48 @@ final class ContentBlockingTests: XCTestCase {
         for category in BlockCategory.allCases {
             XCTAssertTrue(settings.isOn(category, host: "news.example"))
         }
+        // The banner choice starts at the old switch's action, declining.
+        XCTAssertEqual(settings.cookieBannerMode, .decline)
         // The element-hiding switch is a fourth one, and starts on too.
         XCTAssertTrue(settings.cosmetic)
         XCTAssertFalse(settings.withCosmetic(on: false).cosmetic)
+    }
+
+    func testCookieModeReplacesTheBannerSwitch() {
+        var settings = ContentBlockingSettings()
+        XCTAssertFalse(settings.withCookieBannerMode(.off).isOn(.cookieBanners))
+        XCTAssertTrue(settings.withCookieBannerMode(.accept).isOn(.cookieBanners))
+        // The old on/off call sites still mean decline/off.
+        settings = settings.with(.cookieBanners, on: false)
+        XCTAssertEqual(settings.cookieBannerMode, .off)
+        XCTAssertEqual(settings.with(.cookieBanners, on: true).cookieBannerMode, .decline)
+        // The per-site off list works for both actions.
+        let accepted = settings.withCookieBannerMode(.accept).withSite(.cookieBanners, host: "news.example", on: false)
+        XCTAssertFalse(accepted.isOn(.cookieBanners, host: "news.example"))
+        XCTAssertTrue(accepted.isOn(.cookieBanners, host: "other.example"))
+    }
+
+    func testStoredBannerSwitchMigratesToTheMode() {
+        XCTAssertEqual(ContentBlocker.cookieBannerMode(stored: nil, legacyBool: true), .decline)
+        XCTAssertEqual(ContentBlocker.cookieBannerMode(stored: nil, legacyBool: false), .off)
+        XCTAssertEqual(ContentBlocker.cookieBannerMode(stored: nil, legacyBool: nil), .decline)
+        // A stored mode wins over the old key.
+        XCTAssertEqual(ContentBlocker.cookieBannerMode(stored: "accept", legacyBool: true), .accept)
+        XCTAssertEqual(ContentBlocker.cookieBannerMode(stored: "off", legacyBool: true), .off)
+        // An unreadable stored value falls back to the old key.
+        XCTAssertEqual(ContentBlocker.cookieBannerMode(stored: "bogus", legacyBool: false), .off)
+    }
+
+    func testConfirmIsAnsweredOnlyJustAfterAnAppsClick() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(CookieBannerConfirm.shouldAnswer(mode: .decline, clickedAt: now.addingTimeInterval(-1), now: now))
+        XCTAssertTrue(CookieBannerConfirm.shouldAnswer(mode: .accept, clickedAt: now, now: now))
+        XCTAssertTrue(CookieBannerConfirm.shouldAnswer(mode: .decline, clickedAt: now.addingTimeInterval(-5), now: now))
+        XCTAssertFalse(CookieBannerConfirm.shouldAnswer(mode: .decline, clickedAt: now.addingTimeInterval(-5.1), now: now))
+        // Off never answers, and a dialog without a click (or from the future) stays the reader's.
+        XCTAssertFalse(CookieBannerConfirm.shouldAnswer(mode: .off, clickedAt: now.addingTimeInterval(-1), now: now))
+        XCTAssertFalse(CookieBannerConfirm.shouldAnswer(mode: .accept, clickedAt: nil, now: now))
+        XCTAssertFalse(CookieBannerConfirm.shouldAnswer(mode: .decline, clickedAt: now.addingTimeInterval(1), now: now))
     }
 
     func testSiteSwitchesTurnOffOneCategoryForOneSite() {
@@ -199,7 +238,7 @@ final class ContentBlockingTests: XCTestCase {
         XCTAssertFalse(settings.allOff(for: "news.example"))
         settings = settings.withSite(.trackers, host: "news.example", on: false)
         XCTAssertTrue(settings.allOff(for: "news.example"))
-        XCTAssertFalse(ContentBlockingSettings(ads: false, trackers: false, cookieBanners: false).allOff(for: "news.example"))
+        XCTAssertFalse(ContentBlockingSettings(ads: false, trackers: false, cookieBannerMode: .off).allOff(for: "news.example"))
     }
 
     func testSiteKeysDropWwwAndCase() {
@@ -273,6 +312,36 @@ final class ContentBlockingTests: XCTestCase {
         XCTAssertTrue(script.contains(#"var skip = ["a.example","b.example","xy"];"#))
         XCTAssertTrue(script.contains("BUNDLE();"))
         XCTAssertTrue(script.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("})();"))
+        // Controls clicked by a script (the bundle's banner answer) are reported back.
+        XCTAssertTrue(script.contains(CookieBannerClicks.handlerName))
+        XCTAssertTrue(script.contains("HTMLElement.prototype.click"))
+    }
+
+    func testAcceptSwitchesTheBundleToOptIn() {
+        let bundle = #"initialize({autoAction:"optOut",isMainWorld:!0,enabled:!0})"#
+        let decline = consentScriptSource(bundle: bundle, skip: [], mode: .decline)
+        XCTAssertTrue(decline.contains(#"autoAction:"optOut",isMainWorld"#))
+        let accept = consentScriptSource(bundle: bundle, skip: [], mode: .accept)
+        XCTAssertTrue(accept.contains(#"autoAction:"optIn",isMainWorld"#))
+        XCTAssertFalse(accept.contains(#"autoAction:"optOut",isMainWorld"#))
+    }
+
+    /// The heuristic detector only implements opt-out; accept mode replaces
+    /// its method so a banner it classifies still gets its accept button.
+    func testAcceptTeachesTheHeuristicDetectorToOptIn() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "autoconsent", withExtension: "js"))
+        let bundle = try String(contentsOf: url, encoding: .utf8)
+        let accept = consentScriptSource(bundle: bundle, skip: [], mode: .accept)
+        XCTAssertTrue(accept.contains(#"regexClassification==="accept""#))
+        XCTAssertTrue(accept.contains(#"autoAction:"optIn",isMainWorld"#))
+        XCTAssertFalse(accept.contains(
+            #"optIn(){throw new Error("Not Implemented")}openCmp(){throw new Error("Not Implemented")}async test(){let e=this.getTargetButton()"#
+        ))
+        // Declining leaves the shipped bundle exactly as it is.
+        let decline = consentScriptSource(bundle: bundle, skip: [], mode: .decline)
+        XCTAssertTrue(decline.contains(
+            #"optIn(){throw new Error("Not Implemented")}openCmp(){throw new Error("Not Implemented")}async test(){let e=this.getTargetButton()"#
+        ))
     }
 
     /// Peter Lowe's file writes `!Version:` without the space EasyList has

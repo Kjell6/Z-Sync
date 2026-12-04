@@ -478,6 +478,21 @@ struct SettingsSheet: View {
                         .zenFont(14, design: .rounded)
                         .foregroundStyle(Palette.ink(scheme).opacity(0.4))
                 }
+
+                SettingsHairline(scheme: scheme)
+
+                NavigationLink {
+                    LicensesSettingsPage(scheme: scheme)
+                } label: {
+                    SettingsRow(
+                        title: "settings.licenses",
+                        systemImage: "doc.text",
+                        scheme: scheme
+                    ) {
+                        SettingsChevron(scheme: scheme)
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
             }
             .groupedCard(scheme)
         }
@@ -485,24 +500,15 @@ struct SettingsSheet: View {
 
     // MARK: Footer
 
-    /// Disclaimer and attributions (icons, bundled block lists). The disclaimer leads: it is the legal
-    /// notice, so it sits above the attribution and reads one step larger.
+    /// The legal notice. The open-source attributions that used to sit under it
+    /// live on the Licenses page, the last row of Settings.
     private var footer: some View {
-        VStack(spacing: 6) {
-            Text("home.disclaimer")
-                .zenFont(13, weight: .regular, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.4))
-
-            Text("home.license_attribution")
-                .zenFont(11, weight: .regular, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.35))
-            Text("home.blocking_attribution")
-                .zenFont(11, weight: .regular, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.35))
-        }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 2)
+        Text("home.disclaimer")
+            .zenFont(13, weight: .regular, design: .rounded)
+            .foregroundStyle(Palette.ink(scheme).opacity(0.4))
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 2)
     }
 }
 
@@ -898,6 +904,70 @@ private struct PrivacySettingsPage: View {
         } message: {
             Text("settings.clear_website_data.message")
         }
+    }
+}
+
+// MARK: - Licenses
+
+/// The open-source components the app ships with, one card each. The rows open
+/// the licence or project page in the browser, like every other legal link.
+private struct LicensesSettingsPage: View {
+    let scheme: ColorScheme
+
+    var body: some View {
+        SettingsSubpage(title: "settings.licenses", scheme: scheme) {
+            Text("licenses.intro")
+                .zenFont(13, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.55))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+
+            SettingsSection(title: "licenses.zen_icons", scheme: scheme) {
+                licencesCard(
+                    title: "licenses.mpl",
+                    subtitle: "licenses.zen_icons.detail",
+                    systemImage: "square.stack.3d.up",
+                    url: "https://www.mozilla.org/MPL/2.0/"
+                )
+            }
+
+            SettingsSection(title: "licenses.filter_lists", scheme: scheme) {
+                licencesCard(
+                    title: "licenses.cc_by_sa",
+                    subtitle: "licenses.filter_lists.detail",
+                    systemImage: "shield.lefthalf.filled",
+                    url: "https://easylist.to/pages/licence.html"
+                )
+            }
+
+            SettingsSection(title: "licenses.autoconsent", scheme: scheme) {
+                licencesCard(
+                    title: "licenses.mpl",
+                    subtitle: "licenses.autoconsent.detail",
+                    systemImage: "checkmark.seal",
+                    url: "https://github.com/duckduckgo/autoconsent"
+                )
+            }
+        }
+    }
+
+    private func licencesCard(
+        title: LocalizedStringKey,
+        subtitle: LocalizedStringKey,
+        systemImage: String,
+        url: String
+    ) -> some View {
+        VStack(spacing: 0) {
+            if let destination = URL(string: url) {
+                Link(destination: destination) {
+                    SettingsRow(title: title, systemImage: systemImage, scheme: scheme, subtitle: subtitle) {
+                        SettingsExternalMark(scheme: scheme)
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
+            }
+        }
+        .groupedCard(scheme)
     }
 }
 

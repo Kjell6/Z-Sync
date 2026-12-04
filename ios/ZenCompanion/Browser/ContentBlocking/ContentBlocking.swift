@@ -10,6 +10,31 @@ enum BlockCategory: String, CaseIterable, Sendable {
     case cookieBanners = "cookie_banners"
 }
 
+/// What the app does with a cookie banner it finds by itself.
+enum CookieBannerMode: String, CaseIterable, Identifiable, Sendable {
+    /// Answer "Reject all", as the switch did before the choice existed.
+    case decline
+    /// Answer "Accept all".
+    case accept
+    /// Leave the banner to the reader.
+    case off
+
+    var id: String { rawValue }
+}
+
+/// Answers the `confirm()` a page raises for the choice the app just clicked.
+/// A click the app made is followed by the page's own confirmation within a
+/// few seconds; anything later, or with handling off, is the reader's dialog.
+enum CookieBannerConfirm {
+    static let window: TimeInterval = 5
+
+    static func shouldAnswer(mode: CookieBannerMode, clickedAt: Date?, now: Date) -> Bool {
+        guard mode != .off, let clickedAt else { return false }
+        let elapsed = now.timeIntervalSince(clickedAt)
+        return elapsed >= 0 && elapsed <= window
+    }
+}
+
 /// The key a site's own switches are stored under: the host without `www.`.
 func blockingSiteKey(_ host: String) -> String {
     var key = host.lowercased()
@@ -23,7 +48,7 @@ func blockingSiteKey(_ host: String) -> String {
 struct ContentBlockingSettings: Equatable, Sendable {
     var ads = true
     var trackers = true
-    var cookieBanners = true
+    var cookieBannerMode: CookieBannerMode = .decline
     /// Hides the page elements EasyList names, not just the requests: the
     /// empty boxes ads leave behind. Follows the ads switch.
     var cosmetic = true
@@ -33,7 +58,7 @@ struct ContentBlockingSettings: Equatable, Sendable {
         switch category {
         case .ads: return ads
         case .trackers: return trackers
-        case .cookieBanners: return cookieBanners
+        case .cookieBanners: return cookieBannerMode != .off
         }
     }
 
@@ -49,8 +74,14 @@ struct ContentBlockingSettings: Equatable, Sendable {
         switch category {
         case .ads: copy.ads = on
         case .trackers: copy.trackers = on
-        case .cookieBanners: copy.cookieBanners = on
+        case .cookieBanners: copy.cookieBannerMode = on ? .decline : .off
         }
+        return copy
+    }
+
+    func withCookieBannerMode(_ mode: CookieBannerMode) -> ContentBlockingSettings {
+        var copy = self
+        copy.cookieBannerMode = mode
         return copy
     }
 
@@ -200,9 +231,19 @@ enum FilterListUpdates {
     }
 }
 
+/// The page reports a control clicked by a script, which is how the app's own
+/// banner handling answers a banner. A reader's tap never reaches this report,
+/// so a `confirm()` that follows the app's choice can be answered without a
+/// dialog while every other dialog stays the reader's.
+enum CookieBannerClicks {
+    static let handlerName = "zenCookieBannerClick"
+}
+
 /// Wraps the autoconsent bundle so it does nothing on the sites in `skip`.
 /// The check uses the top page's host, which frames read from `ancestorOrigins`.
-func consentScriptSource(bundle: String, skip: Set<String>) -> String {
+/// `mode` selects the banner answer: accept switches the bundle's auto action
+/// to opt-in, and teaches its heuristic detector how to take that path.
+func consentScriptSource(bundle: String, skip: Set<String>, mode: CookieBannerMode = .decline) -> String {
     let sites = skip.sorted()
         .map { "\"" + $0.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "\"", with: "") + "\"" }
         .joined(separator: ",")
@@ -216,9 +257,46 @@ func consentScriptSource(bundle: String, skip: Set<String>) -> String {
       } catch (e) {}
       host = host.toLowerCase().replace(/^www\\./, '');
       if (skip.indexOf(host) !== -1) return;
-    \(bundle)
+      try {
+        // A script click right after the reader's own tap or key belongs to
+        // the reader (a page's button that clicks something else), so its
+        // confirm stays theirs. Only clicks without any recent input count.
+        var lastInput = 0;
+        ['pointerdown', 'touchstart', 'mousedown', 'keydown'].forEach(function (t) {
+          window.addEventListener(t, function (ev) {
+            if (ev.isTrusted) lastInput = Date.now();
+          }, true);
+        });
+        var nativeClick = HTMLElement.prototype.click;
+        HTMLElement.prototype.click = function () {
+          try {
+            if (Date.now() - lastInput > 1500) {
+              window.webkit.messageHandlers.\(CookieBannerClicks.handlerName).postMessage({ type: 'click' });
+            }
+          } catch (e) {}
+          return nativeClick.apply(this, arguments);
+        };
+      } catch (e) {}
+    \(acceptingSource(bundle, mode: mode))
     })();
     """
+}
+
+/// The bundle with its auto action on opt-in. Known CMPs already implement
+/// opt-in; the heuristic detector only implements opt-out, so its own method
+/// is replaced to click the button it classified as "accept". Should a later
+/// bundle no longer contain those exact strings, it runs unchanged.
+private func acceptingSource(_ bundle: String, mode: CookieBannerMode) -> String {
+    guard mode == .accept else { return bundle }
+    var source = bundle.replacingOccurrences(
+        of: #"autoAction:"optOut",isMainWorld"#,
+        with: #"autoAction:"optIn",isMainWorld"#
+    )
+    source = source.replacingOccurrences(
+        of: #"optIn(){throw new Error("Not Implemented")}openCmp(){throw new Error("Not Implemented")}async test(){let e=this.getTargetButton()"#,
+        with: #"optIn(){let e=this.popups[0],t=e&&e.buttons.find(function(i){return i.regexClassification==="accept"});return t?this.clickElement(t.element):Promise.resolve(!1)}openCmp(){throw new Error("Not Implemented")}async test(){let e=this.getTargetButton()"#
+    )
+    return source
 }
 
 /// A short, stable name for a list without a version line: twelve hex digits
@@ -239,6 +317,7 @@ func filterListHash(_ text: String) -> String {
 /// script skips (nil: no script at all).
 struct BlockingConfiguration: Equatable {
     var ruleLists: [String]
+    var consentMode: CookieBannerMode = .decline
     var consentSkip: Set<String>?
 }
 
@@ -380,7 +459,7 @@ final class ContentBlocker {
 
     /// What a web view needs for a page on `host`; `original` turns blocking off.
     func configuration(host: String?, original: Bool) -> BlockingConfiguration {
-        if original { return BlockingConfiguration(ruleLists: [], consentSkip: nil) }
+        if original { return BlockingConfiguration(ruleLists: []) }
         var wanted = Self.wantedLists(
             host: host,
             settings: settings,
@@ -392,7 +471,11 @@ final class ContentBlocker {
             wanted.append(cosmetic.identifier)
         }
         let skip = settings.isOn(.cookieBanners) && consentBundle != nil ? settings.cookieBannerSitesOff : nil
-        return BlockingConfiguration(ruleLists: wanted, consentSkip: skip)
+        return BlockingConfiguration(
+            ruleLists: wanted,
+            consentMode: settings.cookieBannerMode,
+            consentSkip: skip
+        )
     }
 
     /// The compiled lists a page needs: every list whose category is on for
@@ -417,7 +500,7 @@ final class ContentBlocker {
         controller.removeAllUserScripts()
         if let skip = configuration.consentSkip, let consentBundle {
             controller.addUserScript(WKUserScript(
-                source: consentScriptSource(bundle: consentBundle, skip: skip),
+                source: consentScriptSource(bundle: consentBundle, skip: skip, mode: configuration.consentMode),
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: false,
                 in: .page
@@ -734,6 +817,9 @@ final class ContentBlocker {
         static func legacyCompiled(_ category: BlockCategory) -> String { "content_blocking_compiled_\(category.rawValue)" }
         static func on(_ category: BlockCategory) -> String { "content_blocking_\(category.rawValue)" }
         static func sites(_ category: BlockCategory) -> String { "content_blocking_off_for_sites_\(category.rawValue)" }
+        /// The three-way banner setting. The switch it replaced was stored
+        /// under `on(.cookieBanners)` as a Bool and is migrated on first read.
+        static let cookieBannerMode = "content_blocking_cookie_banners_mode"
         static let cosmetic = "content_blocking_cosmetic"
         static let compiledCosmetic = "content_blocking_compiled_cosmetic"
     }
@@ -743,10 +829,20 @@ final class ContentBlocker {
         loaded.cosmetic = preferences.hasObject(Keys.cosmetic, scope: .standard)
             ? preferences.bool(Keys.cosmetic, scope: .standard)
             : true
+        let legacyBannerKey = Keys.on(.cookieBanners)
+        let legacyBannerOn = preferences.hasObject(legacyBannerKey, scope: .standard)
+            ? preferences.bool(legacyBannerKey, scope: .standard)
+            : nil
+        loaded.cookieBannerMode = Self.cookieBannerMode(
+            stored: preferences.string(Keys.cookieBannerMode, scope: .standard),
+            legacyBool: legacyBannerOn
+        )
         for category in BlockCategory.allCases {
-            let key = Keys.on(category)
-            let on = preferences.hasObject(key, scope: .standard) ? preferences.bool(key, scope: .standard) : true
-            loaded = loaded.with(category, on: on)
+            if category != .cookieBanners {
+                let key = Keys.on(category)
+                let on = preferences.hasObject(key, scope: .standard) ? preferences.bool(key, scope: .standard) : true
+                loaded = loaded.with(category, on: on)
+            }
             let sites = preferences.string(Keys.sites(category), scope: .standard)?
                 .split(separator: "\n").map(String.init) ?? []
             loaded.offForSites[category] = Set(sites)
@@ -754,10 +850,23 @@ final class ContentBlocker {
         return loaded
     }
 
+    /// The stored three-way choice, migrating the Bool the switch used to save:
+    /// on was "decline" (the switch's only action), off was "off". A stored
+    /// mode wins, so the legacy key can be dropped after the first save.
+    static func cookieBannerMode(stored: String?, legacyBool: Bool?) -> CookieBannerMode {
+        if let stored, let mode = CookieBannerMode(rawValue: stored) { return mode }
+        if let legacyBool { return legacyBool ? .decline : .off }
+        return .decline
+    }
+
     private func saveSettings(_ settings: ContentBlockingSettings) {
         preferences.setBool(settings.cosmetic, Keys.cosmetic, scope: .standard)
+        preferences.setString(settings.cookieBannerMode.rawValue, Keys.cookieBannerMode, scope: .standard)
+        preferences.remove(Keys.on(.cookieBanners), scope: .standard)
         for category in BlockCategory.allCases {
-            preferences.setBool(settings.isOn(category), Keys.on(category), scope: .standard)
+            if category != .cookieBanners {
+                preferences.setBool(settings.isOn(category), Keys.on(category), scope: .standard)
+            }
             let sites = (settings.offForSites[category] ?? []).sorted().joined(separator: "\n")
             preferences.setString(sites, Keys.sites(category), scope: .standard)
         }

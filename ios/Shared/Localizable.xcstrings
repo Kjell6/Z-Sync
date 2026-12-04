@@ -222,17 +222,67 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Block cookie banners"
+            "value": "Cookie banners"
           }
         }
       }
     },
-    "blocking.cookie_banners_detail": {
+    "blocking.cookie_mode.accept": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accept"
+          }
+        }
+      }
+    },
+    "blocking.cookie_mode.accept_detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answers “Accept all” for you"
+          }
+        }
+      }
+    },
+    "blocking.cookie_mode.decline": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decline"
+          }
+        }
+      }
+    },
+    "blocking.cookie_mode.decline_detail": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Answers “Reject all” for you"
+          }
+        }
+      }
+    },
+    "blocking.cookie_mode.off": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
+    "blocking.cookie_mode.off_detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leaves banners alone"
           }
         }
       }
@@ -272,7 +322,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pages you open in Z-Sync load without ads and trackers, and cookie banners are refused for you."
+            "value": "Pages you open in Z-Sync load without ads and trackers, and cookie banners are answered for you."
           }
         }
       }
@@ -1545,32 +1595,12 @@
         }
       }
     },
-    "home.blocking_attribution": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ad and tracker lists from EasyList under CC BY-SA 3.0. Cookie banner handling from DuckDuckGo autoconsent under MPL 2.0."
-          }
-        }
-      }
-    },
     "home.disclaimer": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Not affiliated with Mozilla or Zen Browser."
-          }
-        }
-      }
-    },
-    "home.license_attribution": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Icons from Zen Browser under MPL 2.0."
           }
         }
       }
@@ -1883,6 +1913,96 @@
       }
     },
     "Settings": {},
+    "licenses.autoconsent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DuckDuckGo autoconsent"
+          }
+        }
+      }
+    },
+    "licenses.autoconsent.detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cookie banner handling."
+          }
+        }
+      }
+    },
+    "licenses.cc_by_sa": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CC BY-SA 3.0"
+          }
+        }
+      }
+    },
+    "licenses.filter_lists": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "EasyList and EasyPrivacy"
+          }
+        }
+      }
+    },
+    "licenses.filter_lists.detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ad and tracker filter lists."
+          }
+        }
+      }
+    },
+    "licenses.intro": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open-source components this app is built with."
+          }
+        }
+      }
+    },
+    "licenses.mpl": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MPL 2.0"
+          }
+        }
+      }
+    },
+    "licenses.zen_icons": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zen Browser icons"
+          }
+        }
+      }
+    },
+    "licenses.zen_icons.detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toolbar and interface icons."
+          }
+        }
+      }
+    },
     "settings.ask_before_apps": {
       "localizations": {
         "en": {
@@ -2029,6 +2149,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Open tabs in default browser"
+          }
+        }
+      }
+    },
+    "settings.licenses": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Licenses"
           }
         }
       }

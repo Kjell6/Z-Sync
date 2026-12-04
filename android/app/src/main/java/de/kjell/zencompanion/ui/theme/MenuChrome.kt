@@ -2,12 +2,14 @@ package de.kjell.zencompanion.ui.theme
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.DropdownMenuGroup
@@ -17,11 +19,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MenuItemColors
+import androidx.compose.material3.MenuItemShapes
 import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.SelectableMenuItemColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -52,17 +60,50 @@ internal fun ZenMenu(
         // list (a space with many folders) must still reach its last row.
         // The scroll clips to its bounds, so it leaves the groups' shadows
         // room above and below instead of cutting them off square.
-        Column(
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = MenuShadowRoom),
-            content = content,
-        )
+        // A popup opened from inside a flat card menu (the browser's site
+        // permission chooser) is its own floating menu again, not a card on
+        // the panel, so the card style stops at the popup's edge.
+        CompositionLocalProvider(LocalMenuCardStyle provides null) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = MenuShadowRoom),
+                content = content,
+            )
+        }
     }
 }
 
 /** Room the scrolling menu leaves for its groups' shadows. */
 private val MenuShadowRoom = 6.dp
+
+/**
+ * A menu group drawn as a flat card instead of the floating Expressive group:
+ * the Settings card's corner and fill, no rim. Provided by a surface that is
+ * already glass (the browser's page-menu panel), where a second floating card
+ * and its hairline would stack one chrome on another.
+ */
+@Immutable
+internal class MenuCardStyle(
+    /** The card's corner radius, shared with the rows it presses. */
+    val corner: Dp,
+    /** The flat card fill. Cards draw no rim. */
+    val containerColor: Color,
+)
+
+internal val LocalMenuCardStyle = compositionLocalOf<MenuCardStyle?> { null }
+
+/**
+ * One row's pressed shape inside a [MenuCardStyle] card: the card's own corner
+ * at the ends of the group and square where rows meet, so a press never shows
+ * a corner inside the card.
+ */
+private fun cardItemShape(index: Int, count: Int, corner: Dp): Shape = RoundedCornerShape(
+    topStart = if (index == 0) corner else 0.dp,
+    topEnd = if (index == 0) corner else 0.dp,
+    bottomStart = if (index == count - 1) corner else 0.dp,
+    bottomEnd = if (index == count - 1) corner else 0.dp,
+)
 
 /**
  * One rounded group inside [ZenMenu]. [index] of [count] decides whether the
@@ -75,12 +116,30 @@ internal fun ZenMenuGroup(
     count: Int,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val card = LocalMenuCardStyle.current
     DropdownMenuGroup(
-        shapes = MenuDefaults.groupShape(index, count),
+        shapes = if (card == null) {
+            MenuDefaults.groupShape(index, count)
+        } else {
+            // Standalone cards: both ends wear the card's corner.
+            val shape = RoundedCornerShape(card.corner)
+            MenuDefaults.groupShapes(shape, shape)
+        },
+        // A card is flat on the glass: no tonal step, no shadow. A shadow under
+        // the panel's cards would read as the outline the card just lost.
+        tonalElevation = if (card != null) 0.dp else MenuDefaults.TonalElevation,
+        shadowElevation = if (card != null) 0.dp else MenuDefaults.ShadowElevation,
         // The app's own surface container (never the baseline M3 purple-grey)
-        // plus the hairline rim every other card in the app draws.
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        border = liftBorder(),
+        // plus the hairline rim every popup card draws — or, on a glass panel,
+        // the flat Settings card fill and no rim at all.
+        containerColor = card?.containerColor ?: MaterialTheme.colorScheme.surfaceContainer,
+        border = if (card != null) null else liftBorder(),
+        // A card's rows go edge to edge, the way a Settings card's rows do.
+        contentPadding = if (card != null) {
+            PaddingValues(0.dp)
+        } else {
+            MenuDefaults.DropdownMenuGroupContentPadding
+        },
         content = content,
     )
 }
@@ -105,10 +164,15 @@ internal fun ZenMenuItem(
     enabled: Boolean = true,
     colors: MenuItemColors = MenuDefaults.itemColors(),
 ) {
+    val card = LocalMenuCardStyle.current
     DropdownMenuItem(
         onClick = onClick,
         text = text,
-        shape = MenuDefaults.itemShape(index = index, count = count).shape,
+        shape = if (card != null) {
+            cardItemShape(index = index, count = count, corner = card.corner)
+        } else {
+            MenuDefaults.itemShape(index = index, count = count).shape
+        },
         modifier = modifier,
         leadingIcon = leadingIcon,
         trailingContent = trailingContent,
@@ -138,11 +202,17 @@ internal fun ZenSelectableMenuItem(
     enabled: Boolean = true,
     colors: SelectableMenuItemColors = zenSelectableMenuItemColors(),
 ) {
+    val card = LocalMenuCardStyle.current
     SelectableDropdownMenuItem(
         selected = selected,
         onClick = onClick,
         text = text,
-        shapes = MenuDefaults.itemShape(index = index, count = count),
+        shapes = if (card != null) {
+            val row = cardItemShape(index = index, count = count, corner = card.corner)
+            MenuItemShapes(row, row)
+        } else {
+            MenuDefaults.itemShape(index = index, count = count)
+        },
         modifier = modifier,
         leadingIcon = leadingIcon,
         selectedLeadingIcon = selectedLeadingIcon,

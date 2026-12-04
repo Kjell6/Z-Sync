@@ -198,17 +198,19 @@ import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sheets.icon
 import de.kjell.zencompanion.ui.sheets.title
+import de.kjell.zencompanion.ui.theme.LocalMenuCardStyle
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.MenuCardStyle
+import de.kjell.zencompanion.ui.theme.ZenListCardCorner
+import de.kjell.zencompanion.ui.theme.ZenListCardShape
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuCheck
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
-import de.kjell.zencompanion.ui.theme.ZenMenuGroupGap
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
 import de.kjell.zencompanion.ui.theme.ZenType
-import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.theme.rowPressFeedback
 import kotlinx.coroutines.flow.collectLatest
 
@@ -231,7 +233,9 @@ internal fun Color.nudgedForBar(amount: Float = 0.08f): Color {
 /** The chrome's shapes. Its surfaces are glass: the page's own pixels, blurred
  *  and tinted, under a dome and a gradient rim (see `GlassSurface.kt`). */
 private val DockShape = RoundedCornerShape(20.dp)
-private val TileShape = RoundedCornerShape(16.dp)
+/** The menu's quick actions wear the Settings card's corner, like the menu
+ *  groups above them: one card look inside the panel. */
+private val TileShape = ZenListCardShape
 
 private val BarHeight = 44.dp
 private val DockSide = 44.dp
@@ -242,6 +246,10 @@ private val OverviewPlusWidth = 100.dp
 private val OverviewPlusHeight = 46.dp
 private val TileHeight = 60.dp
 private val RowGap = 8.dp
+/** The air between the page menu's cards: Settings' own top-level gap. The
+ *  menu's panel is inset less than a settings page, so the same 20 dp keeps
+ *  the cards as plainly apart as the sheets' groups. */
+private val MenuCardGap = 20.dp
 
 /**
  * The system font scale at which a menu row stops keeping its label and its
@@ -500,25 +508,17 @@ internal fun MiniBrowserBar(
                     // The panel floats over the page: the captured page band
                     // is its ground, blurred harder than the bar's.
                     GlassBackdropLayer(Modifier.matchParentSize(), blur = MenuChromeBlur)
-                    // The menu's row cards are normally opaque `surfaceContainer`
-                    // cells. On the glass panel they become a thin white wash, so
-                    // the page's colour reads through the rows and the hairline
-                    // rims keep them grouped (iOS' translucent rows).
-                    val rowWash = if (zen.isDark) {
-                        Color.White.copy(alpha = 0.07f)
-                    } else {
-                        Color.White.copy(alpha = 0.20f)
-                    }
-                    MaterialTheme(
-                        colorScheme = MaterialTheme.colorScheme.copy(
-                            surfaceContainer = rowWash,
-                            surfaceContainerHigh = rowWash,
-                            surfaceContainerHighest = rowWash,
-                        ),
-                    ) {
-                    // Inside the panel there is no page to sample: the
-                    // minimal-mode row is lift on glass, never glass on glass.
+                    // The menu's cards inside the panel: the Settings card look
+                    // — its 26 dp corner and one flat fill, no rim. A rim would
+                    // draw a second floating edge inside the glass and read as
+                    // exactly the outline the menu is meant to lose.
                     CompositionLocalProvider(
+                        LocalMenuCardStyle provides MenuCardStyle(
+                            corner = ZenListCardCorner,
+                            containerColor = pageMenuCardFill(),
+                        ),
+                        // Inside the panel there is no page to sample: the
+                        // minimal-mode row is lift on glass, never glass on glass.
                         LocalChromeGlass provides LocalChromeGlass.current?.copy(backdrop = null),
                     ) {
                 Column(
@@ -591,7 +591,6 @@ internal fun MiniBrowserBar(
                             }
                         }
                 }
-                    }
                     }
                 }
             }
@@ -2113,7 +2112,7 @@ private fun ExpandedMenu(
             ZenMenuGroup(index = 0, count = groupCount) {
                 BlockingCardItem(card = blockingCard, onClick = onBlockingCard)
             }
-            ZenMenuGroupGap()
+            Spacer(Modifier.height(MenuCardGap))
         }
 
         // The page tools: one menu group, so the rows round off together and
@@ -2302,7 +2301,7 @@ private fun ExpandedMenu(
             )
         }
 
-        ZenMenuGroupGap()
+        Spacer(Modifier.height(MenuCardGap))
 
         // Its own group: destinations rather than tools, so it stays apart.
         ZenMenuGroup(index = siteGroup, count = groupCount) {
@@ -2397,7 +2396,7 @@ private fun ExpandedMenu(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = RowGap),
+                    .padding(top = MenuCardGap),
                 verticalArrangement = Arrangement.spacedBy(RowGap),
             ) {
                 pageTiles.chunked(2).forEach { pair ->
@@ -2425,7 +2424,7 @@ private fun ExpandedMenu(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = RowGap),
+                    .padding(top = MenuCardGap),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 pageTiles.forEach { tile ->
@@ -2529,7 +2528,7 @@ private fun SiteSettingsMenuPage(
             )
         }
 
-        ZenMenuGroupGap()
+        Spacer(Modifier.height(MenuCardGap))
 
         ZenMenuGroup(index = 1, count = groupCount) {
             BlockCategory.entries.forEachIndexed { index, category ->
@@ -2544,14 +2543,14 @@ private fun SiteSettingsMenuPage(
             }
         }
 
-        ZenMenuGroupGap()
+        Spacer(Modifier.height(MenuCardGap))
 
         ZenMenuGroup(index = 2, count = groupCount) {
             SitePermissionRows(host, permissions)
         }
 
         if (showsTranslation) {
-            ZenMenuGroupGap()
+            Spacer(Modifier.height(MenuCardGap))
 
             ZenMenuGroup(index = translationGroup, count = groupCount) {
                 SiteTranslationRow(host, translationRules, onTranslationRuleChange)
@@ -2848,7 +2847,8 @@ private fun ZoomControls(
     }
 }
 
-/** One zoom step: a tonal Material icon button. */
+/** One zoom step: a tonal Material icon button. It sits on the menu's card,
+ *  so it takes the tonal container a step above it rather than the card fill. */
 @Composable
 private fun ZoomStep(
     icon: ImageVector,
@@ -2876,6 +2876,20 @@ private fun ZoomStep(
         )
     }
 }
+
+/**
+ * The page menu's inner cards and quick-action tiles: the Settings card's own
+ * container, `ZenColors.cell` — the opaque fill every grouped card in the app
+ * uses (`ZenListGroup`). Inside the panel the cards used to be a thin wash plus
+ * a hairline rim to hold their shape; with the rim gone a wash has no edge to
+ * stand on, so the cells are the app's real card fill again.
+ *
+ * Opaque on purpose: it keeps the cards legible over any page under the glass,
+ * white ones in light and the grouped list's dark cell in dark, exactly as
+ * Settings draws them.
+ */
+@Composable
+private fun pageMenuCardFill(): Color = LocalZenColors.current.cell
 
 /** One of the menu's quick actions, as data so the row can reflow. */
 private class MenuTileSpec(
@@ -2905,8 +2919,11 @@ private fun RowScope.MenuTile(
             // taller instead of cutting the label off.
             .heightIn(min = TileHeight),
         shape = TileShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = liftBorder(),
+        color = pageMenuCardFill(),
+        // Flat like the cards above them: Settings cards sit on their page
+        // with no shadow, and the panel's glass is the only ground here.
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),

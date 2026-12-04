@@ -378,6 +378,22 @@ struct SpacesBrowserView: View {
                                     fallback: model.selectedIndex
                                 )
                             }
+                            // A tone change without a swipe: the system's
+                            // appearance or a space's theme.
+                            .onChange(of: scheme) { _, newScheme in
+                                swipe.retone(
+                                    spaces: model.snapshot.spaces,
+                                    systemScheme: newScheme,
+                                    darkenDots: newScheme == .dark
+                                )
+                            }
+                            .onChange(of: model.snapshot.spaces.map(\.theme)) { _, _ in
+                                swipe.retone(
+                                    spaces: model.snapshot.spaces,
+                                    systemScheme: scheme,
+                                    darkenDots: scheme == .dark
+                                )
+                            }
                             .onPagerSettleCompat { _, isIdle in
                                 model.pagerSettledChanged(isIdle)
                             }

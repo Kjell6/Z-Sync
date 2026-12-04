@@ -228,3 +228,76 @@ final class SpaceBackgroundBlendTests: XCTestCase {
         )
     }
 }
+
+/// Covers `SpaceSwipeState.retone`: a tone change that is not a swipe — the
+/// system switching appearance, or a space's theme changing — has to reach the
+/// content while the pager sits still, instead of waiting for the next swipe.
+@MainActor
+final class SpaceSwipeStateRetoneTests: XCTestCase {
+    /// The test target compiles `Shared/` itself, so its `ZenSpace` is not the
+    /// one `SpaceSwipeState` (app module only) takes: name the app's.
+    private func space(_ hexes: [String]?) -> ZenCompanion.ZenSpace {
+        ZenCompanion.ZenSpace(
+            id: hexes?.joined() ?? "plain",
+            name: "space",
+            theme: hexes.map { ZenCompanion.ZenSpaceTheme(gradientColors: $0, opacity: 0.8) }
+        )
+    }
+
+    /// The pager's position survives a retone: only the tone is worked out again.
+    func testRetoneKeepsThePosition() {
+        let state = SpaceSwipeState()
+        let spaces = [space(nil), space(["#1B3A4B"])]
+        state.update(
+            offsets: [1: 195], pageWidth: 390, spaces: spaces,
+            systemScheme: .light, darkenDots: false, fallback: 0
+        )
+        XCTAssertEqual(state.position, 0.5, accuracy: 1e-9)
+
+        state.retone(spaces: spaces, systemScheme: .dark, darkenDots: true)
+        XCTAssertEqual(state.position, 0.5, accuracy: 1e-9)
+    }
+
+    /// A space without a theme is its paper, so its tone follows the system: a
+    /// switch to dark has to reach the text with no swipe at all.
+    func testUnthemedSpaceFollowsTheNewSystemScheme() {
+        let state = SpaceSwipeState()
+        let spaces = [space(nil)]
+        state.update(
+            offsets: [0: 0], pageWidth: 390, spaces: spaces,
+            systemScheme: .light, darkenDots: false, fallback: 0
+        )
+        XCTAssertEqual(state.scheme, .light)
+
+        state.retone(spaces: spaces, systemScheme: .dark, darkenDots: true)
+        XCTAssertEqual(state.scheme, .dark)
+
+        state.retone(spaces: spaces, systemScheme: .light, darkenDots: false)
+        XCTAssertEqual(state.scheme, .light)
+    }
+
+    /// A themed space keeps its own tone whatever the system does.
+    func testThemedSpaceKeepsItsOwnTone() {
+        let state = SpaceSwipeState()
+        let spaces = [space(["#1B3A4B", "#2E6B6B"])]
+        state.update(
+            offsets: [0: 0], pageWidth: 390, spaces: spaces,
+            systemScheme: .light, darkenDots: false, fallback: 0
+        )
+        XCTAssertEqual(state.scheme, .dark)
+
+        state.retone(spaces: spaces, systemScheme: .light, darkenDots: false)
+        XCTAssertEqual(state.scheme, .dark)
+        state.retone(spaces: spaces, systemScheme: .dark, darkenDots: true)
+        XCTAssertEqual(state.scheme, .dark)
+    }
+
+    /// Before the first sync there are no spaces, and a retone leaves the state
+    /// alone rather than inventing a tone.
+    func testRetoneWithoutSpacesChangesNothing() {
+        let state = SpaceSwipeState()
+        state.retone(spaces: [], systemScheme: .dark, darkenDots: true)
+        XCTAssertNil(state.scheme)
+        XCTAssertEqual(state.position, 0)
+    }
+}

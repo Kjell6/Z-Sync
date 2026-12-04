@@ -391,4 +391,20 @@ final class SpaceSwipeState {
         if position != next { position = next }
         if let tone = blend?.scheme, scheme != tone { scheme = tone }
     }
+
+    /// Works the tone out again where the pager stands, for a change that is
+    /// not a swipe: the system switching between light and dark, or a space's
+    /// theme changing. Without it the text kept the old tone until the next
+    /// swipe.
+    func retone(spaces: [ZenSpace], systemScheme: ColorScheme, darkenDots: Bool) {
+        guard !spaces.isEmpty else { return }
+        let at = min(max(position, 0), Double(spaces.count - 1))
+        let blend = SpaceBackgroundBlend.at(
+            position: at,
+            spaces: spaces,
+            systemScheme: systemScheme,
+            darkenDots: darkenDots
+        )
+        if let tone = blend?.scheme, scheme != tone { scheme = tone }
+    }
 }

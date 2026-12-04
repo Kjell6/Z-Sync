@@ -896,7 +896,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You're offline"
+            "value": "The page can’t be opened because your %@ is not connected to the internet."
           }
         }
       }

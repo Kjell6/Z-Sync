@@ -17,6 +17,38 @@ struct BrowserErrorPanel: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        Group {
+            if error == .offline {
+                offlineText
+            } else {
+                panel
+            }
+        }
+        .background(Palette.background(scheme))
+        .task(id: error) {
+            guard error == .offline else { return }
+            if await Self.connectionReturned() {
+                onRetry()
+            }
+        }
+    }
+
+    /// The offline page as the system browser draws it: one sentence of plain
+    /// grey system type, centred near the top of the page. No glyph, no
+    /// button; the page retries by itself once the network returns.
+    private var offlineText: some View {
+        GeometryReader { proxy in
+            Text(String(format: String(localized: "browser.error.offline.title"), UIDevice.current.model))
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+                .padding(.horizontal, 32)
+                .position(x: proxy.size.width / 2, y: proxy.size.height * 0.2)
+        }
+    }
+
+    private var panel: some View {
         VStack(spacing: 0) {
             Image(systemName: symbol)
                 .font(.system(size: 24, weight: .semibold))
@@ -36,30 +68,12 @@ struct BrowserErrorPanel: View {
                 .padding(.bottom, 22)
 
             actions
-
-            if error == .offline {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("browser.error.offline.waiting")
-                }
-                .zenFont(13)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.6))
-                .padding(.top, 14)
-            }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: 420)
         .padding(.horizontal, 32)
         .padding(.top, 72)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Palette.background(scheme))
-        .task(id: error) {
-            guard error == .offline else { return }
-            if await Self.connectionReturned() {
-                onRetry()
-            }
-        }
     }
 
     private var symbol: String {
@@ -97,7 +111,8 @@ struct BrowserErrorPanel: View {
         VStack(spacing: 4) {
             switch error {
             case .offline:
-                primaryButton("browser.error.try_again", action: onRetry)
+                // Offline renders `offlineText` instead, which has no actions.
+                EmptyView()
             case .hostNotFound:
                 primaryButton("browser.error.search_for \(host)", action: onSearch)
                 secondaryButton("browser.error.try_again", action: onRetry)

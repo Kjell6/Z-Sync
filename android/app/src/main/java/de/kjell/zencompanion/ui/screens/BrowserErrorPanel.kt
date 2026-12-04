@@ -7,14 +7,14 @@ import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -35,15 +35,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
@@ -68,7 +74,13 @@ internal fun BrowserErrorPanel(
     modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
-    if (error == BrowserPageError.OFFLINE) RetryWhenOnline(onRetry)
+    // The offline page is one plain sentence, as the system browser draws it:
+    // no glyph, no button, no waiting row. It retries by itself once the
+    // network returns.
+    if (error == BrowserPageError.OFFLINE) {
+        OfflineErrorText(onRetry, modifier)
+        return
+    }
 
     Box(
         modifier = modifier
@@ -112,8 +124,8 @@ internal fun BrowserErrorPanel(
             )
             Spacer(Modifier.height(22.dp))
             when (error) {
-                BrowserPageError.OFFLINE ->
-                    PrimaryButton(stringResource(R.string.browser_error_try_again), isLoading, onRetry)
+                // Offline draws [OfflineErrorText] instead, which has no actions.
+                BrowserPageError.OFFLINE -> Unit
                 BrowserPageError.HOST_NOT_FOUND -> {
                     PrimaryButton(stringResource(R.string.browser_error_search_for, host), isLoading, onSearch)
                     SecondaryButton(stringResource(R.string.browser_error_try_again), onRetry)
@@ -129,24 +141,42 @@ internal fun BrowserErrorPanel(
                 BrowserPageError.CRASHED ->
                     PrimaryButton(stringResource(R.string.browser_error_reload), isLoading, onRetry)
             }
-            if (error == BrowserPageError.OFFLINE) {
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ZenLoadingIndicator(
-                        modifier = Modifier.size(12.dp),
-                        color = zen.ink60,
-                    )
-                    Text(
-                        text = stringResource(R.string.browser_error_offline_waiting),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = zen.ink60,
-                    )
-                }
-            }
         }
+    }
+}
+
+/**
+ * The offline page: one sentence of plain grey system type, centred a fifth
+ * of the way down the page. No glyph, no button; the caller retries by
+ * itself once the network returns.
+ */
+@Composable
+private fun OfflineErrorText(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    val zen = LocalZenColors.current
+    RetryWhenOnline(onRetry)
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(zen.background),
+    ) {
+        // The middle of the sentence sits at 20% of the page height, as on iOS.
+        val centre = maxHeight * 0.2f
+        val density = LocalDensity.current
+        var textHeight by remember { mutableStateOf(0.dp) }
+        Text(
+            text = stringResource(R.string.browser_error_offline_text),
+            fontSize = 20.sp,
+            lineHeight = 26.sp,
+            fontWeight = FontWeight.Normal,
+            color = zen.ink60,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = centre - textHeight / 2)
+                .widthIn(max = 484.dp)
+                .padding(horizontal = 32.dp)
+                .onSizeChanged { textHeight = with(density) { it.height.toDp() } },
+        )
     }
 }
 
@@ -211,7 +241,8 @@ private fun BrowserPageError.icon() = when (this) {
 
 @Composable
 private fun BrowserPageError.title(host: String) = when (this) {
-    BrowserPageError.OFFLINE -> stringResource(R.string.browser_error_offline_title)
+    // Offline renders [OfflineErrorText] alone; kept for an exhaustive when.
+    BrowserPageError.OFFLINE -> stringResource(R.string.browser_error_offline_text)
     BrowserPageError.HOST_NOT_FOUND -> stringResource(R.string.browser_error_host_not_found_title, host)
     BrowserPageError.NOT_RESPONDING -> stringResource(R.string.browser_error_not_responding_title, host)
     BrowserPageError.INSECURE -> stringResource(R.string.browser_error_insecure_title)
@@ -220,7 +251,7 @@ private fun BrowserPageError.title(host: String) = when (this) {
 
 @Composable
 private fun BrowserPageError.message(host: String) = when (this) {
-    BrowserPageError.OFFLINE -> stringResource(R.string.browser_error_offline_message)
+    BrowserPageError.OFFLINE -> stringResource(R.string.browser_error_offline_text)
     BrowserPageError.HOST_NOT_FOUND -> stringResource(R.string.browser_error_host_not_found_message)
     BrowserPageError.NOT_RESPONDING -> stringResource(R.string.browser_error_not_responding_message)
     BrowserPageError.INSECURE -> stringResource(R.string.browser_error_insecure_message, host)

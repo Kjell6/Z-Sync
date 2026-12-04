@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -235,6 +236,23 @@ private val OverviewPlusWidth = 100.dp
 private val OverviewPlusHeight = 46.dp
 private val TileHeight = 60.dp
 private val RowGap = 8.dp
+
+/**
+ * The system font scale at which a menu row stops keeping its label and its
+ * control on one line.
+ *
+ * The label grows with the user's text size and the control does not, while
+ * the row's trailing slot has only the room the card leaves. Past this point
+ * the control moves into the label's own slot, where it is measured with the
+ * label and cannot be pushed out of the card. Android's text sizes step 85,
+ * 100, 115, 130, 150 and 200%: 130% is the first rung where the desktop-site
+ * row and the zoom readout no longer fit at every phone width.
+ */
+internal const val MenuLargeTextFontScale = 1.3f
+
+/** Whether the page menu lays its rows out for large system text. */
+internal fun menuAdaptsToLargeText(fontScale: Float): Boolean =
+    fontScale >= MenuLargeTextFontScale
 
 /** The bar turning into the composer, and the dock fading as it does. */
 internal const val BarMorphMs = 160
@@ -508,6 +526,7 @@ internal fun MiniBrowserBar(
                                     pageFailed = state.pageError != null,
                                     title = state.currentTitle,
                                     isLoading = state.isLoading,
+                                    barColor = barColor,
                                     onBack = if (state.canGoBack) onBack else onReturnToOpener,
                                     onForward = onForward,
                                     onReload = onReload,
@@ -1149,6 +1168,7 @@ private fun NavBar(
     onStop: () -> Unit,
     onBeginAddressEdit: () -> Unit,
     barColor: Color,
+    modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
     // However the load ends, the fill first reaches the end of the bar and
@@ -1169,7 +1189,7 @@ private fun NavBar(
             fillWidth.snapTo(0f)
         }
     }
-    Box(modifier = Modifier.fillMaxWidth().pane(DockShape, zen.lift)) {
+    Box(modifier = modifier.fillMaxWidth().pane(DockShape, zen.lift)) {
         // Loading fills the whole bar from the left, behind its controls.
         Box(
             modifier = Modifier
@@ -1216,14 +1236,16 @@ private fun NavControls(
     modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
-    Box(modifier = modifier.fillMaxWidth().height(BarHeight)) {
+    // The row is at least the bar's own height, and taller when the domain's
+    // line is: the label is the tallest thing in it, and at large text sizes it
+    // must grow the bar rather than be drawn out of it.
+    Box(modifier = modifier.fillMaxWidth().heightIn(min = BarHeight)) {
         // Back and forward only while they lead somewhere: most pages never
         // go forward, and the domain gets the room instead.
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = BarPadding)
-                .height(BarHeight),
+                .matchParentSize()
+                .padding(horizontal = BarPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             androidx.compose.animation.AnimatedVisibility(
@@ -1299,7 +1321,12 @@ private fun NavControls(
             // The reload is the bar's only trailing glyph: the menu lives in
             // the dock, and the address gets the room.
             trailingInset = BarPadding + GlyphWidth,
-            modifier = Modifier.matchParentSize(),
+            // Not matchParentSize: the label decides the row's height, so a
+            // large text size grows the bar instead of drawing the domain out
+            // of its top and bottom.
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = BarHeight),
         )
     }
 }
@@ -1375,6 +1402,9 @@ private fun DomainLabel(
     ) { measurables, constraints ->
         val placeable = measurables.first().measure(Constraints())
         val width = constraints.maxWidth
+        // As tall as the text, never less than the bar: the modifier's minimum
+        // height is what keeps the resting height at BarHeight.
+        val height = maxOf(constraints.minHeight, placeable.height)
         val area = (width - leadingPx - trailingPx).coerceAtLeast(0f)
         val over = placeable.width > area + 0.5f
         if (over != overflows) overflows = over
@@ -1383,8 +1413,8 @@ private fun DomainLabel(
         } else {
             ((width - placeable.width) / 2f).coerceIn(leadingPx, (width - trailingPx - placeable.width).coerceAtLeast(leadingPx))
         }
-        layout(width, constraints.maxHeight) {
-            placeable.place(x.roundToInt(), (constraints.maxHeight - placeable.height) / 2)
+        layout(width, height) {
+            placeable.place(x.roundToInt(), (height - placeable.height) / 2)
         }
     }
 }
@@ -1974,6 +2004,8 @@ private fun ExpandedMenu(
     pageFailed: Boolean,
     title: String,
     isLoading: Boolean,
+    /** The upper row's own fill, so its bar is reused with the same look. */
+    barColor: Color,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onReload: () -> Unit,
@@ -2003,6 +2035,9 @@ private fun ExpandedMenu(
 ) {
     val zen = LocalZenColors.current
     val showsBlocking = blockingCard != BlockingCard.Hidden
+    // Large system text: a row's control moves in with its label instead of
+    // sitting in the trailing slot, which has no width left to give.
+    val largeText = menuAdaptsToLargeText(LocalDensity.current.fontScale)
     // The groups round their own ends, so the count is the number of groups
     // actually drawn: the first and last read as the ends of the menu.
     val toolsGroup = if (showsBlocking) 1 else 0
@@ -2144,35 +2179,66 @@ private fun ExpandedMenu(
                 // with the reader lifted out of it.
                 enabled = canPrint,
             )
+            val desktopSwitch: @Composable () -> Unit = {
+                Switch(
+                    checked = state.requestsDesktopSite,
+                    onCheckedChange = { viewModel.toggleDesktopSite() },
+                )
+            }
             ZenMenuItem(
-                text = { Text(stringResource(R.string.browser_desktop_site)) },
+                text = {
+                    val label = stringResource(R.string.browser_desktop_site)
+                    if (largeText) {
+                        // On one line at large text the label wrapped while the
+                        // switch was pushed past the card's edge. Here the two
+                        // share the label's slot, so the text wraps to whatever
+                        // room the switch leaves, inside the row.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(8.dp))
+                            desktopSwitch()
+                        }
+                    } else {
+                        Text(label)
+                    }
+                },
                 onClick = viewModel::toggleDesktopSite,
                 index = desktopIndex,
                 count = toolCount,
                 leadingIcon = { Icon(Icons.Outlined.Laptop, contentDescription = null) },
-                trailingContent = {
-                    Switch(
-                        checked = state.requestsDesktopSite,
-                        onCheckedChange = { viewModel.toggleDesktopSite() },
-                    )
-                },
+                trailingContent = if (largeText) null else desktopSwitch,
             )
+            val zoomControls: @Composable () -> Unit = {
+                ZoomControls(
+                    zoom = state.pageZoom,
+                    onZoomOut = viewModel::zoomOut,
+                    onZoomIn = viewModel::zoomIn,
+                    onReset = viewModel::resetPageZoom,
+                    growsWithText = largeText,
+                )
+            }
             ZenMenuItem(
-                text = { Text(stringResource(R.string.browser_page_zoom)) },
+                text = {
+                    if (largeText) {
+                        // The stepper is wide and fixed; at large text it goes
+                        // under its label rather than squeezing the readout to
+                        // a clipped "1" and pushing the plus out of the card.
+                        Column {
+                            Text(stringResource(R.string.browser_page_zoom))
+                            Spacer(Modifier.height(6.dp))
+                            zoomControls()
+                        }
+                    } else {
+                        Text(stringResource(R.string.browser_page_zoom))
+                    }
+                },
                 // The readout is the reset; the whole row resets too, so the
                 // row is a real menu item rather than an inert one.
                 onClick = { if (MiniBrowserZoom.canReset(state.pageZoom)) viewModel.resetPageZoom() },
                 index = zoomIndex,
                 count = toolCount,
                 leadingIcon = { Icon(Icons.Outlined.FormatSize, contentDescription = null) },
-                trailingContent = {
-                    ZoomControls(
-                        zoom = state.pageZoom,
-                        onZoomOut = viewModel::zoomOut,
-                        onZoomIn = viewModel::zoomIn,
-                        onReset = viewModel::resetPageZoom,
-                    )
-                },
+                trailingContent = if (largeText) null else zoomControls,
             )
         }
 
@@ -2214,70 +2280,122 @@ private fun ExpandedMenu(
             )
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = RowGap),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MenuTile(
-                icon = Icons.Outlined.Search,
-                title = stringResource(R.string.browser_find_short),
-                description = stringResource(R.string.browser_find_on_page),
+        // The page's quick actions. At large text a quarter of the menu is too
+        // narrow for a label, so they reflow into two rows of two instead of
+        // shrinking the text or cutting it off.
+        val isDefaultBrowser by de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser()
+        val findTile = MenuTileSpec(
+            icon = Icons.Outlined.Search,
+            title = stringResource(R.string.browser_find_short),
+            description = stringResource(R.string.browser_find_on_page),
+            tint = zen.ink,
+            onClick = onFind,
+        )
+        val shareTile = MenuTileSpec(
+            icon = Icons.Outlined.Share,
+            title = stringResource(R.string.browser_share),
+            description = stringResource(R.string.browser_share),
+            tint = zen.ink,
+            onClick = onShare,
+        )
+        // As the default browser, "open in the browser" would only come back
+        // here, so the tile goes and the others share the width. Read again on
+        // resume, so a role change in Settings shows at once.
+        val openTile = if (isDefaultBrowser) {
+            null
+        } else {
+            MenuTileSpec(
+                icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                title = stringResource(R.string.browser_open_short),
+                description = stringResource(R.string.browser_open_in_browser),
                 tint = zen.ink,
-                onClick = onFind,
+                onClick = onOpenExternal,
             )
-            MenuTile(
-                icon = Icons.Outlined.Share,
-                title = stringResource(R.string.browser_share),
-                description = stringResource(R.string.browser_share),
-                tint = zen.ink,
-                onClick = onShare,
+        }
+        // Without the capability the save lands as a pin, whatever the setting
+        // says. Signed out there is no space to save into, so the tile is gone
+        // and the row's other tiles share the width.
+        val pinTile = if (signedIn) {
+            val effectiveKind = if (viewModel.allowsNormalTabs) state.saveKind else SaveKind.PINNED
+            MenuTileSpec(
+                icon = Icons.Outlined.PushPin,
+                title = stringResource(
+                    if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_short else R.string.browser_pin_short,
+                ),
+                description = stringResource(
+                    if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_to_space else R.string.browser_pin_to_space,
+                ),
+                tint = if (canPin) zen.ink else zen.ink.copy(alpha = 0.38f),
+                onClick = onPin,
+                enabled = canPin,
             )
-            // As the default browser, "open in the browser" would only come
-            // back here, so the tile goes and the others share the width.
-            // Read again on resume, so a role change in Settings shows at once.
-            val isDefaultBrowser by de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser()
-            if (!isDefaultBrowser) {
-                MenuTile(
-                    icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                    title = stringResource(R.string.browser_open_short),
-                    description = stringResource(R.string.browser_open_in_browser),
-                    tint = zen.ink,
-                    onClick = onOpenExternal,
-                )
+        } else {
+            null
+        }
+        val pageTiles = listOfNotNull(findTile, shareTile, openTile, pinTile)
+        if (largeText) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = RowGap),
+                verticalArrangement = Arrangement.spacedBy(RowGap),
+            ) {
+                pageTiles.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        pair.forEach { tile ->
+                            MenuTile(
+                                icon = tile.icon,
+                                title = tile.title,
+                                description = tile.description,
+                                tint = tile.tint,
+                                onClick = tile.onClick,
+                                enabled = tile.enabled,
+                            )
+                        }
+                        // An odd last tile keeps the width of half a row and
+                        // stays where it was above.
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
             }
-            // Without the capability the save lands as a pin, whatever the
-            // setting says. Signed out there is no space to save into, so the
-            // tile is gone and the row's other tiles share the width.
-            if (signedIn) {
-                val effectiveKind = if (viewModel.allowsNormalTabs) state.saveKind else SaveKind.PINNED
-                MenuTile(
-                    icon = Icons.Outlined.PushPin,
-                    title = stringResource(
-                        if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_short else R.string.browser_pin_short,
-                    ),
-                    description = stringResource(
-                        if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_to_space else R.string.browser_pin_to_space,
-                    ),
-                    tint = if (canPin) zen.ink else zen.ink.copy(alpha = 0.38f),
-                    onClick = onPin,
-                    enabled = canPin,
-                )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = RowGap),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                pageTiles.forEach { tile ->
+                    MenuTile(
+                        icon = tile.icon,
+                        title = tile.title,
+                        description = tile.description,
+                        tint = tile.tint,
+                        onClick = tile.onClick,
+                        enabled = tile.enabled,
+                    )
+                }
             }
         }
 
         // Minimal mode: the upper row's navigation, last and nearest the bar.
+        // It is the real upper bar, container and all — same pill, same fill
+        // and rim, same loading fill — so the page's own bar simply moves down
+        // here instead of the menu growing a differently styled row.
         // Back, forward and reload act and close the menu like the other rows;
         // the address opens the composer (which closes the menu itself).
         if (hidesTopBar) {
-            NavControls(
+            NavBar(
                 canGoBack = canGoBack,
                 canGoForward = canGoForward,
                 effectiveUrl = effectiveUrl,
                 pageFailed = pageFailed,
                 title = title,
                 isLoading = isLoading,
+                progress = state.progress,
                 onBack = {
                     viewModel.collapseMenu()
                     onBack()
@@ -2298,6 +2416,7 @@ private fun ExpandedMenu(
                 // the same `beginAddressEdit` the bar's address tap makes, and
                 // it closes the menu so the composer opens in its own slot.
                 onBeginAddressEdit = onBeginAddressEdit,
+                barColor = barColor,
                 modifier = Modifier.padding(top = RowGap),
             )
         }
@@ -2604,6 +2723,8 @@ private fun ZoomControls(
     onZoomOut: () -> Unit,
     onZoomIn: () -> Unit,
     onReset: () -> Unit,
+    /** Large system text: the readout may grow to keep the percentage whole. */
+    growsWithText: Boolean = false,
 ) {
     val zen = LocalZenColors.current
     val resetLabel = stringResource(R.string.browser_zoom_reset)
@@ -2626,15 +2747,29 @@ private fun ZoomControls(
             shape = CircleShape,
             color = Color.Transparent,
             modifier = Modifier
-                .width(56.dp)
-                .height(40.dp)
+                // The control's own 56×40 at any normal text size; at a large
+                // one it is allowed to grow (never to shrink) so the percentage
+                // is never clipped to its first digit.
+                .then(
+                    if (growsWithText) {
+                        Modifier.widthIn(min = 56.dp).heightIn(min = 40.dp)
+                    } else {
+                        Modifier.width(56.dp).height(40.dp)
+                    },
+                )
                 // At 100% the readout is plain text and announces itself;
                 // zoomed, it is the reset button.
                 .semantics {
                     if (canReset) contentDescription = resetLabel
                 },
         ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                // As wide as the percentage needs, as tall as the readout
+                // itself: filling the width would eat the row's room and push
+                // the plus out of the card.
+                modifier = Modifier.fillMaxHeight().padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
                     text = MiniBrowserZoom.percentLabel(zoom),
                     style = ZenType.rounded(15, FontWeight.SemiBold),
@@ -2682,6 +2817,16 @@ private fun ZoomStep(
     }
 }
 
+/** One of the menu's quick actions, as data so the row can reflow. */
+private class MenuTileSpec(
+    val icon: ImageVector,
+    val title: String,
+    val description: String,
+    val tint: Color,
+    val onClick: () -> Unit,
+    val enabled: Boolean = true,
+)
+
 @Composable
 private fun RowScope.MenuTile(
     icon: ImageVector,
@@ -2696,7 +2841,9 @@ private fun RowScope.MenuTile(
         enabled = enabled,
         modifier = Modifier
             .weight(1f)
-            .height(TileHeight),
+            // A label that needs a second line (or larger text) makes its tile
+            // taller instead of cutting the label off.
+            .heightIn(min = TileHeight),
         shape = TileShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = liftBorder(),
@@ -2717,7 +2864,8 @@ private fun RowScope.MenuTile(
                 text = title,
                 style = ZenType.rounded(11, FontWeight.SemiBold),
                 color = tint,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }

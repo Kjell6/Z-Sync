@@ -772,11 +772,12 @@ private struct TranslationSettingsPage: View {
                     isOn: $model.translatePagesAutomatically
                 )
             }
-            .liftCard(scheme)
+            .groupedCard(scheme)
 
             Text("settings.translation.footer")
-                .zenFont(13, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.6))
+                .zenFont(12, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
         }
         .task { await loadLanguages() }

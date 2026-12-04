@@ -97,6 +97,16 @@
         }
       }
     },
+    "archive.history": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History"
+          }
+        }
+      }
+    },
     "archive.recently_closed": {
       "localizations": {
         "en": {

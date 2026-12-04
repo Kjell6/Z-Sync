@@ -11,9 +11,9 @@ struct ClosedPageRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Favicon(urlString: page.url, size: 26)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: page.title ?? page.host)
-                    .zenFont(15.5, weight: .medium, design: .rounded)
+                    .zenFont(16, weight: .medium, design: .rounded)
                     .foregroundStyle(Palette.ink(scheme))
                     .lineLimit(1)
                 Text(verbatim: secondaryText)
@@ -27,7 +27,6 @@ struct ClosedPageRow: View {
                 .foregroundStyle(Palette.ink(scheme).opacity(0.4))
                 .lineLimit(1)
         }
-        .padding(.vertical, 3)
         .contentShape(Rectangle())
         .accessibilityHint(Text(verbatim: page.url))
     }
@@ -44,6 +43,8 @@ struct ClosedPageRow: View {
 ///
 /// It is the archive sheet's root, so it builds no navigation stack of its
 /// own and leaves the title to the sheet; the history is pushed on top of it.
+/// The rows are the platform's own inset-grouped list rows, so the swipe to
+/// delete and the row spacing are the system's, not this screen's.
 struct ClosedPagesView: View {
     /// Opens a page as a new one, out of the list.
     var onOpen: (ClosedPage) -> Void
@@ -72,17 +73,19 @@ struct ClosedPagesView: View {
         if store.entries.isEmpty {
             emptyState
         } else {
-            // A List, not a stack of cards: the rows keep the card's shape and
-            // the swipe to delete an entry stays inside it.
             List {
-                Section { heading }
                 ForEach(days, id: \.day) { group in
                     Section {
                         ForEach(group.pages) { page in
                             row(page)
                         }
                     } header: {
-                        ArchiveDayHeader(day: group.day)
+                        // The platform's own section header, sized and
+                        // upper-cased the way an inset-grouped list reads it.
+                        Text(verbatim: HistoryDayHeader.text(for: group.day))
+                            .font(.footnote)
+                            .fontWeight(.semibold)
+                            .textCase(.uppercase)
                     }
                 }
             }
@@ -91,28 +94,19 @@ struct ClosedPagesView: View {
         }
     }
 
-    /// The screen's own heading, above the day headers. English, like the rest
-    /// of the app. It scrolls away with the rows; the sheet's bar keeps "Archive".
-    private var heading: some View {
-        Text(verbatim: "Closed Tabs")
-            .zenFont(22, weight: .semibold, design: .rounded)
-            .foregroundStyle(Palette.ink(scheme))
-            .accessibilityAddTraits(.isHeader)
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
-    }
-
     private func row(_ page: ClosedPage) -> some View {
-        SwipeToDeleteRow(
-            scheme: scheme,
-            onOpen: { onOpen(page) },
-            onDelete: { store.remove(id: page.id) }
-        ) {
+        Button {
+            onOpen(page)
+        } label: {
             ClosedPageRow(page: page)
         }
-        .listRowBackground(Palette.cell(scheme))
-        .listRowSeparatorTint(Palette.separator(scheme))
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                store.remove(id: page.id)
+            } label: {
+                Label("history.delete", systemImage: "trash")
+            }
+        }
     }
 
     private var emptyState: some View {

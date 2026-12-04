@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// The browser's archive: the pages this phone closed, and the browsing
-/// history a tap away behind the toolbar's "…" menu.
+/// history one toolbar button away.
 ///
 /// The sheet owns the one navigation stack: closed tabs are its root and the
-/// history is pushed on top, so no second bar stacks under the first.
+/// history is pushed on top, so no second bar stacks under the first. History
+/// and Done sit in different toolbar placements, so iOS 26 draws them as two
+/// separate glass buttons instead of one capsule.
 struct BrowserArchiveSheet: View {
     // The Zen archive's side is hidden for now: this sheet shows only this
     // phone's content. These inputs and the account's data stay untouched so
@@ -34,28 +36,16 @@ struct BrowserArchiveSheet: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            Text("archive.title")
-                .zenFont(16, weight: .semibold, design: .rounded)
-        }
-        ToolbarItemGroup(placement: .confirmationAction) {
-            // History is not a second side of the sheet (the old segment); it
-            // hides behind "…" so the archive opens on the closed tabs alone.
-            Menu {
-                Button {
-                    showsHistory = true
-                } label: {
-                    Label {
-                        Text(verbatim: "History")
-                    } icon: {
-                        Image(systemName: "clock")
-                    }
-                }
+        // Leading, so the history is its own glass button on the left; Done
+        // keeps the trailing confirmation placement and its own capsule.
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                showsHistory = true
             } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 16, weight: .semibold))
+                Text("archive.history")
             }
-            .accessibilityLabel(Text(verbatim: "More"))
+        }
+        ToolbarItem(placement: .confirmationAction) {
             ToolbarIconButton(systemName: "xmark", accessibilityKey: "common.done") {
                 dismiss()
             }

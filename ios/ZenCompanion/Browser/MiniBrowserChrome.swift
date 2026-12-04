@@ -763,12 +763,20 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// place, where the suggestions are anchored, never inside the panel.
     private var menuNavigationRow: some View {
         let back = model.canGoBack || pages.active?.openerID != nil
-        return BrowserNavigationControls(
+        return BrowserNavigationBar(
             canGoBack: back,
             canGoForward: model.canGoForward,
             isLoading: model.isLoading,
+            progress: model.estimatedProgress,
+            addressText: MiniBrowserTopBar.addressText(for: model),
+            addressSymbol: MiniBrowserTopBar.symbol(
+                for: model.pageError == nil ? model.effectiveURL : nil
+            ),
             addressTitle: MiniBrowserTopBar.accessibilityTitle(for: model),
             connectionLabel: MiniBrowserTopBar.connectionLabel(for: model),
+            addressDimmed: model.pageHost.isEmpty,
+            pageID: pages.active?.id,
+            width: $menuNavigationWidth,
             onBack: {
                 if model.canGoBack { model.goBack() } else { onReturnToOpener() }
                 withAnimation(motion) { model.collapseMenu() }
@@ -786,23 +794,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 withAnimation(motion) { model.collapseMenu() }
             }
         )
-        .padding(.horizontal, BrowserNavigationControls.barPadding)
-        .frame(height: MiniBrowserChromeMetrics.navBarHeight)
-        .overlay(alignment: .leading) {
-            AddressLabel(
-                text: MiniBrowserTopBar.addressText(for: model),
-                symbol: MiniBrowserTopBar.symbol(
-                    for: model.pageError == nil ? model.effectiveURL : nil
-                ),
-                barWidth: menuNavigationWidth,
-                leadingInset: BrowserNavigationControls.leadingInset(
-                    back: back, forward: model.canGoForward
-                ),
-                trailingInset: BrowserNavigationControls.trailingInset,
-                dimmed: model.pageHost.isEmpty
-            )
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { menuNavigationWidth = $0 }
     }
 
     /// The menu's second page. Its header is a quiet inline nav bar: the
@@ -1649,6 +1640,85 @@ struct BrowserNavigationControls: View {
     }
 }
 
+// MARK: - Navigation bar
+
+/// The whole navigation bar as one piece: the controls, the address printed
+/// over them, the loading fill inside and the floating glass around. The top
+/// bar and the page menu's last row both use it, so the two cannot drift.
+struct BrowserNavigationBar: View {
+    var canGoBack: Bool
+    var canGoForward: Bool
+    var isLoading: Bool
+    var progress: Double
+    /// The domain (or the prompt on an empty page) the caller draws over the
+    /// buttons, so the label knows where they end.
+    var addressText: String
+    var addressSymbol: String?
+    var addressTitle: String
+    var connectionLabel: String?
+    var addressDimmed: Bool
+    /// The page a load belongs to: a switch starts the fill afresh.
+    var pageID: AnyHashable?
+    /// The measured width the label is laid out against.
+    @Binding var width: CGFloat
+    var onBack: () -> Void
+    var onForward: () -> Void
+    var onAddress: () -> Void
+    var onReload: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.browserInk) private var inkOverride
+    /// The app's ink, or the system's white on a private page.
+    private var ink: Color { inkOverride ?? Palette.ink(scheme) }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var barHeight: CGFloat { MiniBrowserChromeMetrics.navBarHeight }
+
+    var body: some View {
+        BrowserNavigationControls(
+            canGoBack: canGoBack,
+            canGoForward: canGoForward,
+            isLoading: isLoading,
+            addressTitle: addressTitle,
+            connectionLabel: connectionLabel,
+            onBack: onBack,
+            onForward: onForward,
+            onAddress: onAddress,
+            onReload: onReload
+        )
+        .padding(.horizontal, BrowserNavigationControls.barPadding)
+        .frame(height: barHeight)
+        // Drawn over the whole bar, not inside the address button: the
+        // button's frame jumps when back or forward come and go, the label's
+        // place on the bar does not.
+        .overlay(alignment: .leading) {
+            AddressLabel(
+                text: addressText,
+                symbol: addressSymbol,
+                barWidth: width,
+                leadingInset: BrowserNavigationControls.leadingInset(
+                    back: canGoBack, forward: canGoForward
+                ),
+                trailingInset: BrowserNavigationControls.trailingInset,
+                dimmed: addressDimmed
+            )
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoBack)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoForward)
+        }
+        .background {
+            LoadingFill(
+                isLoading: isLoading,
+                progress: progress,
+                tint: ink.opacity(0.1)
+            )
+            // A page brings its own load: nothing carries over a switch.
+            .id(pageID)
+        }
+        .floatingGlassCapsule()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
 // MARK: - Top bar
 
 /// Full-width navigation bar over the page, as in Safari: back and forward
@@ -1687,7 +1757,6 @@ struct MiniBrowserTopBar: View {
     @Environment(\.browserInk) private var inkOverride
     /// The app's ink, or the system's white on a private page.
     private var ink: Color { inkOverride ?? Palette.ink(scheme) }
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A swipe is under way; the address under the finger must not open.
     @State private var swiping = false
     /// A pull upwards is under way.
@@ -1714,51 +1783,46 @@ struct MiniBrowserTopBar: View {
                 closeCircle
             }
         } else {
-            navigationRow
-                .padding(.horizontal, 8)
-                .frame(height: barHeight)
-                // Drawn over the whole bar, not inside the address button: the
-                // button's frame jumps when back or forward come and go, the
-                // label's place on the bar does not.
-                .overlay(alignment: .leading) {
-                    AddressLabel(
-                        text: addressText,
-                        symbol: Self.symbol(for: model.pageError == nil ? model.effectiveURL : nil),
-                        barWidth: barWidth,
-                        leadingInset: Self.leadingInset(back: canGoBack, forward: model.canGoForward),
-                        trailingInset: Self.trailingInset,
-                        dimmed: model.pageHost.isEmpty
-                    )
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoBack)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.canGoForward)
+            BrowserNavigationBar(
+                canGoBack: canGoBack,
+                canGoForward: model.canGoForward,
+                isLoading: model.isLoading,
+                progress: model.estimatedProgress,
+                addressText: addressText,
+                addressSymbol: Self.symbol(for: model.pageError == nil ? model.effectiveURL : nil),
+                addressTitle: accessibilityTitle,
+                connectionLabel: connectionLabel,
+                addressDimmed: model.pageHost.isEmpty,
+                pageID: page?.id,
+                width: $barWidth,
+                onBack: {
+                    if model.canGoBack { model.goBack() } else { onReturnToOpener() }
+                },
+                onForward: { model.goForward() },
+                onAddress: {
+                    guard !swiping, !pulling else { return }
+                    onBeginAddressEdit()
+                },
+                onReload: {
+                    if model.isLoading { model.stopLoading() } else { model.reload() }
                 }
-                .background {
-                    LoadingFill(
-                        isLoading: model.isLoading,
-                        progress: model.estimatedProgress,
-                        tint: ink.opacity(0.1)
-                    )
-                    // A page brings its own load: nothing carries over a switch.
-                    .id(page?.id)
+            )
+            .offset(x: barOffset)
+            .background { peekBars }
+            .simultaneousGesture(swipeGesture)
+            .onChange(of: fingerDown) { _, down in
+                guard !down else {
+                    swipeLetGo = false
+                    return
                 }
-                .floatingGlassCapsule()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
-                .offset(x: barOffset)
-                .background { peekBars }
-                .simultaneousGesture(swipeGesture)
-                .onChange(of: fingerDown) { _, down in
-                    guard !down else {
-                        swipeLetGo = false
-                        return
-                    }
-                    if pulling, !swipeLetGo {
-                        pulling = false
-                        onPullEnd(PagePullEnd(translation: .zero, velocity: 0, cancelled: true))
-                    }
-                    guard swiping, !swipeLetGo else { return }
-                    swiping = false
-                    onSwipeEnd(PageSwipeEnd(target: .stay, direction: swipeOffset < 0 ? -1 : 1, velocity: 0))
+                if pulling, !swipeLetGo {
+                    pulling = false
+                    onPullEnd(PagePullEnd(translation: .zero, velocity: 0, cancelled: true))
                 }
+                guard swiping, !swipeLetGo else { return }
+                swiping = false
+                onSwipeEnd(PageSwipeEnd(target: .stay, direction: swipeOffset < 0 ? -1 : 1, velocity: 0))
+            }
         }
     }
 
@@ -1939,27 +2003,6 @@ struct MiniBrowserTopBar: View {
     }
     /// The reload; the menu lives in the dock.
     static let trailingInset = BrowserNavigationControls.trailingInset
-
-    private var navigationRow: some View {
-        BrowserNavigationControls(
-            canGoBack: canGoBack,
-            canGoForward: model.canGoForward,
-            isLoading: model.isLoading,
-            addressTitle: accessibilityTitle,
-            connectionLabel: connectionLabel,
-            onBack: {
-                if model.canGoBack { model.goBack() } else { onReturnToOpener() }
-            },
-            onForward: { model.goForward() },
-            onAddress: {
-                guard !swiping, !pulling else { return }
-                onBeginAddressEdit()
-            },
-            onReload: {
-                if model.isLoading { model.stopLoading() } else { model.reload() }
-            }
-        )
-    }
 
     /// The domain, the way Safari prints it, or the prompt on an empty page.
     private var addressText: String { Self.addressText(for: model) }

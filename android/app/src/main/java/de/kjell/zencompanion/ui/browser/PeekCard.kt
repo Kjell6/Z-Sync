@@ -8,6 +8,7 @@ import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -83,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
@@ -90,9 +93,12 @@ import de.kjell.zencompanion.ui.screens.BrowserActionNoticeBanner
 import de.kjell.zencompanion.ui.screens.BrowserHitMenu
 import de.kjell.zencompanion.ui.screens.BrowserPageError
 import de.kjell.zencompanion.ui.screens.DockButton
+import de.kjell.zencompanion.ui.screens.Fullscreen
 import de.kjell.zencompanion.ui.screens.ImageMenu
 import de.kjell.zencompanion.ui.screens.MiniBrowserWebView
+import de.kjell.zencompanion.ui.screens.NoticeBanner
 import de.kjell.zencompanion.ui.screens.PageRequests
+import de.kjell.zencompanion.ui.screens.activity
 import de.kjell.zencompanion.ui.screens.copyLink
 import de.kjell.zencompanion.ui.screens.shareUrl
 import de.kjell.zencompanion.ui.theme.LocalZenColors
@@ -157,6 +163,9 @@ fun SpacePeekOverlay(
     peek: PageSession,
     /** The width of the browser strip still showing at the leading edge. */
     stripWidth: Dp,
+    /** Darken the previewed page through Dark Reader, like the browser does. */
+    forceDark: Boolean,
+    forceDarkSchedule: ForceDarkSchedule,
     /** Bumped to ask for the close animation (a tap on the scrim or Back). */
     closeRequest: Int,
     /** "Open as page" for a space's tab, "Open here" for a link. */
@@ -187,7 +196,19 @@ fun SpacePeekOverlay(
     var hitMenu by remember { mutableStateOf<BrowserHitMenu?>(null) }
     // A blocked popup, redirect or app hand-off, kept while it animates out.
     var shownActionNotice by remember { mutableStateOf<BrowserActionNotice?>(null) }
+    // The browser's plain notice, kept while it animates out, as the bar does.
+    var shownNotice by remember { mutableStateOf<MiniBrowserViewModel.Notice?>(null) }
     val previewLabel = stringResource(R.string.browser_preview)
+
+    // The card's own page requests: its fullscreen video takes the whole
+    // display over the card, the way the same video does in a page.
+    val requests = remember(context) { PeekRequests(context) }
+    DisposableEffect(requests) {
+        onDispose { requests.endFullscreen() }
+    }
+    // Back leaves the video's full screen first, then the card, as in the
+    // browser. Composed after the screen's own peek handler, so it wins.
+    BackHandler(enabled = requests.isFullscreen) { requests.exitFullscreen() }
 
     val state by peek.viewModel.state.collectAsState()
     val blockingSettings by ContentBlocking.settings.collectAsState()
@@ -267,6 +288,10 @@ fun SpacePeekOverlay(
 
     LaunchedEffect(state.actionNotice) {
         state.actionNotice?.let { shownActionNotice = it }
+    }
+
+    LaunchedEffect(state.notice) {
+        state.notice?.let { shownNotice = it }
     }
 
     val density = LocalDensity.current
@@ -363,6 +388,9 @@ fun SpacePeekOverlay(
                         pageThemeColor = state.siteThemeColor,
                         savedHistory = { null },
                         takePopup = { null },
+                        // The card answers the page's alert/confirm/prompt
+                        // itself, as iOS does: nothing may cover the preview.
+                        answerJavaScriptDialogsInline = true,
                         onWebViewCreated = { peek.webView = it },
                         onWebViewReleased = { peek.webView = null },
                         onOpenPopup = { message, _ -> peek.openPopupInPlace(message) },
@@ -417,14 +445,33 @@ fun SpacePeekOverlay(
                             peek.webViewGeneration++
                         },
                         onLinkUnavailable = peek.viewModel::onLinkUnavailable,
-                        requests = PeekRequests,
+                        requests = requests,
                         onScrollChange = { _, _ -> },
                         onFindResult = { _, _ -> },
                         blocker = peek.blocker,
                         consentBundle = consentBundle,
                         blockingSettings = blockingSettings,
                         blockingReload = peek.blockingReload,
+                        forceDark = forceDark,
+                        forceDarkSchedule = forceDarkSchedule,
                     )
+                    }
+                }
+
+                // A link nobody can take (an app scheme with its app missing)
+                // says so in the card: there is no bar under it for the
+                // browser's own notice pill.
+                ZenTheme(darkTheme = controlsDark, jumps = true) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = state.notice != null,
+                        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+                        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(PeekInset)
+                            .widthIn(max = 420.dp),
+                    ) {
+                        NoticeBanner(notice = shownNotice)
                     }
                 }
 
@@ -652,9 +699,15 @@ private const val RevealWaitMs = 450L
 /**
  * A preview's page requests: it has no browser chrome around it, so it grants
  * nothing and opens no sheets. Its own page still loads and draws. Nothing it
- * asks for is left waiting on an answer that never comes.
+ * asks for is left waiting on an answer that never comes — except its video's
+ * fullscreen, which takes the display over the card and gives it back.
  */
-private object PeekRequests : PageRequests {
+private class PeekRequests(private val context: Context) : PageRequests {
+    /** The video filling the display, above the card, or null. */
+    private var fullscreen by mutableStateOf<Fullscreen?>(null)
+
+    val isFullscreen: Boolean get() = fullscreen != null
+
     override fun askPermission(kinds: List<SitePermission>, host: String, done: (Boolean) -> Unit) =
         done(false)
 
@@ -680,9 +733,27 @@ private object PeekRequests : PageRequests {
         return true
     }
 
-    /** No fullscreen inside the card: the video stays inline in the page. */
-    override fun showFullscreen(view: View, callback: WebChromeClient.CustomViewCallback) =
-        callback.onCustomViewHidden()
+    /** The video takes the display, as it does in a page; the card stays under it. */
+    override fun showFullscreen(view: View, callback: WebChromeClient.CustomViewCallback) {
+        val activity = context.activity()
+        if (activity == null || fullscreen != null) {
+            callback.onCustomViewHidden()
+            return
+        }
+        fullscreen = Fullscreen(activity, view, callback)
+    }
 
-    override fun hideFullscreen() = Unit
+    override fun hideFullscreen() = endFullscreen()
+
+    /** The reader's Back, or the card leaving: the video goes, the card stays. */
+    fun exitFullscreen() {
+        val current = fullscreen ?: return
+        current.callback.onCustomViewHidden()
+        endFullscreen()
+    }
+
+    fun endFullscreen() {
+        fullscreen?.close()
+        fullscreen = null
+    }
 }

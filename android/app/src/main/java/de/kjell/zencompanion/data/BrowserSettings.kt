@@ -18,17 +18,19 @@ enum class SaveKind(val storageValue: String) {
 }
 
 /**
- * Where the spaces screen's action bar (history, search, settings) sits:
- * above the essentials grid or below the space switcher (default).
+ * What a cold start of the app opens: a new search tab, the tab switcher
+ * (default), the page that was on screen last, or the spaces.
  */
-enum class ToolbarPlacement(val storageValue: String) {
-    TOP("top"),
-    BOTTOM("bottom"),
+enum class LaunchDestination(val key: String) {
+    SEARCH("search"),
+    TABS("tabs"),
+    LAST_TAB("last_tab"),
+    SPACES("spaces"),
     ;
 
     companion object {
-        fun fromStorage(value: String?): ToolbarPlacement =
-            entries.firstOrNull { it.storageValue == value } ?: BOTTOM
+        fun fromStorage(value: String?): LaunchDestination =
+            entries.firstOrNull { it.key == value } ?: TABS
     }
 }
 
@@ -74,6 +76,21 @@ enum class EssentialsColumns(val storageValue: String) {
 }
 
 /**
+ * When "Force dark mode" applies to a page in the mini browser: always (the
+ * default), or only while the device itself is in dark mode.
+ */
+enum class ForceDarkSchedule(val storageValue: String) {
+    ALWAYS("always"),
+    WHEN_DEVICE_DARK("device_dark"),
+    ;
+
+    companion object {
+        fun fromStorage(value: String?): ForceDarkSchedule =
+            entries.firstOrNull { it.storageValue == value } ?: ALWAYS
+    }
+}
+
+/**
  * Whether tapping a tab opens the URL in the system default browser
  * instead of the in-app mini-browser, plus the essentials grid columns and
  * the pinned/normal save kind.
@@ -83,12 +100,18 @@ object BrowserSettings {
     const val KEY_ALWAYS_OPEN_EXTERNALLY = "always_open_links_externally"
     const val KEY_ESSENTIALS_COLUMNS = "essentials_columns"
     const val KEY_SAVE_KIND = "save_tab_kind"
-    const val KEY_TOOLBAR_PLACEMENT = "toolbar_placement"
-    const val KEY_OPEN_INTO_SEARCH = "open_into_search"
+    const val KEY_LAUNCH_DESTINATION = "launch_destination"
+    const val KEY_SPACES_FULL_SCREEN = "spaces_full_screen"
+
+    /** Where the earlier "open into search" switch left its answer; read, never written. */
+    private const val KEY_LEGACY_OPEN_INTO_SEARCH = "open_into_search"
     const val KEY_KEEP_ONLY_CHOSEN_PAGES = "keep_only_chosen_pages"
     const val KEY_PEEK_SPACE_TABS = "peek_space_tabs"
     const val KEY_KEPT_PAGE_LIFETIME = "kept_page_lifetime"
+    const val KEY_FORCE_DARK = "force_dark"
+    const val KEY_FORCE_DARK_SCHEDULE = "force_dark_schedule"
     const val KEY_ASK_BEFORE_APPS = "ask_before_opening_apps"
+    const val KEY_MINIMAL_MODE = "browser_minimal_mode"
 
     /**
      * Whether a tapped link asks before it opens another app. Off (the
@@ -102,6 +125,21 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ASK_BEFORE_APPS, ask)
+            .apply()
+    }
+
+    /**
+     * Whether the browser shows only its lower bar, with back, forward,
+     * reload and the address in the page menu. Off when never chosen.
+     */
+    fun minimalMode(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MINIMAL_MODE, false)
+
+    fun setMinimalMode(context: Context, minimal: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_MINIMAL_MODE, minimal)
             .apply()
     }
 
@@ -144,29 +182,42 @@ object BrowserSettings {
             .apply()
     }
 
-    /** Where the action bar sits; bottom when the user never chose. */
-    fun getToolbarPlacement(context: Context): ToolbarPlacement =
-        ToolbarPlacement.fromStorage(
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_TOOLBAR_PLACEMENT, null),
-        )
+    /**
+     * What the app opens on a cold start; tabs when never chosen. An earlier
+     * version's "open into search" switch is read as [LaunchDestination.SEARCH]
+     * until the new choice is stored.
+     */
+    fun getLaunchDestination(context: Context): LaunchDestination {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.getString(KEY_LAUNCH_DESTINATION, null)?.let {
+            return LaunchDestination.fromStorage(it)
+        }
+        return if (prefs.getBoolean(KEY_LEGACY_OPEN_INTO_SEARCH, false)) {
+            LaunchDestination.SEARCH
+        } else {
+            LaunchDestination.TABS
+        }
+    }
 
-    fun setToolbarPlacement(context: Context, placement: ToolbarPlacement) {
+    fun setLaunchDestination(context: Context, destination: LaunchDestination) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_TOOLBAR_PLACEMENT, placement.storageValue)
+            .putString(KEY_LAUNCH_DESTINATION, destination.key)
             .apply()
     }
 
-    /** Whether the app opens into a new search tab; off when never chosen. */
-    fun getOpenIntoSearch(context: Context): Boolean =
+    /**
+     * Whether the spaces open over the whole width, the browser card moved
+     * fully aside; off when never chosen, where a strip of it stays.
+     */
+    fun getSpacesFullScreen(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_OPEN_INTO_SEARCH, false)
+            .getBoolean(KEY_SPACES_FULL_SCREEN, false)
 
-    fun setOpenIntoSearch(context: Context, enabled: Boolean) {
+    fun setSpacesFullScreen(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_OPEN_INTO_SEARCH, enabled)
+            .putBoolean(KEY_SPACES_FULL_SCREEN, enabled)
             .apply()
     }
 
@@ -205,6 +256,32 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_KEPT_PAGE_LIFETIME, lifetime.storageValue)
+            .apply()
+    }
+
+    /** Whether pages are darkened through Dark Reader; off when never chosen. */
+    fun getForceDark(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_FORCE_DARK, false)
+
+    fun setForceDark(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_FORCE_DARK, enabled)
+            .apply()
+    }
+
+    /** When the forcing applies; always when never chosen. */
+    fun getForceDarkSchedule(context: Context): ForceDarkSchedule =
+        ForceDarkSchedule.fromStorage(
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_FORCE_DARK_SCHEDULE, null),
+        )
+
+    fun setForceDarkSchedule(context: Context, schedule: ForceDarkSchedule) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_FORCE_DARK_SCHEDULE, schedule.storageValue)
             .apply()
     }
 }

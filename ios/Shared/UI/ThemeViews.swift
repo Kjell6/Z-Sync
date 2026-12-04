@@ -236,7 +236,9 @@ enum SpaceMenuIcon {
         let renderer = UIGraphicsImageRenderer(size: size)
         let clean = icon?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let isDark = scheme == .dark
-        let color: UIColor = inkColor ?? (isDark ? UIColor(red: 243/255, green: 236/255, blue: 230/255, alpha: 1) : UIColor(red: 46/255, green: 46/255, blue: 46/255, alpha: 1))
+        // Mirrors `Palette.ink`: pure white in Dark, pure black in Light. The
+        // warm cream it used to use is no longer part of the design language.
+        let color: UIColor = inkColor ?? (isDark ? .white : .black)
         
         if !clean.isEmpty {
             if let asset = ZenIconView.assetName(for: clean), let img = UIImage(named: asset) {
@@ -277,6 +279,11 @@ struct ZenSpaceGradientBackground: View {
     // are darkened (same hue) so Dark Mode visibly differs from Light Mode.
     // Light Mode rendering is untouched when false.
     var darkenDots: Bool = false
+    /// A background already mixed for the live swipe fraction (see
+    /// `SpaceBackgroundBlend`). It is drawn as one finished piece: the mix
+    /// itself moves with the finger, so the crossfade below would only make it
+    /// trail behind the swipe.
+    var blend: SpaceBackgroundBlend? = nil
 
     @State private var previousTheme: ZenSpaceTheme?
     @State private var transitionProgress: Double = 1.0
@@ -290,7 +297,10 @@ struct ZenSpaceGradientBackground: View {
 
     var body: some View {
         ZStack {
-            if transitionProgress < 1.0 {
+            if let blend {
+                blendedBackground(blend)
+                    .ignoresSafeArea()
+            } else if transitionProgress < 1.0 {
                 // Outgoing finished background (paper + its theme already
                 // mixed), fading out...
                 backgroundSnapshot(
@@ -313,7 +323,7 @@ struct ZenSpaceGradientBackground: View {
             }
 
             // 4. Subtle paper noise texture (present on all spaces)
-            ZenNoiseOverlay(opacity: 0.022 + min(max(activeTexture, 0.0), 1.0) * 0.04)
+            ZenNoiseOverlay(opacity: 0.022 + min(max(blend?.texture ?? activeTexture, 0.0), 1.0) * 0.04)
                 .zIndex(2)
                 .ignoresSafeArea()
         }
@@ -354,8 +364,7 @@ struct ZenSpaceGradientBackground: View {
 
     private func calcOpacity(for theme: ZenSpaceTheme?) -> Double {
         guard let theme, !theme.dots.isEmpty else { return 0.0 }
-        let raw = theme.opacity ?? 0.85
-        return min(max(raw * 0.82, 0.60), 0.85)
+        return SpaceBackgroundBlend.drawOpacity(theme.opacity ?? 0.85)
     }
 
     /// One finished background: paper with its theme already mixed in.
@@ -370,6 +379,37 @@ struct ZenSpaceGradientBackground: View {
             }
         }
     }
+
+    /// The blended paper and dots as one finished background. The blend's dots
+    /// are already darkened for the dark-mode experiment, so the drawer keeps
+    /// their colour.
+    private func blendedBackground(_ blend: SpaceBackgroundBlend) -> some View {
+        ZStack {
+            blend.paper
+            GradientDrawerView(theme: blend.theme, scheme: blend.scheme)
+                .opacity(blend.opacity)
+        }
+    }
+}
+
+extension ZenSpaceGradientBackground {
+    /// A background that already follows a swipe: no crossfade of its own.
+    init(blend: SpaceBackgroundBlend, darkenDots: Bool) {
+        self.init(theme: nil, scheme: blend.scheme, darkenDots: darkenDots, blend: blend)
+    }
+}
+
+extension ZenSpaceTheme {
+    /// The dots in the order the drawer paints them: the primary first, since
+    /// it is the base field the accents glow over.
+    var orderedDots: [ZenThemeDot] {
+        guard let primary = dots.firstIndex(where: \.isPrimary), primary > 0 else {
+            return dots
+        }
+        var reordered = dots
+        reordered.insert(reordered.remove(at: primary), at: 0)
+        return reordered
+    }
 }
 
 private struct GradientDrawerView: View {
@@ -378,19 +418,8 @@ private struct GradientDrawerView: View {
     // TEST (dark-mode experiment): darkens dots when true, no-op when false.
     var darken: Bool = false
 
-    private var orderedDots: [ZenThemeDot] {
-        let dots = theme.dots
-        guard !dots.isEmpty else { return [] }
-        if let primaryIndex = dots.firstIndex(where: \.isPrimary), primaryIndex > 0 {
-            var reordered = dots
-            let primary = reordered.remove(at: primaryIndex)
-            return [primary] + reordered
-        }
-        return dots
-    }
-
     var body: some View {
-        let dots = orderedDots
+        let dots = theme.orderedDots
         GeometryReader { geo in
             let maxDim = max(geo.size.width, geo.size.height)
             ZStack {
@@ -450,28 +479,251 @@ private struct GradientDrawerView: View {
     }
 
     private func colorForDot(_ dot: ZenThemeDot) -> Color {
-        let base = Color(
-            red: dot.color.red,
-            green: dot.color.green,
-            blue: dot.color.blue
-        )
         // TEST (dark-mode experiment): same hue, clearly darker so Dark Mode
         // differs from Light Mode. Delete this branch to revert.
-        guard darken else { return base }
-        let ui = UIColor(base)
+        let value = darken ? SpaceBackgroundSide.darkened(dot.color) : dot.color
+        return Color(red: value.red, green: value.green, blue: value.blue)
+    }
+}
+
+// MARK: - Mixing two space backgrounds for a swipe
+
+/// Colour maths for the spaces swipe, done in linear light: mixing sRGB values
+/// as they are lets a dark-to-light blend sit in a grey far darker than either
+/// end suggests, which is why a crossfade dipped in the middle of a swipe.
+enum SpaceColourMix {
+    static func toLinear(_ value: Double) -> Double {
+        value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+
+    static func toSRGB(_ value: Double) -> Double {
+        let clamped = min(max(value, 0), 1)
+        return clamped <= 0.0031308
+            ? clamped * 12.92
+            : 1.055 * pow(clamped, 1 / 2.4) - 0.055
+    }
+
+    /// `a` at 0, `b` at 1, per component in linear light. Alpha blends
+    /// straight: it is coverage, not light.
+    static func mix(_ a: ZenColorValue, _ b: ZenColorValue, at fraction: Double) -> ZenColorValue {
+        let t = min(max(fraction, 0), 1)
+        func channel(_ start: Double, _ end: Double) -> Double {
+            toSRGB(toLinear(start) + (toLinear(end) - toLinear(start)) * t)
+        }
+        return ZenColorValue(
+            red: channel(a.red, b.red),
+            green: channel(a.green, b.green),
+            blue: channel(a.blue, b.blue),
+            alpha: a.alpha + (b.alpha - a.alpha) * t
+        )
+    }
+
+    /// One flat colour over another, at `alpha`.
+    static func over(_ top: ZenColorValue, _ bottom: ZenColorValue, alpha: Double) -> ZenColorValue {
+        let a = min(max(alpha, 0), 1) * top.alpha
+        return ZenColorValue(
+            red: top.red * a + bottom.red * (1 - a),
+            green: top.green * a + bottom.green * (1 - a),
+            blue: top.blue * a + bottom.blue * (1 - a)
+        )
+    }
+
+    /// How light a colour reads. The same weights `ZenSpaceTheme.isDarkTheme`
+    /// uses, so the content's tone and a space's own verdict agree.
+    static func grey(_ color: ZenColorValue) -> Double {
+        0.299 * color.red + 0.587 * color.green + 0.114 * color.blue
+    }
+}
+
+/// One space's background, split into the parts a swipe can interpolate.
+struct SpaceBackgroundSide {
+    var paper: ZenColorValue
+    /// Base field, then the two accents, exactly as the drawer paints them. A
+    /// space with fewer dots repeats its base, which draws nothing extra, so
+    /// every space has the same three slots to mix.
+    var dots: [ZenColorValue]
+    /// How many of `dots` the space actually draws. A blend keeps the richer
+    /// of its two sides, so a pair with the same count draws exactly as one
+    /// space does; padding never adds a visible accent.
+    var dotCount: Int
+    var rawOpacity: Double
+    var texture: Double
+    /// The tone this space's own content reads against.
+    var scheme: ColorScheme
+
+    init(theme: ZenSpaceTheme?, scheme: ColorScheme, darkenDots: Bool) {
+        self.scheme = scheme
+        paper = Palette.paperValue(scheme)
+        texture = theme?.texture ?? 0
+        let drawn = (theme?.orderedDots ?? []).map { dot in
+            darkenDots ? Self.darkened(dot.color) : dot.color
+        }
+        guard let base = drawn.first else {
+            // No gradient of its own: the paper, drawn at no alpha.
+            dots = [paper, paper, paper]
+            dotCount = 0
+            rawOpacity = 0
+            return
+        }
+        dots = [
+            base,
+            drawn.count > 1 ? drawn[1] : base,
+            drawn.count > 2 ? drawn[2] : base,
+        ]
+        dotCount = min(drawn.count, 3)
+        rawOpacity = theme?.opacity ?? 0.85
+    }
+
+    var base: ZenColorValue { dots.first ?? paper }
+
+    /// The dark-mode experiment's darker shade of the same hue. Shared with
+    /// `GradientDrawerView`, so a blended background darkens like a whole one.
+    static func darkened(_ color: ZenColorValue) -> ZenColorValue {
+        let source = UIColor(
+            red: color.red, green: color.green, blue: color.blue, alpha: color.alpha
+        )
         var hue: CGFloat = 0
         var saturation: CGFloat = 0
         var brightness: CGFloat = 0
         var alpha: CGFloat = 0
-        guard ui.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha) else {
-            return base
-        }
-        return Color(
-            hue: Double(hue),
-            saturation: Double(min(saturation * 1.06, 1.0)),
-            brightness: Double(brightness * 0.60),
-            opacity: Double(alpha)
+        guard source.getHue(
+            &hue, saturation: &saturation, brightness: &brightness, alpha: &alpha
+        ) else { return color }
+        let darker = UIColor(
+            hue: hue,
+            saturation: min(saturation * 1.06, 1),
+            brightness: brightness * 0.60,
+            alpha: alpha
         )
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var resolved: CGFloat = 0
+        guard darker.getRed(&red, green: &green, blue: &blue, alpha: &resolved) else {
+            return color
+        }
+        return ZenColorValue(
+            red: Double(red), green: Double(green), blue: Double(blue), alpha: Double(resolved)
+        )
+    }
+}
+
+/// Two space backgrounds mixed at the finger's swipe fraction: the paper and
+/// every gradient dot blended in linear light, and the tone the content reads
+/// against chosen at the instant that blend's own grey passes 0.5.
+struct SpaceBackgroundBlend {
+    var paper: Color
+    /// Base field and both accents, already mixed.
+    var theme: ZenSpaceTheme
+    /// The drawer's alpha over the paper.
+    var opacity: Double
+    var texture: Double
+    var scheme: ColorScheme
+
+    /// The alpha the drawer paints a theme at: its own opacity, softened and
+    /// clamped. One definition for a whole and for a blended background.
+    static func drawOpacity(_ raw: Double) -> Double {
+        min(max(raw * 0.82, 0.60), 0.85)
+    }
+
+    static func between(
+        _ a: SpaceBackgroundSide,
+        _ b: SpaceBackgroundSide,
+        fraction: Double
+    ) -> SpaceBackgroundBlend {
+        let t = min(max(fraction, 0), 1)
+        let paper = SpaceColourMix.mix(a.paper, b.paper, at: t)
+        // The richer structure draws the pair: a space with an accent next to
+        // one without shows that accent fade out, and the space without gains
+        // nothing visible (its padding is its own base colour).
+        let count = max(a.dotCount, b.dotCount)
+        let dots = (0..<count).map { index in
+            ZenThemeDot(color: SpaceColourMix.mix(dot(a, index), dot(b, index), at: t))
+        }
+        let raw = a.rawOpacity + (b.rawOpacity - a.rawOpacity) * t
+        let texture = a.texture + (b.texture - a.texture) * t
+        return SpaceBackgroundBlend(
+            paper: Color(red: paper.red, green: paper.green, blue: paper.blue),
+            theme: ZenSpaceTheme(dots: dots, opacity: raw, texture: texture),
+            opacity: drawOpacity(raw),
+            texture: texture,
+            // The content follows the background, so it changes tone exactly
+            // where the blend's own grey crosses — never later, when the page
+            // happens to settle.
+            scheme: t < toneFlip(a, b) ? a.scheme : b.scheme
+        )
+    }
+
+    /// What the spaces screen shows at a continuous pager position: that far
+    /// between space `floor(position)` and the one after it. Nil without
+    /// spaces.
+    static func at(
+        position: Double,
+        spaces: [ZenSpace],
+        systemScheme: ColorScheme,
+        darkenDots: Bool
+    ) -> SpaceBackgroundBlend? {
+        guard !spaces.isEmpty else { return nil }
+        let last = Double(spaces.count - 1)
+        let clamped = min(max(position, 0), last)
+        let index = min(Int(clamped.rounded(.down)), spaces.count - 1)
+        let next = min(index + 1, spaces.count - 1)
+        let a = SpaceBackgroundSide(
+            theme: spaces[index].theme,
+            scheme: tone(of: spaces[index], system: systemScheme),
+            darkenDots: darkenDots
+        )
+        let b = SpaceBackgroundSide(
+            theme: spaces[next].theme,
+            scheme: tone(of: spaces[next], system: systemScheme),
+            darkenDots: darkenDots
+        )
+        return between(a, b, fraction: clamped - Double(index))
+    }
+
+    /// A space's own tone. Its theme decides; a space without one follows the
+    /// system appearance.
+    static func tone(of space: ZenSpace, system: ColorScheme) -> ColorScheme {
+        guard let isDark = space.theme?.isDarkTheme else { return system }
+        return isDark ? .dark : .light
+    }
+
+    private static func dot(_ side: SpaceBackgroundSide, _ index: Int) -> ZenColorValue {
+        side.dots.indices.contains(index) ? side.dots[index] : side.base
+    }
+
+    /// The fraction at which the mixed field's grey passes the 0.5 that decides
+    /// a space's tone: halving the same monotone function. A pair that stays on
+    /// one side of it changes tone halfway, which is the only place left.
+    private static func toneFlip(_ a: SpaceBackgroundSide, _ b: SpaceBackgroundSide) -> Double {
+        let threshold = 0.5
+        let aIsDark = fieldGrey(a, b, at: 0) < threshold
+        let bIsDark = fieldGrey(a, b, at: 1) < threshold
+        guard aIsDark != bIsDark else { return 0.5 }
+        var low = 0.0
+        var high = 1.0
+        for _ in 0..<24 {
+            let mid = (low + high) / 2
+            if fieldGrey(a, b, at: mid) < threshold {
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        return (low + high) / 2
+    }
+
+    /// The grey the base field reads as: the base colour over the paper at the
+    /// drawer's alpha, which is what fills most of the screen.
+    private static func fieldGrey(
+        _ a: SpaceBackgroundSide,
+        _ b: SpaceBackgroundSide,
+        at t: Double
+    ) -> Double {
+        let paper = SpaceColourMix.mix(a.paper, b.paper, at: t)
+        let base = SpaceColourMix.mix(a.base, b.base, at: t)
+        let raw = a.rawOpacity + (b.rawOpacity - a.rawOpacity) * t
+        return SpaceColourMix.grey(SpaceColourMix.over(base, paper, alpha: drawOpacity(raw)))
     }
 }
 

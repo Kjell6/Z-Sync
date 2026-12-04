@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.view.RoundedCorner
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -53,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -62,10 +62,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -95,8 +98,10 @@ import de.kjell.zencompanion.ui.browser.PageSession
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.components.PinDestination
 import de.kjell.zencompanion.ui.components.PinDestinationModel
+import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.theme.LocalZenColors
-import de.kjell.zencompanion.ui.theme.PaperDark
+import de.kjell.zencompanion.ui.theme.NebelwaldBackground
+import de.kjell.zencompanion.ui.theme.PrivatePageDark
 import de.kjell.zencompanion.ui.theme.PrivateInk
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
@@ -112,6 +117,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /**
@@ -171,6 +177,16 @@ internal class PageDeckGeometry(
 
     val cardSize = Size(screen.width * focusScale, pageHeight * focusScale)
 
+    /**
+     * How far a card is lifted before it leaves without a flick: iOS takes
+     * 22 % of a card's height (`OpenPagesOverview.swift`, `releaseLift`). Its
+     * card runs from under the status bar to the screen's bottom edge, while
+     * this deck's stops above the bar; 22 % of that shorter card is a shorter
+     * lift, and a slow drag iOS drops back would close a tab here. So the
+     * distance is the one iOS would ask for on this screen.
+     */
+    val throwDistance: Float = max(0f, screen.height - topBand) * focusScale * LiftThrowShare
+
     /** Where a page sits at full size. */
     val pageFrame = Rect(0f, topBand, screen.width, topBand + pageHeight)
 
@@ -214,6 +230,8 @@ internal class PageDeckGeometry(
         private const val HeaderReserveDp = 44f
         /** Kept clear below it for the overview's buttons. */
         private const val DockReserveDp = 100f
+        /** The share of a card's height iOS makes a lift leave without a flick. */
+        private const val LiftThrowShare = 0.22f
     }
 }
 
@@ -287,20 +305,38 @@ internal fun OpenPagesOverview(
     val zen = LocalZenColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // The spaces behind the browser: the deck and they are one row.
+    val drawer = LocalSpacesDrawer.current
+    // Read inside the gesture's long-lived loop, so it always sees the current one.
+    val currentDrawer by rememberUpdatedState(drawer)
+    // The card under the deck moves while the spaces come and go; a finger on
+    // the deck is read in root coordinates, where that move does not show.
+    var deckCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     // Fixed when the deck comes up: like the running apps, the deck reorders
     // only the next time it opens, never under the finger or a tapped card.
     val order = remember { pages.store.deckOrder().filter { it.id != excludedCardId }.map { it.id } }
     // Gone from the deck in the very frame the others have closed the gap.
     val closed = remember { mutableStateListOf<String>() }
+    // The deck's own numbers, written by the finger in the event that moved
+    // it: a card is where the finger is on the next frame, exactly as iOS
+    // assigns its @State in the drag.
     val focus = remember {
-        Animatable(
+        DragValue(
             (order.indexOf(activeId).takeIf { it >= 0 } ?: (order.size - 1).coerceAtLeast(0)).toFloat(),
         )
     }
     var liftedId by remember { mutableStateOf<String?>(null) }
-    val lift = remember { Animatable(0f) }
+    /**
+     * The card a fling's spring is still settling on, while one is. A spring
+     * left to run would carry the cards on inside the browser card while the
+     * spaces move it aside, so the drawer ends it here ([stopDeckSettle]).
+     */
+    var settleTarget by remember { mutableStateOf<Float?>(null) }
+    /** The card already on its way out: nothing may throw a second one after it. */
+    var throwingId by remember { mutableStateOf<String?>(null) }
+    val lift = remember { DragValue(0f) }
     /** How far the other cards have closed the gap the lifted one will leave. */
-    val gap = remember { Animatable(0f) }
+    val gap = remember { DragValue(0f) }
     var menuCardId by remember { mutableStateOf<String?>(null) }
 
     val open = openPages.filter { it.id != excludedCardId && it.id !in closed }
@@ -311,7 +347,28 @@ internal fun OpenPagesOverview(
 
     LaunchedEffect(cards.size) {
         val last = (cards.size - 1).coerceAtLeast(0).toFloat()
-        if (focus.value > last) focus.snapTo(last)
+        if (focus.value > last) {
+            settleTarget = null
+            focus.snap(last)
+        }
+    }
+
+    /** Ends a fling still on its way, on the card it was going to. */
+    fun stopDeckSettle() {
+        val target = settleTarget ?: return
+        settleTarget = null
+        focus.snap(target)
+    }
+
+    // A flick can still be settling when the spaces are grabbed: the deck ends
+    // it at once, so the cards do not glide on inside the browser card while
+    // the drawer slides it aside. Watched as a snapshot flow, so a swipe never
+    // recomposes the deck.
+    LaunchedEffect(drawer) {
+        val spaces = drawer ?: return@LaunchedEffect
+        snapshotFlow { spaces.isTracking || spaces.isOpen }
+            .filter { it }
+            .collect { stopDeckSettle() }
     }
 
     BoxWithConstraints(
@@ -333,6 +390,15 @@ internal fun OpenPagesOverview(
         val currentLifted by rememberUpdatedState(lifted)
         val interactive = expandingCardId == null
 
+        // A card changed shape (the screen turned): a page drawn at the old
+        // shape would be squeezed into this one and its content would show at
+        // the wrong scale. Draw the pages again at the card they now stand in;
+        // this waits for their views to lay out at that size, since a picture
+        // asked for sooner is the page not drawn yet, white over all of it.
+        LaunchedEffect(deck.cardSize) {
+            pages.refreshShots(deck.cardSize.width, deck.cardSize.height)
+        }
+
         fun focusAfterClosing(index: Int, count: Int): Float {
             var target = kotlin.math.round(focus.value)
             if (index < target) target -= 1f
@@ -341,58 +407,75 @@ internal fun OpenPagesOverview(
 
         /** The card leaves over the top and the others take its place, in one move. */
         fun throwAway(page: OpenPage, velocity: Float = 0f) {
+            // One card per throw: a second finger, or a gesture that started
+            // before the first card was gone, must not close another page.
+            if (throwingId != null) return
             val list = current
             val index = list.indexOfFirst { it.id == page.id }
             if (index < 0) return
+            throwingId = page.id
             liftedId = page.id
+            // The throw takes the deck's focus over; no fling is left to end.
+            settleTarget = null
             scope.launch {
-                launch { gap.animateTo(1f, spring(stiffness = 500f, visibilityThreshold = 0.002f)) }
-                lift.animateTo(
-                    -deck.screen.height,
-                    spring(stiffness = 500f, visibilityThreshold = 4f),
-                    initialVelocity = velocity,
-                )
-                val target = focusAfterClosing(index, list.size)
-                closed.add(page.id)
-                liftedId = null
-                lift.snapTo(0f)
-                gap.snapTo(0f)
-                focus.snapTo(target)
-                pages.close(page.id)
+                try {
+                    launch { gap.animateTo(1f, spring(stiffness = 500f, visibilityThreshold = 0.002f)) }
+                    lift.animateTo(
+                        -deck.screen.height,
+                        spring(stiffness = 500f, visibilityThreshold = 4f),
+                        initialVelocity = velocity,
+                    )
+                    val target = focusAfterClosing(index, list.size)
+                    closed.add(page.id)
+                    liftedId = null
+                    lift.snap(0f)
+                    gap.snap(0f)
+                    focus.snap(target)
+                    pages.close(page.id)
+                } finally {
+                    throwingId = null
+                }
             }
         }
 
         val heldSpan = max(deck.screen.width * 0.5f, 1f)
+        // A throw upwards: the same 700 points per second iOS asks for, in
+        // this screen's pixels. The old 2200 px/s threshold was a different
+        // flick on every density.
+        val throwVelocity = with(density) { 700.dp.toPx() }
 
+        // The deck's backdrop: the Nebelwald fog, which comes in with the deck.
         // While a card grows into its page the page stays hidden behind it:
         // only the strips above and below the page, which are no part of a
         // card, let the page's own show through as the deck goes.
-        val backdrop = zen.background
-        Box(
-            Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    val shown = reveal()
-                    val page = deck.pageFrame
-                    // Whole pixels: strips meeting on a fractional edge both
-                    // blend it, and what lies below shows through as a hairline.
-                    val top = kotlin.math.round(page.top)
-                    val bottom = kotlin.math.round(page.bottom)
-                    drawRect(backdrop, size = Size(size.width, top), alpha = shown)
-                    drawRect(
-                        backdrop,
-                        topLeft = Offset(0f, top),
-                        size = Size(size.width, bottom - top),
-                        alpha = if (expandingCardId != null) 1f else shown,
-                    )
-                    drawRect(
-                        backdrop,
-                        topLeft = Offset(0f, bottom),
-                        size = Size(size.width, size.height - bottom),
-                        alpha = shown,
-                    )
-                },
-        )
+        Box(Modifier.fillMaxSize()) {
+            NebelwaldBackground(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // Read in the draw phase: the deck's reveal never recomposes
+                    // the backdrop, it only repaints it.
+                    .graphicsLayer { alpha = reveal() },
+                dark = zen.isDark,
+            )
+            if (expandingCardId != null) {
+                // The growing card needs the page gone underneath it, so the
+                // strip it covers is the backdrop at full strength. Whole
+                // pixels: two layers meeting on a fractional edge both blend
+                // it, and the page below shows through as a hairline.
+                val top = kotlin.math.round(deck.pageFrame.top)
+                val bottom = kotlin.math.round(deck.pageFrame.bottom)
+                NebelwaldBackground(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            clipRect(top = top, bottom = bottom) {
+                                this@drawWithContent.drawContent()
+                            }
+                        },
+                    dark = zen.isDark,
+                )
+            }
+        }
 
         if (openPages.isEmpty()) {
             Column(
@@ -424,140 +507,223 @@ internal fun OpenPagesOverview(
         Box(
             Modifier
                 .fillMaxSize()
+                .onPlaced { deckCoordinates = it }
                 .then(
                     if (interactive) {
                         Modifier.pointerInput(deck.screen, deck.count) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                if (reveal() < 0.99f) return@awaitEachGesture
-                                val list = current
-                                val touchedIndex = list.indices.reversed().firstOrNull { index ->
-                                    deck.frame(index.toFloat(), focus.value).contains(down.position)
-                                }
-                                val velocity = VelocityTracker()
-                                velocity.addPosition(down.uptimeMillis, down.position)
-                                var travelled = Offset.Zero
-                                val outcome = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                                    var result = DeckTouch.TAP
-                                    while (true) {
-                                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                                        if (change == null) {
-                                            result = DeckTouch.LIFTED
-                                            break
+                            try {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    if (reveal() < 0.99f) return@awaitEachGesture
+                                    fun rootOf(position: Offset): Offset =
+                                        deckCoordinates?.localToRoot(position) ?: position
+                                    val list = current
+                                    val touchedIndex = list.indices.reversed().firstOrNull { index ->
+                                        deck.frame(index.toFloat(), focus.value).contains(down.position)
+                                    }
+                                    val downRoot = rootOf(down.position)
+                                    val velocity = VelocityTracker()
+                                    velocity.addPosition(down.uptimeMillis, downRoot)
+                                    var travelled = Offset.Zero
+                                    val outcome = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                        var result = DeckTouch.TAP
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            // The system took the touch away: neither
+                                            // a tap nor a hold.
+                                            if (event.isSystemCancel()) {
+                                                result = DeckTouch.LIFTED
+                                                break
+                                            }
+                                            if (change == null) {
+                                                result = DeckTouch.LIFTED
+                                                break
+                                            }
+                                            velocity.addPosition(change.uptimeMillis, rootOf(change.position))
+                                            travelled = change.position - down.position
+                                            if (!change.pressed) {
+                                                result = DeckTouch.TAP
+                                                break
+                                            }
+                                            if (travelled.getDistance() > viewConfiguration.touchSlop) {
+                                                change.consume()
+                                                result = DeckTouch.DRAG
+                                                break
+                                            }
                                         }
-                                        velocity.addPosition(change.uptimeMillis, change.position)
-                                        travelled = change.position - down.position
-                                        if (!change.pressed) {
-                                            result = DeckTouch.TAP
-                                            break
+                                        result
+                                    }
+                                    if (outcome == null) {
+                                        // Held still: the card's menu.
+                                        touchedIndex?.let {
+                                            Haptics.perform(context, Haptics.Kind.SELECTION)
+                                            menuCardId = list[it].id
                                         }
-                                        if (travelled.getDistance() > viewConfiguration.touchSlop) {
+                                        while (true) {
+                                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                                             change.consume()
-                                            result = DeckTouch.DRAG
+                                            if (!change.pressed) break
+                                        }
+                                        return@awaitEachGesture
+                                    }
+                                    if (outcome == DeckTouch.TAP) {
+                                        touchedIndex?.let { index ->
+                                            settleTarget = null
+                                            scope.launch { focus.animateTo(index.toFloat(), DeckOpenSpring) }
+                                            onOpen(list[index])
+                                        }
+                                        return@awaitEachGesture
+                                    }
+                                    if (outcome != DeckTouch.DRAG) return@awaitEachGesture
+
+                                    val axis = when {
+                                        abs(travelled.x) > abs(travelled.y) -> DeckDrag.SIDEWAYS
+                                        // A card already leaving is not lifted again.
+                                        touchedIndex != null && throwingId == null -> DeckDrag.UP
+                                        else -> DeckDrag.IGNORED
+                                    }
+                                    val startFocus = focus.value
+                                    // The last card; with no cards the empty overview's own place.
+                                    val last = (list.size - 1).coerceAtLeast(0).toFloat()
+                                    if (axis == DeckDrag.UP) liftedId = list[touchedIndex!!].id
+                                    // The finger has the deck again: a fling still
+                                    // settling is over.
+                                    settleTarget = null
+                                    var pulledAway = false
+                                    // This finger went on from the last card into the
+                                    // spaces: the drawer is the one moving now.
+                                    var pulledDrawer = false
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                        if (event.isSystemCancel()) {
+                                            pulledAway = true
                                             break
                                         }
-                                    }
-                                    result
-                                }
-                                if (outcome == null) {
-                                    // Held still: the card's menu.
-                                    touchedIndex?.let {
-                                        Haptics.perform(context, Haptics.Kind.SELECTION)
-                                        menuCardId = list[it].id
-                                    }
-                                    while (true) {
-                                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                        change.consume()
+                                        if (change == null) {
+                                            pulledAway = true
+                                            break
+                                        }
                                         if (!change.pressed) break
+                                        change.consume()
+                                        velocity.addPosition(change.uptimeMillis, rootOf(change.position))
+                                        val moved = change.position - down.position
+                                        when (axis) {
+                                            DeckDrag.SIDEWAYS -> {
+                                                // Past the last card the finger runs on into the
+                                                // spaces, which come with it as one row.
+                                                val rootX = rootOf(change.position).x
+                                                val pull = (startFocus - last) * heldSpan - (rootX - downRoot.x)
+                                                val spaces = currentDrawer
+                                                // Once the spaces move, the swipe is
+                                                // theirs: a finger on the deck must not
+                                                // page it behind a card already sliding
+                                                // aside, and must not track them twice.
+                                                val spacesTakeSwipe =
+                                                    spaces != null && (spaces.isTracking || spaces.progress > 0f)
+                                                if (spaces != null && (pulledDrawer || pull > 0f)) {
+                                                    pulledDrawer = true
+                                                    focus.snap(last)
+                                                    spaces.track(pull.coerceAtLeast(0f))
+                                                } else if (!spacesTakeSwipe) {
+                                                    val raw = startFocus - moved.x / heldSpan
+                                                    val banded = when {
+                                                        raw < 0f -> raw * 0.3f
+                                                        raw > last -> last + (raw - last) * 0.3f
+                                                        else -> raw
+                                                    }
+                                                    // The finger's own position, in this frame:
+                                                    // no coroutine between the two, so a busy
+                                                    // frame cannot make the deck jump back.
+                                                    focus.snap(banded)
+                                                }
+                                            }
+                                            DeckDrag.UP -> {
+                                                // Up is one to one. Down gives a little and comes back.
+                                                val height = moved.y
+                                                val shown = if (height < 0f) {
+                                                    height
+                                                } else {
+                                                    with(density) { 70.dp.toPx() } *
+                                                        (1f - exp(-height / with(density) { 140.dp.toPx() }))
+                                                }
+                                                val closing = (max(0f, -shown) / max(deck.cardSize.height * 0.75f, 1f)).coerceAtMost(0.4f)
+                                                lift.snap(shown)
+                                                gap.snap(closing)
+                                            }
+                                            DeckDrag.IGNORED -> Unit
+                                        }
                                     }
-                                    return@awaitEachGesture
-                                }
-                                if (outcome == DeckTouch.TAP) {
-                                    touchedIndex?.let { index ->
-                                        scope.launch { focus.animateTo(index.toFloat(), DeckOpenSpring) }
-                                        onOpen(list[index])
-                                    }
-                                    return@awaitEachGesture
-                                }
-                                if (outcome != DeckTouch.DRAG) return@awaitEachGesture
-
-                                val axis = when {
-                                    abs(travelled.x) > abs(travelled.y) -> DeckDrag.SIDEWAYS
-                                    touchedIndex != null -> DeckDrag.UP
-                                    else -> DeckDrag.IGNORED
-                                }
-                                val startFocus = focus.value
-                                if (axis == DeckDrag.UP) liftedId = list[touchedIndex!!].id
-                                while (true) {
-                                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) break
-                                    change.consume()
-                                    velocity.addPosition(change.uptimeMillis, change.position)
-                                    val moved = change.position - down.position
+                                    if (pulledAway) return@awaitEachGesture
+                                    val speed = velocity.calculateVelocity()
                                     when (axis) {
                                         DeckDrag.SIDEWAYS -> {
-                                            val last = (list.size - 1).coerceAtLeast(0).toFloat()
-                                            val raw = startFocus - moved.x / heldSpan
-                                            val banded = when {
-                                                raw < 0f -> raw * 0.3f
-                                                raw > last -> last + (raw - last) * 0.3f
-                                                else -> raw
+                                            val spaces = currentDrawer
+                                            if (spaces != null && pulledDrawer && spaces.isTracking) {
+                                                // The finger lets the spaces go; the deck rests on
+                                                // its last card, with no coast of its own.
+                                                spaces.endTracking(-speed.x)
+                                                focus.snap(last)
+                                            } else if (spaces != null && (spaces.isTracking || spaces.progress > 0f)) {
+                                                // The spaces own this swipe and settle it
+                                                // themselves: no fling of the deck's own.
+                                            } else {
+                                                val cardsPerSecond = -speed.x / heldSpan
+                                                val settled = kotlin.math.round(focus.value)
+                                                val coasted = kotlin.math.round(focus.value + cardsPerSecond * 0.18f)
+                                                val target = coasted.coerceIn(settled - 4f, settled + 4f).coerceIn(0f, last)
+                                                // Told to the spaces, so opening them ends
+                                                // this glide on the card it was going to.
+                                                val mine = target
+                                                settleTarget = mine
+                                                scope.launch {
+                                                    try {
+                                                        focus.animateTo(
+                                                            target,
+                                                            spring(stiffness = 220f, visibilityThreshold = 0.002f),
+                                                            initialVelocity = cardsPerSecond,
+                                                        )
+                                                    } finally {
+                                                        if (settleTarget == mine) settleTarget = null
+                                                    }
+                                                }
                                             }
-                                            scope.launch { focus.snapTo(banded) }
                                         }
                                         DeckDrag.UP -> {
-                                            // Up is one to one. Down gives a little and comes back.
-                                            val height = moved.y
-                                            val shown = if (height < 0f) {
-                                                height
+                                            val page = list[touchedIndex!!]
+                                            val thrown = speed.y < -throwVelocity
+                                            // iOS's distance rule, at this screen's
+                                            // card height: past it the card leaves.
+                                            val far = lift.value < -deck.throwDistance
+                                            if (lift.value < 0f && (thrown || far)) {
+                                                Haptics.perform(context, Haptics.Kind.SELECTION)
+                                                throwAway(page, speed.y)
                                             } else {
-                                                with(density) { 70.dp.toPx() } *
-                                                    (1f - exp(-height / with(density) { 140.dp.toPx() }))
-                                            }
-                                            val closing = (max(0f, -shown) / max(deck.cardSize.height * 0.75f, 1f)).coerceAtMost(0.4f)
-                                            scope.launch {
-                                                lift.snapTo(shown)
-                                                gap.snapTo(closing)
+                                                scope.launch {
+                                                    launch { gap.animateTo(0f, spring(stiffness = 400f, visibilityThreshold = 0.002f)) }
+                                                    lift.animateTo(
+                                                        0f,
+                                                        spring(dampingRatio = 0.62f, stiffness = 400f, visibilityThreshold = 1f),
+                                                        initialVelocity = speed.y,
+                                                    )
+                                                    liftedId = null
+                                                }
                                             }
                                         }
                                         DeckDrag.IGNORED -> Unit
                                     }
                                 }
-                                val speed = velocity.calculateVelocity()
-                                when (axis) {
-                                    DeckDrag.SIDEWAYS -> {
-                                        val last = (list.size - 1).coerceAtLeast(0).toFloat()
-                                        val cardsPerSecond = -speed.x / heldSpan
-                                        val settled = kotlin.math.round(focus.value)
-                                        val coasted = kotlin.math.round(focus.value + cardsPerSecond * 0.18f)
-                                        val target = coasted.coerceIn(settled - 4f, settled + 4f).coerceIn(0f, last)
-                                        scope.launch {
-                                            focus.animateTo(
-                                                target,
-                                                spring(stiffness = 220f, visibilityThreshold = 0.002f),
-                                                initialVelocity = cardsPerSecond,
-                                            )
-                                        }
-                                    }
-                                    DeckDrag.UP -> {
-                                        val page = list[touchedIndex!!]
-                                        val thrown = speed.y < -2200f
-                                        if (lift.value < 0f && (thrown || lift.value < -deck.cardSize.height * 0.22f)) {
-                                            Haptics.perform(context, Haptics.Kind.SELECTION)
-                                            throwAway(page, speed.y)
-                                        } else {
-                                            scope.launch {
-                                                launch { gap.animateTo(0f, spring(stiffness = 400f, visibilityThreshold = 0.002f)) }
-                                                lift.animateTo(
-                                                    0f,
-                                                    spring(dampingRatio = 0.62f, stiffness = 400f, visibilityThreshold = 1f),
-                                                    initialVelocity = speed.y,
-                                                )
-                                                liftedId = null
-                                            }
-                                        }
-                                    }
-                                    DeckDrag.IGNORED -> Unit
+                            } finally {
+                                // A drag the system takes away (a rotation, a
+                                // second finger, the app leaving) never reports
+                                // its end: the deck goes back to rest instead of
+                                // keeping a card half lifted. A card already
+                                // thrown away finishes its own way out.
+                                if (liftedId != null && throwingId == null) {
+                                    liftedId = null
+                                    lift.snap(0f)
+                                    gap.snap(0f)
                                 }
                             }
                         }
@@ -592,6 +758,7 @@ internal fun OpenPagesOverview(
                         onMenuOpen = { menuCardId = page.id },
                         onMenuDismiss = { menuCardId = null },
                         onOpen = {
+                            settleTarget = null
                             scope.launch { focus.animateTo(index.toFloat(), DeckOpenSpring) }
                             onOpen(page)
                         },
@@ -634,6 +801,24 @@ internal fun OpenPagesOverview(
                             },
                     )
                 }
+            }
+        }
+
+        // The grip on the cards' right edge: the deck and the spaces are one
+        // row, and the finger goes on from the last card into them. Only once
+        // the deck has come to rest, like the deck's own gestures.
+        if (drawer != null && interactive) {
+            val currentReveal by rememberUpdatedState(reveal)
+            val settled by remember { derivedStateOf { currentReveal() >= 0.99f } }
+            if (settled) {
+                DrawerGrip(
+                    drawer = drawer,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        // Centred over the cards, above the strip under them.
+                        .offset(y = with(density) { -(bottomBandPx / 2f).toDp() })
+                        .zIndex(20f),
+                )
             }
         }
     }
@@ -845,7 +1030,7 @@ internal fun PrivatePageCover(
     // Laid out at a card's size and only scaled to the size it is shown at, so
     // the name does not shift as the card takes over from the flying page.
     BoxWithConstraints(
-        modifier.fillMaxSize().background(PaperDark).padding(contentPadding),
+        modifier.fillMaxSize().background(PrivatePageDark).padding(contentPadding),
         contentAlignment = Alignment.Center,
     ) {
         val factor = maxWidth / PrivateCoverCardWidth

@@ -25,12 +25,66 @@ enum MiniBrowserChromeMetrics {
     /// rather than a strip across the screen.
     static let maxWidth: CGFloat = 560
 
+    /// How far the address sheet runs past the bar on each side to reach the
+    /// window's edges: the bar's own margin upright, and the sensor housing's
+    /// side insets too when the phone lies sideways, where the sheet covers
+    /// them as the keyboard does.
+    struct SheetReach: Equatable {
+        var leading: CGFloat
+        var trailing: CGFloat
+    }
+
+    /// Nothing measured yet (or a bar already against both edges) reaches
+    /// nowhere, so the sheet is never narrower than the bar it sits under.
+    static func sheetReach(barFrame: CGRect, windowWidth: CGFloat) -> SheetReach {
+        guard windowWidth > 0, barFrame.width > 0 else { return SheetReach(leading: 0, trailing: 0) }
+        return SheetReach(
+            leading: max(0, barFrame.minX),
+            trailing: max(0, windowWidth - barFrame.maxX)
+        )
+    }
+
+    /// The width the address sheet has to span. The whole window when the
+    /// browser is the window's safe-area content: sideways on an iPhone the
+    /// pane is a strip narrower than the window, and the sheet reaches the
+    /// glass on both sides. Any other pane (a sheet narrower than the window)
+    /// keeps its own width, so the sheet never spills past it.
+    static func sheetWindowWidth(pane: CGRect, windowWidth: CGFloat) -> CGFloat {
+        guard pane.width > 0, windowWidth > 0, windowWidth >= pane.width else { return pane.width }
+        let centred = abs((windowWidth - pane.width) / 2 - pane.minX) <= 1
+        return centred ? windowWidth : pane.width
+    }
+
     /// Dock bottom to navigation bar top.
-    static var height: CGFloat { navBarHeight + rowSpacing + dockHeight }
+    static var height: CGFloat { height(minimal: false) }
+
+    /// Dock bottom to the top of the chrome on screen. Minimal mode shows the
+    /// dock alone, so the navigation bar's row and the air above it are gone.
+    static func height(minimal: Bool) -> CGFloat {
+        minimal ? dockHeight : navBarHeight + rowSpacing + dockHeight
+    }
 
     /// Screen bottom to navigation bar top, given the bar's bottom padding.
     static func height(above bottomPadding: CGFloat) -> CGFloat {
-        bottomPadding + height
+        height(minimal: false, above: bottomPadding)
+    }
+
+    /// The same, with the chrome on screen now.
+    static func height(minimal: Bool, above bottomPadding: CGFloat) -> CGFloat {
+        bottomPadding + height(minimal: minimal)
+    }
+
+    /// Air a toast keeps above the chrome's top edge.
+    static let toastAir: CGFloat = 16
+    /// Where a toast sits over the two-row chrome. Kept at its old fixed value
+    /// so the normal chrome does not move.
+    static let toastLift: CGFloat = 132
+
+    /// How far a toast or pill sits above the screen bottom: over the dock
+    /// alone in minimal mode, at its old fixed height otherwise.
+    static func toastLift(minimal: Bool, bottomPadding: CGFloat) -> CGFloat {
+        guard minimal else { return toastLift }
+        return bottomPadding + height(minimal: true) + toastAir
     }
 }
 
@@ -43,14 +97,48 @@ struct PagePullEnd {
     let cancelled: Bool
 }
 
+/// What a drag on the chrome means: nothing yet, a sideways page switch, or a
+/// pull upwards to the pages. Pulling up belongs to the top bar only, so the
+/// dock passes `allowsUp: false` and an upwards drag means nothing there.
+enum BrowserChromeDrag: Equatable {
+    case none
+    case sideways
+    case up
+}
+
+/// The chrome's drag classification, kept apart from the gesture so the top
+/// bar and the dock read a finger the same way.
+enum BrowserChromeGestures {
+    /// The bar keeps its old minimum, so a tap is not swallowed by a drag.
+    static let minimumDistance: CGFloat = 10
+    /// Sideways needs to lead clearly, or a slightly slanted tap becomes a swipe.
+    static let sidewaysRatio: CGFloat = 1.2
+
+    static func classify(_ translation: CGSize, allowsUp: Bool) -> BrowserChromeDrag {
+        let width = abs(translation.width)
+        let height = abs(translation.height)
+        if allowsUp, translation.height < 0, height > width {
+            return .up
+        }
+        if width > height * sidewaysRatio {
+            return .sideways
+        }
+        return .none
+    }
+}
+
 /// Bottom browser chrome: two rows of floating Liquid Glass, bottom to top.
 ///
-///   [pages] [close] [⋯]  the dock: the open pages, the way out, the menu
+///   [pages] [+] [⋯]    the dock: the open pages, a new page, the page menu
+///   [history] [+] [spaces]  the same dock over the overview: history, a new
+///                           page and the way to the spaces
 ///   [navigation bar]   the full-width address bar, handed in as `navBar`
 ///   [menu panel]       only while the page menu is open: it grows above the bar
 ///
-/// Nothing spans the screen edge to edge and nothing has a hard edge: the page
-/// stays visible behind the glass.
+/// Minimal mode (`hidesTopBar`) drops the navigation bar and shows the dock
+/// alone; the bar's controls move to the menu's last row and its swipe to the
+/// dock. Nothing spans the screen edge to edge and nothing has a hard edge:
+/// the page stays visible behind the glass.
 struct MiniBrowserChrome<NavBar: View>: View {
     var model: MiniBrowserModel
     var pages: OpenPagesStore
@@ -59,7 +147,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// Whether saving into a space is offered. Signed out the pin tile and its
     /// saved-to row are gone, and the row of page tools closes up.
     var canSave = true
-    var onToggleMenu: () -> Void
     /// Closes the mini-browser. The dock's middle control used to be a
     /// placeholder; it is the way out now that there is no sheet to swipe down.
     var onClose: () -> Void
@@ -68,6 +155,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
     var addressEditing = false
     /// A tapped suggestion goes through the same submit path as typed text.
     var onPickSuggestion: (String) -> Void
+    /// The row that acts on what was typed opens it the way Return does.
+    var onPickAddress: (String) -> Void = { _ in }
     /// A page from the history, picked from the list.
     var onPickVisit: (BrowserVisit) -> Void
     /// Opens the overview of the open pages.
@@ -83,17 +172,52 @@ struct MiniBrowserChrome<NavBar: View>: View {
     var onNewPage: () -> Void = {}
     /// Opens the browser's own history from the overview.
     var onOpenHistory: () -> Void = {}
+    /// Opens the list of downloads from the page menu.
+    var onOpenDownloads: () -> Void = {}
     var onCloseAll: () -> Void = {}
+    /// Opens or closes the page menu from the dock's ellipsis.
+    var onToggleMenu: () -> Void = {}
+    /// The top bar is away (minimal mode on a page): the dock alone stays,
+    /// the menu ends with the navigation row and the dock swipes pages.
+    var hidesTopBar = false
+    /// Starts editing the address, from the menu's navigation row.
+    var onBeginAddressEdit: () -> Void = {}
+    /// Back with nothing left to go back to, on a page a link opened.
+    var onReturnToOpener: () -> Void = {}
+    /// A sideways swipe on the dock: the page follows, the dock stays still.
+    var onSwipeStart: () -> Void = {}
+    var onSwipeMove: (CGFloat) -> Void = { _ in }
+    var onSwipeEnd: (PageSwipeEnd) -> Void = { _ in }
     /// The navigation bar. It stays in place while the menu grows above it.
     @ViewBuilder var navBar: () -> NavBar
+    /// The address sheet's width: the window's, so it reaches both edges even
+    /// where the bar sits inside the safe area's side insets.
+    var screenWidth: CGFloat = 0
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.browserInk) private var inkOverride
     /// The app's ink, or the system's white on a private page.
     private var ink: Color { inkOverride ?? Palette.ink(scheme) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.spacesDrawer) private var spacesDrawer
     @State private var copied = false
+    /// The spaces are open over the browser. An explicit `accessibilityHidden`
+    /// overrides one from further out, so each one here folds this in.
+    private var coveredByDrawer: Bool { spacesDrawer?.isOpen == true }
+    /// Where the suggestions and the bar sit on screen.
+    @State private var sheetFrame: CGRect = .zero
     @State private var copyGeneration = 0
+    /// The menu's navigation row, measured so its domain is laid out the same
+    /// way as the top bar's.
+    @State private var menuNavigationWidth: CGFloat = 0
+    /// A sideways swipe on the dock is under way, and how the last one pointed.
+    @State private var dockSwiping = false
+    @State private var dockSwipeDirection: CGFloat = 1
+    /// Where the finger was lost, so an interrupted swipe still settles.
+    @GestureState private var dockFingerDown = false
+    @State private var dockSwipeLetGo = false
+    /// The dock's width: the threshold for a committed swipe.
+    @State private var dockWidth: CGFloat = 0
 
     private var controlSide: CGFloat {
         overviewShown ? MiniBrowserChromeMetrics.overviewDockHeight : MiniBrowserChromeMetrics.dockHeight
@@ -101,7 +225,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// The glyphs grow with their buttons.
     private var glyphSize: CGFloat { overviewShown ? 19 : 18 }
     /// Menu tiles keep the app's own tile corner.
-    private let tileRadius: CGFloat = Palette.liftCornerRadius
 
     private var motion: Animation {
         reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.24, dampingFraction: 0.82)
@@ -115,6 +238,44 @@ struct MiniBrowserChrome<NavBar: View>: View {
     }
 
     private var menuOpen: Bool { model.menuExpanded }
+
+    /// The sheet is up for as long as the address is edited. Without
+    /// suggestions it folds down to the bar.
+    private var showsSuggestions: Bool { addressEditing }
+    /// Air above the first suggestion, inside the sheet.
+    static var suggestionTopInset: CGFloat { 14 }
+    /// How far the sheet runs on below the bar: past the keyboard and off the
+    /// screen, so it never shows a bottom edge.
+    static var sheetRunout: CGFloat { 700 }
+    /// A sheet's round top, well past the keyboard's own corners. Folded
+    /// down to the bar it rounds less (concentric with the bar: its 22pt end
+    /// plus the 14pt inset), and opens to the full curve in the same move as
+    /// the list.
+    private var sheetCornerRadius: CGFloat { model.suggestionRows.isEmpty ? 36 : 44 }
+
+    /// The glass the suggestions and the bar sit on. The bar keeps its own
+    /// glass on top.
+    private var suggestionGlass: some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: sheetCornerRadius,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0,
+            topTrailingRadius: sheetCornerRadius,
+            style: .continuous
+        )
+        return Group {
+            if #available(iOS 26.0, *) {
+                Color.clear
+                    .glassEffect(.regular, in: shape)
+                    .shadow(color: .black.opacity(0.16), radius: 18, y: -2)
+            } else {
+                shape.fill(.ultraThinMaterial)
+                    .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+                    .shadow(color: .black.opacity(0.14), radius: 16, y: -2)
+            }
+        }
+    }
+
 
     /// The kind the next save will use: the setting, unless this account cannot
     /// write normal tabs.
@@ -142,43 +303,51 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     )
             }
 
-            // Only while the address field is open. The list grows out of the
-            // bar the same way the page menu does, and shares its glass.
-            if addressEditing, !model.suggestionRows.isEmpty {
-                // The best match is the top row: a list that has to scroll
-                // shows it first. Scrolling never drops the keyboard.
-                ScrollsWhenTall(anchor: .top) {
-                    suggestionList
-                        .frame(maxWidth: .infinity)
+            // Only while the address field is open. The suggestions and the
+            // bar sit on one sheet of glass that runs from edge to edge and on
+            // under the keyboard. The bar keeps its place in the tree, so the
+            // field never loses the keyboard.
+            if !hidesTopBar {
+                VStack(spacing: 4) {
+                    if addressEditing, !model.suggestionRows.isEmpty {
+                        // The best match is the top row: a list that has to scroll
+                        // shows it first, and scrolling never drops the keyboard.
+                        // On an iPhone held sideways the screen is shorter than the
+                        // list, so it scrolls there instead of running off the top.
+                        ScrollsWhenTall(anchor: .top) {
+                            suggestionList
+                                .frame(maxWidth: .infinity)
+                        }
+                        .scrollDismissesKeyboard(.never)
+                        .transition(.opacity)
+                    }
+
+                    navBar()
+                        .opacity(overviewShown ? 0 : 1)
+                        .allowsHitTesting(!overviewShown)
+                        .accessibilityHidden(overviewShown || coveredByDrawer)
                 }
-                .scrollDismissesKeyboard(.never)
-                .floatingGlassPanel(cornerRadius: 26)
-                    .transition(reduceMotion ? AnyTransition.opacity : .asymmetric(
-                        insertion: .scale(scale: 0.88, anchor: .bottom)
-                            .combined(with: .opacity),
-                        removal: .opacity
-                            .combined(with: .scale(scale: 0.95, anchor: .bottom))
-                    ))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sheetFrame = $0 }
+                .background {
+                    if showsSuggestions {
+                        // A sheet from edge to edge that runs on under the
+                        // keyboard, so the keyboard sits in it like in a system
+                        // sheet instead of the list floating above the keys.
+                        let reach = MiniBrowserChromeMetrics.sheetReach(
+                            barFrame: sheetFrame, windowWidth: screenWidth
+                        )
+                        suggestionGlass
+                            .padding(.top, -Self.suggestionTopInset)
+                            .padding(.leading, -reach.leading)
+                            .padding(.trailing, -reach.trailing)
+                            .padding(.bottom, -Self.sheetRunout)
+                            .transition(.opacity)
+                    }
+                }
             }
 
-            navBar()
-                .opacity(overviewShown ? 0 : 1)
-                .allowsHitTesting(!overviewShown)
-                .accessibilityHidden(overviewShown)
-
             if !addressEditing {
-                HStack(spacing: 10) {
-                    leadingControl
-                    Spacer(minLength: 0)
-                    // Closes the mini-browser.
-                    closeButton
-                    Spacer(minLength: 0)
-                    trailingControl
-                }
-                // Pulls the outer buttons inwards. The navigation bar above
-                // keeps its full width.
-                .padding(.horizontal, 7)
-                .transition(.opacity)
+                dockRow
             }
         }
         // No `GlassEffectContainer` around the chrome on purpose. A container
@@ -209,11 +378,123 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
     }
 
+    // MARK: - Dock
+
+    /// The dock: the open pages, a new page and the page menu. In minimal mode
+    /// it is the whole chrome, so it carries the loading line and the sideways
+    /// swipe that the top bar has otherwise.
+    private var dockContent: some View {
+        HStack(spacing: 10) {
+            leadingControl
+            Spacer(minLength: 0)
+            // A new page, on a page and over the overview alike: the dock
+            // reads the same in both, so nothing trades places.
+            middleControl
+            Spacer(minLength: 0)
+            // The way out on a page; over the overview, the way to
+            // the spaces behind the browser.
+            trailingControl
+        }
+        // Pulls the outer buttons inwards. The navigation bar above keeps its
+        // full width.
+        .padding(.horizontal, 7)
+        .overlay(alignment: .top) {
+            if hidesTopBar {
+                // The bar's whole fill has no bar to sit in: the same progress
+                // as a thin line on the dock's top edge. A 2pt line needs a
+                // stronger tint than the bar's wide fill to be seen at all.
+                LoadingFill(
+                    isLoading: model.isLoading,
+                    progress: model.estimatedProgress,
+                    tint: ink.opacity(0.4)
+                )
+                .frame(height: 2)
+                .id(pages.active?.id)
+                .allowsHitTesting(false)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dockWidth = $0 }
+    }
+
+    @ViewBuilder
+    private var dockRow: some View {
+        Group {
+            if hidesTopBar {
+                dockContent
+                    // The gaps between the buttons must count too, or a swipe
+                    // that starts there never reaches the row's gesture.
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(dockSwipeGesture)
+            } else {
+                dockContent
+            }
+        }
+        .onChange(of: dockFingerDown) { _, down in
+            guard !down else {
+                dockSwipeLetGo = false
+                return
+            }
+            guard dockSwiping, !dockSwipeLetGo else { return }
+            dockSwiping = false
+            onSwipeEnd(PageSwipeEnd(target: .stay, direction: dockSwipeDirection, velocity: 0))
+        }
+        .transition(.opacity)
+    }
+
+    /// Past the last page there is a new one, as in Safari. Not from a page
+    /// that is itself still empty.
+    private var offersNewPage: Bool { pages.neighbours.next == nil && model.pageURL != nil }
+
+    /// The top bar's sideways swipe, on the dock that stays still: only the
+    /// page follows the finger. Upwards stays the top bar's, so it means
+    /// nothing here.
+    private var dockSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: BrowserChromeGestures.minimumDistance, coordinateSpace: .global)
+            .updating($dockFingerDown) { _, down, _ in down = true }
+            .onChanged { value in
+                if !dockSwiping {
+                    guard BrowserChromeGestures.classify(value.translation, allowsUp: false) == .sideways
+                    else { return }
+                    dockSwiping = true
+                    dockSwipeDirection = value.translation.width < 0 ? -1 : 1
+                    onSwipeStart()
+                }
+                let width = value.translation.width
+                dockSwipeDirection = width < 0 ? -1 : 1
+                let neighbours = pages.neighbours
+                let hasTarget = width < 0
+                    ? neighbours.next != nil || offersNewPage
+                    : neighbours.previous != nil
+                // The page moves as one with the finger; the dock does not move.
+                onSwipeMove(width * (hasTarget ? 1 : 0.2))
+            }
+            .onEnded { value in
+                guard dockSwiping else { return }
+                dockSwipeLetGo = true
+                let neighbours = pages.neighbours
+                let width = value.translation.width
+                let flung = value.predictedEndTranslation.width
+                let target: PageSwipeEnd.Target
+                switch width < 0 {
+                case true: target = neighbours.next.map { .page($0.id) } ?? (offersNewPage ? .newPage : .stay)
+                case false: target = neighbours.previous.map { .page($0.id) } ?? .stay
+                }
+                let passedHalf = abs(width) > dockWidth * 0.5
+                let thrownThatWay = abs(flung) > dockWidth * 0.5 && (flung < 0) == (width < 0)
+                onSwipeEnd(PageSwipeEnd(
+                    target: passedHalf || thrownThatWay ? target : .stay,
+                    direction: width < 0 ? -1 : 1,
+                    velocity: value.velocity.width
+                ))
+                DispatchQueue.main.async { dockSwiping = false }
+            }
+    }
+
+
     // MARK: - Suggestions
 
-    /// Part of the address editing state, not a new layer: the rows use the
-    /// same ink and row height as the menu, and the panel sits in the space
-    /// above the bar that only exists while typing.
+    /// Part of the address editing state, not a new layer: the rows sit on the
+    /// same glass as the bar and use the menu's ink and row height.
     ///
     /// One list, keyed by what each row says. The model merges the history and
     /// the answer, so the answer arriving can only add a row: a page from the
@@ -222,63 +503,96 @@ struct MiniBrowserChrome<NavBar: View>: View {
     private var suggestionList: some View {
         VStack(spacing: 0) {
             ForEach(Array(model.suggestionRows.enumerated()), id: \.element.id) { index, row in
-                Button {
-                    if let visit = row.visit {
-                        onPickVisit(visit)
-                    } else {
-                        onPickSuggestion(row.text)
-                    }
-                } label: {
-                    suggestionRow(row, last: index == model.suggestionRows.count - 1)
-                }
-                .buttonStyle(SuggestionPressStyle())
-                // Only the rows that come or go fade; the rest stay still.
-                .transition(.opacity)
+                suggestionRow(row, last: index == model.suggestionRows.count - 1)
+                    // Only the rows that come or go fade; the rest stay still.
+                    .transition(.opacity)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.top, 4)
         .accessibilityElement(children: .contain)
     }
 
-    /// A page prints its name over its address, a search phrase prints alone.
+    /// One line per row: a page prints only its name, a search its phrase.
+    /// The arrow on the right puts the row into the field without opening it,
+    /// as in most browsers.
     private func suggestionRow(_ row: AddressSuggestion, last: Bool) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: row.visit == nil ? "magnifyingglass" : "clock")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(ink.opacity(0.45))
+        Button {
+            if let submit = row.submit {
+                onPickAddress(submit)
+            } else if let visit = row.visit {
+                onPickVisit(visit)
+            } else {
+                onPickSuggestion(row.text)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Group {
+                    if let visit = row.visit {
+                        Favicon(urlString: visit.url, size: 18)
+                    } else {
+                        Image(systemName: row.symbol ?? "magnifyingglass")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(ink.opacity(0.45))
+                    }
+                }
                 .frame(width: 22, height: 22)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: row.text)
-                    .zenFont(16, weight: .medium, design: .rounded)
+                suggestionText(row.text)
+                    .zenFont(16, design: .rounded)
                     .foregroundStyle(ink)
                     .lineLimit(1)
-                if let visit = row.visit {
-                    Text(verbatim: visit.displayAddress)
-                        .zenFont(13, design: .rounded)
-                        .foregroundStyle(ink.opacity(0.6))
-                        .lineLimit(1)
-                }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                // The arrow's slot.
+                Color.clear.frame(width: 44)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 20)
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
+        .buttonStyle(SuggestionPressStyle())
+        // On top of the row, so its own tap wins.
+        .overlay(alignment: .trailing) {
+            Button {
+                model.addressText = row.visit?.displayAddress ?? row.text
+            } label: {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(ink.opacity(0.5))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(SuggestionPressStyle())
+            .accessibilityLabel(Text("browser.complete_suggestion"))
+        }
         .overlay(alignment: .bottom) {
             if !last {
                 Rectangle()
                     .fill(Color.primary.opacity(0.08))
                     .frame(height: 0.5)
-                    .padding(.leading, 52)
+                    .padding(.leading, 46)
+                    .padding(.trailing, 14)
             }
         }
     }
 
-    /// The open pages, or the history once the overview is up. One piece of
+    /// What is already typed stays regular; the rest of the suggestion is
+    /// bold, so the new part is what the eye lands on.
+    private func suggestionText(_ text: String) -> Text {
+        let typed = model.addressText.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty,
+              let range = text.range(of: typed, options: [.caseInsensitive, .anchored]),
+              range.upperBound < text.endIndex
+        else {
+            return Text(verbatim: text).fontWeight(.medium)
+        }
+        return Text(verbatim: String(text[..<range.upperBound])).fontWeight(.regular)
+            + Text(verbatim: String(text[range.upperBound...])).fontWeight(.bold)
+    }
+
+    /// The open pages, or the archive once the overview is up. One piece of
     /// glass: only what is printed on it changes.
     private var leadingControl: some View {
         let count = pages.pages.count
-        return ZStack {
+        return pageOrOverview {
             Button(action: onOpenPages) {
                 PageCountBadge(count: count)
                     .foregroundStyle(ink)
@@ -286,79 +600,133 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(GlassPressStyle())
-            .opacity(overviewShown ? 0 : 1)
-            .allowsHitTesting(!overviewShown)
-            .accessibilityHidden(overviewShown)
             .accessibilityLabel(Text("browser.page_count \(count)"))
-
+        } overview: {
             Button(action: onOpenHistory) {
-                Image(systemName: "clock.arrow.circlepath")
+                Image(systemName: "archivebox")
                     .font(.system(size: glyphSize, weight: .semibold))
                     .foregroundStyle(ink)
                     .frame(width: controlSide, height: controlSide)
                     .contentShape(Capsule())
             }
             .buttonStyle(GlassPressStyle())
-            .opacity(overviewShown ? 1 : 0)
-            .allowsHitTesting(overviewShown)
-            .accessibilityHidden(!overviewShown)
-            .accessibilityLabel(Text("history.title"))
+            .accessibilityLabel(Text("archive.title"))
         }
         .floatingGlassCapsule()
     }
 
-    /// The page menu, or a new page once the overview is up. A long press on
-    /// the plus closes everything.
-    private var trailingControl: some View {
-        ZStack {
-            Button {
-                withAnimation(motion) { onToggleMenu() }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: glyphSize, weight: .semibold))
-                    .foregroundStyle(ink)
-                    .frame(width: controlSide, height: controlSide)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(GlassPressStyle())
-            .opacity(overviewShown ? 0 : 1)
-            .allowsHitTesting(!overviewShown)
-            .accessibilityHidden(overviewShown)
-            .accessibilityLabel(Text(menuOpen ? "browser.close_menu" : "browser.more"))
-
-            Menu {
-                Button(role: .destructive, action: onCloseAll) {
-                    Label {
-                        Text("kept.close_all")
-                    } icon: {
-                        Image(systemName: "xmark")
-                    }
+    /// A new page, the middle of the dock: a wide capsule, on a page and over
+    /// the overview alike. A long press closes everything.
+    private var newPageButton: some View {
+        Menu {
+            Button(role: .destructive, action: onCloseAll) {
+                Label {
+                    Text("kept.close_all")
+                } icon: {
+                    Image(systemName: "xmark")
                 }
-                .disabled(pages.pages.isEmpty)
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: glyphSize, weight: .semibold))
-                    .foregroundStyle(ink)
-                    .frame(width: controlSide, height: controlSide)
-                    .contentShape(Capsule())
-            } primaryAction: {
-                onNewPage()
             }
-            .opacity(overviewShown ? 1 : 0)
-            .allowsHitTesting(overviewShown)
-            .accessibilityHidden(!overviewShown)
-            .accessibilityLabel(Text("kept.new_page"))
+            .disabled(pages.pages.isEmpty)
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: overviewShown ? 20 : 19, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(width: overviewShown ? 100 : 92, height: overviewShown ? 46 : 42)
+                .contentShape(Capsule())
+        } primaryAction: {
+            onNewPage()
         }
-        .floatingGlassCapsule()
+        .accessibilityLabel(Text("kept.new_page"))
     }
 
-    /// Smaller than the side buttons, as the middle control of the row.
+    /// One piece of glass that prints the page's control or the overview's.
+    /// Only the one in use exists: VoiceOver does not honour
+    /// `accessibilityHidden` on controls inside glass, so a faded-out twin
+    /// would still be read out.
+    private func pageOrOverview<Page: View, Overview: View>(
+        @ViewBuilder page: () -> Page,
+        @ViewBuilder overview: () -> Overview
+    ) -> some View {
+        ZStack {
+            if overviewShown {
+                overview().transition(.opacity)
+            } else {
+                page().transition(.opacity)
+            }
+        }
+    }
+
+    /// The middle of the dock. Without a drawer it is the way out. With the
+    /// spaces behind the browser it opens a new page, the same in both modes.
+    @ViewBuilder
+    private var middleControl: some View {
+        if spacesDrawer != nil {
+            newPageButton
+                .floatingGlassCapsule()
+        } else {
+            closeButton
+        }
+    }
+
+    /// The trailing control: the page's menu on a page, the way to the spaces
+    /// over the overview. One piece of glass, balanced with the leading one,
+    /// so the plus stays centred in the row.
+    @ViewBuilder
+    private var trailingControl: some View {
+        pageOrOverview {
+            if spacesDrawer != nil {
+                pageMenuButton
+            } else {
+                closeButton
+            }
+        } overview: {
+            if spacesDrawer != nil {
+                spacesButton
+            } else {
+                closeButton
+            }
+        }
+    }
+
+    /// The way to the spaces from the overview.
+    private var spacesButton: some View {
+        Button {
+            spacesDrawer?.open()
+        } label: {
+            Image(systemName: "laptopcomputer")
+                .font(.system(size: glyphSize, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(width: controlSide, height: controlSide)
+                .contentShape(Capsule())
+                .floatingGlassCapsule()
+        }
+        .buttonStyle(GlassPressStyle())
+        .accessibilityLabel(Text("Show spaces"))
+    }
+
+    /// The page's own menu, the ellipsis.
+    private var pageMenuButton: some View {
+        Button {
+            withAnimation(motion) { onToggleMenu() }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: glyphSize, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(width: controlSide, height: controlSide)
+                .contentShape(Capsule())
+                .floatingGlassCapsule()
+        }
+        .buttonStyle(GlassPressStyle())
+        .accessibilityLabel(Text(menuOpen ? "browser.close_menu" : "browser.more"))
+    }
+
+    /// Closes the mini-browser. As big as the other side button.
     private var closeButton: some View {
         Button(action: onClose) {
             Image(systemName: "xmark")
-                .font(.system(size: overviewShown ? 17 : 16, weight: .semibold))
+                .font(.system(size: glyphSize - 1, weight: .semibold))
                 .foregroundStyle(ink)
-                .frame(width: overviewShown ? 100 : 92, height: overviewShown ? 46 : 42)
+                .frame(width: controlSide, height: controlSide)
                 .contentShape(Capsule())
                 // Inside the label on purpose: the pressed state has to move
                 // the whole pill, not only the glyph on it.
@@ -380,8 +748,51 @@ struct MiniBrowserChrome<NavBar: View>: View {
             } else {
                 expandedContent
             }
+            if hidesTopBar {
+                menuNavigationRow
+                    .padding(.top, 8)
+            }
         }
         .padding(14)
+    }
+
+    /// The page menu's last row in minimal mode: the same navigation row the
+    /// top bar would show. Back, forward and reload do their thing and close
+    /// the menu; the address closes it and opens the editor in its usual
+    /// place, where the suggestions are anchored, never inside the panel.
+    private var menuNavigationRow: some View {
+        let back = model.canGoBack || pages.active?.openerID != nil
+        return BrowserNavigationBar(
+            canGoBack: back,
+            canGoForward: model.canGoForward,
+            isLoading: model.isLoading,
+            progress: model.estimatedProgress,
+            addressText: MiniBrowserTopBar.addressText(for: model),
+            addressSymbol: MiniBrowserTopBar.symbol(
+                for: model.pageError == nil ? model.effectiveURL : nil
+            ),
+            addressTitle: MiniBrowserTopBar.accessibilityTitle(for: model),
+            connectionLabel: MiniBrowserTopBar.connectionLabel(for: model),
+            addressDimmed: model.pageHost.isEmpty,
+            pageID: pages.active?.id,
+            width: $menuNavigationWidth,
+            onBack: {
+                if model.canGoBack { model.goBack() } else { onReturnToOpener() }
+                withAnimation(motion) { model.collapseMenu() }
+            },
+            onForward: {
+                model.goForward()
+                withAnimation(motion) { model.collapseMenu() }
+            },
+            onAddress: {
+                withAnimation(motion) { model.collapseMenu() }
+                onBeginAddressEdit()
+            },
+            onReload: {
+                if model.isLoading { model.stopLoading() } else { model.reload() }
+                withAnimation(motion) { model.collapseMenu() }
+            }
+        )
     }
 
     /// The menu's second page. Its header is a quiet inline nav bar: the
@@ -475,15 +886,20 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 zoomRow
             }
             .padding(.horizontal, 14)
-            .liftCard(scheme)
+            .menuCard(scheme)
 
-            // Its own card: one destination, not a group.
-            siteSettingsRow
-                .liftCard(scheme)
+            // Site settings and downloads: one destination each, in one card,
+            // with the same divider the tools card uses between its rows.
+            VStack(spacing: 0) {
+                siteSettingsRow
+                rowDivider
+                downloadsRow
+            }
+            .menuCard(scheme)
 
             if canSendToDevice {
                 sendToDeviceRow
-                    .liftCard(scheme)
+                    .menuCard(scheme)
             }
 
             actionRow
@@ -583,7 +999,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
         .frame(minHeight: 44)
         .padding(.horizontal, 14)
-        .liftCard(scheme)
+        .menuCard(scheme)
     }
 
     @ViewBuilder
@@ -632,11 +1048,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .foregroundStyle(ink.opacity(0.85))
         .frame(maxWidth: .infinity)
         .frame(height: 60)
-        .background(
-            Palette.lift(scheme),
-            in: RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
-        )
-        .glassRim(cornerRadius: tileRadius)
+        .menuCard(scheme)
     }
 
     /// With "Keep only chosen pages" on: keeps this page. Tap Kept to let it go.
@@ -891,7 +1303,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(CardPressStyle())
-        .liftCard(scheme)
+        .menuCard(scheme)
     }
 
     private var siteSettingsRow: some View {
@@ -951,6 +1363,33 @@ struct MiniBrowserChrome<NavBar: View>: View {
             .fill(Color.primary.opacity(0.08))
             .frame(height: 0.5)
             .padding(.leading, 36)
+    }
+
+    /// The finished downloads, and the files still arriving. Leaving the menu
+    /// first keeps the sheet off a panel that is collapsing under it.
+    private var downloadsRow: some View {
+        Button {
+            withAnimation(motion) { model.collapseMenu() }
+            onOpenDownloads()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 24)
+                    .foregroundStyle(Color.primary)
+                Text("browser.downloads.title")
+                    .zenFont(16, weight: .medium, design: .rounded)
+                    .foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.primary.opacity(0.35))
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardPressStyle())
     }
 }
 
@@ -1016,14 +1455,11 @@ private struct CardPressStyle: ButtonStyle {
     }
 }
 
-/// Highlight on touch-down. The row stays full width, so it does not scale.
+/// No pressed look at all: a tapped suggestion or arrow looks the same until
+/// it acts.
 private struct SuggestionPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed ? Color.primary.opacity(0.08) : Color.clear)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 
@@ -1105,15 +1541,195 @@ private struct LoadingFill: View {
     }
 }
 
+// MARK: - Navigation row
+
+/// Back, forward, the address and reload: the row the top bar shows, and the
+/// last row of the page menu when minimal mode takes the top bar away. One
+/// implementation, so the two can never drift apart.
+struct BrowserNavigationControls: View {
+    /// Only while they lead somewhere.
+    var canGoBack: Bool
+    var canGoForward: Bool
+    var isLoading: Bool
+    /// What VoiceOver reads on the address: the page's title, else the host.
+    var addressTitle: String
+    var connectionLabel: String?
+    var onBack: () -> Void
+    var onForward: () -> Void
+    var onAddress: () -> Void
+    var onReload: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.browserInk) private var inkOverride
+    /// The app's ink, or the system's white on a private page.
+    private var ink: Color { inkOverride ?? Palette.ink(scheme) }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The same slots as the bar always had, so the peek bars line up.
+    static let barPadding: CGFloat = 8
+    static let glyphSpacing: CGFloat = 2
+    static let glyphSlot: CGFloat = 44
+
+    private var barHeight: CGFloat { MiniBrowserChromeMetrics.navBarHeight }
+
+    /// Back and forward, each only when it is shown.
+    static func leadingInset(back: Bool, forward: Bool) -> CGFloat {
+        barPadding + CGFloat((back ? 1 : 0) + (forward ? 1 : 0)) * (glyphSlot + glyphSpacing)
+    }
+
+    /// The reload; the menu lives in the dock.
+    static let trailingInset: CGFloat = barPadding + glyphSlot + glyphSpacing
+
+    var body: some View {
+        HStack(spacing: Self.glyphSpacing) {
+            if canGoBack {
+                iconButton(systemName: "chevron.backward", label: "browser.back", action: onBack)
+                    .transition(.opacity)
+            }
+            if canGoForward {
+                iconButton(systemName: "chevron.forward", label: "browser.forward", action: onForward)
+                    .transition(.opacity)
+            }
+
+            Button(action: onAddress) {
+                // The label itself is drawn over the bar by the caller.
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            // An open padlock is the only sign of an unencrypted page, so
+            // VoiceOver hears the connection too.
+            .accessibilityValue(Text(connectionLabel ?? ""))
+            .buttonStyle(AddressPressStyle())
+            // The page's own title for VoiceOver, so the bar does not hide
+            // where the reader is, while the eye gets the domain.
+            .accessibilityLabel(Text(addressTitle))
+
+            iconButton(
+                systemName: isLoading ? "xmark" : "arrow.clockwise",
+                label: isLoading ? "browser.stop" : "browser.reload",
+                action: onReload
+            )
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoBack)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoForward)
+    }
+
+    private func iconButton(
+        systemName: String,
+        label: LocalizedStringKey,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(ink.opacity(0.85))
+                .frame(width: 32, height: barHeight - 8)
+                // The glyph keeps its slot; the button around it takes the
+                // platform's least touch target, filling the bar's height.
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(GlyphPressStyle())
+        .accessibilityLabel(Text(label))
+    }
+}
+
+// MARK: - Navigation bar
+
+/// The whole navigation bar as one piece: the controls, the address printed
+/// over them, the loading fill inside and the floating glass around. The top
+/// bar and the page menu's last row both use it, so the two cannot drift.
+struct BrowserNavigationBar: View {
+    var canGoBack: Bool
+    var canGoForward: Bool
+    var isLoading: Bool
+    var progress: Double
+    /// The domain (or the prompt on an empty page) the caller draws over the
+    /// buttons, so the label knows where they end.
+    var addressText: String
+    var addressSymbol: String?
+    var addressTitle: String
+    var connectionLabel: String?
+    var addressDimmed: Bool
+    /// The page a load belongs to: a switch starts the fill afresh.
+    var pageID: AnyHashable?
+    /// The measured width the label is laid out against.
+    @Binding var width: CGFloat
+    var onBack: () -> Void
+    var onForward: () -> Void
+    var onAddress: () -> Void
+    var onReload: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.browserInk) private var inkOverride
+    /// The app's ink, or the system's white on a private page.
+    private var ink: Color { inkOverride ?? Palette.ink(scheme) }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var barHeight: CGFloat { MiniBrowserChromeMetrics.navBarHeight }
+
+    var body: some View {
+        BrowserNavigationControls(
+            canGoBack: canGoBack,
+            canGoForward: canGoForward,
+            isLoading: isLoading,
+            addressTitle: addressTitle,
+            connectionLabel: connectionLabel,
+            onBack: onBack,
+            onForward: onForward,
+            onAddress: onAddress,
+            onReload: onReload
+        )
+        .padding(.horizontal, BrowserNavigationControls.barPadding)
+        .frame(height: barHeight)
+        // Drawn over the whole bar, not inside the address button: the
+        // button's frame jumps when back or forward come and go, the label's
+        // place on the bar does not.
+        .overlay(alignment: .leading) {
+            AddressLabel(
+                text: addressText,
+                symbol: addressSymbol,
+                barWidth: width,
+                leadingInset: BrowserNavigationControls.leadingInset(
+                    back: canGoBack, forward: canGoForward
+                ),
+                trailingInset: BrowserNavigationControls.trailingInset,
+                dimmed: addressDimmed
+            )
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoBack)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoForward)
+        }
+        .background {
+            LoadingFill(
+                isLoading: isLoading,
+                progress: progress,
+                tint: ink.opacity(0.1)
+            )
+            // A page brings its own load: nothing carries over a switch.
+            .id(pageID)
+        }
+        .floatingGlassCapsule()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
 // MARK: - Top bar
 
-/// Full-width navigation bar over the page: back, forward, the address and the
-/// reload. Same glass as the dock below.
+/// Full-width navigation bar over the page, as in Safari: back and forward
+/// only while they go somewhere, the domain centred, then the page menu and
+/// the reload. Same glass as the dock below.
 struct MiniBrowserTopBar: View {
     var model: MiniBrowserModel
     var page: OpenPage?
     var pages: OpenPagesStore
     var addressEditing: Bool
+    /// Whether the page menu is open above the bar.
+    var menuOpen = false
+    /// A blank page is sliding in (the dock's plus): the bar beside this one is
+    /// the new page's, even when a next page exists.
+    var revealsNewPage = false
+    var onToggleMenu: () -> Void = {}
     @Binding var isAddressFocused: Bool
     /// How far the swipe between pages has moved the page.
     @Binding var swipeOffset: CGFloat
@@ -1162,36 +1778,46 @@ struct MiniBrowserTopBar: View {
                 closeCircle
             }
         } else {
-            navigationRow
-                .padding(.horizontal, 8)
-                .frame(height: barHeight)
-                .background {
-                    LoadingFill(
-                        isLoading: model.isLoading,
-                        progress: model.estimatedProgress,
-                        tint: ink.opacity(0.1)
-                    )
-                    // A page brings its own load: nothing carries over a switch.
-                    .id(page?.id)
+            BrowserNavigationBar(
+                canGoBack: canGoBack,
+                canGoForward: model.canGoForward,
+                isLoading: model.isLoading,
+                progress: model.estimatedProgress,
+                addressText: addressText,
+                addressSymbol: Self.symbol(for: model.pageError == nil ? model.effectiveURL : nil),
+                addressTitle: accessibilityTitle,
+                connectionLabel: connectionLabel,
+                addressDimmed: model.pageHost.isEmpty,
+                pageID: page?.id,
+                width: $barWidth,
+                onBack: {
+                    if model.canGoBack { model.goBack() } else { onReturnToOpener() }
+                },
+                onForward: { model.goForward() },
+                onAddress: {
+                    guard !swiping, !pulling else { return }
+                    onBeginAddressEdit()
+                },
+                onReload: {
+                    if model.isLoading { model.stopLoading() } else { model.reload() }
                 }
-                .floatingGlassCapsule()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
-                .offset(x: barOffset)
-                .background { peekBars }
-                .simultaneousGesture(swipeGesture)
-                .onChange(of: fingerDown) { _, down in
-                    guard !down else {
-                        swipeLetGo = false
-                        return
-                    }
-                    if pulling, !swipeLetGo {
-                        pulling = false
-                        onPullEnd(PagePullEnd(translation: .zero, velocity: 0, cancelled: true))
-                    }
-                    guard swiping, !swipeLetGo else { return }
-                    swiping = false
-                    onSwipeEnd(PageSwipeEnd(target: .stay, direction: swipeOffset < 0 ? -1 : 1, velocity: 0))
+            )
+            .offset(x: barOffset)
+            .background { peekBars }
+            .simultaneousGesture(swipeGesture)
+            .onChange(of: fingerDown) { _, down in
+                guard !down else {
+                    swipeLetGo = false
+                    return
                 }
+                if pulling, !swipeLetGo {
+                    pulling = false
+                    onPullEnd(PagePullEnd(translation: .zero, velocity: 0, cancelled: true))
+                }
+                guard swiping, !swipeLetGo else { return }
+                swiping = false
+                onSwipeEnd(PageSwipeEnd(target: .stay, direction: swipeOffset < 0 ? -1 : 1, velocity: 0))
+            }
         }
     }
 
@@ -1217,9 +1843,9 @@ struct MiniBrowserTopBar: View {
                 if let previous = neighbours.previous {
                     peekBar(previous).offset(x: barOffset - barSpan)
                 }
-                if let next = neighbours.next {
+                if let next = neighbours.next, !revealsNewPage {
                     peekBar(next).offset(x: barOffset + barSpan)
-                } else if offersNewPage, barOffset < 0 {
+                } else if offersNewPage || revealsNewPage, barOffset < 0 {
                     newPagePill
                 }
             }
@@ -1244,39 +1870,39 @@ struct MiniBrowserTopBar: View {
     /// when the swipe ends, the real bar takes over without a visible change.
     private func peekBar(_ page: OpenPage) -> some View {
         let peek = page.model
-        return HStack(spacing: 6) {
-            peekGlyph("chevron.backward", enabled: peek.canGoBack || page.openerID != nil)
-            peekGlyph("chevron.forward", enabled: peek.canGoForward)
-            HStack(spacing: 8) {
-                Group {
-                    if let url = page.url, url.scheme == "http" || url.scheme == "https" {
-                        Favicon(urlString: url.absoluteString, size: 16)
-                    } else {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(ink.opacity(0.55))
-                    }
-                }
-                .frame(width: 22, height: 22)
-                Text(page.url == nil ? String(localized: "browser.search_placeholder") : page.title)
-                    .zenFont(16, weight: .semibold, design: .rounded)
-                    .foregroundStyle(ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 0)
+        let url = page.url
+        let back = peek.canGoBack || page.openerID != nil
+        return HStack(spacing: Self.glyphSpacing) {
+            if back {
+                peekGlyph("chevron.backward")
             }
-            peekGlyph("arrow.clockwise", enabled: true)
+            if peek.canGoForward {
+                peekGlyph("chevron.forward")
+            }
+            Spacer(minLength: 0)
+            peekGlyph("arrow.clockwise")
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Self.barPadding)
         .frame(width: barWidth, height: barHeight)
+        .overlay(alignment: .leading) {
+            AddressLabel(
+                text: url.map(Self.domain(of:)) ?? String(localized: "browser.search_placeholder"),
+                symbol: Self.symbol(for: url),
+                barWidth: barWidth,
+                leadingInset: Self.leadingInset(back: back, forward: peek.canGoForward),
+                trailingInset: Self.trailingInset,
+                dimmed: url == nil
+            )
+        }
         .floatingGlassCapsule()
         .allowsHitTesting(false)
     }
 
-    private func peekGlyph(_ systemName: String, enabled: Bool) -> some View {
+    private func peekGlyph(_ systemName: String, upright: Bool = false) -> some View {
         Image(systemName: systemName)
             .font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(ink.opacity(enabled ? 0.85 : 0.3))
+            .rotationEffect(.degrees(upright ? 90 : 0))
+            .foregroundStyle(ink.opacity(0.85))
             .frame(width: 32, height: barHeight - 8)
             // The same 44pt slot the real bar's glyphs take, so the bar that
             // slides in matches the one it replaces.
@@ -1293,14 +1919,15 @@ struct MiniBrowserTopBar: View {
                 if !swiping, !pulling {
                     // Up with the bar belongs to the pages, the way the home
                     // bar opens the app switcher. Sideways switches pages.
-                    if height < 0, abs(height) > abs(width) {
+                    switch BrowserChromeGestures.classify(value.translation, allowsUp: true) {
+                    case .up:
                         pulling = true
                         pullOrigin = value.translation
                         onPullStart()
-                    } else if abs(width) > abs(height) * 1.2 {
+                    case .sideways:
                         swiping = true
                         onSwipeStart()
-                    } else {
+                    case .none:
                         return
                     }
                 }
@@ -1357,111 +1984,69 @@ struct MiniBrowserTopBar: View {
             }
     }
 
-    private var navigationRow: some View {
-        HStack(spacing: 6) {
-            iconButton(
-                systemName: "chevron.backward",
-                label: "browser.back",
-                enabled: model.canGoBack || page?.openerID != nil
-            ) {
-                if model.canGoBack { model.goBack() } else { onReturnToOpener() }
-            }
-            iconButton(systemName: "chevron.forward", label: "browser.forward", enabled: model.canGoForward) {
-                model.goForward()
-            }
+    private var canGoBack: Bool { model.canGoBack || page?.openerID != nil }
 
-            Button {
-                guard !swiping, !pulling else { return }
-                onBeginAddressEdit()
-            } label: {
-                HStack(spacing: 8) {
-                    siteIcon
-                    Text(displayTitle)
-                        .zenFont(16, weight: .semibold, design: .rounded)
-                        .foregroundStyle(ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            // The icon is the only sign of an encrypted page, so VoiceOver
-            // hears it too (Android's padlock says the same to TalkBack).
-            .accessibilityValue(Text(connectionLabel ?? ""))
-            .buttonStyle(AddressPressStyle())
-            // The page's own title, so the collapsed bar does not hide where
-            // the reader is; only an empty title falls back to the prompt.
-            .accessibilityLabel(
-                Text(displayTitle.isEmpty ? String(localized: "browser.search_placeholder") : displayTitle)
-            )
+    /// The bar's layout, so the label can know where the buttons end without
+    /// measuring them: a measured frame arrives a frame late and the label
+    /// would jump while back or forward fade.
+    static let barPadding = BrowserNavigationControls.barPadding
+    static let glyphSpacing = BrowserNavigationControls.glyphSpacing
+    static let glyphSlot = BrowserNavigationControls.glyphSlot
+    /// Back and forward, each only when it is shown.
+    static func leadingInset(back: Bool, forward: Bool) -> CGFloat {
+        BrowserNavigationControls.leadingInset(back: back, forward: forward)
+    }
+    /// The reload; the menu lives in the dock.
+    static let trailingInset = BrowserNavigationControls.trailingInset
 
-            iconButton(
-                systemName: model.isLoading ? "xmark" : "arrow.clockwise",
-                label: model.isLoading ? "browser.stop" : "browser.reload",
-                enabled: true
-            ) {
-                if model.isLoading { model.stopLoading() } else { model.reload() }
-            }
+    /// The domain, the way Safari prints it, or the prompt on an empty page.
+    private var addressText: String { Self.addressText(for: model) }
+
+    static func addressText(for model: MiniBrowserModel) -> String {
+        guard let url = model.effectiveURL, !model.pageHost.isEmpty else {
+            return String(localized: "browser.search_placeholder")
         }
+        return domain(of: url)
     }
 
-    private var displayTitle: String {
+    private var accessibilityTitle: String { Self.accessibilityTitle(for: model) }
+
+    static func accessibilityTitle(for model: MiniBrowserModel) -> String {
         let title = model.pageTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { return title }
         let host = model.pageHost
         return host.isEmpty ? String(localized: "browser.search_placeholder") : host
     }
 
+    /// The host without a leading "www.", as Safari shows it.
+    static func domain(of url: URL) -> String {
+        guard let host = url.host, !host.isEmpty else { return url.absoluteString }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// An open padlock for an unencrypted page, the magnifier for an empty one,
+    /// nothing for an encrypted page: the domain alone says enough there.
+    static func symbol(for url: URL?) -> String? {
+        switch url?.scheme?.lowercased() {
+        case "https": return nil
+        case "http": return "lock.open"
+        case nil: return "magnifyingglass"
+        default: return nil
+        }
+    }
+
     /// Whether the page came over an encrypted connection, for VoiceOver.
     /// An error page (a bad certificate among them) made no connection to
     /// vouch for, so it says nothing.
-    private var connectionLabel: String? {
+    private var connectionLabel: String? { Self.connectionLabel(for: model) }
+
+    static func connectionLabel(for model: MiniBrowserModel) -> String? {
         guard model.pageError == nil else { return nil }
         switch model.effectiveURL?.scheme?.lowercased() {
         case "https": return String(localized: "browser.connection_secure")
         case "http": return String(localized: "browser.connection_insecure")
         default: return nil
         }
-    }
-
-    private var siteIcon: some View {
-        Group {
-            if let url = model.effectiveURL, url.scheme?.lowercased() == "http" {
-                // An unencrypted page must not look like a trusted one: an
-                // open padlock instead of its icon, as on Android.
-                Image(systemName: "lock.open")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(ink.opacity(0.85))
-            } else if let url = model.effectiveURL, url.scheme == "https" {
-                Favicon(urlString: url.absoluteString, size: 16)
-            } else {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(ink.opacity(0.55))
-            }
-        }
-        .frame(width: 22, height: 22)
-    }
-
-    private func iconButton(
-        systemName: String,
-        label: LocalizedStringKey,
-        enabled: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(ink.opacity(enabled ? 0.85 : 0.3))
-                .frame(width: 32, height: barHeight - 8)
-                // The glyph keeps its slot; the button around it takes the
-                // platform's least touch target, filling the bar's height.
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(GlyphPressStyle())
-        .disabled(!enabled)
-        .accessibilityLabel(Text(label))
     }
 
     private var editor: some View {
@@ -1602,6 +2187,77 @@ private extension BlockingCard {
     }
 }
 
+/// The domain in the navigation bar, drawn over the whole bar. It sits in the
+/// middle of the bar, as in Safari, so back appearing beside it does not push
+/// it around; only when the buttons leave too little room does it slide
+/// aside. A domain too long for the space fades out at its end instead of
+/// breaking off with "…". Its space comes in as insets from the bar's edges,
+/// worked out from which buttons show, so it moves in the same animation as
+/// the buttons rather than a frame after them.
+struct AddressLabel: View {
+    let text: String
+    let symbol: String?
+    let barWidth: CGFloat
+    /// Where the buttons on either side end, from the bar's edges.
+    let leadingInset: CGFloat
+    let trailingInset: CGFloat
+    /// The prompt on an empty page is quieter than a real domain.
+    var dimmed = false
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var contentWidth: CGFloat = 0
+
+    /// How long the fade at the end is.
+    private let fadeLength: CGFloat = 28
+
+    private var areaWidth: CGFloat { max(0, barWidth - leadingInset - trailingInset) }
+    private var overflows: Bool { contentWidth > areaWidth + 0.5 }
+
+    /// Where the text starts on the bar: centred while it fits there, else as
+    /// close to that as its space allows.
+    private var x: CGFloat {
+        guard !overflows else { return leadingInset }
+        let centred = (barWidth - contentWidth) / 2
+        return min(max(centred, leadingInset), barWidth - trailingInset - contentWidth)
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.6))
+            }
+            Text(verbatim: text)
+                .zenFont(16, weight: .semibold, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(dimmed ? 0.55 : 1))
+                .lineLimit(1)
+        }
+        .fixedSize()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+        .offset(x: x)
+        .frame(width: barWidth, alignment: .leading)
+        // Only the space between the buttons shows text; past its end it fades.
+        .mask(alignment: .leading) {
+            LinearGradient(
+                stops: overflows
+                    ? [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: max(0, 1 - fadeLength / max(areaWidth, 1))),
+                        .init(color: .clear, location: 1),
+                    ]
+                    : [.init(color: .black, location: 0), .init(color: .black, location: 1)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: areaWidth)
+            .offset(x: leadingInset)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Its content at its own height while it fits above the bar, a scroll view
 /// of the height that is left once it does not. In portrait the menu and the
 /// suggestions always fit; on an iPhone held sideways, more so with the
@@ -1621,5 +2277,17 @@ private struct ScrollsWhenTall<Content: View>: View {
             .scrollBounceBehavior(.basedOnSize)
             .defaultScrollAnchor(anchor)
         }
+    }
+}
+
+
+private extension View {
+    /// A card or tile inside the page menu: a flat grey fill on a big
+    /// continuous corner, with no rim, over the menu's glass.
+    func menuCard(_ scheme: ColorScheme) -> some View {
+        background(
+            scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+        )
     }
 }

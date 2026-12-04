@@ -35,7 +35,7 @@ fun ZenPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Mod
     ) {
         Text(
             text = text,
-            // Paper on the dark brand, near-black on the light dark-mode brand.
+            // White on the dark brand, black on the pale dark-mode brand.
             color = zen.paper,
             fontSize = 17.sp,
             fontWeight = FontWeight.SemiBold,

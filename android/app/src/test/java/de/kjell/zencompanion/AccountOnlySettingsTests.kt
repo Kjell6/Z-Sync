@@ -15,11 +15,13 @@ class AccountOnlySettingsTests {
     fun accountRowsAreGoneSignedOut() {
         assertFalse(AccountOnlySettings.showsSaveKind(signedIn = false))
         assertFalse(AccountOnlySettings.showsEssentialsColumns(signedIn = false))
+        assertFalse(AccountOnlySettings.showsSpacesFullScreen(signedIn = false))
     }
 
     @Test
     fun accountRowsAreThereSignedIn() {
         assertTrue(AccountOnlySettings.showsSaveKind(signedIn = true))
         assertTrue(AccountOnlySettings.showsEssentialsColumns(signedIn = true))
+        assertTrue(AccountOnlySettings.showsSpacesFullScreen(signedIn = true))
     }
 }

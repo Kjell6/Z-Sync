@@ -19,17 +19,18 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -51,16 +52,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.webkit.WebViewFeature
 import com.google.mlkit.nl.translate.TranslateLanguage
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.EssentialsColumns
+import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngines
-import de.kjell.zencompanion.data.ToolbarPlacement
 import de.kjell.zencompanion.data.TranslationSettings
 import de.kjell.zencompanion.ui.PreferencesState
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageEnglishName
@@ -76,14 +78,15 @@ import de.kjell.zencompanion.ui.theme.ZenMenuCheck
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
+import de.kjell.zencompanion.ui.theme.ZenType
 
-/** Small uppercase label above a card. */
+/** Small label above a card: 13.5 semibold rounded, iOS `SettingsSection`. */
 @Composable
 internal fun SettingsSectionLabel(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = LocalZenColors.current.ink.copy(alpha = 0.4f),
+        style = ZenType.rounded(13.5f, FontWeight.SemiBold),
+        color = LocalZenColors.current.ink.copy(alpha = 0.62f),
         modifier = Modifier.padding(start = 4.dp),
     )
 }
@@ -144,7 +147,7 @@ internal fun SettingsTranslationBody() {
     var language by remember { mutableStateOf(TranslationSettings.targetLanguage(context)) }
     var auto by remember { mutableStateOf(TranslationSettings.autoEnabled(context)) }
     var choosingLanguage by remember { mutableStateOf(false) }
-    // Read through the composition, so a locale change recomposes the list.
+    // The phone's own language, read observably so a locale change recomposes.
     val phoneLanguage = LocalConfiguration.current.locales[0].language
     // Every model ML Kit has, named the same way on every phone.
     val languages = remember {
@@ -224,15 +227,15 @@ internal fun SettingsTranslationBody() {
 
     Text(
         text = stringResource(R.string.settings_translation_footer),
-        style = MaterialTheme.typography.labelSmall,
-        color = LocalZenColors.current.ink.copy(alpha = 0.45f),
+        style = ZenType.rounded(13, FontWeight.Normal),
+        color = LocalZenColors.current.ink.copy(alpha = 0.6f),
         modifier = Modifier.padding(start = 4.dp),
     )
 }
 
 /**
  * The Search sub-screen: every engine in one list (custom ones with a delete
- * button), adding a new one, and whether the app opens into a search tab.
+ * button) and adding a new one.
  */
 @Composable
 internal fun SettingsSearchBody(
@@ -240,7 +243,6 @@ internal fun SettingsSearchBody(
     onSetSearchEngine: (SearchEngine) -> Unit,
     onDeleteSearchEngine: (String) -> Unit,
     onOpenAddSearchEngine: () -> Unit,
-    onSetOpenIntoSearch: (Boolean) -> Unit,
 ) {
     val customIds = preferences.customSearchEngines.map { it.id }.toSet()
     val engines = SearchEngines.builtIn + preferences.customSearchEngines
@@ -301,16 +303,6 @@ internal fun SettingsSearchBody(
             )
         }
     }
-
-    ZenListGroup {
-        ZenSwitchListItem(
-            headline = stringResource(R.string.settings_open_into_search),
-            supportingText = stringResource(R.string.settings_open_into_search_subtitle),
-            icon = Icons.Outlined.Keyboard,
-            checked = preferences.openIntoSearch,
-            onCheckedChange = onSetOpenIntoSearch,
-        )
-    }
 }
 
 /**
@@ -325,6 +317,9 @@ internal fun SettingsPagesBody(
     onSetPeekSpaceTabs: (Boolean) -> Unit,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
     onSetAlwaysOpenExternally: (Boolean) -> Unit,
+    onSetForceDark: (Boolean) -> Unit,
+    onSetForceDarkSchedule: (ForceDarkSchedule) -> Unit,
+    onSetBrowserMinimalMode: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     // Asked in the role dialog or in the Settings app, so the rows update as
@@ -391,6 +386,16 @@ internal fun SettingsPagesBody(
     }
 
     ZenListGroup {
+        ZenSwitchListItem(
+            headline = stringResource(R.string.settings_minimal_mode),
+            supportingText = stringResource(R.string.settings_minimal_mode_subtitle),
+            icon = Icons.Outlined.ViewAgenda,
+            checked = preferences.browserMinimalMode,
+            onCheckedChange = onSetBrowserMinimalMode,
+        )
+    }
+
+    ZenListGroup {
         // Read and written straight away: the browser asks it on every tap.
         var askBeforeApps by remember { mutableStateOf(BrowserSettings.askBeforeOpeningApps(context)) }
         ZenSwitchListItem(
@@ -420,6 +425,52 @@ internal fun SettingsPagesBody(
             isDefault = isDefaultBrowser,
             onRequestDefault = { browserRoleLauncher.launch(DefaultBrowser.requestIntent(context)) },
         )
+    }
+
+    ZenListGroup {
+        ZenSwitchListItem(
+            headline = stringResource(R.string.settings_force_dark),
+            supportingText = stringResource(R.string.settings_force_dark_subtitle),
+            icon = Icons.Outlined.DarkMode,
+            checked = preferences.forceDark,
+            onCheckedChange = onSetForceDark,
+        )
+
+        // The schedule only means something while the forcing is on.
+        if (preferences.forceDark) {
+            var scheduleExpanded by remember { mutableStateOf(false) }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                SettingsMenuRow(
+                    title = stringResource(R.string.settings_force_dark_when),
+                    value = preferences.forceDarkSchedule.label(),
+                    icon = Icons.Outlined.Contrast,
+                    onClick = { scheduleExpanded = true },
+                )
+                Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+                    ZenMenu(
+                        expanded = scheduleExpanded,
+                        onDismissRequest = { scheduleExpanded = false },
+                    ) {
+                        val options = ForceDarkSchedule.entries
+                        ZenMenuGroup(index = 0, count = 1) {
+                            options.forEachIndexed { index, option ->
+                                ZenSelectableMenuItem(
+                                    selected = option == preferences.forceDarkSchedule,
+                                    onClick = {
+                                        onSetForceDarkSchedule(option)
+                                        scheduleExpanded = false
+                                    },
+                                    text = { Text(option.label()) },
+                                    index = index,
+                                    count = options.size,
+                                    selectedLeadingIcon = { ZenMenuCheck() },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -497,81 +548,45 @@ private fun SettingsNavRow(
     )
 }
 
-/** "Layout": how the essentials grid and the action bar look. */
+/** "Layout": how the essentials grid looks. */
 @Composable
 internal fun SettingsLayoutSection(
     signedIn: Boolean,
     preferences: PreferencesState,
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
-    onSetToolbarPlacement: (ToolbarPlacement) -> Unit,
 ) {
+    // The grid only exists with an account; signed out the section would be empty.
+    if (!AccountOnlySettings.showsEssentialsColumns(signedIn)) return
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsSectionLabel(stringResource(R.string.settings_layout_section))
 
         ZenListGroup {
             var columnsExpanded by remember { mutableStateOf(false) }
-            var toolbarExpanded by remember { mutableStateOf(false) }
             val columns = preferences.essentialsColumns
-            val toolbar = preferences.toolbarPlacement
-
-            // The grid only exists with an account; the toolbar placement
-            // shapes the signed-out home too, so that row always stays.
-            if (AccountOnlySettings.showsEssentialsColumns(signedIn)) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    SettingsMenuRow(
-                        title = stringResource(R.string.settings_essentials_columns),
-                        value = columns.label(),
-                        icon = Icons.Outlined.GridView,
-                        onClick = { columnsExpanded = true },
-                    )
-                    Box(modifier = Modifier.align(Alignment.BottomEnd)) {
-                        ZenMenu(
-                            expanded = columnsExpanded,
-                            onDismissRequest = { columnsExpanded = false },
-                        ) {
-                            val options = EssentialsColumns.entries
-                            ZenMenuGroup(index = 0, count = 1) {
-                                options.forEachIndexed { index, option ->
-                                    ZenSelectableMenuItem(
-                                        selected = option == columns,
-                                        onClick = {
-                                            onSetEssentialsColumns(option)
-                                            columnsExpanded = false
-                                        },
-                                        text = { Text(option.label()) },
-                                        index = index,
-                                        count = options.size,
-                                        selectedLeadingIcon = { ZenMenuCheck() },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
             Box(modifier = Modifier.fillMaxWidth()) {
                 SettingsMenuRow(
-                    title = stringResource(R.string.settings_toolbar),
-                    value = stringResource(toolbar.labelRes()),
-                    icon = Icons.Outlined.SwapVert,
-                    onClick = { toolbarExpanded = true },
+                    title = stringResource(R.string.settings_essentials_columns),
+                    value = columns.label(),
+                    icon = Icons.Outlined.GridView,
+                    onClick = { columnsExpanded = true },
                 )
                 Box(modifier = Modifier.align(Alignment.BottomEnd)) {
                     ZenMenu(
-                        expanded = toolbarExpanded,
-                        onDismissRequest = { toolbarExpanded = false },
+                        expanded = columnsExpanded,
+                        onDismissRequest = { columnsExpanded = false },
                     ) {
-                        val options = ToolbarPlacement.entries
+                        val options = EssentialsColumns.entries
                         ZenMenuGroup(index = 0, count = 1) {
                             options.forEachIndexed { index, option ->
                                 ZenSelectableMenuItem(
-                                    selected = option == toolbar,
+                                    selected = option == columns,
                                     onClick = {
-                                        onSetToolbarPlacement(option)
-                                        toolbarExpanded = false
+                                        onSetEssentialsColumns(option)
+                                        columnsExpanded = false
                                     },
-                                    text = { Text(stringResource(option.labelRes())) },
+                                    text = { Text(option.label()) },
                                     index = index,
                                     count = options.size,
                                     selectedLeadingIcon = { ZenMenuCheck() },
@@ -678,12 +693,16 @@ private fun KeptPageLifetime.label(): String = stringResource(
 )
 
 @Composable
+private fun ForceDarkSchedule.label(): String = stringResource(
+    when (this) {
+        ForceDarkSchedule.ALWAYS -> R.string.settings_force_dark_always
+        ForceDarkSchedule.WHEN_DEVICE_DARK -> R.string.settings_force_dark_device_dark
+    },
+)
+
+@Composable
 private fun EssentialsColumns.label(): String = when (this) {
     EssentialsColumns.AUTOMATIC -> stringResource(R.string.settings_essentials_columns_automatic)
     else -> storageValue
 }
 
-private fun ToolbarPlacement.labelRes(): Int = when (this) {
-    ToolbarPlacement.TOP -> R.string.settings_toolbar_top
-    ToolbarPlacement.BOTTOM -> R.string.settings_toolbar_bottom
-}

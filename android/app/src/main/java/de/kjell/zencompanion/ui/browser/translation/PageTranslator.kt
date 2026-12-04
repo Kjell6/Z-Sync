@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URI
 import java.util.Locale
 
@@ -157,6 +158,14 @@ enum class PageTranslationTrigger {
 private const val LanguageIdRetryDelayMs = 2_000L
 
 /**
+ * How long the language packs may take before the run gives up. This is only
+ * the safety net for a network that drops mid-download: an offline phone is
+ * answered at once by the packs themselves, and two ~30 MB models may honestly
+ * take minutes on a slow connection, so the cap is generous.
+ */
+const val PageTranslationDownloadTimeoutMs = 120_000L
+
+/**
  * One page's translation, from the tap on "Translate page" to "Show original".
  *
  * The page script owns the schedule: it reads the page, starts a run and asks
@@ -218,6 +227,11 @@ class PageTranslator(
     private val isFinding: () -> Boolean = { false },
     /** Shared by a page's translators, so a pair is asked about once per run. */
     private val automaticDownloads: TranslationDownloadPrompts = TranslationDownloadPrompts(),
+    /**
+     * How long both packs may take before the download is taken for failed.
+     * A test shrinks it; the reader waits at most this long offline.
+     */
+    private val downloadTimeoutMs: Long = PageTranslationDownloadTimeoutMs,
 ) {
     private val _state = MutableStateFlow<PageTranslationState>(PageTranslationState.Idle)
     val state: StateFlow<PageTranslationState> = _state.asStateFlow()
@@ -238,10 +252,15 @@ class PageTranslator(
     /**
      * The page's requests still to be delivered, by request id, with the run
      * each belongs to. The page script is not trusted to keep its own budget:
-     * a page of its own could ask for more than [PageTranslationMaxInFlight]
-     * requests at once or repeat an id, and every answer is a write of its own.
+     * a page of its own could repeat an id, and every answer is a write of its
+     * own. A request over the budget is made to wait for a slot, never dropped:
+     * the page has already counted it as open, so an answer that never comes
+     * would leave its units in flight for ever.
      */
     private val requestsInFlight = HashMap<Int, Int>()
+
+    /** How many page requests this side works on at once; see [requestsInFlight]. */
+    private val requestSlots = Semaphore(PageTranslationMaxInFlight)
 
     /** The reader asked for the original: automatic translation stays off this document. */
     private var optedOut = false
@@ -581,12 +600,18 @@ class PageTranslator(
         _state.value = PageTranslationState.Downloading
         scope.launch {
             val ok = try {
-                packs.download(needs.sourceLang)
-                // A run the reader ended while the first pack downloaded must
-                // not start the second: the new state has no use for it.
-                if (current != run) return@launch
-                packs.download(needs.targetLang)
-                true
+                // ML Kit has no answer to "offline" for a model download: the
+                // task it hands back can stay pending for ever. A timeout is
+                // the failure path the menu needs, so the run ends and the
+                // page stays as it was, as it does on iOS.
+                withTimeoutOrNull(downloadTimeoutMs) {
+                    packs.download(needs.sourceLang)
+                    // A run the reader ended while the first pack downloaded must
+                    // not start the second: the new state has no use for it.
+                    if (current != run) return@withTimeoutOrNull false
+                    packs.download(needs.targetLang)
+                    true
+                } ?: false
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -694,14 +719,19 @@ class PageTranslator(
         if (run != this.run || texts.isEmpty()) return
         val job = this.job ?: return
         val current = run
-        // The page is not trusted with its own budget: at most
-        // [PageTranslationMaxInFlight] requests may be outstanding at once, and
-        // an id already in flight is not the page's to ask again.
-        if (requestsInFlight.size >= PageTranslationMaxInFlight) return
+        // The same request id twice is not the page's to ask: every index of a
+        // request is answered once, and a second send would answer them again.
         if (requestsInFlight.put(request, current) != null) return
         job.scope.launch {
             try {
-                translateRequest(current, job, request, texts)
+                // The page frees a request slot inside its own `deliver`, this
+                // side only once that call has returned, so a request can look
+                // over budget here while the page already counts it as open.
+                // Waiting for a slot answers it a moment later; dropping it
+                // would leave its units in flight for ever — the page's
+                // `ready` would never come and the menu would sit on "Cancel
+                // translation" while the page looks translated.
+                requestSlots.withPermit { translateRequest(current, job, request, texts) }
             } finally {
                 // Only this run's slot: a newer run may have taken the same id.
                 if (requestsInFlight[request] == current) requestsInFlight.remove(request)

@@ -16,9 +16,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,25 +39,40 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.EssentialsColumns
-import de.kjell.zencompanion.data.ToolbarPlacement
+import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserState
 import de.kjell.zencompanion.ui.components.ZenSpaceGradientBackground
+import de.kjell.zencompanion.ui.components.ZenSpaceSwipeBackground
 import de.kjell.zencompanion.ui.sheets.SyncSetupSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenTheme
 
+/** Least air between the home screen's last row and the screen edge. */
+private val HomeMinBottomGap = 16.dp
+
+/**
+ * Navigation-bar padding with a floor: when the gesture bar is hidden the
+ * inset is 0 and the last row would sit flush on the screen edge (#111).
+ */
+@Composable
+internal fun Modifier.homeBottomBarPadding(): Modifier =
+    windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets(bottom = HomeMinBottomGap)))
+
 /**
  * Native Material 3 Spaces Browser Screen.
- * Action bar: History card | Search card | Settings card (essentials look),
- * rendered above the essentials grid or below the space switcher, per
- * [toolbarPlacement]. Bottom: space switcher + disclaimer. Refresh via
+ * The essentials grid and the space switcher, without a top action bar: the
+ * browser's own chrome carries History and Settings now. Refresh via
  * pull-to-refresh.
  *
  * Signed out it keeps the same layout: the account's content is a skeleton in
  * its real shape and [SignedOutHome]'s card starts the sign-in flow.
+ *
+ * The browser is the app's screen now and lies over this one as a card, so the
+ * content starts after the strip the card covers.
  */
 @Composable
 fun SpacesBrowserScreen(
@@ -59,7 +81,6 @@ fun SpacesBrowserScreen(
     isDemo: Boolean,
     state: BrowserState,
     essentialsColumns: EssentialsColumns,
-    toolbarPlacement: ToolbarPlacement,
     @StringRes sessionNotice: Int? = null,
     onSignIn: () -> Unit = {},
     onOpenSignInHelp: () -> Unit = {},
@@ -70,17 +91,37 @@ fun SpacesBrowserScreen(
     onRenameTab: (String, String) -> Unit,
     onMoveTab: (String, String, String?) -> Unit,
     onPinTab: (String, String) -> Unit,
-    onOpenAccount: () -> Unit,
     onOpenBrowser: (url: String?, title: String?) -> Unit = { _, _ -> },
-    onOpenActivity: () -> Unit = {},
-    pageCount: Int = 0,
-    onOpenPages: () -> Unit = {},
     onDismissSyncSetupHint: () -> Unit = {},
+    /** Width of the browser card that covers the spaces while it is open. */
+    contentStartInset: Dp = 0.dp,
+    modifier: Modifier = Modifier,
 ) {
     val spaces = state.snapshot.spaces
     val currentTheme = spaces.getOrNull(state.selectedIndex)?.theme
     var showSyncSetup by remember { mutableStateOf(false) }
-    val isDark = currentTheme?.isDarkTheme ?: isSystemInDarkTheme()
+    val systemDark = isSystemInDarkTheme()
+    val isDark = currentTheme?.isDarkTheme ?: systemDark
+    // Owned here, not in the pager, so the background below can read the live
+    // offset and blend with the finger. Created on the first composition, when
+    // the cached snapshot (and the restored index) is already in state.
+    val pagerState = rememberPagerState(
+        initialPage = state.selectedIndex.coerceIn(0, (spaces.size - 1).coerceAtLeast(0)),
+        initialPageOffsetFraction = 0f,
+        pageCount = { spaces.size },
+    )
+    // The live pager position, and with it the background blend and the
+    // essentials' lift. Kept as a State so only the background and the
+    // essentials read it: the rest of the screen does not recompose per frame
+    // while a swipe is in flight.
+    val swipe = remember(pagerState, spaces) {
+        derivedStateOf {
+            spaceSwipePosition(
+                pagerState.currentPage + pagerState.currentPageOffsetFraction,
+                spaces.size,
+            )
+        }
+    }
     // Resolved once per snapshot so adjacent pages are compared by their
     // effective essentials grid, not just by container guid.
     val essentialsBySpace = remember(state.snapshot) {
@@ -88,32 +129,23 @@ fun SpacesBrowserScreen(
             space.id to state.snapshot.essentialsFor(space)
         }
     }
-    // Single definition of the bar; the placement decides which edge renders it.
-    val actionBar: @Composable () -> Unit = {
-        Box(Modifier.widthIn(max = ZenLayout.MaxContentWidth)) {
-        ActionBar(
-            onOpenBrowser = onOpenBrowser,
-            onOpenActivity = onOpenActivity,
-            onOpenAccount = onOpenAccount,
-            pageCount = pageCount,
-            onOpenPages = onOpenPages,
-            // The synced history needs an account: no card signed out.
-            activityEnabled = signedIn,
-            // Toward the screen edge when the bar is the last row: the
-            // navigation-bar inset is the only gap, so no extra padding.
-            bottomPadding = if (toolbarPlacement == ToolbarPlacement.BOTTOM) 0.dp else 6.dp,
-        )
-        }
-    }
 
-    Box(Modifier.fillMaxSize()) {
-        // Gradient background follows the selected space and stays stable across theme toggles
-        ZenSpaceGradientBackground(theme = currentTheme, darkenDots = isDark)
+    Box(modifier.fillMaxSize()) {
+        SpacesBackdrop(
+            swipe = swipe,
+            spaces = spaces,
+            systemDark = systemDark,
+            settledTheme = currentTheme,
+            settledIsDark = isDark,
+        )
 
         ZenTheme(darkTheme = isDark) {
             Column(
                 Modifier
                     .fillMaxSize()
+                    // The browser card covers the leading strip: the content
+                    // starts after it, the background keeps the full screen.
+                    .padding(start = contentStartInset)
                     .statusBarsPadding(),
                 verticalArrangement = Arrangement.SpaceBetween,
                 // On a tablet or an unfolded foldable the content keeps to a
@@ -129,15 +161,17 @@ fun SpacesBrowserScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(LocalZenColors.current.lift.copy(alpha = 0.65f))
+                            // A faint veil of the theme's own ink. `lift` already
+                            // carries its alpha (6% light, 7% dark); copying a new
+                            // alpha onto it turned it into a 65% white band over a
+                            // dark space, washing the ink out with it.
+                            .background(LocalZenColors.current.lift)
                             .padding(horizontal = 20.dp, vertical = 8.dp),
                     )
                 }
                 if (!signedIn) {
                     SignedOutHome(
                         essentialsColumns = essentialsColumns,
-                        toolbarPlacement = toolbarPlacement,
-                        actionBar = actionBar,
                         sessionNotice = sessionNotice,
                         onSignIn = onSignIn,
                         onOpenHelp = onOpenSignInHelp,
@@ -147,9 +181,6 @@ fun SpacesBrowserScreen(
                             .widthIn(max = ZenLayout.MaxContentWidth),
                     )
                 } else if (spaces.isEmpty()) {
-                    if (toolbarPlacement == ToolbarPlacement.TOP) {
-                        actionBar()
-                    }
                     Spacer(Modifier.weight(1f))
                     if (state.zeroSpaces) {
                         ZeroSpacesHelp(
@@ -166,10 +197,6 @@ fun SpacesBrowserScreen(
                     }
                     Spacer(Modifier.weight(1f))
                 } else {
-                    if (toolbarPlacement == ToolbarPlacement.TOP) {
-                        actionBar()
-                    }
-
                     androidx.compose.animation.AnimatedVisibility(
                         visible = state.showSyncSetupHint,
                         enter = fadeIn(),
@@ -204,16 +231,18 @@ fun SpacesBrowserScreen(
                             onMoveTab = onMoveTab,
                             onPinTab = onPinTab,
                             onOpenUrl = { url, title -> onOpenBrowser(url, title) },
+                            pagerState = pagerState,
+                            swipe = swipe,
+                            systemDark = systemDark,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
 
-                // Bottom: Space Switcher (+ action bar when placed low). The
-                // disclaimer that used to sit here lives in Settings (About);
-                // repeating it on the home screen only cost a row of height.
-                // Signed out the switcher is part of the skeleton, so nothing
-                // goes below the content.
+                // Bottom: the space switcher. The disclaimer that used to sit
+                // here lives in Settings (About); repeating it on the home
+                // screen only cost a row of height. Signed out the switcher is
+                // part of the skeleton, so nothing goes below the content.
                 if (signedIn) {
                     if (spaces.isNotEmpty()) {
                         Column(
@@ -232,14 +261,8 @@ fun SpacesBrowserScreen(
                                 selectedIndex = state.selectedIndex,
                                 onSelect = onSelectSpace,
                             )
-                            if (toolbarPlacement == ToolbarPlacement.BOTTOM) {
-                                actionBar()
-                            }
                         }
                     } else {
-                        if (toolbarPlacement == ToolbarPlacement.BOTTOM) {
-                            actionBar()
-                        }
                         Spacer(Modifier.homeBottomBarPadding())
                     }
                 }
@@ -257,6 +280,37 @@ fun SpacesBrowserScreen(
             },
         )
     }
+}
+
+/**
+ * The backdrop for the live pager position: the two spaces the swipe sits
+ * between, blended by how far the finger has carried the page. Reads [swipe]
+ * in its own composition, so a drag repaints the background without
+ * recomposing the screen in front of it.
+ */
+@Composable
+private fun SpacesBackdrop(
+    swipe: State<SpaceSwipePosition>,
+    spaces: List<ZenSpaces.ZenSpace>,
+    systemDark: Boolean,
+    settledTheme: ZenSpaces.ZenSpaceTheme?,
+    settledIsDark: Boolean,
+) {
+    if (spaces.isEmpty()) {
+        // Nothing to swipe between: the selected space's own backdrop.
+        ZenSpaceGradientBackground(theme = settledTheme, darkenDots = settledIsDark)
+        return
+    }
+    val position = swipe.value
+    val fromTheme = spaces.getOrNull(position.fromIndex)?.theme
+    val toTheme = spaces.getOrNull(position.toIndex)?.theme
+    ZenSpaceSwipeBackground(
+        from = fromTheme,
+        to = toTheme,
+        fromDark = fromTheme?.isDarkTheme ?: systemDark,
+        toDark = toTheme?.isDarkTheme ?: systemDark,
+        fraction = position.fraction,
+    )
 }
 
 /**

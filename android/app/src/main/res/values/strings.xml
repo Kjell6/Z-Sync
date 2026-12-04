@@ -147,20 +147,25 @@
     <string name="settings_search_engine_error_empty_name">Enter a name.</string>
     <string name="settings_search_engine_error_invalid_url">Enter a valid http:// or https:// URL.</string>
     <string name="settings_search_engine_error_missing_placeholder">Add {query} where the search term should go.</string>
-    <string name="settings_open_into_search">Open into search</string>
     <string name="settings_keep_only_chosen">Keep only chosen pages</string>
     <string name="settings_keep_only_chosen_subtitle">Other pages close with the browser</string>
+    <string name="settings_force_dark">Force dark mode</string>
+    <string name="settings_force_dark_subtitle">Darkens websites that have no dark mode of their own</string>
+    <string name="settings_force_dark_when">When</string>
+    <string name="settings_force_dark_always">Always</string>
+    <string name="settings_force_dark_device_dark">When device is dark</string>
     <string name="settings_kept_lifetime">Auto-close</string>
     <string name="settings_kept_lifetime_never">Never</string>
     <string name="settings_kept_lifetime_day">After a day</string>
     <string name="settings_kept_lifetime_week">After a week</string>
     <string name="settings_kept_lifetime_month">After a month</string>
-    <string name="settings_open_into_search_subtitle">Opens a search tab when the app starts</string>
     <string name="settings_external_browser">Open tabs in default browser</string>
     <string name="settings_peek_space_tabs">Preview tabs from spaces</string>
     <string name="settings_peek_space_tabs_subtitle">Tabs you open from a space float above it. Open them as a page only when you need them.</string>
     <string name="settings_ask_before_apps">Ask before opening apps</string>
     <string name="settings_ask_before_apps_subtitle">When off, a tapped link to an app like YouTube opens that app right away.</string>
+    <string name="settings_minimal_mode">Minimal mode</string>
+    <string name="settings_minimal_mode_subtitle">Shows only the lower bar. Back, forward, reload and the address move to the bottom of the ••• menu.</string>
     <string name="settings_default_browser">Default browser</string>
     <string name="settings_default_browser_subtitle">Open links from other apps in Z-Sync</string>
     <string name="settings_default_browser_value">Z-Sync</string>
@@ -170,9 +175,12 @@
     <string name="settings_save_kind_pinned">Pinned tab</string>
     <string name="settings_save_kind_normal">Normal tab</string>
     <string name="settings_save_kind_normal_hint">Turn on “Include unpinned tabs” in Zen’s Settings → Sync to pin as normal tabs.</string>
-    <string name="settings_toolbar">Toolbar position</string>
-    <string name="settings_toolbar_top">Top</string>
-    <string name="settings_toolbar_bottom">Bottom</string>
+    <string name="settings_launch_destination">Open app to</string>
+    <string name="settings_launch_destination_search">New search</string>
+    <string name="settings_launch_destination_tabs">Tab switcher</string>
+    <string name="settings_launch_destination_last_tab">Last tab</string>
+    <string name="settings_launch_destination_spaces">Spaces</string>
+    <string name="settings_spaces_full_screen">Show spaces full screen</string>
     <string name="settings_about_section">About</string>
     <string name="settings_browser_section">Browser</string>
     <string name="settings_search">Search</string>
@@ -199,9 +207,7 @@
     <string name="browser_normal">Normal tab</string>
     <string name="browser_open_in_browser">Open in external browser</string>
     <string name="browser_close">Close</string>
-    <string name="browser_error_offline_title">You\'re offline</string>
-    <string name="browser_error_offline_message">The page loads by itself once you\'re back online.</string>
-    <string name="browser_error_offline_waiting">Waiting for a connection</string>
+    <string name="browser_error_offline_text">The page can’t be opened because your device is not connected to the internet.</string>
     <string name="browser_error_host_not_found_title">Can\'t find %1$s</string>
     <string name="browser_error_host_not_found_message">Check the address for a typo, or search for it instead.</string>
     <string name="browser_error_search_for">Search for \"%1$s\"</string>
@@ -219,6 +225,7 @@
     <string name="browser_reload">Reload</string>
     <string name="browser_stop">Stop</string>
     <string name="browser_clear_search">Clear search</string>
+    <string name="browser_complete_suggestion">Use in address field</string>
     <string name="browser_connection_secure">Secure connection</string>
     <string name="browser_connection_insecure">Connection is not secure</string>
 
@@ -254,7 +261,7 @@
     <string name="browser_copied">Copied</string>
     <string name="browser_reader">Reader</string>
     <string name="browser_reader_unavailable">No article found on this page.</string>
-    <string name="browser_scheme_unavailable">No app on this device can open that link.</string>
+    <string name="browser_scheme_unavailable">No app can open this link.</string>
     <string name="browser_desktop_site">Request Desktop Site</string>
     <string name="browser_page_zoom">Page Zoom</string>
     <string name="browser_zoom_in">Zoom in</string>
@@ -364,6 +371,20 @@
     <string name="browser_download_reason_network">The connection was lost</string>
     <string name="browser_download_reason_storage">There isn\'t enough space</string>
     <string name="browser_download_reason_save">The file couldn\'t be saved</string>
+    <string name="browser_download_no_app">No app can open this file</string>
+    <string name="downloads_title">Downloads</string>
+    <string name="downloads_clear">Clear list</string>
+    <string name="downloads_clear_title">Clear list?</string>
+    <string name="downloads_clear_message">The list is cleared. The files themselves stay where you saved them.</string>
+    <string name="downloads_clear_confirm">Clear</string>
+    <string name="downloads_empty">No downloads</string>
+    <string name="downloads_empty_message">Files you download appear here.</string>
+    <string name="downloads_downloading">Downloading…</string>
+    <string name="downloads_waiting_for_folder">Waiting for folder…</string>
+    <string name="downloads_not_found">Not found</string>
+    <string name="downloads_failed">Failed</string>
+    <string name="downloads_cancelled">Cancelled</string>
+    <string name="downloads_delete">Delete</string>
     <string name="site_permission_camera">Camera</string>
     <string name="site_permission_microphone">Microphone</string>
     <string name="site_permission_location">Location</string>
@@ -380,9 +401,19 @@
     <string name="browser_media_pause">Pause</string>
 
     <!-- Browsing history -->
-    <string name="history_title">Browsing History</string>
     <string name="history_search">Search history</string>
+    <string name="history_this_phone">This phone</string>
+    <string name="history_zen">Zen</string>
     <string name="history_empty">Pages you open will show up here</string>
     <string name="history_no_results">No pages found</string>
     <string name="history_delete">Delete</string>
+    <string name="history_today">Today</string>
+    <string name="history_yesterday">Yesterday</string>
+
+    <!-- The browser's archive: this phone's closed tabs, history behind a menu -->
+    <string name="archive_title">Archive</string>
+    <string name="archive_closed_tabs">Closed Tabs</string>
+    <string name="archive_history">History</string>
+    <string name="archive_empty_closed">No closed tabs</string>
+    <string name="archive_closed_automatically">Closed automatically</string>
 </resources>

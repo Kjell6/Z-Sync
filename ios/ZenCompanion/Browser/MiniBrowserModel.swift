@@ -373,16 +373,27 @@ enum ReaderExtractor {
     }
 }
 
-/// One row of the address field's list: a page from the history, or a phrase
-/// the engine suggests. The id is the row's own content, so a row that stays
-/// in the list keeps its identity when the rows around it change.
+/// One row of the address field's list: a page from the history, a phrase
+/// the engine suggests, or the one row the field always has — what the typed
+/// text itself would do.
 struct AddressSuggestion: Identifiable, Equatable {
     /// The page the row opens, or nil for a search phrase.
     let visit: BrowserVisit?
     /// What the row prints: the page's name, or the phrase itself.
     let text: String
+    /// The text the row puts in the field and submits, for the row that acts on
+    /// what was typed ("Go to example.com"). Nil for the rows that name a page
+    /// or a phrase.
+    var submit: String? = nil
+    /// The glyph before the text. Nil draws the page's favicon, or a magnifier
+    /// for a phrase.
+    var symbol: String? = nil
 
-    var id: String { visit.map { "history:\($0.url)" } ?? "search:\(text)" }
+    var id: String {
+        if let visit { return "history:\(visit.url)" }
+        if let submit { return "action:\(submit)" }
+        return "search:\(text)"
+    }
 
     static func page(_ visit: BrowserVisit) -> AddressSuggestion {
         AddressSuggestion(visit: visit, text: visit.title.isEmpty ? visit.host : visit.title)
@@ -390,6 +401,28 @@ struct AddressSuggestion: Identifiable, Equatable {
 
     static func phrase(_ text: String) -> AddressSuggestion {
         AddressSuggestion(visit: nil, text: text)
+    }
+
+    /// What the typed text opens: an address, shown by its host, or the phrase
+    /// searched for. The one row that has to be there: an address is never sent
+    /// to the engine and a fresh install has no history, so without it the
+    /// field opened onto nothing at all.
+    static func typed(_ text: String, isAddress: Bool) -> AddressSuggestion {
+        if isAddress {
+            let host = URL(string: text)?.host ?? text
+            return AddressSuggestion(
+                visit: nil,
+                text: String(localized: "browser.go_to \(host)"),
+                submit: text,
+                symbol: "arrow.right"
+            )
+        }
+        return AddressSuggestion(
+            visit: nil,
+            text: String(localized: "browser.error.search_for \(text)"),
+            submit: text,
+            symbol: "magnifyingglass"
+        )
     }
 }
 
@@ -483,7 +516,18 @@ final class MiniBrowserModel {
             [$0.title.lowercased(), $0.displayAddress.lowercased()]
         })
         let unseen = suggestions.filter { named.insert($0.lowercased()).inserted }
-        return rows + SearchSuggestions.fitting(unseen, beside: rows.count).map(AddressSuggestion.phrase)
+        let listed = rows + SearchSuggestions.fitting(unseen, beside: rows.count).map(AddressSuggestion.phrase)
+        guard listed.isEmpty, let typedRow else { return listed }
+        return [typedRow]
+    }
+
+    /// The row that says what the text in the field would do. Only when nothing
+    /// else is offered: a typed address never goes to the engine, and a fresh
+    /// install has no history, so the sheet would otherwise hold no rows at all.
+    private var typedRow: AddressSuggestion? {
+        let text = addressText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        return .typed(text, isAddress: BrowserInput.typedURL(text) != nil)
     }
 
     /// Set while a suggestion was just chosen or the field was submitted, so
@@ -549,6 +593,9 @@ final class MiniBrowserModel {
     @ObservationIgnored private var appliedBlocking: BlockingConfiguration?
     /// Whether the scripts on the web view include the desktop viewport.
     @ObservationIgnored private var appliedDesktopViewport = false
+    /// The force-dark script on the web view, by whether it darkens; nil
+    /// while the setting is off.
+    @ObservationIgnored private var appliedForceDark: Bool?
     @ObservationIgnored let blocker: ContentBlocker
 
     /// Scroll offset captured when the reader asked for a reload.
@@ -723,6 +770,7 @@ final class MiniBrowserModel {
         self.driver = driver
         translationScript.webView = webView
         applyWebpagePreferences()
+        applyForceDarkStyle()
         // A woken page brings its colour along: the new control starts on it.
         updateRefreshTint()
     }
@@ -763,6 +811,8 @@ final class MiniBrowserModel {
     /// automatic translation waits for the reader to look at it.
     func wake(history: Any? = nil, onScreen: Bool = true) {
         guard webView == nil else { return }
+        // The appearance may have changed while the page slept.
+        deviceIsDark = Self.deviceAppearanceIsDark
         // Set before the web view can finish loading: that is when its document
         // asks to be translated, and Apple's session belongs to the page in
         // front.
@@ -822,6 +872,7 @@ final class MiniBrowserModel {
         resetTranslationDocument()
         // The next web view starts without the lists and without the zoom.
         appliedBlocking = nil
+        appliedForceDark = nil
         zoomedWebView = nil
         appliedPageZoom = nil
         reloadScrollY = nil
@@ -1024,6 +1075,18 @@ final class MiniBrowserModel {
     }
 
     func goBack() {
+        // A failed load leaves the last good page current under the error
+        // panel. Back first reveals that page, as the panel's own button does,
+        // instead of stepping history behind a panel that stays painted.
+        if pageError != nil,
+           BrowserPageError.exit(
+               currentURL: webView?.url,
+               failedURL: failedURL,
+               canGoBack: webView?.canGoBack ?? false
+           ) == .reveal {
+            clearPageError()
+            return
+        }
         webView?.goBack()
     }
 
@@ -1714,9 +1777,15 @@ final class MiniBrowserModel {
     private func applyBlocking(host: String?) {
         guard let controller = webView?.configuration.userContentController else { return }
         let configuration = blocker.configuration(host: host, original: originalPage != nil)
-        guard configuration != appliedBlocking || requestsDesktopSite != appliedDesktopViewport else { return }
+        // The force-dark script follows the setting, its schedule and the
+        // page's privacy, so a change of any of them re-applies every script.
+        let forceDarkState: Bool? = forceDark ? forceDarkActive : nil
+        guard configuration != appliedBlocking
+            || requestsDesktopSite != appliedDesktopViewport
+            || forceDarkState != appliedForceDark else { return }
         appliedBlocking = configuration
         appliedDesktopViewport = requestsDesktopSite
+        appliedForceDark = forceDarkState
         blocker.apply(configuration, to: controller)
         // `apply` clears every user script, these included.
         BrowserGeolocation.addScript(to: controller)
@@ -1736,6 +1805,76 @@ final class MiniBrowserModel {
                 in: .page
             ))
         }
+        if let forceDarkState {
+            controller.addUserScript(WKUserScript(
+                source: ForceDarkScript.source(active: forceDarkState),
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true,
+                in: .page
+            ))
+        }
+    }
+
+    // MARK: - Force dark
+
+    /// "Force dark mode" is on. Pages are darkened by the bundled Dark Reader,
+    /// and a site that is dark by itself keeps its own look.
+    var forceDark: Bool { preferences.bool(PreferenceKeys.forceDark, scope: .standard) }
+
+    /// Always, or only while the device's own appearance is dark.
+    var forceDarkSchedule: ForceDarkSchedule { ForceDarkSchedule.stored(in: preferences) }
+
+    /// The app's own appearance, not a page's override. Read from the key
+    /// window as the page is made; the browser view keeps it current after.
+    @ObservationIgnored private var deviceIsDark = MiniBrowserModel.deviceAppearanceIsDark
+
+    /// Whether this page is darkened now. A private page is dark anyway, so
+    /// the schedule never leaves it light.
+    var forceDarkActive: Bool {
+        forceDark && (forceDarkSchedule == .always || deviceIsDark || isPrivate)
+    }
+
+    /// The `prefers-color-scheme` a page sees. A private page is dark whatever
+    /// the system says; so is a page darkened for good, so a site with a dark
+    /// mode of its own shows it.
+    var webInterfaceStyle: UIUserInterfaceStyle {
+        isPrivate || (forceDarkActive && forceDarkSchedule == .always) ? .dark : .unspecified
+    }
+
+    /// The system's own appearance, from the key window: what "When the device
+    /// is dark" follows before the browser view has seen it.
+    static var deviceAppearanceIsDark: Bool {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .traitCollection.userInterfaceStyle == .dark
+    }
+
+    /// The settings or the device's appearance changed: this page follows
+    /// without a reload. [isDark] is the app's appearance as the browser view
+    /// sees it.
+    func applyForceDark(deviceIsDark isDark: Bool) {
+        deviceIsDark = isDark
+        guard let webView else { return }
+        // Any defaults write lands here: only a real change reaches the page.
+        let state: Bool? = forceDark ? forceDarkActive : nil
+        guard state != appliedForceDark || webView.overrideUserInterfaceStyle != webInterfaceStyle else { return }
+        // The script for the next document goes on first. A page that was
+        // already open before the setting changed has no wrapper yet, so the
+        // whole source goes into this document once the toggle finds none.
+        applyBlocking(host: blockingHost)
+        applyForceDarkStyle()
+        let active = forceDarkActive
+        webView.evaluateJavaScript(ForceDarkScript.toggle(active: active)) { result, _ in
+            guard active, (result as? Bool) != true else { return }
+            webView.evaluateJavaScript(ForceDarkScript.source(active: true))
+        }
+    }
+
+    private func applyForceDarkStyle() {
+        guard let webView, webView.overrideUserInterfaceStyle != webInterfaceStyle else { return }
+        webView.overrideUserInterfaceStyle = webInterfaceStyle
     }
 
     /// Per document. A page reports at most 2,000 addresses; this also bounds

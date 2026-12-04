@@ -12,64 +12,86 @@ final class SettingsModelTests: XCTestCase {
         )
     }
 
-    // MARK: - Open into search
+    // MARK: - Launch destination
 
-    func testOpenIntoSearchIsOffByDefaultAndPersists() {
+    func testLaunchDestinationIsTheTabSwitcherByDefaultAndPersists() {
         let prefs = FakePreferences()
         let model = makeModel(prefs)
-        XCTAssertFalse(model.openIntoSearch)
+        XCTAssertEqual(model.launchDestination, .tabs)
 
-        model.openIntoSearch = true
+        model.launchDestination = .lastTab
 
-        XCTAssertTrue(prefs.bool(PreferenceKeys.openIntoSearch, scope: .standard))
-        XCTAssertTrue(makeModel(prefs).openIntoSearch)
+        XCTAssertEqual(prefs.string(PreferenceKeys.launchDestination, scope: .standard), "last_tab")
+        XCTAssertEqual(makeModel(prefs).launchDestination, .lastTab)
     }
 
-    // MARK: - Toolbar placement
+    func testOldOpenIntoSearchChoiceReadsAsNewSearch() {
+        let on = FakePreferences()
+        on.setBool(true, PreferenceKeys.openIntoSearch, scope: .standard)
+        XCTAssertEqual(makeModel(on).launchDestination, .search)
 
-    func testToolbarPlacementDefaultsToBottom() {
-        XCTAssertEqual(makeModel(FakePreferences()).toolbarPlacement, .bottom)
+        let off = FakePreferences()
+        off.setBool(false, PreferenceKeys.openIntoSearch, scope: .standard)
+        XCTAssertEqual(makeModel(off).launchDestination, .tabs)
     }
 
-    func testToolbarPlacementPrefersAppGroupThenStandard() {
-        let appGroupWins = FakePreferences()
-        appGroupWins.setString(ToolbarPlacement.bottom.rawValue, PreferenceKeys.toolbarPlacement, scope: .standard)
-        appGroupWins.setString(ToolbarPlacement.top.rawValue, PreferenceKeys.toolbarPlacement, scope: .appGroup)
-        XCTAssertEqual(makeModel(appGroupWins).toolbarPlacement, .top)
-
-        let standardOnly = FakePreferences()
-        standardOnly.setString(ToolbarPlacement.bottom.rawValue, PreferenceKeys.toolbarPlacement, scope: .standard)
-        XCTAssertEqual(makeModel(standardOnly).toolbarPlacement, .bottom)
-    }
-
-    func testToolbarPlacementIgnoresUnknownStoredValue() {
+    func testAStoredLaunchDestinationWinsOverTheOldKey() {
         let prefs = FakePreferences()
-        prefs.setString("sideways", PreferenceKeys.toolbarPlacement, scope: .appGroup)
-        XCTAssertEqual(makeModel(prefs).toolbarPlacement, .bottom)
+        prefs.setBool(true, PreferenceKeys.openIntoSearch, scope: .standard)
+        prefs.setString(LaunchDestination.spaces.rawValue, PreferenceKeys.launchDestination, scope: .standard)
+
+        XCTAssertEqual(makeModel(prefs).launchDestination, .spaces)
     }
 
-    func testSettingToolbarPlacementPersistsToBothStores() {
+    func testChoosingADestinationDropsTheOldKey() {
         let prefs = FakePreferences()
+        prefs.setBool(true, PreferenceKeys.openIntoSearch, scope: .standard)
         let model = makeModel(prefs)
 
-        model.toolbarPlacement = .top
+        model.launchDestination = .tabs
 
-        XCTAssertEqual(prefs.string(PreferenceKeys.toolbarPlacement, scope: .appGroup), "top")
-        XCTAssertEqual(prefs.string(PreferenceKeys.toolbarPlacement, scope: .standard), "top")
+        XCTAssertFalse(prefs.hasObject(PreferenceKeys.openIntoSearch, scope: .standard))
     }
 
-    func testSettingToolbarPlacementToSameValueDoesNotWrite() {
+    // MARK: - Spaces full screen
+
+    func testSpacesFullScreenIsOffByDefaultAndPersists() {
         let prefs = FakePreferences()
         let model = makeModel(prefs)
+        XCTAssertFalse(model.spacesFullScreen)
 
-        model.toolbarPlacement = .bottom
+        model.spacesFullScreen = true
 
-        XCTAssertFalse(prefs.hasObject(PreferenceKeys.toolbarPlacement, scope: .appGroup))
-        XCTAssertFalse(prefs.hasObject(PreferenceKeys.toolbarPlacement, scope: .standard))
+        XCTAssertTrue(prefs.bool(PreferenceKeys.spacesFullScreen, scope: .standard))
+        XCTAssertTrue(makeModel(prefs).spacesFullScreen)
+    }
+
+    func testSpacesFullScreenCanBeTurnedOffAgain() {
+        let prefs = FakePreferences()
+        prefs.setBool(true, PreferenceKeys.spacesFullScreen, scope: .standard)
+        let model = makeModel(prefs)
+        XCTAssertTrue(model.spacesFullScreen)
+
+        model.spacesFullScreen = false
+
+        XCTAssertFalse(prefs.bool(PreferenceKeys.spacesFullScreen, scope: .standard))
+        XCTAssertFalse(makeModel(prefs).spacesFullScreen)
+    }
+
+    // MARK: - Browser minimal mode
+
+    func testBrowserMinimalModeIsOffByDefaultAndPersists() {
+        let prefs = FakePreferences()
+        let model = makeModel(prefs)
+        XCTAssertFalse(model.browserMinimalMode)
+
+        model.browserMinimalMode = true
+
+        XCTAssertTrue(prefs.bool(PreferenceKeys.browserMinimalMode, scope: .standard))
+        XCTAssertTrue(makeModel(prefs).browserMinimalMode)
     }
 
     // MARK: - Signed-out access
-
     func testSignedOutHidesTheRowsThatNeedAnAccount() {
         let access = SettingsAccess(isSignedIn: false)
 
@@ -77,6 +99,7 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertFalse(access.showsSignOut)
         XCTAssertFalse(access.showsSaveKind)
         XCTAssertFalse(access.showsEssentialsColumns)
+        XCTAssertFalse(access.showsLaunchDestinationSpaces)
     }
 
     func testSignedInShowsTheAccountRows() {
@@ -86,6 +109,7 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertTrue(access.showsSignOut)
         XCTAssertTrue(access.showsSaveKind)
         XCTAssertTrue(access.showsEssentialsColumns)
+        XCTAssertTrue(access.showsLaunchDestinationSpaces)
     }
 }
 

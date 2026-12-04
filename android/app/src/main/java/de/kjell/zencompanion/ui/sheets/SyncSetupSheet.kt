@@ -54,7 +54,7 @@ fun SyncSetupSheet(
         Column(
             Modifier
                 .fillMaxSize()
-                .background(colors.background),
+                .background(colors.grouped),
         ) {
             Row(
                 modifier = Modifier

@@ -224,7 +224,7 @@ class WebViewPageTranslationScripting(
 
 /** Builds one translator per page, all of them on the phone. */
 class PageTranslationFactory(private val context: Context) {
-    private val mlKit = MlKitPageTranslation()
+    private val mlKit = MlKitPageTranslation(context)
 
     /** One for every page, so a pair of packs is asked about once per run. */
     private val automaticDownloads = TranslationDownloadPrompts()

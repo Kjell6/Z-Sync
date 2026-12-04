@@ -19,6 +19,8 @@ import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -30,6 +32,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,12 +54,14 @@ import androidx.webkit.WebViewFeature
 import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.AppOffer
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
 import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.BrowserPrompt
+import de.kjell.zencompanion.ui.browser.ForceDarkScript
 import de.kjell.zencompanion.ui.browser.blockedResponse
 import de.kjell.zencompanion.ui.browser.COSMETIC_SCRIPT
 import de.kjell.zencompanion.ui.browser.CosmeticBridge
@@ -69,6 +74,7 @@ import de.kjell.zencompanion.ui.browser.POPUP_WINDOW_SCRIPT
 import de.kjell.zencompanion.ui.browser.PageBlocker
 import de.kjell.zencompanion.ui.browser.PopupBlocking
 import de.kjell.zencompanion.ui.browser.PopupWindowBridge
+import de.kjell.zencompanion.ui.browser.PopupWindowDecision
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.grantableResources
@@ -185,6 +191,16 @@ internal fun MiniBrowserWebView(
      * new switches and script are in place, so it can't load with the old ones.
      */
     blockingReload: Int,
+    /** Dark Reader on every page, when [forceDarkSchedule] says. */
+    forceDark: Boolean,
+    /** Always, or only while the device itself is dark. */
+    forceDarkSchedule: ForceDarkSchedule,
+    /**
+     * Answer a page's JavaScript dialogs with the fallback answer and show
+     * none. A preview card does this: a native dialog would cover the card,
+     * and the page it belongs to with it.
+     */
+    answerJavaScriptDialogsInline: Boolean = false,
 ) {
     // The factory runs once; read the live callbacks instead of the first values.
     val addressFocused by rememberUpdatedState(isAddressFocused)
@@ -211,6 +227,11 @@ internal fun MiniBrowserWebView(
     // Element hiding runs in every frame when the WebView can; otherwise once
     // the main document starts, which is all an older WebView offers.
     val cosmeticAtDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+    val forceDarkSlot = remember { ForceDarkSlot() }
+    // The app's own night mode, never a private page's forced dark look.
+    val deviceIsDark = isSystemInDarkTheme()
+    val forceDarkActive = forceDark &&
+        (forceDarkSchedule == ForceDarkSchedule.ALWAYS || deviceIsDark || privateProfile != null)
     // The indicator sits on the page, so it takes the app's own ink and paper.
     val zen = LocalZenColors.current
 
@@ -262,14 +283,27 @@ internal fun MiniBrowserWebView(
                 }
             }
             val page = BrowserPullRefresh(ctx)
-            page.onPageTouch = { lastTouchAt = SystemClock.uptimeMillis() }
-            // Sites with a dark look show it in private pages, like the chrome,
-            // whatever the system's mode: the WebView reads it from its theme.
-            // Only the site's own dark look, no forced darkening, as on iOS.
+            // The WebView answers `prefers-color-scheme` from its theme, so it
+            // gets one on purpose: the app's own theme is a dark platform theme
+            // in both modes and would make every site dark on a light phone.
+            // Dark for the system's dark mode and for private pages (like the
+            // chrome), and while force dark mode always applies, so a site
+            // with its own dark mode shows it on a light phone. Only the
+            // site's own dark look, no algorithmic darkening, as on iOS.
             val isPrivate = privateProfile != null
+            val wantsDarkTheme = deviceIsDark || isPrivate ||
+                (forceDark && forceDarkSchedule == ForceDarkSchedule.ALWAYS)
+            page.onPageTouch = { lastTouchAt = SystemClock.uptimeMillis() }
             // Keeps its window "visible" to Chromium while it plays (see PlaybackWebView).
             val webView = PlaybackWebView(
-                if (isPrivate) ContextThemeWrapper(ctx, android.R.style.Theme_DeviceDefault_NoActionBar) else ctx,
+                ContextThemeWrapper(
+                    ctx,
+                    if (wantsDarkTheme) {
+                        android.R.style.Theme_DeviceDefault_NoActionBar
+                    } else {
+                        android.R.style.Theme_DeviceDefault_Light_NoActionBar
+                    },
+                ),
             )
             // The document-start script needs the WebView feature once; older
             // WebViews get it when the page commits (see `onPageCommitVisible`).
@@ -481,6 +515,7 @@ internal fun MiniBrowserWebView(
                         // Whatever the document-start script did, the finished
                         // document gets the zoom the reader picked.
                         view?.let(pageZoomSlot::applyNow)
+                        view?.let(forceDarkSlot::applyNow)
                         // The jar otherwise reaches disk on its own schedule, and
                         // a sign-in must outlast the app being killed right after.
                         jar.flush()
@@ -543,6 +578,7 @@ internal fun MiniBrowserWebView(
                         if (!consent.atDocumentStart) consent.current?.let { view?.evaluateJavascript(it, null) }
                         if (!pageZoomSlot.atDocumentStart) view?.let(pageZoomSlot::applyNow)
                         if (!desktopViewport.atDocumentStart) view?.let(desktopViewport::applyNow)
+                        view?.let(forceDarkSlot::applyNow)
                         // The popup window's document is really here now: its
                         // document-start injection could not reach it.
                         if (popupWindow && view != null) {
@@ -707,6 +743,58 @@ internal fun MiniBrowserWebView(
                     )
                 }
                 webChromeClient = object : WebChromeClient() {
+                    // The fallback answer for a preview: alert is acknowledged,
+                    // confirm is false, prompt is null, and leaving is allowed.
+                    // The normal browser keeps its native dialogs.
+                    override fun onJsAlert(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?,
+                    ): Boolean {
+                        if (!answerJavaScriptDialogsInline) return super.onJsAlert(view, url, message, result)
+                        result?.confirm()
+                        return true
+                    }
+
+                    override fun onJsConfirm(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?,
+                    ): Boolean {
+                        if (!answerJavaScriptDialogsInline) return super.onJsConfirm(view, url, message, result)
+                        result?.cancel()
+                        return true
+                    }
+
+                    override fun onJsPrompt(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        defaultValue: String?,
+                        result: JsPromptResult?,
+                    ): Boolean {
+                        if (!answerJavaScriptDialogsInline) {
+                            return super.onJsPrompt(view, url, message, defaultValue, result)
+                        }
+                        result?.cancel()
+                        return true
+                    }
+
+                    override fun onJsBeforeUnload(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?,
+                    ): Boolean {
+                        if (!answerJavaScriptDialogsInline) {
+                            return super.onJsBeforeUnload(view, url, message, result)
+                        }
+                        result?.confirm()
+                        return true
+                    }
+
                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                         onProgressChange(newProgress / 100f)
                     }
@@ -726,13 +814,6 @@ internal fun MiniBrowserWebView(
                         // window is sized, read from the same `window.open`.
                         // The window's first decision consumes it.
                         val report = popupWindows.take(SystemClock.uptimeMillis())
-                        // Windows a page opens on its own are dropped. One
-                        // that named an address still gets the notice that
-                        // opens it anyway, so the popup is not lost silently.
-                        if (!isUserGesture) {
-                            report?.url?.let { blockedPopup(it) }
-                            return false
-                        }
                         val hit = view.hitTestResult
                         val anchor = when (hit.type) {
                             // An anchor's `extra` is the address, an image
@@ -746,27 +827,37 @@ internal fun MiniBrowserWebView(
                         // only when the window is that very link: a script that
                         // rides a tap to another address is a popup. A typed
                         // `target=_blank` anchor makes no report, so it opens.
-                        val tapped = hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
-                            hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                        val tapped = isUserGesture && (
+                            hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                                hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                            )
                         val linkTapped = tapped && PopupBlocking.tapOpens(report?.url, anchor)
-                        // A sized window is a sign-in or payment window a
-                        // button opened. Anything else, at another site, is a
-                        // popup the page opened on its own.
+                        // A page's own window is not refused for having no
+                        // tap: the same-site, sized and blank rules keep it, and
+                        // a cross-site popup gets the notice that opens it
+                        // anyway instead of vanishing.
                         val target = report?.url
-                        if (report != null && target != null && PopupBlocking.blocksPopup(
+                        when (
+                            PopupBlocking.windowDecision(
+                                isUserGesture = isUserGesture,
                                 linkTapped = linkTapped,
+                                reported = report != null,
                                 fromUrl = view.url,
                                 toUrl = target,
-                                sized = report.sized,
+                                sized = report?.sized == true,
                             )
                         ) {
-                            blockedPopup(target)
-                            return false
+                            PopupWindowDecision.BLOCK -> {
+                                if (target != null) blockedPopup(target)
+                                return false
+                            }
+                            PopupWindowDecision.DROP -> return false
+                            PopupWindowDecision.OPEN -> Unit
                         }
                         // A popup aimed at another app's scheme goes to that app,
                         // never into a window we cannot render. A mail, dialer or
                         // messages scheme goes at once; anything else is confirmed.
-                        if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
+                        if (tapped && hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
                             val extra = hit.extra?.trim().orEmpty()
                             if (extra.isNotEmpty() && !loadsInWebView(extra)) {
                                 val uri = Uri.parse(extra)
@@ -926,6 +1017,7 @@ internal fun MiniBrowserWebView(
 
                 // Before the first load, which happens ahead of `update`.
                 consent.sync(this, blocker, consentBundle, runNow = false)
+                forceDarkSlot.sync(this, forceDark, forceDarkActive)
                 val loadTarget = formatBrowserInput(initialUrl ?: "")
                 if (!canLoad) {
                     // Nothing: see above.
@@ -968,6 +1060,7 @@ internal fun MiniBrowserWebView(
             )
             pageZoomSlot.sync(view, pageZoom)
             consent.sync(view, blocker, consentBundle, runNow = false)
+            forceDarkSlot.sync(view, forceDark, forceDarkActive)
             if (blockingReload != consent.handledReload) {
                 consent.handledReload = blockingReload
                 view.reload()
@@ -1534,3 +1627,55 @@ private class PageZoomSlot {
 
 /** How long the hops after a tapped link still count as that tap. */
 private const val TAP_CHAIN_MS = 3_000L
+
+/**
+ * The Dark Reader script on every document while force dark mode is on. A
+ * change to the mode, the schedule or the device's own mode reaches the page
+ * that is already up without a reload: the library switches in place.
+ */
+private class ForceDarkSlot {
+    private var handler: ScriptHandler? = null
+    private var applied: Pair<Boolean, Boolean>? = null
+
+    val atDocumentStart: Boolean = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+
+    /** Follows (force dark, active for this page). */
+    fun sync(view: WebView, forceDark: Boolean, active: Boolean) {
+        val wanted = forceDark to active
+        val previous = applied
+        if (previous == wanted) return
+        applied = wanted
+        if (atDocumentStart) {
+            handler?.remove()
+            handler = if (forceDark) {
+                WebViewCompat.addDocumentStartJavaScript(
+                    view,
+                    ForceDarkScript.source(view.context, active),
+                    setOf("*"),
+                )
+            } else {
+                null
+            }
+        }
+        // The first state only prepares the next document; after that the
+        // page on screen follows at once.
+        if (previous != null) toggleNow(view, active)
+    }
+
+    /** The page that is up: switch what it has, or install it now. */
+    private fun toggleNow(view: WebView, active: Boolean) {
+        view.evaluateJavascript(ForceDarkScript.toggle(active)) { result ->
+            // A page that loaded before the script was in place has no wrapper.
+            if (active && result?.trim('"') == "false") {
+                view.evaluateJavascript(ForceDarkScript.source(view.context, true), null)
+            }
+        }
+    }
+
+    /** For WebViews without document-start scripts: the page that is up. */
+    fun applyNow(view: WebView) {
+        if (atDocumentStart) return
+        val (forceDark, active) = applied ?: return
+        if (forceDark) view.evaluateJavascript(ForceDarkScript.source(view.context, active), null)
+    }
+}

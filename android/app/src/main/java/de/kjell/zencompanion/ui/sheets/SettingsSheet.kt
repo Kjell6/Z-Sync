@@ -21,6 +21,8 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
@@ -37,6 +39,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,13 +50,15 @@ import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.EssentialsColumns
+import de.kjell.zencompanion.data.ForceDarkSchedule
+import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngineValidation
-import de.kjell.zencompanion.data.ToolbarPlacement
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.PreferencesState
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.ZenListCardCorner
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenListValue
@@ -60,6 +66,7 @@ import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuCheck
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
+import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
 
 /**
  * Settings rows that only make sense with a Mozilla account. Signed out they
@@ -71,6 +78,9 @@ internal object AccountOnlySettings {
 
     /** Essentials per row shapes the grid only an account fills. */
     fun showsEssentialsColumns(signedIn: Boolean): Boolean = signedIn
+
+    /** The spaces open full screen: there are none signed out. */
+    fun showsSpacesFullScreen(signedIn: Boolean): Boolean = signedIn
 }
 
 /**
@@ -100,20 +110,23 @@ fun SettingsSheet(
     onClearWebsiteData: () -> Unit,
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
-    onSetToolbarPlacement: (ToolbarPlacement) -> Unit,
-    onSetOpenIntoSearch: (Boolean) -> Unit,
+    onSetLaunchDestination: (LaunchDestination) -> Unit,
+    onSetSpacesFullScreen: (Boolean) -> Unit,
     onSetKeepOnlyChosenPages: (Boolean) -> Unit,
     onSetPeekSpaceTabs: (Boolean) -> Unit,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
+    onSetForceDark: (Boolean) -> Unit,
+    onSetForceDarkSchedule: (ForceDarkSchedule) -> Unit,
+    onSetBrowserMinimalMode: (Boolean) -> Unit,
     onSignOut: () -> Unit,
     onOpenWhatsNew: () -> Unit,
     onDone: () -> Unit,
 ) {
     var showSignOutDialog by remember { mutableStateOf(false) }
-    var page by remember { mutableStateOf(SettingsPage.MAIN) }
-
-    BackHandler(enabled = page != SettingsPage.MAIN) {
-        page = page.parent
+    // Saved: a theme flip or a rotation recreates the activity, and the sheet
+    // must come back on the page it was showing, not at its root.
+    var page by rememberSaveable(stateSaver = SettingsPageSaver) {
+        mutableStateOf(SettingsPage.MAIN)
     }
 
     if (showSignOutDialog) {
@@ -165,7 +178,17 @@ fun SettingsSheet(
     ZenSheet(
         onDismiss = onDone,
         skipPartiallyExpanded = true,
+        // The settings pages sit on the grouped fill; their cards are cells.
+        containerColor = LocalZenColors.current.grouped,
     ) {
+        // Inside the sheet's content: the modal sheet's dialog owns Back at the
+        // window level, so a handler composed outside it never sees the press
+        // and Back closed the whole sheet instead of returning to the parent.
+        // On the root page the handler is off and the sheet's own dismiss runs.
+        BackHandler(enabled = page != SettingsPage.MAIN) {
+            page = page.parent
+        }
+
         when (page) {
             SettingsPage.MAIN -> Unit
             SettingsPage.SEARCH -> {
@@ -179,7 +202,6 @@ fun SettingsSheet(
                         onSetSearchEngine = onSetSearchEngine,
                         onDeleteSearchEngine = onDeleteSearchEngine,
                         onOpenAddSearchEngine = { page = SettingsPage.ADD_ENGINE },
-                        onSetOpenIntoSearch = onSetOpenIntoSearch,
                     )
                 }
                 return@ZenSheet
@@ -196,6 +218,9 @@ fun SettingsSheet(
                         onSetPeekSpaceTabs = onSetPeekSpaceTabs,
                         onSetKeptPageLifetime = onSetKeptPageLifetime,
                         onSetAlwaysOpenExternally = onSetAlwaysOpenExternally,
+                        onSetForceDark = onSetForceDark,
+                        onSetForceDarkSchedule = onSetForceDarkSchedule,
+                        onSetBrowserMinimalMode = onSetBrowserMinimalMode,
                     )
                 }
                 return@ZenSheet
@@ -262,6 +287,23 @@ fun SettingsSheet(
                 )
             }
 
+            SettingsLaunchDestinationCard(
+                launchDestination = preferences.launchDestination,
+                signedIn = signedIn,
+                onSetLaunchDestination = onSetLaunchDestination,
+            )
+
+            if (AccountOnlySettings.showsSpacesFullScreen(signedIn)) {
+                ZenListGroup(modifier = Modifier.fillMaxWidth()) {
+                    ZenSwitchListItem(
+                        headline = stringResource(R.string.settings_spaces_full_screen),
+                        icon = Icons.Outlined.Fullscreen,
+                        checked = preferences.spacesFullScreen,
+                        onCheckedChange = onSetSpacesFullScreen,
+                    )
+                }
+            }
+
             SettingsBrowserSection(
                 onOpenSearch = { page = SettingsPage.SEARCH },
                 onOpenPages = { page = SettingsPage.PAGES },
@@ -273,7 +315,6 @@ fun SettingsSheet(
                 signedIn = signedIn,
                 preferences = preferences,
                 onSetEssentialsColumns = onSetEssentialsColumns,
-                onSetToolbarPlacement = onSetToolbarPlacement,
             )
 
             SettingsFeedbackSection()
@@ -382,7 +423,8 @@ private fun SettingsAccountCard(
 
         FilledTonalIconButton(
             onClick = onSignOut,
-            shapes = IconButtonDefaults.shapes(shape = RoundedCornerShape(16.dp)),
+            // Same corner as the account card beside it.
+            shapes = IconButtonDefaults.shapes(shape = RoundedCornerShape(ZenListCardCorner)),
             colors = IconButtonDefaults.filledTonalIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
                 contentColor = MaterialTheme.colorScheme.error,
@@ -484,6 +526,79 @@ private fun SettingsSaveKindCard(
     }
 }
 
+/**
+ * What the app opens on a cold start: a new search tab, the tab switcher, the
+ * page that was on screen last, or the spaces. Its own card below the save
+ * kind choice.
+ */
+@Composable
+private fun SettingsLaunchDestinationCard(
+    launchDestination: LaunchDestination,
+    signedIn: Boolean,
+    onSetLaunchDestination: (LaunchDestination) -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    // Spaces need an account: signed out the choice is the tab switcher.
+    val displayed = if (!signedIn && launchDestination == LaunchDestination.SPACES) {
+        LaunchDestination.TABS
+    } else {
+        launchDestination
+    }
+    val options = LaunchDestination.entries.filter { signedIn || it != LaunchDestination.SPACES }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ZenListGroup {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                ZenListItem(
+                    headline = stringResource(R.string.settings_launch_destination),
+                    onClick = { menuExpanded = true },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.Home,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ZenListValue(stringResource(displayed.labelRes()))
+                            Icon(
+                                imageVector = Icons.Outlined.ArrowDropDown,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    },
+                )
+
+                // The value and its arrow sit at the row's end: the menu opens there.
+                Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+                    ZenMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        ZenMenuGroup(index = 0, count = 1) {
+                            options.forEachIndexed { index, destination ->
+                                ZenSelectableMenuItem(
+                                    selected = destination == displayed,
+                                    onClick = {
+                                        onSetLaunchDestination(destination)
+                                        menuExpanded = false
+                                    },
+                                    text = { Text(stringResource(destination.labelRes())) },
+                                    index = index,
+                                    count = options.size,
+                                    selectedLeadingIcon = { ZenMenuCheck() },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Which screen the sheet shows; [parent] is where Back leads. */
 private enum class SettingsPage {
     MAIN, SEARCH, PAGES, PRIVACY, TRANSLATION, ADD_ENGINE;
@@ -491,6 +606,12 @@ private enum class SettingsPage {
     val parent: SettingsPage
         get() = if (this == ADD_ENGINE) SEARCH else MAIN
 }
+
+/** The current route survives a configuration change as its name. */
+private val SettingsPageSaver: Saver<SettingsPage, String> = Saver(
+    save = { it.name },
+    restore = { name -> SettingsPage.entries.firstOrNull { it.name == name } ?: SettingsPage.MAIN },
+)
 
 /**
  * The frame of a Browser sub-screen: back, title, done, then the page's own
@@ -558,4 +679,11 @@ private fun SettingsSubpage(
 private fun SaveKind.labelRes(): Int = when (this) {
     SaveKind.PINNED -> R.string.settings_save_kind_pinned
     SaveKind.NORMAL -> R.string.settings_save_kind_normal
+}
+
+private fun LaunchDestination.labelRes(): Int = when (this) {
+    LaunchDestination.SEARCH -> R.string.settings_launch_destination_search
+    LaunchDestination.TABS -> R.string.settings_launch_destination_tabs
+    LaunchDestination.LAST_TAB -> R.string.settings_launch_destination_last_tab
+    LaunchDestination.SPACES -> R.string.settings_launch_destination_spaces
 }

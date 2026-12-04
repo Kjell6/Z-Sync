@@ -1754,6 +1754,60 @@ test("ready is posted at once when nothing is visible", function () {
   assert.deepEqual(textsOf(started.units), []);
 });
 
+test("ready does not wait for a visible unit that scrolled away unsent", function () {
+  let body = "";
+  for (let i = 0; i < 10; i++) {
+    body += "<p id=\"p" + i + "\">W" + i + "</p>";
+  }
+  const page = setup(body);
+  const doc = page.doc;
+
+  // One request carries eight of the ten visible units; the other two are
+  // still pending when the reader scrolls them away.
+  const started = start(page, { maxInFlight: 1, keep: true });
+  assert.equal(started.units.length, 8);
+
+  setRect(doc.getElementById("p8"), 12000);
+  setRect(doc.getElementById("p9"), 13000);
+  page.observers[1].trigger([doc.getElementById("p8"), doc.getElementById("p9")]);
+
+  // They left the first paint without an answer due: ready waits for the work
+  // in flight, not for them.
+  assert.deepEqual(readyOf(page), []);
+  assert.equal(translate(page, started.units, shout), 8);
+  const ready = readyOf(page);
+  assert.equal(ready.length, 1);
+  assert.equal(ready[0].translated, 8);
+  assert.equal(ready[0].failed, 0);
+  // A lazy run leaves them for when the reader scrolls back.
+  assert.equal(doc.getElementById("p8").textContent, "W8");
+});
+
+test("a unit translated after the first paint is put back by restore", function () {
+  const page = setup("<p id=\"near\">Near</p><p id=\"far\">Far one</p>");
+  const doc = page.doc;
+  setRect(doc.getElementById("near"), 100);
+  setRect(doc.getElementById("far"), 9000);
+
+  const started = start(page, { maxInFlight: 2 });
+  assert.equal(translate(page, started.units, shout), 1);
+  assert.equal(doc.getElementById("near").textContent, "NEAR");
+
+  // The reader scrolls down: the lazy run asks for the paragraph and writes it.
+  setRect(doc.getElementById("far"), 100);
+  page.observers[1].trigger([doc.getElementById("far")]);
+  const later = unitsOf(page);
+  assert.deepEqual(textsOf(later), ["Far one"]);
+  assert.equal(translate(page, later, shout), 1);
+  assert.equal(doc.getElementById("far").textContent, "FAR ONE");
+
+  // Show original puts back everything this script wrote, whether it was
+  // written for the first paint or while scrolling.
+  assert.equal(page.api.restore(), 2);
+  assert.equal(doc.getElementById("near").textContent, "Near");
+  assert.equal(doc.getElementById("far").textContent, "Far one");
+});
+
 test("a visible unit that becomes stale leaves ready without a failure", async function () {
   const page = setup("<p id=\"p\">Hello</p>");
   const started = start(page);

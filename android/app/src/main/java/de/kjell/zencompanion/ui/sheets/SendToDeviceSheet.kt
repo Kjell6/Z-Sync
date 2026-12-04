@@ -205,15 +205,29 @@ private fun DeviceRow(
     )
 }
 
-/** Desktop devices get a laptop, phones and tablets their own shape. */
-private fun deviceIcon(type: String): ImageVector {
+/** The shape a row draws: the account's coarse device kind, as the device reports it. */
+internal enum class SendTabDeviceKind { Tablet, Phone, Device, Laptop }
+
+/**
+ * Desktop devices get a laptop, phones and tablets their own shape, and a
+ * device that states no kind gets the generic device rather than being
+ * assumed to be a desktop.
+ */
+internal fun deviceKind(type: String): SendTabDeviceKind {
     val kind = type.lowercase()
     return when {
-        kind.contains("tablet") -> Icons.Outlined.Tablet
-        kind.contains("mobile") || kind.contains("phone") -> Icons.Outlined.Smartphone
-        kind.isEmpty() -> Icons.Outlined.Devices
-        else -> Icons.Outlined.Laptop
+        kind.contains("tablet") -> SendTabDeviceKind.Tablet
+        kind.contains("mobile") || kind.contains("phone") -> SendTabDeviceKind.Phone
+        kind.isEmpty() -> SendTabDeviceKind.Device
+        else -> SendTabDeviceKind.Laptop
     }
+}
+
+private fun deviceIcon(type: String): ImageVector = when (deviceKind(type)) {
+    SendTabDeviceKind.Tablet -> Icons.Outlined.Tablet
+    SendTabDeviceKind.Phone -> Icons.Outlined.Smartphone
+    SendTabDeviceKind.Device -> Icons.Outlined.Devices
+    SendTabDeviceKind.Laptop -> Icons.Outlined.Laptop
 }
 
 @Composable

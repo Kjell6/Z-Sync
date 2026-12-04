@@ -18,13 +18,35 @@ private extension BlockCategory {
     }
 }
 
+private extension CookieBannerMode {
+    var title: LocalizedStringKey {
+        switch self {
+        case .decline: return "blocking.cookie_mode.decline"
+        case .accept: return "blocking.cookie_mode.accept"
+        case .off: return "blocking.cookie_mode.off"
+        }
+    }
+
+    var detail: LocalizedStringKey {
+        switch self {
+        case .decline: return "blocking.cookie_mode.decline_detail"
+        case .accept: return "blocking.cookie_mode.accept_detail"
+        case .off: return "blocking.cookie_mode.off_detail"
+        }
+    }
+}
+
 /// The three switches, in the card style of the settings sheet.
 private struct BlockingSwitches: View {
     let scheme: ColorScheme
     let isOn: (BlockCategory) -> Bool
     let onChange: (BlockCategory, Bool) -> Void
     var isEnabled: (BlockCategory) -> Bool = { _ in true }
-    var showsDetail = true
+    /// The three-way banner choice replaces its switch in Settings and in the
+    /// setup question; Site Settings keeps a switch, which is its off list.
+    var showsCookieModePicker = false
+    var cookieMode = CookieBannerMode.decline
+    var onCookieModeChange: (CookieBannerMode) -> Void = { _ in }
     /// The "Hide ad spaces" switch, shown under the three in Settings only.
     var showsCosmetic = false
     var cosmeticOn = true
@@ -32,23 +54,47 @@ private struct BlockingSwitches: View {
     var onCosmeticChange: (Bool) -> Void = { _ in }
     /// Row ink. Inside the browser menu the rows sit on the panel's glass and
     /// follow the menu's own `Color.primary`; every other surface uses the
-    /// app's cream ink.
+    /// app's own ink.
     var ink: Color? = nil
+    /// A grouped list passes `Palette.cell`; the menu leaves it nil and keeps
+    /// the glass lift.
+    var fill: Color? = nil
 
     private var rowInk: Color { ink ?? Palette.ink(scheme) }
 
+    /// The hairline between rows: the menu's own ink on its glass, the app's
+    /// separator colour on a cell.
+    private var rowHairline: Color {
+        ink == nil ? Palette.separator(scheme) : rowInk.opacity(0.15)
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        let rows = VStack(spacing: 0) {
             ForEach(Array(BlockCategory.allCases.enumerated()), id: \.element) { index, category in
-                if index > 0 { divider }
-                row(category)
+                if index > 0 {
+                    Rectangle()
+                        .fill(rowHairline)
+                        .frame(height: 0.5)
+                        .padding(.leading, 44)
+                }
+                if category == .cookieBanners, showsCookieModePicker {
+                    cookieModeRow
+                } else {
+                    row(category)
+                }
             }
             if showsCosmetic {
                 divider
                 cosmeticRow
             }
         }
-        .liftCard(scheme)
+        // A grouped page gets the borderless card; the browser menu keeps the
+        // glass lift its rows sit on.
+        if let fill {
+            rows.groupedCard(scheme, fill: fill)
+        } else {
+            rows.liftCard(scheme)
+        }
     }
 
     private var divider: some View {
@@ -69,10 +115,6 @@ private struct BlockingSwitches: View {
                         Text("blocking.off_in_settings")
                             .zenFont(13, design: .rounded)
                             .foregroundStyle(rowInk.opacity(0.6))
-                    } else if showsDetail, category == .cookieBanners {
-                        Text("blocking.cookie_banners_detail")
-                            .zenFont(13, design: .rounded)
-                            .foregroundStyle(rowInk.opacity(0.6))
                     }
                 }
             } icon: {
@@ -84,6 +126,43 @@ private struct BlockingSwitches: View {
         }
         .tint(Palette.coral(scheme))
         .disabled(!enabled)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 54)
+    }
+
+    /// The native menu picker the old cookie banner switch became. Its row
+    /// names the choice on the right and explains what that choice does.
+    private var cookieModeRow: some View {
+        HStack(spacing: 10) {
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("blocking.cookie_banners")
+                        .zenFont(16, weight: .medium, design: .rounded)
+                    Text(cookieMode.detail)
+                        .zenFont(13, design: .rounded)
+                        .foregroundStyle(rowInk.opacity(0.6))
+                }
+            } icon: {
+                Image(systemName: "checkmark.seal")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(rowInk.opacity(0.6))
+            }
+            Spacer(minLength: 8)
+            // The menu style only draws its own label in a Form, so the row
+            // above carries the name and the picker shows just the choice.
+            Picker(selection: Binding(get: { cookieMode }, set: onCookieModeChange)) {
+                ForEach(CookieBannerMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            } label: {
+                Text("blocking.cookie_banners")
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .tint(rowInk)
+            .foregroundStyle(rowInk)
+            .fixedSize()
+        }
         .padding(.horizontal, 16)
         .frame(minHeight: 54)
     }
@@ -130,10 +209,14 @@ struct ContentBlockingSettingsView: View {
                 scheme: scheme,
                 isOn: { blocker.settings.isOn($0) },
                 onChange: { category, on in blocker.update(blocker.settings.with(category, on: on)) },
+                showsCookieModePicker: true,
+                cookieMode: blocker.settings.cookieBannerMode,
+                onCookieModeChange: { blocker.update(blocker.settings.withCookieBannerMode($0)) },
                 showsCosmetic: true,
                 cosmeticOn: blocker.settings.cosmetic,
                 cosmeticEnabled: blocker.settings.ads,
-                onCosmeticChange: { blocker.update(blocker.settings.withCosmetic(on: $0)) }
+                onCosmeticChange: { blocker.update(blocker.settings.withCosmetic(on: $0)) },
+                fill: Palette.cell(scheme)
             )
         }
     }
@@ -168,7 +251,6 @@ struct SiteSettingsControls: View {
                     onChange()
                 },
                 isEnabled: { blocker.settings.isOn($0) },
-                showsDetail: false,
                 // The menu's own ink: these rows sit on its glass panel.
                 ink: .primary
             )
@@ -321,7 +403,11 @@ struct ContentBlockingSetupView: View {
                     BlockingSwitches(
                         scheme: scheme,
                         isOn: { choice.isOn($0) },
-                        onChange: { category, on in choice = choice.with(category, on: on) }
+                        onChange: { category, on in choice = choice.with(category, on: on) },
+                        showsCookieModePicker: true,
+                        cookieMode: choice.cookieBannerMode,
+                        onCookieModeChange: { choice = choice.withCookieBannerMode($0) },
+                        fill: Palette.cell(scheme)
                     )
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -353,7 +439,7 @@ struct ContentBlockingSetupView: View {
         // The same centred column as the spaces screen on a wide display.
         .frame(maxWidth: SpacesLayout.maxWidth)
         .frame(maxWidth: .infinity)
-        .background(Palette.background(scheme).ignoresSafeArea())
+        .background(Palette.groupedBackground(scheme).ignoresSafeArea())
         .interactiveDismissDisabled()
     }
 }

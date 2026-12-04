@@ -6,23 +6,26 @@ import Translation
 /// The settings screen. Rows are grouped and change in place, except the
 /// Browser group: its three rows (Search, Pages & tabs, Privacy & blocking)
 /// each lead to a subpage, so the browser's many options stay one tap away
-/// without crowding the main screen. The account and the "Save shared link
-/// as" choice sit on their own above the groups.
+/// without crowding the main screen. The account and the start choices (how a
+/// shared link is saved, what a cold start opens) sit on their own above the
+/// groups.
 struct SettingsSheet: View {
     let account: AccountSnapshot?
     let loadError: String?
-    let scheme: ColorScheme
     var normalTabsCapability: NormalTabsCapability = .absent
-    /// Called right after the user picks a toolbar placement, so the screen
-    /// behind the sheet re-renders immediately instead of on dismissal.
-    var onToolbarPlacementChange: (ToolbarPlacement) -> Void = { _ in }
-    /// Same for the essentials-per-row choice, which the start-page grid reads.
+    /// Called right after the user picks the essentials-per-row count, so the
+    /// start-page grid re-renders immediately instead of on dismissal.
     var onEssentialsColumnsChange: (EssentialsColumns) -> Void = { _ in }
     /// Starts the Mozilla sign-in from the signed-out account row.
     var onSignIn: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Read here, not handed in: a sheet is its own presentation and must wear
+    /// the appearance it is shown in, like the archive and downloads sheets.
+    /// A value captured when the sheet was built could stay behind the system
+    /// appearance, leaving a light sheet under a dark navigation bar.
+    @Environment(\.colorScheme) private var scheme
     @State private var model = SettingsModel()
     @State private var isShowingSignOutConfirm: Bool = false
     @State private var isShowingWhatsNew: Bool = false
@@ -50,9 +53,14 @@ struct SettingsSheet: View {
             ScrollView {
                 VStack(spacing: 20) {
                     accountCard
-                    saveKindCard
+                    startCard
+                    if access.showsLaunchDestinationSpaces {
+                        spacesFullScreenCard
+                    }
                     browserSection
-                    layoutSection(model: model)
+                    if access.showsEssentialsColumns {
+                        layoutSection(model: model)
+                    }
                     feedbackSection
                     aboutSection
                     footer
@@ -61,7 +69,7 @@ struct SettingsSheet: View {
                 .padding(.top, 16)
                 .padding(.bottom, 28)
             }
-            .background(Palette.background(scheme).ignoresSafeArea())
+            .background(Palette.groupedBackground(scheme).ignoresSafeArea())
             .navigationTitle(Text("Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -115,8 +123,9 @@ struct SettingsSheet: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
+        .padding(.vertical, 10)
         .frame(minHeight: 54)
-        .liftCard(scheme)
+        .groupedCard(scheme)
     }
 
     /// Signed out the account card is one row that starts the existing Mozilla
@@ -150,7 +159,7 @@ struct SettingsSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressedButtonStyle())
-        .liftCard(scheme)
+        .groupedCard(scheme)
     }
 
     /// The destructive action, square on its own card.
@@ -162,14 +171,15 @@ struct SettingsSheet: View {
                 .font(.system(size: 16.5, weight: .semibold))
                 .foregroundStyle(Color.red)
                 .offset(x: 2.5) // balances the asymmetric glyph
-                .frame(width: 44)
+                .frame(width: 54)
                 // As tall as the account card beside it, however many lines
                 // the card shows.
                 .frame(minHeight: 54, maxHeight: .infinity)
-                .modifier(DomedFill(shape: RoundedRectangle(cornerRadius: Palette.liftCornerRadius, style: .continuous), scheme: scheme, fill: Color.red.opacity(scheme == .dark ? 0.15 : 0.08)))
-                .glassRim(cornerRadius: Palette.liftCornerRadius)
+                // Same flat squircle as the account card beside it; only the red tint
+                // sets it apart.
+                .groupedCard(scheme, fill: Color.red.opacity(scheme == .dark ? 0.15 : 0.08))
         }
-        .buttonStyle(LiquidPressButtonStyle())
+        .buttonStyle(PressedButtonStyle())
         .accessibilityLabel(Text(account.isDemo ? "demo.exit" : "home.sign_out"))
     }
 
@@ -217,42 +227,99 @@ struct SettingsSheet: View {
         }
     }
 
-    // MARK: Save shared link
+    // MARK: Start choices
 
-    @ViewBuilder
-    private var saveKindCard: some View {
-        if access.showsSaveKind, normalTabsCapability != .absent {
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(spacing: 0) {
-                    SettingsRow(title: "settings.save_kind", systemImage: "pin", scheme: scheme) {
-                        Menu {
-                            ForEach(SaveKind.allCases) { kind in
-                                Button {
-                                    model.saveKind = kind
-                                } label: {
-                                    if displayedSaveKind == kind {
-                                        Label(kind.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(kind.title)
-                                    }
-                                }
-                                .disabled(kind == .normal && normalTabsCapability != .enabled)
-                            }
-                        } label: {
-                            SettingsMenuValue(text: displayedSaveKind.title, scheme: scheme)
+    /// What a shared link is saved as, and what the app opens to on a cold
+    /// start: two choices, each on its own card.
+    private var startCard: some View {
+        VStack(spacing: 20) {
+            if access.showsSaveKind, normalTabsCapability != .absent {
+                VStack(alignment: .leading, spacing: 8) {
+                    saveKindRow
+                        .groupedCard(scheme)
+
+                    if normalTabsCapability == .disabled {
+                        Text("settings.save_kind.normal_disabled_caption")
+                            .zenFont(12, design: .rounded)
+                            .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+                            .padding(.horizontal, 4)
+                    }
+                }
+            }
+
+            launchDestinationRow
+                .groupedCard(scheme)
+        }
+    }
+
+    private var saveKindRow: some View {
+        SettingsRow(title: "settings.save_kind", systemImage: "pin", scheme: scheme) {
+            Menu {
+                ForEach(SaveKind.allCases) { kind in
+                    Button {
+                        model.saveKind = kind
+                    } label: {
+                        if displayedSaveKind == kind {
+                            Label(kind.title, systemImage: "checkmark")
+                        } else {
+                            Text(kind.title)
+                        }
+                    }
+                    .disabled(kind == .normal && normalTabsCapability != .enabled)
+                }
+            } label: {
+                SettingsMenuValue(text: displayedSaveKind.title, scheme: scheme)
+            }
+        }
+    }
+
+    /// Signed out there are no spaces to open into: that option goes, and a
+    /// stored choice reads as the tab switcher. The stored value stays, so
+    /// signing back in brings the spaces back.
+    private var displayedLaunchDestination: LaunchDestination {
+        if !access.showsLaunchDestinationSpaces, model.launchDestination == .spaces {
+            return .tabs
+        }
+        return model.launchDestination
+    }
+
+    private var launchDestinations: [LaunchDestination] {
+        LaunchDestination.allCases.filter { access.showsLaunchDestinationSpaces || $0 != .spaces }
+    }
+
+    private var launchDestinationRow: some View {
+        SettingsRow(title: "settings.launch_destination", systemImage: "arrow.up.forward.app", scheme: scheme) {
+            Menu {
+                ForEach(launchDestinations) { destination in
+                    Button {
+                        model.launchDestination = destination
+                    } label: {
+                        if displayedLaunchDestination == destination {
+                            Label(destination.title, systemImage: "checkmark")
+                        } else {
+                            Text(destination.title)
                         }
                     }
                 }
-                .liftCard(scheme)
-
-                if normalTabsCapability == .disabled {
-                    Text("settings.save_kind.normal_disabled_caption")
-                        .zenFont(12, design: .rounded)
-                        .foregroundStyle(Palette.ink(scheme).opacity(0.45))
-                        .padding(.horizontal, 4)
-                }
+            } label: {
+                SettingsMenuValue(text: displayedLaunchDestination.title, scheme: scheme)
             }
         }
+    }
+
+    /// The spaces full screen, on its own card under "Open app to". Signed
+    /// out there are no spaces, so the row goes like that option.
+    private var spacesFullScreenCard: some View {
+        @Bindable var model = model
+        return VStack(spacing: 0) {
+            SettingsToggleRow(
+                title: "settings.spaces_full_screen",
+                systemImage: "rectangle.portrait.on.rectangle.portrait",
+                scheme: scheme,
+                isOn: $model.spacesFullScreen
+            )
+        }
+        .groupedCard(scheme)
     }
 
     // MARK: Browser
@@ -324,7 +391,7 @@ struct SettingsSheet: View {
                     .buttonStyle(PressedButtonStyle())
                 }
             }
-            .liftCard(scheme)
+            .groupedCard(scheme)
         }
     }
 
@@ -352,30 +419,9 @@ struct SettingsSheet: View {
                             SettingsMenuValue(text: model.essentialsColumns.title, scheme: scheme)
                         }
                     }
-
-                    SettingsHairline(scheme: scheme)
-                }
-
-                SettingsRow(title: "settings.toolbar", systemImage: "arrow.up.and.down", scheme: scheme) {
-                    Menu {
-                        ForEach(ToolbarPlacement.allCases) { placement in
-                            Button {
-                                model.toolbarPlacement = placement
-                                onToolbarPlacementChange(placement)
-                            } label: {
-                                if model.toolbarPlacement == placement {
-                                    Label(placement.title, systemImage: "checkmark")
-                                } else {
-                                    Text(placement.title)
-                                }
-                            }
-                        }
-                    } label: {
-                        SettingsMenuValue(text: model.toolbarPlacement.title, scheme: scheme)
-                    }
                 }
             }
-            .liftCard(scheme)
+            .groupedCard(scheme)
         }
     }
 
@@ -399,7 +445,7 @@ struct SettingsSheet: View {
                 }
                 .buttonStyle(PressedButtonStyle())
             }
-            .liftCard(scheme)
+            .groupedCard(scheme)
         }
     }
 
@@ -432,38 +478,44 @@ struct SettingsSheet: View {
                         .zenFont(14, design: .rounded)
                         .foregroundStyle(Palette.ink(scheme).opacity(0.4))
                 }
+
+                SettingsHairline(scheme: scheme)
+
+                NavigationLink {
+                    LicensesSettingsPage(scheme: scheme)
+                } label: {
+                    SettingsRow(
+                        title: "settings.licenses",
+                        systemImage: "doc.text",
+                        scheme: scheme
+                    ) {
+                        SettingsChevron(scheme: scheme)
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
             }
-            .liftCard(scheme)
+            .groupedCard(scheme)
         }
     }
 
     // MARK: Footer
 
-    /// Disclaimer and attributions (icons, bundled block lists). The disclaimer leads: it is the legal
-    /// notice, so it sits above the attribution and reads one step larger.
+    /// The legal notice. The open-source attributions that used to sit under it
+    /// live on the Licenses page, the last row of Settings.
     private var footer: some View {
-        VStack(spacing: 6) {
-            Text("home.disclaimer")
-                .zenFont(13, weight: .regular, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.4))
-
-            Text("home.license_attribution")
-                .zenFont(11, weight: .regular, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.35))
-            Text("home.blocking_attribution")
-                .zenFont(11, weight: .regular, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.35))
-        }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 2)
+        Text("home.disclaimer")
+            .zenFont(13, weight: .regular, design: .rounded)
+            .foregroundStyle(Palette.ink(scheme).opacity(0.4))
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 2)
     }
 }
 
 // MARK: - Browser subpages
 
 /// The shared frame of a Browser subpage: a scrolling column of cards on the
-/// sheet background, titled in the navigation bar.
+/// grouped background, titled in the navigation bar.
 private struct SettingsSubpage<Content: View>: View {
     let title: LocalizedStringKey
     let scheme: ColorScheme
@@ -478,14 +530,13 @@ private struct SettingsSubpage<Content: View>: View {
             .padding(.top, 16)
             .padding(.bottom, 32)
         }
-        .background(Palette.background(scheme).ignoresSafeArea())
+        .background(Palette.groupedBackground(scheme).ignoresSafeArea())
         .navigationTitle(Text(title))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-/// Search: the engine list with the custom engines in it, adding a new one,
-/// and whether the app opens straight into a search tab.
+/// Search: the engine list with the custom engines in it, and adding a new one.
 private struct SearchSettingsPage: View {
     @Bindable var model: SettingsModel
     let scheme: ColorScheme
@@ -513,19 +564,8 @@ private struct SearchSettingsPage: View {
                     }
                     .buttonStyle(PressedButtonStyle())
                 }
-                .liftCard(scheme)
+                .groupedCard(scheme)
             }
-
-            VStack(spacing: 0) {
-                SettingsToggleRow(
-                    title: "settings.open_into_search",
-                    systemImage: "keyboard",
-                    scheme: scheme,
-                    subtitle: "settings.open_into_search.subtitle",
-                    isOn: $model.openIntoSearch
-                )
-            }
-            .liftCard(scheme)
         }
     }
 
@@ -573,8 +613,9 @@ private struct SearchSettingsPage: View {
     }
 }
 
-/// Pages & tabs: which pages survive, how long kept pages live, and whether
-/// tabs open in the default browser instead of the built-in one.
+/// Pages & tabs: which pages survive, how long kept pages live, whether they
+/// are darkened, and whether tabs open in the default browser instead of the
+/// built-in one.
 private struct PagesSettingsPage: View {
     @Bindable var model: SettingsModel
     let scheme: ColorScheme
@@ -610,7 +651,40 @@ private struct PagesSettingsPage: View {
                     }
                 }
             }
-            .liftCard(scheme)
+            .groupedCard(scheme)
+
+            VStack(spacing: 0) {
+                SettingsToggleRow(
+                    title: "Force dark mode",
+                    systemImage: "moon.stars",
+                    scheme: scheme,
+                    subtitle: "Darkens websites that have no dark mode of their own",
+                    isOn: $model.forceDark
+                )
+
+                if model.forceDark {
+                    SettingsHairline(scheme: scheme)
+
+                    SettingsRow(title: "When", systemImage: "clock", scheme: scheme) {
+                        Menu {
+                            ForEach(ForceDarkSchedule.allCases) { schedule in
+                                Button {
+                                    model.forceDarkSchedule = schedule
+                                } label: {
+                                    if model.forceDarkSchedule == schedule {
+                                        Label(schedule.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(schedule.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            SettingsMenuValue(text: model.forceDarkSchedule.title, scheme: scheme)
+                        }
+                    }
+                }
+            }
+            .groupedCard(scheme)
 
             VStack(spacing: 0) {
                 SettingsToggleRow(
@@ -640,7 +714,18 @@ private struct PagesSettingsPage: View {
                     isOn: $model.alwaysOpenExternally
                 )
             }
-            .liftCard(scheme)
+            .groupedCard(scheme)
+
+            VStack(spacing: 0) {
+                SettingsToggleRow(
+                    title: "settings.minimal_mode",
+                    systemImage: "rectangle.bottomthird.inset.filled",
+                    scheme: scheme,
+                    subtitle: "settings.minimal_mode.subtitle",
+                    isOn: $model.browserMinimalMode
+                )
+            }
+            .groupedCard(scheme)
         }
     }
 }
@@ -693,11 +778,12 @@ private struct TranslationSettingsPage: View {
                     isOn: $model.translatePagesAutomatically
                 )
             }
-            .liftCard(scheme)
+            .groupedCard(scheme)
 
             Text("settings.translation.footer")
-                .zenFont(13, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.6))
+                .zenFont(12, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
         }
         .task { await loadLanguages() }
@@ -803,7 +889,7 @@ private struct PrivacySettingsPage: View {
                     }
                     .buttonStyle(PressedButtonStyle())
                 }
-                .liftCard(scheme)
+                .groupedCard(scheme)
             }
         }
         .confirmationDialog(
@@ -821,6 +907,70 @@ private struct PrivacySettingsPage: View {
     }
 }
 
+// MARK: - Licenses
+
+/// The open-source components the app ships with, one card each. The rows open
+/// the licence or project page in the browser, like every other legal link.
+private struct LicensesSettingsPage: View {
+    let scheme: ColorScheme
+
+    var body: some View {
+        SettingsSubpage(title: "settings.licenses", scheme: scheme) {
+            Text("licenses.intro")
+                .zenFont(13, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.55))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+
+            SettingsSection(title: "licenses.zen_icons", scheme: scheme) {
+                licencesCard(
+                    title: "licenses.mpl",
+                    subtitle: "licenses.zen_icons.detail",
+                    systemImage: "square.stack.3d.up",
+                    url: "https://www.mozilla.org/MPL/2.0/"
+                )
+            }
+
+            SettingsSection(title: "licenses.filter_lists", scheme: scheme) {
+                licencesCard(
+                    title: "licenses.cc_by_sa",
+                    subtitle: "licenses.filter_lists.detail",
+                    systemImage: "shield.lefthalf.filled",
+                    url: "https://easylist.to/pages/licence.html"
+                )
+            }
+
+            SettingsSection(title: "licenses.autoconsent", scheme: scheme) {
+                licencesCard(
+                    title: "licenses.mpl",
+                    subtitle: "licenses.autoconsent.detail",
+                    systemImage: "checkmark.seal",
+                    url: "https://github.com/duckduckgo/autoconsent"
+                )
+            }
+        }
+    }
+
+    private func licencesCard(
+        title: LocalizedStringKey,
+        subtitle: LocalizedStringKey,
+        systemImage: String,
+        url: String
+    ) -> some View {
+        VStack(spacing: 0) {
+            if let destination = URL(string: url) {
+                Link(destination: destination) {
+                    SettingsRow(title: title, systemImage: systemImage, scheme: scheme, subtitle: subtitle) {
+                        SettingsExternalMark(scheme: scheme)
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
+            }
+        }
+        .groupedCard(scheme)
+    }
+}
+
 // MARK: - Row building blocks
 
 /// Uppercase label above a card.
@@ -834,7 +984,7 @@ private struct SettingsSection<Content: View>: View {
             Text(title)
                 .zenFont(13.5, weight: .semibold, design: .rounded)
                 .tracking(0)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.4))
+                .foregroundStyle(Palette.ink(scheme).opacity(0.62))
                 .padding(.horizontal, 4)
 
             content
@@ -847,7 +997,7 @@ private struct SettingsHairline: View {
 
     var body: some View {
         Rectangle()
-            .fill(Palette.ink(scheme).opacity(0.15))
+            .fill(Palette.separator(scheme))
             .frame(height: 0.5)
             .padding(.leading, 44)
     }
@@ -885,7 +1035,11 @@ private struct SettingsRow<Trailing: View>: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(minHeight: subtitle == nil ? 54 : 62)
+        // Breathing room above and below, so a row grows with its text: one
+        // line stays at the design height, a two-line subtitle gets taller
+        // instead of squeezed.
+        .padding(.vertical, 11)
+        .frame(minHeight: 54)
         .contentShape(Rectangle())
     }
 
@@ -896,7 +1050,7 @@ private struct SettingsRow<Trailing: View>: View {
                 .foregroundStyle(tint.opacity(0.6))
                 .frame(width: 20, alignment: .center)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .zenFont(16, weight: .medium, design: .rounded)
                     .foregroundStyle(tint)
@@ -926,7 +1080,7 @@ private struct SettingsToggleRow: View {
                     .foregroundStyle(Palette.ink(scheme).opacity(0.6))
                     .frame(width: 20, alignment: .center)
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .zenFont(16, weight: .medium, design: .rounded)
                         .foregroundStyle(Palette.ink(scheme))
@@ -940,7 +1094,11 @@ private struct SettingsToggleRow: View {
         }
         .tint(Palette.coral(scheme))
         .padding(.horizontal, 16)
-        .frame(minHeight: subtitle == nil ? 54 : 62)
+        // Breathing room above and below, so a row grows with its text: one
+        // line stays at the design height, a two-line subtitle gets taller
+        // instead of squeezed.
+        .padding(.vertical, 11)
+        .frame(minHeight: 54)
     }
 }
 
@@ -1016,7 +1174,7 @@ private struct AddSearchEngineView: View {
             .padding(.top, 16)
             .padding(.bottom, 32)
         }
-        .background(Palette.background(scheme).ignoresSafeArea())
+        .background(Palette.groupedBackground(scheme).ignoresSafeArea())
         .navigationTitle(Text("Add Search Engine"))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -1031,7 +1189,7 @@ private struct AddSearchEngineView: View {
                 isURL: true
             )
         }
-        .liftCard(scheme)
+        .groupedCard(scheme)
         .onChange(of: pastedURL) { _, newValue in
             guard let derived = SearchEngineTemplate.derive(fromPastedURL: newValue) else { return }
             draftTemplate = derived
@@ -1055,7 +1213,7 @@ private struct AddSearchEngineView: View {
                 isURL: true
             )
         }
-        .liftCard(scheme)
+        .groupedCard(scheme)
     }
 
     private var addButton: some View {
@@ -1079,7 +1237,7 @@ private struct AddSearchEngineView: View {
 
     private var fieldDivider: some View {
         Rectangle()
-            .fill(Palette.ink(scheme).opacity(0.15))
+            .fill(Palette.separator(scheme))
             .frame(height: 0.5)
             .padding(.horizontal, 16)
     }
@@ -1100,7 +1258,7 @@ private struct AddSearchEngineView: View {
 
     private var dividerLine: some View {
         Rectangle()
-            .fill(Palette.ink(scheme).opacity(0.15))
+            .fill(Palette.separator(scheme))
             .frame(maxWidth: .infinity)
             .frame(height: 0.5)
     }

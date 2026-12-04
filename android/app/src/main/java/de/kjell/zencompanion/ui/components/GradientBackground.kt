@@ -27,10 +27,10 @@ import de.kjell.zencompanion.ui.theme.LocalZenColors
  * Port of `ZenSpaceGradientBackground` (Shared/ZenTheme.swift): crossfade
  * between themes on space switch, plus the tiled noise overlay.
  *
- * The theme layer sits at [calcOpacity] over its paper — matching iOS — so
- * synced dot colours never render at full strength. Dark Mode additionally
+ * The theme layer sits at [calcOpacity] over its space ground — matching iOS —
+ * so synced dot colours never render at full strength. Dark Mode additionally
  * darkens the dots (`darkenDots`, port of iOS' `colorForDot` dark branch),
- * which keeps bright desktop palettes from glaring on the dark paper.
+ * which keeps bright desktop palettes from glaring on the dark ground.
  */
 @Composable
 fun ZenSpaceGradientBackground(
@@ -59,14 +59,13 @@ fun ZenSpaceGradientBackground(
     }
 
     Box(modifier.fillMaxSize()) {
-        // Flattened backdrops (paper + theme) stacked bottom to top. The
+        // Flattened backdrops (ground + theme) stacked bottom to top. The
         // lowest one is always opaque: fading both sides of a crossfade lets
-        // the bare paper shine through mid-transition, which reads as a flash.
+        // the bare ground shine through mid-transition, which reads as a flash.
         for (layer in layers) {
             key(layer) {
                 ThemeBackgroundSnapshot(
-                    paper = colors.paper,
-                    background = colors.background,
+                    space = colors.space,
                     backdrop = layer.backdrop,
                     modifier = Modifier.fillMaxSize().graphicsLayer {
                         alpha = layer.alpha.value
@@ -85,19 +84,70 @@ fun ZenSpaceGradientBackground(
     }
 }
 
+/**
+ * The background of a swipe in flight: the incoming space's finished backdrop
+ * drawn over the outgoing one at [fraction]. Both snapshots are opaque, so the
+ * overlap is a straight per-pixel blend and the colour follows the finger,
+ * instead of the 280ms crossfade a settled theme change gets.
+ */
+@Composable
+fun ZenSpaceSwipeBackground(
+    from: ZenSpaces.ZenSpaceTheme?,
+    to: ZenSpaces.ZenSpaceTheme?,
+    fromDark: Boolean,
+    toDark: Boolean,
+    fraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    val f = fraction.coerceIn(0f, 1f)
+    val fromTexture = from?.texture ?: 0.0
+    val toTexture = to?.texture ?: 0.0
+    val texture = fromTexture + (toTexture - fromTexture) * f
+    // Both snapshots sit on the same plate the settled background uses (the
+    // app's own space colour), so a swipe never changes the ground itself.
+    val space = LocalZenColors.current.space
+
+    Box(modifier.fillMaxSize()) {
+        // The outgoing backdrop stays fully opaque underneath; only the
+        // incoming one is faded in on top. Fading both would let the window
+        // behind show through mid-swipe and dip the whole screen.
+        ThemeBackgroundSnapshot(
+            space = space,
+            backdrop = ThemeBackdrop(from, fromDark),
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (f > 0f) {
+            ThemeBackgroundSnapshot(
+                space = space,
+                backdrop = ThemeBackdrop(to, toDark),
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    alpha = f
+                    compositingStrategy = CompositingStrategy.Offscreen
+                },
+            )
+        }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .noise((0.022 + texture.coerceIn(0.0, 1.0) * 0.04).toFloat()),
+        )
+    }
+}
+
 /** A space theme together with the darkening it is drawn with. */
 private data class ThemeBackdrop(val theme: ZenSpaces.ZenSpaceTheme?, val darken: Boolean)
 
 private class BackdropLayer(val backdrop: ThemeBackdrop, val alpha: Animatable<Float, AnimationVector1D>)
 
 /**
- * One finished background: paper with its theme already mixed in (iOS
- * `backgroundSnapshot`), or the plain background for a space without a theme.
+ * One finished background: the space's ground with its theme already mixed in
+ * (iOS `backgroundSnapshot`). The ground is the same `space` plate whether or
+ * not the space has a theme, exactly like iOS's `Palette.paper`.
  */
 @Composable
 private fun ThemeBackgroundSnapshot(
-    paper: Color,
-    background: Color,
+    space: Color,
     backdrop: ThemeBackdrop,
     modifier: Modifier = Modifier,
 ) {
@@ -105,7 +155,7 @@ private fun ThemeBackgroundSnapshot(
     val gradientAlpha = remember(backdrop) { calcOpacity(backdrop.theme) }
     val themed = dotColors.isNotEmpty() && gradientAlpha > 0f
     Box(modifier) {
-        Box(Modifier.fillMaxSize().background(if (themed) paper else background))
+        Box(Modifier.fillMaxSize().background(space))
         if (themed) {
             Box(
                 Modifier

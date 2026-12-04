@@ -70,7 +70,7 @@ android/
                  FaviconLoader (site icons, memory+disk+index,
                  coalesced, 6-way prefetch)
     ui/
-      theme/     Palette (paper/ink/coral/lift), Type (system font)
+      theme/     Palette (paper/space/ink/coral/lift), Type (system font)
       motion/    Spring catalog: response r ↔ stiffness (2π/r)², reduce-motion
       components/ ZenMark, ZenIconView, Favicon, gradient engine + noise,
                  folder fold icon, tab rows, essentials grid

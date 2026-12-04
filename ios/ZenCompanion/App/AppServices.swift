@@ -17,12 +17,23 @@ enum PreferenceKeys {
     /// A tab tapped inside a space floats as a preview card over the spaces.
     static let peekSpaceTabs = "peek_space_tabs"
     static let saveKind = "save_kind"
+    /// No longer a setting; kept so `WhatsNew` still recognises an older store.
     static let toolbarPlacement = "toolbar_placement"
+    /// Older launch choice; read once to migrate into `launchDestination`.
     static let openIntoSearch = "open_into_search"
+    /// What a cold start opens. Replaces `openIntoSearch`; the old key is read
+    /// once so an existing choice carries over.
+    static let launchDestination = "launch_destination"
     static let keepOnlyChosenPages = "keep_only_chosen_pages"
     static let askBeforeOpeningApps = "ask_before_opening_apps"
     static let keptPageLifetime = "kept_page_lifetime"
+    static let forceDark = "force_dark"
+    static let forceDarkSchedule = "force_dark_schedule"
     static let essentialsColumns = "essentials_columns"
+    /// The spaces take the whole width, with a handle back to the browser.
+    static let spacesFullScreen = "spaces_full_screen"
+    /// The browser shows only its lower bar; the upper row moves into the menu.
+    static let browserMinimalMode = "browserMinimalMode"
     /// The language pages are translated into; empty is the phone's own.
     static let translationTargetLanguage = "translation_target_language"
     /// Pages are translated as they load, without a tap.

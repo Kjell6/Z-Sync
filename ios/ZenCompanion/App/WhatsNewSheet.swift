@@ -30,9 +30,9 @@ struct WhatsNewSheet: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 4)
                 .padding(.bottom, 20)
-                .background(Palette.background(scheme))
+                .background(Palette.sheet(scheme))
         }
-        .background(Palette.background(scheme).ignoresSafeArea())
+        .background(Palette.sheet(scheme).ignoresSafeArea())
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         // Swiping down is a valid dismissal; the caller already marks the

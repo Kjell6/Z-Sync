@@ -107,6 +107,7 @@ struct WhatsNewStore {
         (PreferenceKeys.saveKind, .standard),
         (PreferenceKeys.toolbarPlacement, .standard),
         (PreferenceKeys.openIntoSearch, .standard),
+        (PreferenceKeys.launchDestination, .standard),
         (PreferenceKeys.essentialsColumns, .standard),
         (PreferenceKeys.lastSpaceId, .appGroup),
         ("spacesCacheTime", .appGroup)

@@ -4,6 +4,11 @@ import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import de.kjell.zencompanion.ui.components.EyesIcons
+import de.kjell.zencompanion.ui.components.GlassBackdrop
+import de.kjell.zencompanion.ui.components.GlassBackdropLayer
+import de.kjell.zencompanion.ui.components.LocalChromeGlass
+import de.kjell.zencompanion.ui.components.MenuChromeBlur
+import de.kjell.zencompanion.ui.components.glassFill
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
 import de.kjell.zencompanion.ui.theme.ZenLayout
@@ -19,13 +24,17 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
@@ -40,6 +49,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -61,13 +71,16 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.ArrowOutward
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bookmark
@@ -78,7 +91,7 @@ import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Print
-import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
@@ -98,6 +111,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
@@ -110,12 +124,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import kotlin.math.roundToInt
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -173,22 +193,24 @@ import de.kjell.zencompanion.ui.browser.AddressSuggestion
 import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
+import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sheets.icon
 import de.kjell.zencompanion.ui.sheets.title
+import de.kjell.zencompanion.ui.theme.LocalMenuCardStyle
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.MenuCardStyle
+import de.kjell.zencompanion.ui.theme.ZenListCardCorner
+import de.kjell.zencompanion.ui.theme.ZenListCardShape
 import de.kjell.zencompanion.ui.theme.ZenListGroup
-import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuCheck
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
-import de.kjell.zencompanion.ui.theme.ZenMenuGroupGap
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
 import de.kjell.zencompanion.ui.theme.ZenType
-import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.theme.rowPressFeedback
 import kotlinx.coroutines.flow.collectLatest
 
@@ -208,17 +230,43 @@ internal fun Color.nudgedForBar(amount: Float = 0.08f): Color {
 
 // MARK: - Metrics
 
-/** A solid surface, not glass: the platform has no Liquid Glass, so the bar is
- * a hard pane that sits on the page. */
+/** The chrome's shapes. Its surfaces are glass: the page's own pixels, blurred
+ *  and tinted, under a dome and a gradient rim (see `GlassSurface.kt`). */
 private val DockShape = RoundedCornerShape(20.dp)
-private val TileShape = RoundedCornerShape(16.dp)
+/** The menu's quick actions wear the Settings card's corner, like the menu
+ *  groups above them: one card look inside the panel. */
+private val TileShape = ZenListCardShape
 
 private val BarHeight = 44.dp
 private val DockSide = 44.dp
 private val CloseWidth = 92.dp
 private val CloseHeight = 42.dp
+/** The overview's plus: the same 100×46 as iOS. */
+private val OverviewPlusWidth = 100.dp
+private val OverviewPlusHeight = 46.dp
 private val TileHeight = 60.dp
 private val RowGap = 8.dp
+/** The air between the page menu's cards: Settings' own top-level gap. The
+ *  menu's panel is inset less than a settings page, so the same 20 dp keeps
+ *  the cards as plainly apart as the sheets' groups. */
+private val MenuCardGap = 20.dp
+
+/**
+ * The system font scale at which a menu row stops keeping its label and its
+ * control on one line.
+ *
+ * The label grows with the user's text size and the control does not, while
+ * the row's trailing slot has only the room the card leaves. Past this point
+ * the control moves into the label's own slot, where it is measured with the
+ * label and cannot be pushed out of the card. Android's text sizes step 85,
+ * 100, 115, 130, 150 and 200%: 130% is the first rung where the desktop-site
+ * row and the zoom readout no longer fit at every phone width.
+ */
+internal const val MenuLargeTextFontScale = 1.3f
+
+/** Whether the page menu lays its rows out for large system text. */
+internal fun menuAdaptsToLargeText(fontScale: Float): Boolean =
+    fontScale >= MenuLargeTextFontScale
 
 /** The bar turning into the composer, and the dock fading as it does. */
 internal const val BarMorphMs = 160
@@ -255,14 +303,15 @@ private val DockInset = 7.dp
 /**
  * Bottom browser chrome (port of iOS `MiniBrowserChrome`), bottom to top:
  *
- *   [pages] [x] [⋯]   the open pages, the way out, the menu
- *   [navigation bar]  back, forward, favicon, title, reload
+ *   [pages] [+] [x]   the open pages, a new page, the way out
+ *   [history] [+] [spaces]  the same row over the overview, with them
+ *   [navigation bar]  back, forward, the domain, menu, reload
  *   [menu panel]      only while the menu is open: it grows above the bar
  *
- * Unlike iOS the surfaces are solid: no backdrop to blur at the page's edge
- * would read as glass anyway. The bar is wrapped in `ZenTheme(darkTheme =
- * isDark)` by the screen, so every color here follows the page rather than the
- * system theme.
+ * Unlike iOS's system material, the glass is made here: the page behind the
+ * chrome is captured and blurred, then tinted. The bar is wrapped in
+ * `ZenTheme(darkTheme = isDark)` by the screen, so every color here follows the
+ * chrome's scheme rather than the system theme.
  */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
@@ -275,9 +324,18 @@ internal fun MiniBrowserBar(
     canSendToDevice: Boolean,
     onSendToDevice: () -> Unit,
     onClose: () -> Unit,
+    /** The spaces lie behind the browser: the middle of the dock opens a new page. */
+    leavesToSpaces: Boolean = false,
+    /**
+     * Minimal mode: the upper row is gone with a page on screen, and its
+     * controls move into the menu; only the dock stays.
+     */
+    hidesTopBar: Boolean = false,
     /** Open pages on this phone; the dock's button shows the count. */
     pageCount: Int,
     onOpenPages: () -> Unit,
+    /** A new page from the dock; with the spaces behind the browser only. */
+    onNewPage: () -> Unit = {},
     /** The page has no history left, but a link opened it: Back returns there. */
     canReturnToOpener: Boolean,
     onReturnToOpener: () -> Unit,
@@ -322,6 +380,8 @@ internal fun MiniBrowserBar(
     onFind: () -> Unit,
     onShare: () -> Unit,
     onOpenExternal: () -> Unit,
+    /** The browser's downloads list. */
+    onOpenDownloads: () -> Unit,
     onPin: () -> Unit,
     /** What the card at the top of the menu says. */
     blockingCard: BlockingCard,
@@ -337,17 +397,88 @@ internal fun MiniBrowserBar(
     onTranslateRow: () -> Unit,
     /** The site's new translation rule, for the page that is open. */
     onTranslationRuleChange: (SiteTranslationRule) -> Unit = {},
+    /** The page's own color, nudged: the profile for the bar's picture of it. */
     barColor: Color,
-    /** The page's own color this frame: it follows a swipe between pages. */
-    liveBarColor: () -> Color = { barColor },
     modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
 
     val motion = MaterialTheme.motionScheme
+    // The suggestions and the bar sit on one sheet that is up for as long as
+    // the address is edited: it runs from edge to edge and on under the
+    // keyboard, so the keys sit in it like in a system sheet instead of the
+    // list floating above them. Without suggestions it folds down to just
+    // behind the bar, and opens its top corners as the list arrives.
+    val sheetCorner by animateDpAsState(
+        targetValue = if (state.suggestionRows.isEmpty()) {
+            SuggestionSheetCornerFolded
+        } else {
+            SuggestionSheetCornerOpen
+        },
+        animationSpec = tween(if (rememberReducedMotion()) 0 else SuggestionMs),
+        label = "addressSheetCorner",
+    )
+    val sheetColor = zen.sheet
+    // In minimal mode the upper row's loading fill has no bar to live in: the
+    // same fill runs as a thin line along the top edge of the dock instead.
+    val dockFillWidth = remember { Animatable(0f) }
+    val dockFillAlpha = remember { Animatable(0f) }
+    val currentProgress by rememberUpdatedState(state.progress)
+    LaunchedEffect(hidesTopBar, state.isLoading) {
+        if (!hidesTopBar) return@LaunchedEffect
+        if (state.isLoading) {
+            dockFillWidth.snapTo(0f)
+            dockFillAlpha.snapTo(1f)
+            snapshotFlow { currentProgress }.collectLatest { next ->
+                if (next > dockFillWidth.value) dockFillWidth.animateTo(next, tween(250))
+            }
+        } else if (dockFillAlpha.value > 0f) {
+            dockFillWidth.animateTo(1f, tween(280))
+            dockFillAlpha.animateTo(0f, tween(300))
+            dockFillWidth.snapTo(0f)
+        }
+    }
+    // The sheet comes and goes with the composer rather than popping in
+    // under it.
+    val sheetAlpha by animateFloatAsState(
+        targetValue = if (state.isAddressFocused) 1f else 0f,
+        animationSpec = tween(if (rememberReducedMotion()) 0 else BarMorphMs),
+        label = "addressSheetAlpha",
+    )
     // On a tablet or an unfolded foldable the controls keep to a centred
     // column; the bar's background strip still runs from edge to edge.
-    Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawBehind {
+                if (sheetAlpha <= 0f) return@drawBehind
+                val top = -SuggestionSheetTopInset.toPx()
+                val shadow = SuggestionSheetShadow.toPx()
+                // A soft shadow above the edge: the sheet lifts off the page.
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0f),
+                        1f to Color.Black.copy(alpha = 0.16f * sheetAlpha),
+                        startY = top - shadow,
+                        endY = top,
+                    ),
+                    topLeft = Offset(0f, top - shadow),
+                    size = Size(size.width, shadow),
+                )
+                // Down past the bar and off the screen: the sheet never shows
+                // a bottom edge.
+                drawRoundRect(
+                    color = sheetColor.copy(alpha = sheetColor.alpha * sheetAlpha),
+                    topLeft = Offset(0f, top),
+                    size = Size(
+                        width = size.width,
+                        height = size.height - top + SuggestionSheetRunout.toPx(),
+                    ),
+                    cornerRadius = CornerRadius(sheetCorner.toPx()),
+                )
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         // The open menu is its own layer: it floats over the page, above the
         // bar, and leaves the bar and the page where they are.
         AnimatedVisibility(
@@ -364,12 +495,32 @@ internal fun MiniBrowserBar(
                 modifier = Modifier
                     .widthIn(max = ZenLayout.MaxContentWidth + 24.dp)
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = RowGap),
+                    .padding(start = 12.dp, end = 12.dp, bottom = RowGap)
+                    .glassFill(
+                        RoundedCornerShape(28.dp),
+                        fallback = MaterialTheme.colorScheme.surface,
+                    ),
                 shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surface,
+                color = Color.Transparent,
                 shadowElevation = 12.dp,
-                border = liftBorder(),
             ) {
+                Box {
+                    // The panel floats over the page: the captured page band
+                    // is its ground, blurred harder than the bar's.
+                    GlassBackdropLayer(Modifier.matchParentSize(), blur = MenuChromeBlur)
+                    // The menu's cards inside the panel: the Settings card look
+                    // — its 26 dp corner and one flat fill, no rim. A rim would
+                    // draw a second floating edge inside the glass and read as
+                    // exactly the outline the menu is meant to lose.
+                    CompositionLocalProvider(
+                        LocalMenuCardStyle provides MenuCardStyle(
+                            corner = ZenListCardCorner,
+                            containerColor = pageMenuCardFill(),
+                        ),
+                        // Inside the panel there is no page to sample: the
+                        // minimal-mode row is lift on glass, never glass on glass.
+                        LocalChromeGlass provides LocalChromeGlass.current?.copy(backdrop = null),
+                    ) {
                 Column(
                     modifier = Modifier
                         .verticalScroll(rememberScrollState())
@@ -402,6 +553,19 @@ internal fun MiniBrowserBar(
                                 ExpandedMenu(
                                     state = state,
                                     viewModel = viewModel,
+                                    hidesTopBar = hidesTopBar,
+                                    canGoBack = state.canGoBack || canReturnToOpener,
+                                    canGoForward = state.canGoForward,
+                                    effectiveUrl = effectiveUrl,
+                                    pageFailed = state.pageError != null,
+                                    title = state.currentTitle,
+                                    isLoading = state.isLoading,
+                                    barColor = barColor,
+                                    onBack = if (state.canGoBack) onBack else onReturnToOpener,
+                                    onForward = onForward,
+                                    onReload = onReload,
+                                    onStop = onStop,
+                                    onBeginAddressEdit = onBeginAddressEdit,
                                     showsKeep = showsKeep,
                                     isKept = isKept,
                                     canKeep = canKeep,
@@ -416,6 +580,7 @@ internal fun MiniBrowserBar(
                                     onFind = onFind,
                                     onShare = onShare,
                                     onOpenExternal = onOpenExternal,
+                                    onOpenDownloads = onOpenDownloads,
                                     onPin = onPin,
                                     blockingCard = blockingCard,
                                     onBlockingCard = onBlockingCard,
@@ -426,40 +591,63 @@ internal fun MiniBrowserBar(
                             }
                         }
                 }
+                    }
+                }
             }
         }
 
-        // Part of the address editing state: the list floats over the page
-        // above the composer, like the menu, and goes away with it. It keeps
-        // each row's identity, so an answer that arrives only adds rows to
-        // what is already on screen.
+        // Part of the address editing state, on the same sheet as the bar: the
+        // list grows up out of it and goes away with the field. It keeps each
+        // row's identity, so an answer that arrives only adds rows to what is
+        // already on screen.
         val suggestionMs = if (rememberReducedMotion()) 0 else SuggestionMs
         AnimatedVisibility(
             visible = state.isAddressFocused && state.suggestionRows.isNotEmpty(),
             modifier = Modifier.weight(1f, fill = false),
-            enter = fadeIn(motion.fastEffectsSpec()) +
-                scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f, transformOrigin = SuggestionGrowOrigin),
-            exit = fadeOut(motion.fastEffectsSpec()) +
-                scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f, transformOrigin = SuggestionGrowOrigin),
+            enter = fadeIn(animationSpec = motion.fastEffectsSpec()) +
+                expandVertically(
+                    animationSpec = tween(suggestionMs),
+                    expandFrom = Alignment.Bottom,
+                ),
+            exit = fadeOut(animationSpec = motion.fastEffectsSpec()) +
+                shrinkVertically(
+                    animationSpec = tween(suggestionMs),
+                    shrinkTowards = Alignment.Bottom,
+                ),
         ) {
             SuggestionPanel(
                 rows = state.suggestionRows,
                 motionMs = suggestionMs,
                 onSelectVisit = onPickVisit,
                 onSelect = onPickSuggestion,
+                onComplete = { text ->
+                    onAddressTextChange(TextFieldValue(text, TextRange(text.length)))
+                },
                 modifier = Modifier
-                    .widthIn(max = ZenLayout.MaxContentWidth + 24.dp)
-                    .padding(start = 12.dp, end = 12.dp, bottom = RowGap),
+                    .widthIn(max = ZenLayout.MaxContentWidth + 32.dp),
             )
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                // The bar area has its own background already (the page ends above
-                // it). Painting it here keeps the translucent tiles compositing
-                // against that background instead of the page.
-                .drawBehind { drawRect(liveBarColor()) }
+                // The bar area has its own ground already (the page ends above
+                // it). This fill sits behind the tinted glass surfaces, which
+                // bring the page's own pixels; it is what shows through the
+                // gaps between them and the tier-0 fallback.
+                .drawBehind {
+                    val fade = 1f - sheetAlpha
+                    if (fade > 0f) drawRect(zen.background, alpha = fade)
+                    // Minimal mode: the loading fill above the dock, with the
+                    // same progress as the upper row's. A 2dp line needs a
+                    // stronger ink than the bar's wide fill to be seen at all.
+                    if (hidesTopBar && dockFillAlpha.value > 0f) {
+                        drawRect(
+                            color = zen.ink.copy(alpha = 0.4f * dockFillAlpha.value),
+                            size = Size(size.width * dockFillWidth.value, 2.dp.toPx()),
+                        )
+                    }
+                }
                 // The strip is painted full width; the controls in it keep to
                 // the centred column.
                 .wrapContentWidth()
@@ -469,41 +657,44 @@ internal fun MiniBrowserBar(
                 .padding(start = 16.dp, end = 16.dp, top = TopGap),
             verticalArrangement = Arrangement.spacedBy(RowGap),
         ) {
-            // The bar turns into the composer in place.
-            Crossfade(
-                targetState = state.isAddressFocused,
-                animationSpec = tween(BarMorphMs),
-                label = "addressBar",
-            ) { composing ->
-                if (composing) {
-                    ComposerBar(
-                        addressText = addressText,
-                        onAddressTextChange = onAddressTextChange,
-                        focusRequester = focusRequester,
-                        onAddressFocusedChange = onAddressFocusedChange,
-                        onSubmitAddress = onSubmitAddress,
-                        onCancel = onCancelAddressEdit,
-                        barColor = barColor,
-                        isPrivate = isPrivate,
-                        onTogglePrivate = onTogglePrivate,
-                    )
-                } else {
-                    SwipeableNavBar(swipe = swipe) {
-                        NavBar(
-                            canGoBack = state.canGoBack || canReturnToOpener,
-                            canGoForward = state.canGoForward,
-                            effectiveUrl = effectiveUrl,
-                        pageFailed = state.pageError != null,
-                            title = state.currentTitle,
-                            isLoading = state.isLoading,
-                            progress = state.progress,
-                            onBack = if (state.canGoBack) onBack else onReturnToOpener,
-                            onForward = onForward,
-                            onReload = onReload,
-                            onStop = onStop,
-                            onBeginAddressEdit = onBeginAddressEdit,
+            // The bar turns into the composer in place. In minimal mode the
+            // upper slot only comes back while the address is edited.
+            if (!hidesTopBar) {
+                Crossfade(
+                    targetState = state.isAddressFocused,
+                    animationSpec = tween(BarMorphMs),
+                    label = "addressBar",
+                ) { composing ->
+                    if (composing) {
+                        ComposerBar(
+                            addressText = addressText,
+                            onAddressTextChange = onAddressTextChange,
+                            focusRequester = focusRequester,
+                            onAddressFocusedChange = onAddressFocusedChange,
+                            onSubmitAddress = onSubmitAddress,
+                            onCancel = onCancelAddressEdit,
                             barColor = barColor,
+                            isPrivate = isPrivate,
+                            onTogglePrivate = onTogglePrivate,
                         )
+                    } else {
+                        SwipeableNavBar(swipe = swipe) {
+                            NavBar(
+                                canGoBack = state.canGoBack || canReturnToOpener,
+                                canGoForward = state.canGoForward,
+                                effectiveUrl = effectiveUrl,
+                                pageFailed = state.pageError != null,
+                                title = state.currentTitle,
+                                isLoading = state.isLoading,
+                                progress = state.progress,
+                                onBack = if (state.canGoBack) onBack else onReturnToOpener,
+                                onForward = onForward,
+                                onReload = onReload,
+                                onStop = onStop,
+                                onBeginAddressEdit = onBeginAddressEdit,
+                                barColor = barColor,
+                            )
+                        }
                     }
                 }
             }
@@ -529,17 +720,29 @@ internal fun MiniBrowserBar(
                 },
             ) {
                 if (dockAlpha > 0f) {
-                    Dock(
-                        modifier = Modifier.graphicsLayer { alpha = dockAlpha },
-                        menuOpen = state.menuExpanded,
-                        ink = zen.ink,
-                        pageCount = pageCount,
-                        onOpenPages = onOpenPages,
-                        onClose = onClose,
-                        onToggleMenu = {
-                            if (state.menuExpanded) viewModel.collapseMenu() else viewModel.toggleMenu()
-                        },
-                    )
+                    val dock: @Composable () -> Unit = {
+                        Dock(
+                            modifier = Modifier.graphicsLayer { alpha = dockAlpha },
+                            ink = zen.ink,
+                            pageCount = pageCount,
+                            onOpenPages = onOpenPages,
+                            onNewPage = onNewPage,
+                            onClose = onClose,
+                            leavesToSpaces = leavesToSpaces,
+                            menuOpen = state.menuExpanded,
+                            onToggleMenu = {
+                                if (state.menuExpanded) viewModel.collapseMenu() else viewModel.toggleMenu()
+                            },
+                        )
+                    }
+                    if (hidesTopBar) {
+                        // Minimal mode: the dock is the only chrome, so the page
+                        // switch is dragged on it. It stays still — only the page
+                        // moves — and an upward drag does nothing here.
+                        SwipeTouchArea(swipe = swipe, allowsUp = false) { dock() }
+                    } else {
+                        dock()
+                    }
                 }
             }
         }
@@ -583,40 +786,133 @@ internal fun MiniBrowserBarPicture(
             barColor = barColor,
         )
         Dock(
-            menuOpen = false,
             ink = zen.ink,
             pageCount = pageCount,
             onOpenPages = {},
+            onNewPage = {},
             onClose = {},
-            onToggleMenu = {},
         )
     }
 }
 
-/** The menu grows out of its button, at the bar's trailing end. */
-private val MenuGrowOrigin = TransformOrigin(0.9f, 1f)
-
-/** The address list grows up out of the composer. */
-private val SuggestionGrowOrigin = TransformOrigin(0.5f, 1f)
+/** The menu grows out of its button, next to the reload at the bar's end. */
+private val MenuGrowOrigin = TransformOrigin(0.85f, 1f)
 
 /** How long the suggestion list takes to resize or fade a row in. */
 private const val SuggestionMs = 260
 
+/** The sheet under the suggestions and the bar while the address is edited. */
+private val SuggestionSheetCornerFolded = 36.dp
+/** With the list up, a sheet's full round top. */
+private val SuggestionSheetCornerOpen = 44.dp
+/** Air above the first suggestion, inside the sheet. */
+private val SuggestionSheetTopInset = 14.dp
+/** How far the sheet runs on below the bar: past the keyboard, off the screen. */
+private val SuggestionSheetRunout = 700.dp
+/** Reach of the soft shadow above the sheet's edge. */
+private val SuggestionSheetShadow = 18.dp
+
 /**
- * A pane in the bar: same fill and hairline as the dock buttons, no shadow.
+ * A pane in the bar: the glass the dock buttons wear too, with no shadow.
  */
 @Composable
-private fun Modifier.pane(shape: Shape, color: Color): Modifier = this
-    .clip(shape)
-    .background(color)
-    .border(liftBorder(), shape)
+private fun Modifier.pane(shape: Shape, pageColor: Color, onGlass: Boolean = false): Modifier =
+    glassFill(shape, pageColor = pageColor, onGlass = onGlass)
 
 /** Height of the chrome's rows, without the air below the dock. */
-internal fun pageBottomBand(navigationInset: Dp): Dp =
-    CollapsedBarHeightBase + barBottomGap(navigationInset)
+internal fun pageBottomBand(navigationInset: Dp, minimal: Boolean = false): Dp =
+    collapsedBarHeight(minimal) + barBottomGap(navigationInset)
 
-internal val CollapsedBarHeightBase: Dp =
-    TopGap + BarHeight + RowGap + DockSide
+/**
+ * Height of the browser's chrome at rest, without the air below the dock: the
+ * upper row and its gap normally, the dock alone in minimal mode.
+ */
+internal fun collapsedBarHeight(minimal: Boolean): Dp =
+    if (minimal) TopGap + DockSide else TopGap + BarHeight + RowGap + DockSide
+
+// MARK: - Page bottom fade
+
+/** How tall the dissolve at the page's bottom edge is. The same 92 iOS uses. */
+internal val PageBottomFadeHeight: Dp = 92.dp
+
+/**
+ * The page's last stretch, ramped into the chrome's colour so the page dissolves
+ * into the bar and dock instead of ending on a hard line behind them (iOS
+ * `PageBottomFade`). Weak until close to the edge: a page's last line stays
+ * readable, and only the strip right above the chrome is covered.
+ *
+ * With a [backdrop] the page is also progressively blurred into the glass:
+ * the captured band is drawn over the page with the same ramp as a mask, so
+ * the two meet in a blur rather than in a flat colour.
+ *
+ * Paints no background of its own and takes no touches.
+ */
+@Composable
+internal fun PageBottomFade(
+    /** Read while drawing, so the ramp follows a page swipe without recomposing. */
+    color: () -> Color,
+    modifier: Modifier = Modifier,
+    /** The page pixels behind the chrome, when a capture is available. */
+    backdrop: GlassBackdrop? = null,
+) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(PageBottomFadeHeight)
+            .clearAndSetSemantics { },
+    ) {
+        if (backdrop != null) {
+            GlassBackdropLayer(
+                modifier = Modifier.matchParentSize(),
+                backdrop = backdrop,
+                tint = false,
+                mask = Brush.verticalGradient(
+                    *PageBottomFadeStops.map { (at, alpha) ->
+                        at to Color.Black.copy(alpha = alpha * PageBottomFadeBlur)
+                    }.toTypedArray(),
+                ),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .drawBehind {
+                    val wall = color()
+                    drawRect(
+                        Brush.verticalGradient(
+                            *PageBottomFadeStops.map { (at, alpha) ->
+                                at to wall.copy(alpha = alpha * PageBottomFadeVeil)
+                            }.toTypedArray(),
+                            startY = 0f,
+                            endY = size.height,
+                        ),
+                    )
+                },
+        )
+    }
+}
+
+/**
+ * How much of the chrome's colour each step of the ramp carries. Eased in, so
+ * the first half of the band barely shows and the page is only covered where
+ * it meets the chrome.
+ */
+private val PageBottomFadeStops: Array<Pair<Float, Float>> = arrayOf(
+    0f to 0f,
+    0.25f to 0.04f,
+    0.5f to 0.16f,
+    0.72f to 0.45f,
+    0.88f to 0.8f,
+    1f to 1f,
+)
+
+/** How much of the captured page the dissolve prints, at the last stop. */
+private const val PageBottomFadeBlur = 0.9f
+
+/** How much of the chrome's colour the dissolve lays down at the last stop.
+ *  Below 1 so the page meets the glass in the same blurred tone rather than
+ *  under an opaque wall. */
+private const val PageBottomFadeVeil = 0.72f
 
 // MARK: - Swipe between pages
 
@@ -648,6 +944,50 @@ internal class PagePullEnd(
     val cancelled: Boolean,
 )
 
+/**
+ * When a swipe on the address bar turns the page, as plain numbers so it can
+ * be tested without a gesture. Mirrors the iOS `swipeGesture`: iOS compares
+ * SwiftUI's predicted end translation against half the bar; the same question
+ * is asked here from the finger's speed, so the rule reads the same on every
+ * screen density (`1200 px/s` did not).
+ */
+internal object PageSwipeMotion {
+    /**
+     * The coast a released swipe is projected through, in seconds — the half
+     * second SwiftUI's predicted end translation assumes.
+     */
+    const val CoastSeconds = 0.5f
+
+    /**
+     * Whether a swipe that has moved [movedPx] and is let go at [velocityPx]
+     * turns the page: it passed half the page, or would have passed it with
+     * the coast the finger's speed carries.
+     */
+    fun leaves(movedPx: Float, velocityPx: Float, spanPx: Float): Boolean {
+        if (spanPx <= 0f) return false
+        val half = spanPx * 0.5f
+        if (abs(movedPx) > half) return true
+        val projected = movedPx + velocityPx * CoastSeconds
+        return abs(projected) > half && (projected < 0f) == (movedPx < 0f)
+    }
+}
+
+/**
+ * Which way a drag on the chrome is going, as plain numbers so it can be
+ * tested without a gesture. The same rule the bar has always used: up (only
+ * where the page may be pulled into the overview) unless the finger is mostly
+ * sideways.
+ */
+internal object ChromeSwipe {
+    enum class Drag { None, Sideways, Up }
+
+    fun classify(dx: Float, dy: Float, allowsUp: Boolean): Drag {
+        if (allowsUp && dy < 0f && abs(dy) > abs(dx)) return Drag.Up
+        if (abs(dx) > abs(dy) * 1.2f) return Drag.Sideways
+        return Drag.None
+    }
+}
+
 /** A neighbour's bar: what it shows when it is the real one. No address means the new page past the last one. */
 internal data class PeekBar(
     val url: String?,
@@ -666,70 +1006,10 @@ private fun SwipeableNavBar(swipe: PageSwipe, bar: @Composable () -> Unit) {
         val span = current.span()
         return if (span > 0f) current.offset() * (barWidth + gap) / span else current.offset()
     }
-    // The bar moves and shrinks under the finger during a pull, so the pull is
-    // measured in window coordinates.
-    val barCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .onSizeChanged { barWidth = it.width }
-            .onGloballyPositioned { barCoordinates[0] = it }
-            .pointerInput(Unit) {
-                fun inWindow(position: Offset): Offset =
-                    barCoordinates[0]?.takeIf { it.isAttached }?.localToRoot(position) ?: position
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var moved = Offset.Zero
-                    val first = awaitTouchSlopOrCancellation(down.id) { change, over ->
-                        moved = over
-                        change.consume()
-                    } ?: return@awaitEachGesture
-                    val pulling = moved.y < 0f && abs(moved.y) > abs(moved.x)
-                    if (!pulling && abs(moved.x) <= abs(moved.y) * 1.2f) return@awaitEachGesture
-                    val velocity = VelocityTracker()
-                    if (pulling) {
-                        val origin = inWindow(first.position)
-                        velocity.addPosition(first.uptimeMillis, origin)
-                        current.onPullStart()
-                        var last = Offset.Zero
-                        while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                            if (change == null) {
-                                current.onPullEnd(PagePullEnd(last, 0f, cancelled = true))
-                                break
-                            }
-                            if (!change.pressed) {
-                                current.onPullEnd(PagePullEnd(last, velocity.calculateVelocity().y, cancelled = false))
-                                break
-                            }
-                            change.consume()
-                            val here = inWindow(change.position)
-                            velocity.addPosition(change.uptimeMillis, here)
-                            last = here - origin
-                            current.onPullChange(last)
-                        }
-                    } else {
-                        velocity.addPosition(first.uptimeMillis, first.position)
-                        current.onStart()
-                        current.onDrag(moved.x * current.span() / (barWidth + gap).coerceAtLeast(1f))
-                        while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                            if (change == null) {
-                                current.onEnd(0f)
-                                break
-                            }
-                            if (!change.pressed) {
-                                current.onEnd(velocity.calculateVelocity().x)
-                                break
-                            }
-                            val amount = change.positionChange().x
-                            change.consume()
-                            velocity.addPosition(change.uptimeMillis, change.position)
-                            current.onDrag(amount * current.span() / (barWidth + gap).coerceAtLeast(1f))
-                        }
-                    }
-                }
-            },
+    SwipeTouchArea(
+        swipe = swipe,
+        allowsUp = true,
+        modifier = Modifier.onSizeChanged { barWidth = it.width },
     ) {
         swipe.previous?.let { peek ->
             PeekNavBar(
@@ -757,6 +1037,92 @@ private fun SwipeableNavBar(swipe: PageSwipe, bar: @Composable () -> Unit) {
             }
         }
         Box(Modifier.graphicsLayer { translationX = barOffset() }) { bar() }
+    }
+}
+
+/**
+ * The touch target the page switch is dragged on: the upper row normally, the
+ * dock in minimal mode. A pull upwards is only read where the page may leave
+ * into the overview ([allowsUp]); the dock passes `false`, so an upward drag
+ * there does nothing and only sideways moves the page. The chrome under the
+ * finger never moves itself.
+ */
+@Composable
+private fun SwipeTouchArea(
+    swipe: PageSwipe,
+    allowsUp: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val current by rememberUpdatedState(swipe)
+    var width by remember { mutableIntStateOf(0) }
+    // The bar moves and shrinks under the finger during a pull, so the pull is
+    // measured in window coordinates.
+    val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val gap = with(LocalDensity.current) { BarPeekGap.toPx() }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { width = it.width }
+            .onGloballyPositioned { coordinates[0] = it }
+            .pointerInput(allowsUp) {
+                fun inWindow(position: Offset): Offset =
+                    coordinates[0]?.takeIf { it.isAttached }?.localToRoot(position) ?: position
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var moved = Offset.Zero
+                    val first = awaitTouchSlopOrCancellation(down.id) { change, over ->
+                        moved = over
+                        change.consume()
+                    } ?: return@awaitEachGesture
+                    val kind = ChromeSwipe.classify(moved.x, moved.y, allowsUp)
+                    if (kind == ChromeSwipe.Drag.None) return@awaitEachGesture
+                    val velocity = VelocityTracker()
+                    if (kind == ChromeSwipe.Drag.Up) {
+                        val origin = inWindow(first.position)
+                        velocity.addPosition(first.uptimeMillis, origin)
+                        current.onPullStart()
+                        var last = Offset.Zero
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                current.onPullEnd(PagePullEnd(last, 0f, cancelled = true))
+                                break
+                            }
+                            if (!change.pressed) {
+                                current.onPullEnd(PagePullEnd(last, velocity.calculateVelocity().y, cancelled = false))
+                                break
+                            }
+                            change.consume()
+                            val here = inWindow(change.position)
+                            velocity.addPosition(change.uptimeMillis, here)
+                            last = here - origin
+                            current.onPullChange(last)
+                        }
+                    } else {
+                        velocity.addPosition(first.uptimeMillis, first.position)
+                        current.onStart()
+                        current.onDrag(moved.x * current.span() / (width + gap).coerceAtLeast(1f))
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                current.onEnd(0f)
+                                break
+                            }
+                            if (!change.pressed) {
+                                current.onEnd(velocity.calculateVelocity().x)
+                                break
+                            }
+                            val amount = change.positionChange().x
+                            change.consume()
+                            velocity.addPosition(change.uptimeMillis, change.position)
+                            current.onDrag(amount * current.span() / (width + gap).coerceAtLeast(1f))
+                        }
+                    }
+                }
+            },
+    ) {
+        content()
     }
 }
 
@@ -859,6 +1225,7 @@ private fun NavBar(
     onStop: () -> Unit,
     onBeginAddressEdit: () -> Unit,
     barColor: Color,
+    modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
     // However the load ends, the fill first reaches the end of the bar and
@@ -879,7 +1246,10 @@ private fun NavBar(
             fillWidth.snapTo(0f)
         }
     }
-    Box(modifier = Modifier.fillMaxWidth().pane(DockShape, zen.lift)) {
+    Box(modifier = modifier.fillMaxWidth().pane(DockShape, barColor)) {
+        // The page's own pixels, blurred, under the tint: the bar reads as a
+        // pane of glass over the page rather than a plate on it.
+        GlassBackdropLayer(Modifier.matchParentSize())
         // Loading fills the whole bar from the left, behind its controls.
         Box(
             modifier = Modifier
@@ -889,58 +1259,99 @@ private fun NavBar(
                     drawRect(zen.ink.copy(alpha = 0.1f), size = size.copy(width = size.width * fillWidth.value))
                 },
         )
+        NavControls(
+            canGoBack = canGoBack,
+            canGoForward = canGoForward,
+            effectiveUrl = effectiveUrl,
+            pageFailed = pageFailed,
+            title = title,
+            isLoading = isLoading,
+            onBack = onBack,
+            onForward = onForward,
+            onReload = onReload,
+            onStop = onStop,
+            onBeginAddressEdit = onBeginAddressEdit,
+        )
+    }
+}
+
+/**
+ * The upper row's controls on their own: back and forward where they lead,
+ * the address target, the reload or stop, and the domain over them. Shared by
+ * the bar and, in minimal mode, the menu, so both read the same.
+ */
+@Composable
+private fun NavControls(
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    effectiveUrl: String,
+    pageFailed: Boolean,
+    title: String,
+    isLoading: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onReload: () -> Unit,
+    onStop: () -> Unit,
+    onBeginAddressEdit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val zen = LocalZenColors.current
+    // The row is at least the bar's own height, and taller when the domain's
+    // line is: the label is the tallest thing in it, and at large text sizes it
+    // must grow the bar rather than be drawn out of it.
+    Box(modifier = modifier.fillMaxWidth().heightIn(min = BarHeight)) {
+        // Back and forward only while they lead somewhere: most pages never
+        // go forward, and the domain gets the room instead.
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp)
-                .height(BarHeight),
+                .matchParentSize()
+                .padding(horizontal = BarPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            NavGlyph(
-                icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                description = stringResource(R.string.browser_back),
-                enabled = canGoBack,
-                onClick = onBack,
-            )
-            NavGlyph(
-                icon = Icons.AutoMirrored.Outlined.ArrowForward,
-                description = stringResource(R.string.browser_forward),
-                enabled = canGoForward,
-                onClick = onForward,
-            )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = canGoBack,
+                enter = androidx.compose.animation.fadeIn(tween(200)),
+                exit = androidx.compose.animation.fadeOut(tween(200)),
+            ) {
+                NavGlyph(
+                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                    description = stringResource(R.string.browser_back),
+                    // Off while it fades out, so a tap then does not close the page.
+                    enabled = canGoBack,
+                    onClick = onBack,
+                )
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = canGoForward,
+                enter = androidx.compose.animation.fadeIn(tween(200)),
+                exit = androidx.compose.animation.fadeOut(tween(200)),
+            ) {
+                NavGlyph(
+                    icon = Icons.AutoMirrored.Outlined.ArrowForward,
+                    description = stringResource(R.string.browser_forward),
+                    enabled = canGoForward,
+                    onClick = onForward,
+                )
+            }
 
+            // The tap target. What it says is drawn over the whole bar below.
+            val connection = connectionDescription(effectiveUrl, pageFailed)
+            val name = when {
+                title.isNotBlank() -> title
+                effectiveUrl.isNotEmpty() -> addressDisplay(effectiveUrl)
+                else -> stringResource(R.string.browser_search_placeholder)
+            }
             Surface(
                 onClick = onBeginAddressEdit,
                 modifier = Modifier
                     .weight(1f)
-                    .height(BarHeight - 12.dp),
+                    .height(BarHeight - 12.dp)
+                    // TalkBack hears the page's own name and the connection,
+                    // while the eye gets the domain.
+                    .semantics { contentDescription = listOfNotNull(name, connection).joinToString(", ") },
                 shape = RoundedCornerShape(10.dp),
                 color = Color.Transparent,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SiteIcon(effectiveUrl = effectiveUrl, pageFailed = pageFailed)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        // Same fallback as the iOS bar: a page without a title -
-                        // still loading, or one that failed to load - is named by
-                        // its address instead of an empty placeholder.
-                        text = when {
-                            title.isNotBlank() -> title
-                            effectiveUrl.isNotEmpty() -> addressDisplay(effectiveUrl)
-                            else -> stringResource(R.string.browser_search_placeholder)
-                        },
-                        style = ZenType.rounded(16, FontWeight.SemiBold),
-                        color = zen.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            ) {}
 
             NavGlyph(
                 icon = if (isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh,
@@ -951,7 +1362,137 @@ private fun NavBar(
                 onClick = if (isLoading) onStop else onReload,
             )
         }
+
+        // Laid out on the whole bar from the buttons that show, not from the
+        // address area's frame, so it moves in the same animation as they fade.
+        val leading by androidx.compose.animation.core.animateDpAsState(
+            targetValue = BarPadding + GlyphWidth * ((if (canGoBack) 1 else 0) + (if (canGoForward) 1 else 0)),
+            animationSpec = tween(200),
+            label = "domainLeading",
+        )
+        DomainLabel(
+            text = when {
+                effectiveUrl.isNotEmpty() -> addressDisplay(effectiveUrl)
+                else -> stringResource(R.string.browser_search_placeholder)
+            },
+            symbol = domainSymbol(effectiveUrl, pageFailed),
+            dimmed = effectiveUrl.isEmpty(),
+            leadingInset = leading,
+            // The reload is the bar's only trailing glyph: the menu lives in
+            // the dock, and the address gets the room.
+            trailingInset = BarPadding + GlyphWidth,
+            // Not matchParentSize: the label decides the row's height, so a
+            // large text size grows the bar instead of drawing the domain out
+            // of its top and bottom.
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = BarHeight),
+        )
     }
+}
+
+/** The bar's side padding and the width of one glyph slot in it. */
+private val BarPadding = 6.dp
+private val GlyphWidth = 34.dp
+
+/** How long the fade is where a domain runs out of room. */
+private val DomainFade = 28.dp
+
+/**
+ * The domain, in the middle of the whole bar as in Safari, so back appearing
+ * beside it does not push it around; only when the buttons leave too little
+ * room does it slide aside. A domain too long for its space fades out at its
+ * end instead of breaking off with "…".
+ */
+@Composable
+private fun DomainLabel(
+    text: String,
+    symbol: ImageVector?,
+    dimmed: Boolean,
+    leadingInset: Dp,
+    trailingInset: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val zen = LocalZenColors.current
+    val density = LocalDensity.current
+    val leadingPx = with(density) { leadingInset.toPx() }
+    val trailingPx = with(density) { trailingInset.toPx() }
+    val fadePx = with(density) { DomainFade.toPx() }
+    var overflows by remember { mutableStateOf(false) }
+    Layout(
+        content = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (symbol != null) {
+                    Icon(
+                        imageVector = symbol,
+                        contentDescription = null,
+                        tint = zen.ink.copy(alpha = 0.6f),
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                }
+                Text(
+                    text = text,
+                    style = ZenType.rounded(16, FontWeight.SemiBold),
+                    color = zen.ink.copy(alpha = if (dimmed) 0.55f else 1f),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        },
+        modifier = modifier
+            .clearAndSetSemantics {}
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .drawWithContent {
+                val end = size.width - trailingPx
+                clipRect(left = leadingPx, right = end) { this@drawWithContent.drawContent() }
+                if (overflows) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            listOf(Color.Transparent, Color.Black),
+                            startX = end - fadePx,
+                            endX = end,
+                        ),
+                        topLeft = Offset(end - fadePx, 0f),
+                        size = Size(fadePx, size.height),
+                        blendMode = BlendMode.DstOut,
+                    )
+                }
+            },
+    ) { measurables, constraints ->
+        val placeable = measurables.first().measure(Constraints())
+        val width = constraints.maxWidth
+        // As tall as the text, never less than the bar: the modifier's minimum
+        // height is what keeps the resting height at BarHeight.
+        val height = maxOf(constraints.minHeight, placeable.height)
+        val area = (width - leadingPx - trailingPx).coerceAtLeast(0f)
+        val over = placeable.width > area + 0.5f
+        if (over != overflows) overflows = over
+        val x = if (over) {
+            leadingPx
+        } else {
+            ((width - placeable.width) / 2f).coerceIn(leadingPx, (width - trailingPx - placeable.width).coerceAtLeast(leadingPx))
+        }
+        layout(width, height) {
+            placeable.place(x.roundToInt(), (height - placeable.height) / 2)
+        }
+    }
+}
+
+/** An open padlock for an unencrypted page, the magnifier for an empty one, nothing otherwise. */
+private fun domainSymbol(effectiveUrl: String, pageFailed: Boolean): ImageVector? = when {
+    effectiveUrl.isEmpty() -> Icons.Outlined.Search
+    effectiveUrl.startsWith("http://") && !pageFailed -> Icons.Outlined.LockOpen
+    else -> null
+}
+
+/** What the connection is, for TalkBack. A search or an error page says nothing. */
+@Composable
+private fun connectionDescription(effectiveUrl: String, pageFailed: Boolean): String? = when {
+    pageFailed -> null
+    effectiveUrl.startsWith("https://") -> stringResource(R.string.browser_connection_secure)
+    effectiveUrl.startsWith("http://") -> stringResource(R.string.browser_connection_insecure)
+    else -> null
 }
 
 /** Icon-only glyph for the navigation bar: no chrome of its own. */
@@ -987,12 +1528,16 @@ private fun NavGlyph(
 @Composable
 private fun Dock(
     modifier: Modifier = Modifier,
-    menuOpen: Boolean,
     ink: Color,
     pageCount: Int,
     onOpenPages: () -> Unit,
+    /** The spaces lie behind the browser: the middle opens a new page. */
+    leavesToSpaces: Boolean = false,
+    onNewPage: () -> Unit = {},
     onClose: () -> Unit,
-    onToggleMenu: () -> Unit,
+    /** The page menu is open above the bar. */
+    menuOpen: Boolean = false,
+    onToggleMenu: () -> Unit = {},
 ) {
     Row(
         modifier = modifier
@@ -1006,47 +1551,70 @@ private fun Dock(
             onClick = onOpenPages,
             modifier = Modifier
                 .size(DockSide)
+                .glassFill(DockShape)
                 .semantics { contentDescription = pagesDescription },
             shape = DockShape,
-            color = zen.lift,
-            border = liftBorder(),
+            color = Color.Transparent,
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                GlassBackdropLayer(Modifier.matchParentSize())
                 PageCountBadge(count = pageCount, color = ink.copy(alpha = 0.8f))
             }
         }
 
         Spacer(Modifier.weight(1f))
 
-        LeaveBrowserButton(ink = ink, onClick = onClose)
+        // A new page, on a page and over the overview alike: the dock reads
+        // the same in both, so nothing trades places. Without the drawer there
+        // is no way out elsewhere: the middle stays the way out.
+        if (leavesToSpaces) {
+            DockButton(
+                icon = Icons.Outlined.Add,
+                description = stringResource(R.string.kept_new_page),
+                tint = ink,
+                width = CloseWidth,
+                height = CloseHeight,
+                onClick = onNewPage,
+            )
+        } else {
+            LeaveBrowserButton(ink = ink, onClick = onClose)
+        }
 
         Spacer(Modifier.weight(1f))
 
-        DockButton(
-            icon = Icons.Outlined.MoreHoriz,
-            description = stringResource(if (menuOpen) R.string.browser_close_menu else R.string.browser_more),
-            tint = ink,
-            onClick = onToggleMenu,
-        )
+        // The page's own menu, as iOS keeps it in the dock: the address bar
+        // hands the ellipsis over so the address gets the room. A browser
+        // without the spaces behind it still ends on its way out.
+        if (leavesToSpaces) {
+            DockButton(
+                icon = Icons.Outlined.MoreVert,
+                description = stringResource(
+                    if (menuOpen) R.string.browser_close_menu else R.string.browser_more,
+                ),
+                tint = ink,
+                onClick = onToggleMenu,
+            )
+        } else {
+            LeaveBrowserButton(ink = ink, onClick = onClose)
+        }
     }
 }
 
-/** The way out of the browser. */
+/** The way out of the browser, under the right thumb. */
 @Composable
 private fun LeaveBrowserButton(ink: Color, onClick: () -> Unit) {
     DockButton(
         icon = Icons.Outlined.Close,
         description = stringResource(R.string.browser_close),
         tint = ink,
-        width = CloseWidth,
-        height = CloseHeight,
         onClick = onClick,
     )
 }
 
 /**
  * The overview's controls, drawn exactly where the browser's dock has its own.
- * A long press on the plus closes everything.
+ * A long press on the plus closes everything. With the spaces behind the
+ * browser the row ends on them, where a browser without one ends on its close.
  */
 @Composable
 internal fun OverviewDock(
@@ -1054,11 +1622,35 @@ internal fun OverviewDock(
     onOpenHistory: () -> Unit,
     onPlusLongPress: () -> Unit,
     onLeave: () -> Unit,
+    /** The spaces lie behind the browser: the way out goes to them. */
+    leavesToSpaces: Boolean = false,
     plusMenu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
     val navigationInset = dockNavigationInset()
+
+    /** A tap opens a new page, a long press closes everything. */
+    val plus: @Composable () -> Unit = {
+        Box {
+            DockButton(
+                icon = Icons.Outlined.Add,
+                description = stringResource(R.string.kept_new_page),
+                tint = zen.ink,
+                onLongClick = onPlusLongPress,
+                // The same label the custom action carries: a long press is
+                // invisible to TalkBack, so the action has to be listed.
+                onLongClickLabel = stringResource(R.string.kept_close_all_label),
+                // The overview's plus is a little wider than a page's: 100×46
+                // like iOS, so three even buttons sit centred.
+                width = OverviewPlusWidth,
+                height = OverviewPlusHeight,
+                onClick = onNewPage,
+            )
+            plusMenu()
+        }
+    }
+
     Row(
         modifier = modifier
             // The same column as the browser bar on a wide screen.
@@ -1072,33 +1664,36 @@ internal fun OverviewDock(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         DockButton(
-            icon = Icons.Outlined.History,
-            description = stringResource(R.string.history_title),
+            icon = Icons.Outlined.Inventory2,
+            description = stringResource(R.string.archive_title),
             tint = zen.ink,
             onClick = onOpenHistory,
         )
         Spacer(Modifier.weight(1f))
-        DockButton(
-            icon = Icons.Outlined.Close,
-            description = stringResource(R.string.browser_close),
-            tint = zen.ink,
-            width = CloseWidth,
-            height = CloseHeight,
-            onClick = onLeave,
-        )
-        Spacer(Modifier.weight(1f))
-        Box {
+        if (leavesToSpaces) {
+            // The spaces lie behind the browser: only three buttons, the plus
+            // exactly centred between history and the laptop.
+            plus()
+            Spacer(Modifier.weight(1f))
             DockButton(
-                icon = Icons.Outlined.Add,
-                description = stringResource(R.string.kept_new_page),
+                icon = Icons.Outlined.Laptop,
+                description = "Show spaces",
                 tint = zen.ink,
-                onLongClick = onPlusLongPress,
-                // The same label the custom action carries: a long press is
-                // invisible to TalkBack, so the action has to be listed.
-                onLongClickLabel = stringResource(R.string.kept_close_all_label),
-                onClick = onNewPage,
+                onClick = onLeave,
             )
-            plusMenu()
+        } else {
+            DockButton(
+                icon = Icons.Outlined.Close,
+                description = stringResource(R.string.browser_close),
+                tint = zen.ink,
+                width = CloseWidth,
+                height = CloseHeight,
+                onClick = onLeave,
+            )
+            Spacer(Modifier.weight(1f))
+            plus()
+            Spacer(Modifier.weight(1f))
+            LeaveBrowserButton(ink = zen.ink, onClick = onLeave)
         }
     }
 }
@@ -1114,10 +1709,12 @@ internal fun DockButton(
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
     val content: @Composable () -> Unit = {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            GlassBackdropLayer(Modifier.matchParentSize())
             Icon(
                 imageVector = icon,
                 contentDescription = description,
@@ -1130,10 +1727,9 @@ internal fun DockButton(
         // A native Material surface: the theme's ripple and press motion.
         Surface(
             onClick = onClick,
-            modifier = Modifier.size(width, height),
+            modifier = modifier.size(width, height).glassFill(DockShape),
             shape = DockShape,
-            color = zen.lift,
-            border = liftBorder(),
+            color = Color.Transparent,
             content = content,
         )
     } else {
@@ -1141,12 +1737,10 @@ internal fun DockButton(
         // does not expose: the same look with the theme's press and ripple.
         val source = remember { MutableInteractionSource() }
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .size(width, height)
                 .rowPressFeedback(source)
-                .clip(DockShape)
-                .background(zen.lift)
-                .border(liftBorder(), DockShape)
+                .glassFill(DockShape)
                 .combinedClickable(
                     interactionSource = source,
                     indication = ripple(color = zen.ink),
@@ -1181,8 +1775,8 @@ internal fun DockButton(
 // MARK: - Suggestions
 
 /**
- * The address list, as a card floating over the page with the app's native
- * list rows, the same layer as the open menu.
+ * The address list on the sheet the bar sits on: only the rows, in the app's
+ * own row metrics.
  *
  * One list, keyed by what each row says: the model puts the pages from the
  * history first and appends the engine's phrases, so a row that stays is not
@@ -1194,32 +1788,30 @@ private fun SuggestionPanel(
     motionMs: Int,
     onSelectVisit: (BrowserVisit) -> Unit,
     onSelect: (String) -> Unit,
+    onComplete: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 12.dp,
-        border = liftBorder(),
+    // The list can outgrow the space over the keyboard, so it scrolls inside
+    // the sheet instead of pushing the bar off the screen. The sheet's own
+    // height follows the row count instead of jumping when an answer brings a
+    // longer list.
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = tween(motionMs))
+            .verticalScroll(rememberScrollState())
+            .padding(top = 4.dp, bottom = 4.dp),
     ) {
-        // The list can outgrow the space over the keyboard, so it scrolls
-        // inside its own card instead of pushing the bar off the screen.
-        Column(
-            modifier = Modifier
-                // The card's own height follows the row count instead of jumping
-                // when an answer brings a longer list. Inside the card: on the
-                // card itself, the size animation clips the card's shadow to a
-                // square and leaves hard corners behind the round ones.
-                .animateContentSize(animationSpec = tween(motionMs))
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 6.dp),
-        ) {
-            rows.forEach { row ->
-                key(row.id) {
-                    SuggestionRowFade(tween(motionMs)) {
-                        SuggestionRow(row = row, onSelectVisit = onSelectVisit, onSelect = onSelect)
-                    }
+        rows.forEachIndexed { index, row ->
+            key(row.id) {
+                SuggestionRowFade(tween(motionMs)) {
+                    SuggestionRow(
+                        row = row,
+                        last = index == rows.lastIndex,
+                        onSelectVisit = onSelectVisit,
+                        onSelect = onSelect,
+                        onComplete = onComplete,
+                    )
                 }
             }
         }
@@ -1236,27 +1828,85 @@ private fun SuggestionRowFade(motion: FiniteAnimationSpec<Float>, content: @Comp
     }
 }
 
-/** A page prints its name over its address, a search phrase prints alone. */
+/**
+ * One line per row: a page prints only its name, a search its phrase. The
+ * arrow on the right puts the row into the field without opening it, as in
+ * most browsers. A row has no pressed look at all: what is tapped looks the
+ * same until it acts.
+ */
 @Composable
 private fun SuggestionRow(
     row: AddressSuggestion,
+    last: Boolean,
     onSelectVisit: (BrowserVisit) -> Unit,
     onSelect: (String) -> Unit,
+    onComplete: (String) -> Unit,
 ) {
+    val zen = LocalZenColors.current
     val visit = row.visit
-    ZenListItem(
-        headline = row.text,
-        supportingText = visit?.displayAddress,
-        singleLine = true,
-        onClick = { if (visit != null) onSelectVisit(visit) else onSelect(row.text) },
-        leadingContent = {
-            Icon(
-                imageVector = if (visit != null) Icons.Outlined.Schedule else Icons.Outlined.Search,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { if (visit != null) onSelectVisit(visit) else onSelect(row.text) },
+                )
+                .heightIn(min = 44.dp)
+                .padding(start = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                if (visit != null) {
+                    Favicon(urlString = visit.url, size = 18.dp)
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = zen.ink45,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = row.text,
+                style = ZenType.rounded(16, FontWeight.Medium),
+                color = zen.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-        },
-    )
+            // The arrow's slot, on top of the row, so its own tap wins.
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onComplete(visit?.displayAddress ?: row.text) },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ArrowOutward,
+                    contentDescription = stringResource(R.string.browser_complete_suggestion),
+                    tint = zen.ink50,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        if (!last) {
+            Box(
+                Modifier
+                    .padding(start = 48.dp, end = 16.dp)
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(zen.separator),
+            )
+        }
+    }
 }
 
 // MARK: - Composer
@@ -1283,7 +1933,7 @@ private fun ComposerBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .pane(DockShape, zen.lift)
+            .pane(DockShape, barColor, onGlass = true)
             .padding(horizontal = 6.dp)
             .height(BarHeight),
         verticalAlignment = Alignment.CenterVertically,
@@ -1405,6 +2055,21 @@ private fun PrivateToggle(isPrivate: Boolean, onToggle: () -> Unit) {
 private fun ExpandedMenu(
     state: MiniBrowserViewModel.State,
     viewModel: MiniBrowserViewModel,
+    /** Minimal mode: the upper row's controls move here, as the last row. */
+    hidesTopBar: Boolean,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    effectiveUrl: String,
+    pageFailed: Boolean,
+    title: String,
+    isLoading: Boolean,
+    /** The upper row's own fill, so its bar is reused with the same look. */
+    barColor: Color,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onReload: () -> Unit,
+    onStop: () -> Unit,
+    onBeginAddressEdit: () -> Unit,
     signedIn: Boolean,
     canSendToDevice: Boolean,
     onSendToDevice: () -> Unit,
@@ -1419,6 +2084,7 @@ private fun ExpandedMenu(
     onFind: () -> Unit,
     onShare: () -> Unit,
     onOpenExternal: () -> Unit,
+    onOpenDownloads: () -> Unit,
     onPin: () -> Unit,
     blockingCard: BlockingCard,
     onBlockingCard: () -> Unit,
@@ -1428,6 +2094,9 @@ private fun ExpandedMenu(
 ) {
     val zen = LocalZenColors.current
     val showsBlocking = blockingCard != BlockingCard.Hidden
+    // Large system text: a row's control moves in with its label instead of
+    // sitting in the trailing slot, which has no width left to give.
+    val largeText = menuAdaptsToLargeText(LocalDensity.current.fontScale)
     // The groups round their own ends, so the count is the number of groups
     // actually drawn: the first and last read as the ends of the menu.
     val toolsGroup = if (showsBlocking) 1 else 0
@@ -1443,7 +2112,7 @@ private fun ExpandedMenu(
             ZenMenuGroup(index = 0, count = groupCount) {
                 BlockingCardItem(card = blockingCard, onClick = onBlockingCard)
             }
-            ZenMenuGroupGap()
+            Spacer(Modifier.height(MenuCardGap))
         }
 
         // The page tools: one menu group, so the rows round off together and
@@ -1569,48 +2238,97 @@ private fun ExpandedMenu(
                 // with the reader lifted out of it.
                 enabled = canPrint,
             )
+            val desktopSwitch: @Composable () -> Unit = {
+                Switch(
+                    checked = state.requestsDesktopSite,
+                    onCheckedChange = { viewModel.toggleDesktopSite() },
+                )
+            }
             ZenMenuItem(
-                text = { Text(stringResource(R.string.browser_desktop_site)) },
+                text = {
+                    val label = stringResource(R.string.browser_desktop_site)
+                    if (largeText) {
+                        // On one line at large text the label wrapped while the
+                        // switch was pushed past the card's edge. Here the two
+                        // share the label's slot, so the text wraps to whatever
+                        // room the switch leaves, inside the row.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(8.dp))
+                            desktopSwitch()
+                        }
+                    } else {
+                        Text(label)
+                    }
+                },
                 onClick = viewModel::toggleDesktopSite,
                 index = desktopIndex,
                 count = toolCount,
                 leadingIcon = { Icon(Icons.Outlined.Laptop, contentDescription = null) },
-                trailingContent = {
-                    Switch(
-                        checked = state.requestsDesktopSite,
-                        onCheckedChange = { viewModel.toggleDesktopSite() },
-                    )
-                },
+                trailingContent = if (largeText) null else desktopSwitch,
             )
+            val zoomControls: @Composable () -> Unit = {
+                ZoomControls(
+                    zoom = state.pageZoom,
+                    onZoomOut = viewModel::zoomOut,
+                    onZoomIn = viewModel::zoomIn,
+                    onReset = viewModel::resetPageZoom,
+                    growsWithText = largeText,
+                )
+            }
             ZenMenuItem(
-                text = { Text(stringResource(R.string.browser_page_zoom)) },
+                text = {
+                    if (largeText) {
+                        // The stepper is wide and fixed; at large text it goes
+                        // under its label rather than squeezing the readout to
+                        // a clipped "1" and pushing the plus out of the card.
+                        Column {
+                            Text(stringResource(R.string.browser_page_zoom))
+                            Spacer(Modifier.height(6.dp))
+                            zoomControls()
+                        }
+                    } else {
+                        Text(stringResource(R.string.browser_page_zoom))
+                    }
+                },
                 // The readout is the reset; the whole row resets too, so the
                 // row is a real menu item rather than an inert one.
                 onClick = { if (MiniBrowserZoom.canReset(state.pageZoom)) viewModel.resetPageZoom() },
                 index = zoomIndex,
                 count = toolCount,
                 leadingIcon = { Icon(Icons.Outlined.FormatSize, contentDescription = null) },
-                trailingContent = {
-                    ZoomControls(
-                        zoom = state.pageZoom,
-                        onZoomOut = viewModel::zoomOut,
-                        onZoomIn = viewModel::zoomIn,
-                        onReset = viewModel::resetPageZoom,
-                    )
-                },
+                trailingContent = if (largeText) null else zoomControls,
             )
         }
 
-        ZenMenuGroupGap()
+        Spacer(Modifier.height(MenuCardGap))
 
-        // Its own group: one destination, not a pair of tools.
+        // Its own group: destinations rather than tools, so it stays apart.
         ZenMenuGroup(index = siteGroup, count = groupCount) {
             ZenMenuItem(
                 text = { Text(stringResource(R.string.browser_site_settings)) },
                 onClick = viewModel::openSiteSettings,
                 index = 0,
-                count = 1,
+                count = 2,
                 leadingIcon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+                trailingContent = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+            )
+            ZenMenuItem(
+                text = { Text(stringResource(R.string.downloads_title)) },
+                onClick = {
+                    // The sheet takes the screen: the menu goes first.
+                    viewModel.collapseMenu()
+                    onOpenDownloads()
+                },
+                index = 1,
+                count = 2,
+                leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
                 trailingContent = {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
@@ -1621,57 +2339,145 @@ private fun ExpandedMenu(
             )
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = RowGap),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MenuTile(
-                icon = Icons.Outlined.Search,
-                title = stringResource(R.string.browser_find_short),
-                description = stringResource(R.string.browser_find_on_page),
+        // The page's quick actions. At large text a quarter of the menu is too
+        // narrow for a label, so they reflow into two rows of two instead of
+        // shrinking the text or cutting it off.
+        val isDefaultBrowser by de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser()
+        val findTile = MenuTileSpec(
+            icon = Icons.Outlined.Search,
+            title = stringResource(R.string.browser_find_short),
+            description = stringResource(R.string.browser_find_on_page),
+            tint = zen.ink,
+            onClick = onFind,
+        )
+        val shareTile = MenuTileSpec(
+            icon = Icons.Outlined.Share,
+            title = stringResource(R.string.browser_share),
+            description = stringResource(R.string.browser_share),
+            tint = zen.ink,
+            onClick = onShare,
+        )
+        // As the default browser, "open in the browser" would only come back
+        // here, so the tile goes and the others share the width. Read again on
+        // resume, so a role change in Settings shows at once.
+        val openTile = if (isDefaultBrowser) {
+            null
+        } else {
+            MenuTileSpec(
+                icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                title = stringResource(R.string.browser_open_short),
+                description = stringResource(R.string.browser_open_in_browser),
                 tint = zen.ink,
-                onClick = onFind,
+                onClick = onOpenExternal,
             )
-            MenuTile(
-                icon = Icons.Outlined.Share,
-                title = stringResource(R.string.browser_share),
-                description = stringResource(R.string.browser_share),
-                tint = zen.ink,
-                onClick = onShare,
+        }
+        // Without the capability the save lands as a pin, whatever the setting
+        // says. Signed out there is no space to save into, so the tile is gone
+        // and the row's other tiles share the width.
+        val pinTile = if (signedIn) {
+            val effectiveKind = if (viewModel.allowsNormalTabs) state.saveKind else SaveKind.PINNED
+            MenuTileSpec(
+                icon = Icons.Outlined.PushPin,
+                title = stringResource(
+                    if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_short else R.string.browser_pin_short,
+                ),
+                description = stringResource(
+                    if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_to_space else R.string.browser_pin_to_space,
+                ),
+                tint = if (canPin) zen.ink else zen.ink.copy(alpha = 0.38f),
+                onClick = onPin,
+                enabled = canPin,
             )
-            // As the default browser, "open in the browser" would only come
-            // back here, so the tile goes and the others share the width.
-            // Read again on resume, so a role change in Settings shows at once.
-            val isDefaultBrowser by de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser()
-            if (!isDefaultBrowser) {
-                MenuTile(
-                    icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                    title = stringResource(R.string.browser_open_short),
-                    description = stringResource(R.string.browser_open_in_browser),
-                    tint = zen.ink,
-                    onClick = onOpenExternal,
-                )
+        } else {
+            null
+        }
+        val pageTiles = listOfNotNull(findTile, shareTile, openTile, pinTile)
+        if (largeText) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = MenuCardGap),
+                verticalArrangement = Arrangement.spacedBy(RowGap),
+            ) {
+                pageTiles.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        pair.forEach { tile ->
+                            MenuTile(
+                                icon = tile.icon,
+                                title = tile.title,
+                                description = tile.description,
+                                tint = tile.tint,
+                                onClick = tile.onClick,
+                                enabled = tile.enabled,
+                            )
+                        }
+                        // An odd last tile keeps the width of half a row and
+                        // stays where it was above.
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
             }
-            // Without the capability the save lands as a pin, whatever the
-            // setting says. Signed out there is no space to save into, so the
-            // tile is gone and the row's other tiles share the width.
-            if (signedIn) {
-                val effectiveKind = if (viewModel.allowsNormalTabs) state.saveKind else SaveKind.PINNED
-                MenuTile(
-                    icon = Icons.Outlined.PushPin,
-                    title = stringResource(
-                        if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_short else R.string.browser_pin_short,
-                    ),
-                    description = stringResource(
-                        if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_to_space else R.string.browser_pin_to_space,
-                    ),
-                    tint = if (canPin) zen.ink else zen.ink.copy(alpha = 0.38f),
-                    onClick = onPin,
-                    enabled = canPin,
-                )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = MenuCardGap),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                pageTiles.forEach { tile ->
+                    MenuTile(
+                        icon = tile.icon,
+                        title = tile.title,
+                        description = tile.description,
+                        tint = tile.tint,
+                        onClick = tile.onClick,
+                        enabled = tile.enabled,
+                    )
+                }
             }
+        }
+
+        // Minimal mode: the upper row's navigation, last and nearest the bar.
+        // It is the real upper bar, container and all — same pill, same fill
+        // and rim, same loading fill — so the page's own bar simply moves down
+        // here instead of the menu growing a differently styled row.
+        // Back, forward and reload act and close the menu like the other rows;
+        // the address opens the composer (which closes the menu itself).
+        if (hidesTopBar) {
+            NavBar(
+                canGoBack = canGoBack,
+                canGoForward = canGoForward,
+                effectiveUrl = effectiveUrl,
+                pageFailed = pageFailed,
+                title = title,
+                isLoading = isLoading,
+                progress = state.progress,
+                onBack = {
+                    viewModel.collapseMenu()
+                    onBack()
+                },
+                onForward = {
+                    viewModel.collapseMenu()
+                    onForward()
+                },
+                onReload = {
+                    viewModel.collapseMenu()
+                    onReload()
+                },
+                onStop = {
+                    viewModel.collapseMenu()
+                    onStop()
+                },
+                // The composer is never a live field inside the menu: this is
+                // the same `beginAddressEdit` the bar's address tap makes, and
+                // it closes the menu so the composer opens in its own slot.
+                onBeginAddressEdit = onBeginAddressEdit,
+                barColor = barColor,
+                modifier = Modifier.padding(top = RowGap),
+            )
         }
     }
 }
@@ -1722,7 +2528,7 @@ private fun SiteSettingsMenuPage(
             )
         }
 
-        ZenMenuGroupGap()
+        Spacer(Modifier.height(MenuCardGap))
 
         ZenMenuGroup(index = 1, count = groupCount) {
             BlockCategory.entries.forEachIndexed { index, category ->
@@ -1737,14 +2543,14 @@ private fun SiteSettingsMenuPage(
             }
         }
 
-        ZenMenuGroupGap()
+        Spacer(Modifier.height(MenuCardGap))
 
         ZenMenuGroup(index = 2, count = groupCount) {
             SitePermissionRows(host, permissions)
         }
 
         if (showsTranslation) {
-            ZenMenuGroupGap()
+            Spacer(Modifier.height(MenuCardGap))
 
             ZenMenuGroup(index = translationGroup, count = groupCount) {
                 SiteTranslationRow(host, translationRules, onTranslationRuleChange)
@@ -1976,6 +2782,8 @@ private fun ZoomControls(
     onZoomOut: () -> Unit,
     onZoomIn: () -> Unit,
     onReset: () -> Unit,
+    /** Large system text: the readout may grow to keep the percentage whole. */
+    growsWithText: Boolean = false,
 ) {
     val zen = LocalZenColors.current
     val resetLabel = stringResource(R.string.browser_zoom_reset)
@@ -1998,15 +2806,29 @@ private fun ZoomControls(
             shape = CircleShape,
             color = Color.Transparent,
             modifier = Modifier
-                .width(56.dp)
-                .height(40.dp)
+                // The control's own 56×40 at any normal text size; at a large
+                // one it is allowed to grow (never to shrink) so the percentage
+                // is never clipped to its first digit.
+                .then(
+                    if (growsWithText) {
+                        Modifier.widthIn(min = 56.dp).heightIn(min = 40.dp)
+                    } else {
+                        Modifier.width(56.dp).height(40.dp)
+                    },
+                )
                 // At 100% the readout is plain text and announces itself;
                 // zoomed, it is the reset button.
                 .semantics {
                     if (canReset) contentDescription = resetLabel
                 },
         ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                // As wide as the percentage needs, as tall as the readout
+                // itself: filling the width would eat the row's room and push
+                // the plus out of the card.
+                modifier = Modifier.fillMaxHeight().padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
                     text = MiniBrowserZoom.percentLabel(zoom),
                     style = ZenType.rounded(15, FontWeight.SemiBold),
@@ -2025,7 +2847,8 @@ private fun ZoomControls(
     }
 }
 
-/** One zoom step: a tonal Material icon button. */
+/** One zoom step: a tonal Material icon button. It sits on the menu's card,
+ *  so it takes the tonal container a step above it rather than the card fill. */
 @Composable
 private fun ZoomStep(
     icon: ImageVector,
@@ -2054,6 +2877,30 @@ private fun ZoomStep(
     }
 }
 
+/**
+ * The page menu's inner cards and quick-action tiles: the Settings card's own
+ * container, `ZenColors.cell` — the opaque fill every grouped card in the app
+ * uses (`ZenListGroup`). Inside the panel the cards used to be a thin wash plus
+ * a hairline rim to hold their shape; with the rim gone a wash has no edge to
+ * stand on, so the cells are the app's real card fill again.
+ *
+ * Opaque on purpose: it keeps the cards legible over any page under the glass,
+ * white ones in light and the grouped list's dark cell in dark, exactly as
+ * Settings draws them.
+ */
+@Composable
+private fun pageMenuCardFill(): Color = LocalZenColors.current.cell
+
+/** One of the menu's quick actions, as data so the row can reflow. */
+private class MenuTileSpec(
+    val icon: ImageVector,
+    val title: String,
+    val description: String,
+    val tint: Color,
+    val onClick: () -> Unit,
+    val enabled: Boolean = true,
+)
+
 @Composable
 private fun RowScope.MenuTile(
     icon: ImageVector,
@@ -2068,10 +2915,15 @@ private fun RowScope.MenuTile(
         enabled = enabled,
         modifier = Modifier
             .weight(1f)
-            .height(TileHeight),
+            // A label that needs a second line (or larger text) makes its tile
+            // taller instead of cutting the label off.
+            .heightIn(min = TileHeight),
         shape = TileShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = liftBorder(),
+        color = pageMenuCardFill(),
+        // Flat like the cards above them: Settings cards sit on their page
+        // with no shadow, and the panel's glass is the only ground here.
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -2089,39 +2941,11 @@ private fun RowScope.MenuTile(
                 text = title,
                 style = ZenType.rounded(11, FontWeight.SemiBold),
                 color = tint,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
-@Composable
-private fun SiteIcon(effectiveUrl: String, pageFailed: Boolean = false) {
-    val zen = LocalZenColors.current
-    val icon = when {
-        effectiveUrl.isEmpty() -> Icons.Outlined.Search
-        // An insecure page must not wear the padlock a trusted one does.
-        effectiveUrl.startsWith("http://") -> Icons.Outlined.LockOpen
-        // A failed load (a bad certificate among them) made no trusted
-        // connection, so it gets no closed padlock either.
-        effectiveUrl.startsWith("https://") && !pageFailed -> Icons.Outlined.Lock
-        else -> Icons.Outlined.Language
-    }
-    // The padlock is the only sign a page is encrypted, so it has to say so:
-    // the clickable row around it merges its children, and the description is
-    // read with the page's name. A search or a plain address says nothing
-    // about a connection and stays silent.
-    val description = when {
-        pageFailed -> null
-        effectiveUrl.startsWith("https://") -> stringResource(R.string.browser_connection_secure)
-        effectiveUrl.startsWith("http://") -> stringResource(R.string.browser_connection_insecure)
-        else -> null
-    }
-    Icon(
-        imageVector = icon,
-        contentDescription = description,
-        tint = zen.ink.copy(alpha = 0.7f),
-        modifier = Modifier.size(18.dp),
-    )
-}

@@ -35,7 +35,7 @@ data class BrowserVisit(
         get() = url.substringAfter("://", url).removePrefix("www.").removeSuffix("/")
 }
 
-private fun hostOf(url: String): String {
+internal fun hostOf(url: String): String {
     val host = url.substringAfter("://", url).substringBefore('/').substringBefore('?').substringBefore('#')
     return host.removePrefix("www.")
 }

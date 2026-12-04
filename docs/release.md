@@ -115,8 +115,8 @@ Remaining maintainer steps, in order:
 4. Check Apple's requirements for default-browser apps before submitting:
    - **A text field for a URL on launch, or search tools.** Met: the app opens
      on the home screen, whose action bar has a search field, signed in or out;
-     one tap opens the address field. With "Open into search" on, that search
-     tab comes up at launch.
+     one tap opens the address field. With "Open app to" set to "New search",
+     that search tab comes up at launch.
    - **Navigate directly to the URL it is given.** Met: an `http`/`https` link
      arriving through `onOpenURL` becomes a normal page in the in-app browser.
      A link the app itself sends out is recognised when iOS hands it back and

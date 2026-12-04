@@ -207,7 +207,7 @@ struct ShareSheetView: View {
                 } label: {
                     Group {
                         if model.phase == .saving {
-                            ProgressView().tint(Palette.paper(effectiveScheme))
+                            ProgressView().tint(Palette.onInk(effectiveScheme))
                         } else {
                             Text(LocalizedStringKey(model.saveKind == .normal ? "share.save_normal" : "share.save"))
                                 .zenFont(17, weight: .semibold, design: .rounded)
@@ -215,7 +215,7 @@ struct ShareSheetView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
-                    .foregroundStyle(Palette.paper(effectiveScheme))
+                    .foregroundStyle(Palette.onInk(effectiveScheme))
                     .modifier(DomedFill(shape: Capsule(), scheme: effectiveScheme, fill: model.canSave ? Palette.ink(effectiveScheme) : Palette.ink(effectiveScheme).opacity(0.28)))
                     .contentShape(Capsule())
                 }
@@ -340,7 +340,7 @@ struct ShareSheetView: View {
                         .zenFont(17, weight: .semibold, design: .rounded)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 16)
-                        .foregroundStyle(Palette.paper(effectiveScheme))
+                        .foregroundStyle(Palette.onInk(effectiveScheme))
                         .modifier(DomedFill(shape: Capsule(), scheme: effectiveScheme, fill: Palette.ink(effectiveScheme)))
                         .contentShape(Capsule())
                 }

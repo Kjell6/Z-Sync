@@ -6,12 +6,16 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
+import android.provider.OpenableColumns
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import androidx.activity.result.contract.ActivityResultContract
+import de.kjell.zencompanion.data.BrowserDownloadHistory
+import de.kjell.zencompanion.data.BrowserDownloadRecord
+import de.kjell.zencompanion.data.DownloadOutcome
 import java.io.File
 import java.io.OutputStream
 import java.net.HttpURLConnection
@@ -330,6 +334,17 @@ private const val STAGED_LEFTOVER_MS = 24 * 60 * 60 * 1000L
 internal class QueuedDownload(val id: Long, val file: File)
 
 /**
+ * What a task needs after it ends to join the download list: the name the
+ * reader saw, where the file and its page came from, and its document.
+ */
+private class DownloadInfo(
+    val fileName: String,
+    val pageUrl: String?,
+    val fileUrl: String?,
+    var documentUri: String? = null,
+)
+
+/**
  * The downloads the browser is showing: one entry per file, owned by the
  * browser rather than by a page. A window opened only for its file can close
  * while the capsule still reports it on the page the reader is looking at.
@@ -344,11 +359,29 @@ internal object BrowserDownloadCentre {
     /** What stops a file still arriving, kept until it is over. */
     private val cancels = HashMap<Long, () -> Unit>()
 
+    /** What a task was, for the list entry it leaves behind. */
+    private val infos = HashMap<Long, DownloadInfo>()
+
+    /** The application, so a finished file can join the list. Set once at launch. */
+    private var appContext: Context? = null
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
     /** A file is about to be picked a folder for; the save screen is up. */
-    fun startChoosing(name: String): Long {
+    fun startChoosing(name: String, download: BrowserDownload): Long {
         val id = nextId.getAndIncrement()
+        synchronized(infos) {
+            infos[id] = DownloadInfo(fileName = name, pageUrl = download.referer, fileUrl = download.url)
+        }
         _tasks.update { it + DownloadTask(id, name, DownloadState.ChoosingLocation) }
         return id
+    }
+
+    /** The document the reader chose: the file writes into it, and it stays readable. */
+    fun documentChosen(id: Long, uri: Uri) {
+        synchronized(infos) { infos[id]?.documentUri = uri.toString() }
     }
 
     /** The reader chose the folder: the file starts arriving now. */
@@ -363,6 +396,7 @@ internal object BrowserDownloadCentre {
 
     fun remove(id: Long) {
         synchronized(cancels) { cancels.remove(id) }
+        synchronized(infos) { infos.remove(id) }
         _tasks.update { list -> list.filterNot { it.id == id } }
     }
 
@@ -378,7 +412,9 @@ internal object BrowserDownloadCentre {
     /** The capsule's cancel: the file stops arriving and nothing is saved. */
     fun cancel(id: Long) {
         val stop = synchronized(cancels) { cancels.remove(id) }
+        val existed = _tasks.value.any { it.id == id }
         _tasks.update { list -> list.filterNot { it.id == id } }
+        if (existed) finished(id, DownloadOutcome.CANCELLED)
         stop?.invoke()
     }
 
@@ -484,14 +520,71 @@ internal object BrowserDownloadCentre {
     }
 
     private fun saved(id: Long) {
+        // The size is the task's before it is marked done: a result soon fades.
+        val task = _tasks.value.firstOrNull { it.id == id }
         update(id) { it.copy(state = DownloadState.Saved) }
+        if (task != null) finished(id, DownloadOutcome.SAVED, bytes = savedBytes(task))
         forgetLater(id)
+    }
+
+    /** How big a saved file is, or -1 while neither its size nor its length is known. */
+    private fun savedBytes(task: DownloadTask): Long = when {
+        task.bytes > 0 -> task.bytes
+        task.total >= 0 -> task.total
+        else -> -1L
     }
 
     private fun fail(id: Long, reason: DownloadFailure?) {
         update(id) { it.copy(state = DownloadState.Failed(reason)) }
+        finished(id, DownloadOutcome.FAILED, failure = reason?.name)
         forgetLater(id)
     }
+
+    /**
+     * Writes the task's entry in the download list, once: a task whose entry
+     * is already written leaves nothing behind.
+     */
+    private fun finished(
+        id: Long,
+        outcome: DownloadOutcome,
+        failure: String? = null,
+        bytes: Long = -1L,
+    ) {
+        val info = synchronized(infos) { infos.remove(id) } ?: return
+        val context = appContext ?: return
+        val finishedAt = System.currentTimeMillis()
+        fun write(size: Long) = BrowserDownloadHistory.record(
+            context,
+            BrowserDownloadRecord(
+                id = UUID.randomUUID().toString(),
+                fileName = info.fileName,
+                pageUrl = info.pageUrl,
+                fileUrl = info.fileUrl,
+                finishedAt = finishedAt,
+                bytes = size,
+                outcome = outcome,
+                failure = failure,
+                documentUri = info.documentUri,
+            ),
+        )
+        val document = info.documentUri
+        // A small file is done before the progress poll ever sees it, and a
+        // page's own file never reports progress: the saved document knows.
+        if (outcome == DownloadOutcome.SAVED && bytes < 0 && document != null) {
+            scope.launch {
+                write(withContext(Dispatchers.IO) { documentSize(context, Uri.parse(document)) })
+            }
+        } else {
+            write(bytes)
+        }
+    }
+
+    /** The size the provider reports for a document, or -1 when it says nothing. */
+    private fun documentSize(context: Context, uri: Uri): Long = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
+        } ?: -1L
+    }.getOrDefault(-1L)
 
     private fun update(id: Long, block: (DownloadTask) -> DownloadTask) {
         _tasks.update { list -> list.map { if (it.id == id) block(it) else it } }

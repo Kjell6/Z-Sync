@@ -268,6 +268,9 @@ final class BrowserDownloads: NSObject, WKDownloadDelegate, UIDocumentPickerDele
         let host: String
         /// The address the file came from, so the same one is asked about once.
         let address: URL?
+        /// The page that started it, so the finished list can say where the
+        /// file came from even after the page has moved on.
+        let pageAddress: URL?
         /// A window opened only for its file has nothing to show once the
         /// file's question is answered; it closes then.
         let closesPage: Bool
@@ -311,6 +314,7 @@ final class BrowserDownloads: NSObject, WKDownloadDelegate, UIDocumentPickerDele
             model: model,
             host: model?.pageURL?.host ?? model?.webView?.url?.host ?? "",
             address: download.originalRequest?.url,
+            pageAddress: model?.pageURL ?? model?.webView?.url,
             closesPage: closesPage
         )
         download.delegate = self
@@ -435,9 +439,47 @@ final class BrowserDownloads: NSObject, WKDownloadDelegate, UIDocumentPickerDele
         let task = running[id]?.taskID ?? ledger.start(fileName: name).id
         running[id]?.taskID = task
         ledger.fail(id: task, reason: reason)
+        record(task, outcome: .failed, from: running[id], reason: reason)
         scheduleForget(task)
         removeTemporaryFolder(running[id]?.temporaryFolder)
         decline(download, completionHandler)
+    }
+
+    /// A finished download as the browser's list keeps it, with the name the
+    /// capsule used for the file. Only a file that reached the reader is saved;
+    /// a question they declined leaves nothing behind to remember.
+    private func record(
+        _ task: UUID,
+        outcome: BrowserDownloadRecord.Outcome,
+        from entry: Running?,
+        reason: String? = nil,
+        name: String? = nil,
+        bookmark: Data? = nil
+    ) {
+        let finished = ledger.tasks.first { $0.id == task }
+        BrowserDownloadHistoryStore.shared.record(
+            BrowserDownloadRecord(
+                id: task,
+                fileName: name ?? finished?.fileName ?? "",
+                pageAddress: entry?.pageAddress,
+                fileAddress: entry?.address,
+                finishedAt: Date(),
+                byteCount: finished?.bytesReceived ?? -1,
+                outcome: outcome,
+                failureReason: reason,
+                bookmark: bookmark
+            )
+        )
+    }
+
+    /// The bookmark that opens a file in Files again. The save screen's own
+    /// access is enough to make it, and is given back right after.
+    private static func bookmark(of file: URL) -> Data? {
+        let access = file.startAccessingSecurityScopedResource()
+        defer {
+            if access { file.stopAccessingSecurityScopedResource() }
+        }
+        return try? file.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
     /// A folder of its own for each download, so two files of the same name can
@@ -523,7 +565,9 @@ final class BrowserDownloads: NSObject, WKDownloadDelegate, UIDocumentPickerDele
         guard FileManager.default.fileExists(atPath: file.path) else {
             running.removeValue(forKey: id)
             removeTemporaryFolder(folder)
-            ledger.fail(id: task, reason: String(localized: "browser.download.reason.save"))
+            let reason = String(localized: "browser.download.reason.save")
+            ledger.fail(id: task, reason: reason)
+            record(task, outcome: .failed, from: done, reason: reason)
             scheduleForget(task)
             return
         }
@@ -538,9 +582,11 @@ final class BrowserDownloads: NSObject, WKDownloadDelegate, UIDocumentPickerDele
     /// temporary copy gone.
     private func presentPicker(file: URL, folder: URL, download: ObjectIdentifier, task: UUID) {
         guard let presenter = Self.topViewController() else {
-            running.removeValue(forKey: download)
+            let entry = running.removeValue(forKey: download)
             removeTemporaryFolder(folder)
-            ledger.fail(id: task, reason: String(localized: "browser.download.reason.save"))
+            let reason = String(localized: "browser.download.reason.save")
+            ledger.fail(id: task, reason: reason)
+            record(task, outcome: .failed, from: entry, reason: reason)
             scheduleForget(task)
             return
         }
@@ -576,10 +622,19 @@ final class BrowserDownloads: NSObject, WKDownloadDelegate, UIDocumentPickerDele
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let choice = folderChoices.removeValue(forKey: ObjectIdentifier(controller)) else { return }
         removeTemporaryFolder(choice.folder)
-        running.removeValue(forKey: choice.download)
+        let entry = running.removeValue(forKey: choice.download)
         // The picker moves the file, so its name at the destination is what
         // the reader now sees — unless they renamed it there.
         ledger.saved(id: choice.taskID, name: urls.first?.lastPathComponent)
+        if let destination = urls.first {
+            record(
+                choice.taskID,
+                outcome: .saved,
+                from: entry,
+                name: destination.lastPathComponent,
+                bookmark: Self.bookmark(of: destination)
+            )
+        }
         scheduleForget(choice.taskID)
     }
 
@@ -601,6 +656,13 @@ final class BrowserDownloads: NSObject, WKDownloadDelegate, UIDocumentPickerDele
     /// and its staging folder are let go here.
     func cancel(taskIDs: [UUID]) {
         for task in taskIDs {
+            // A file that was still on its way is a cancel the list remembers,
+            // with the page it came from; a result that is only fading out
+            // already has its record.
+            let entry = running.first(where: { $0.value.taskID == task })?.value
+            if ledger.tasks.first(where: { $0.id == task })?.isActive == true {
+                record(task, outcome: .cancelled, from: entry)
+            }
             ledger.remove(id: task)
             resultTasks[task]?.cancel()
             resultTasks[task] = nil
@@ -637,7 +699,9 @@ final class BrowserDownloads: NSObject, WKDownloadDelegate, UIDocumentPickerDele
         // cancellation. That is not a failure to report.
         guard !failed.declined, !failed.cancelled else { return }
         if let task = failed.taskID {
-            ledger.fail(id: task, reason: BrowserDownloadPolicy.failureReason(error))
+            let reason = BrowserDownloadPolicy.failureReason(error)
+            ledger.fail(id: task, reason: reason)
+            record(task, outcome: .failed, from: failed, reason: reason)
             scheduleForget(task)
         }
         if failed.closesPage { closeIfStillEmpty(failed.model) }

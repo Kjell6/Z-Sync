@@ -37,7 +37,12 @@ val StiffnessSwitchSelect = springStiffness(0.30)
 val DampingFolderBody = 0.8f      // response 0.35
 val StiffnessFolderBody = springStiffness(0.35)
 
-val DampingFolderIcon = 0.8f      // response 0.30
+// Critically damped on purpose (iOS parity: FolderIconView.swift): the fold
+// progress drove this spring past 1 and back, so `tan`-based flap angle, the
+// 0.15 scale and the 8pt translate all overshot and the silhouette visibly
+// shook next to its title before settling. `1f` stops on the open shape; the
+// fold still reads as one motion.
+val DampingFolderIcon = 1f        // response 0.30
 val StiffnessFolderIcon = springStiffness(0.30)
 
 val DampingSharePicker = 0.8f     // response 0.28

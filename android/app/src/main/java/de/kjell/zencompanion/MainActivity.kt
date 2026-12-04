@@ -7,42 +7,44 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import de.kjell.zencompanion.ui.motion.rememberReducedMotion
-import de.kjell.zencompanion.ui.motion.springStiffness
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Velocity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
@@ -58,16 +60,26 @@ import de.kjell.zencompanion.ui.browser.SpacePeekOverlay
 import de.kjell.zencompanion.ui.browser.SpacePeekScrim
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.openURLExternally
+import de.kjell.zencompanion.ui.screens.DrawerMotion
+import de.kjell.zencompanion.ui.screens.DrawerBackHandle
+import de.kjell.zencompanion.ui.screens.DrawerReturnStrip
+import de.kjell.zencompanion.ui.screens.LocalSpacesDrawer
 import de.kjell.zencompanion.ui.screens.MiniBrowserScreen
 import de.kjell.zencompanion.ui.screens.MozillaSignInScreen
 import de.kjell.zencompanion.ui.screens.SpacesBrowserScreen
+import de.kjell.zencompanion.ui.screens.SpacesDrawerState
+import de.kjell.zencompanion.ui.screens.drawerBackLayer
+import de.kjell.zencompanion.ui.screens.drawerCard
 import de.kjell.zencompanion.ui.screens.incomingWebLink
+import de.kjell.zencompanion.ui.screens.rememberDisplayCornerRadius
+import de.kjell.zencompanion.ui.screens.rememberSpacesDrawerState
 import de.kjell.zencompanion.ui.sheets.SettingsSheet
 import de.kjell.zencompanion.ui.sheets.SignInHelpSheet
-import de.kjell.zencompanion.ui.sheets.SyncedActivitySheet
+import de.kjell.zencompanion.ui.sheets.SyncedActivityContent
 import de.kjell.zencompanion.ui.sheets.WhatsNewSheet
 import de.kjell.zencompanion.ui.sheets.ContentBlockingSetupScreen
 import de.kjell.zencompanion.data.ContentBlocking
+import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.OnboardingStore
 import de.kjell.zencompanion.ui.screens.OnboardingScreen
 import de.kjell.zencompanion.ui.sendtab.SendTabHintBanner
@@ -78,62 +90,26 @@ import androidx.compose.ui.window.DialogProperties
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.ZenLayout
-import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
-/** The browser comes up like a cover: it settles without a bounce. */
-private val BrowserCoverIn = spring(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = springStiffness(0.45),
-    visibilityThreshold = 0.001f,
-)
-private val BrowserCoverOut = spring(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = springStiffness(0.35),
-    visibilityThreshold = 0.001f,
-)
-
-/**
- * Lets the expensive frames of a change pass before a move starts timing
- * itself: waits for two quick frames in a row, a third of a second at most.
- */
-private suspend fun awaitSettledFrames() {
-    val start = withFrameNanos { it }
-    var last = start
-    var quick = 0
-    while (true) {
-        val now = withFrameNanos { it }
-        quick = if (now - last < 25_000_000L) quick + 1 else 0
-        last = now
-        // A screen that only manages 30 Hz never has quick frames: give up in time.
-        if (quick >= 2 || now - start >= 333_000_000L) return
-    }
-}
-
-/** The browser being open. The pages live in [BrowserPages]; [url] reopens one after the process died. */
-private data class BrowserLaunch(
+/** A page that waits for the content-blocking answer, so it loads with the reader's choice. */
+private data class PendingPage(
     val url: String?,
     val title: String?,
-    val overview: Boolean,
-    /**
-     * Tells two launches apart, even when they name the same address: each is
-     * its own browser instead of inheriting the last one's screen.
-     */
-    val id: String = UUID.randomUUID().toString(),
+    val openedFromSpace: Boolean,
 )
 
-/** Keeps an open browser across configuration changes (theme, font size, locale). */
-private val BrowserLaunchSaver = listSaver<BrowserLaunch?, Any?>(
-    save = { launch ->
-        if (launch == null) emptyList() else listOf(launch.url, launch.title, launch.overview, launch.id)
+/** Keeps a page waiting for the blocking answer across configuration changes. */
+private val PendingPageSaver = listSaver<PendingPage?, Any?>(
+    save = { page ->
+        if (page == null) emptyList() else listOf(page.url, page.title, page.openedFromSpace)
     },
     restore = { values ->
-        if (values.isEmpty()) null else BrowserLaunch(
+        if (values.isEmpty()) null else PendingPage(
             values[0] as String?,
             values[1] as String?,
             values[2] as Boolean,
-            // State saved by a version without launch ids restores as a new one.
-            values.getOrNull(3) as? String ?: UUID.randomUUID().toString(),
         )
     },
 )
@@ -247,8 +223,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showSignIn by remember { mutableStateOf(false) }
     var showSignInHelp by remember { mutableStateOf(false) }
-    var activeBrowserLaunch by rememberSaveable(stateSaver = BrowserLaunchSaver) { mutableStateOf<BrowserLaunch?>(null) }
-    var showActivity by rememberSaveable { mutableStateOf(false) }
+    var pendingPage by rememberSaveable(stateSaver = PendingPageSaver) { mutableStateOf<PendingPage?>(null) }
     val sessionNotice by viewModel.sessionNotice.collectAsState()
     val context = LocalContext.current
     val onboardingStore = remember { OnboardingStore(context.applicationContext) }
@@ -261,9 +236,35 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         )
     }
     val pages = remember { BrowserPages.shared(context, viewModel.browserRepository) }
-    val openPages by pages.store.pages.collectAsState()
     /** The short line after tabs arrived from another device. */
     var sendHint by remember { mutableStateOf<de.kjell.zencompanion.ui.sendtab.SendTabHint?>(null) }
+    // The open pages, observed rather than read off the flow: the cold start
+    // asks whether any are open, and a page that arrives later must not be
+    // able to change where the app launches.
+    val openPages by pages.store.pages.collectAsState()
+    val incomingLink by viewModel.incomingLink.collectAsState()
+    // "Open app to" is where the app already is on the first frame, instead of
+    // coming in after the start: the spaces open, or the page is showing. A
+    // link from another app is the page this launch is for, so it keeps the
+    // usual way in.
+    val launchDeferred = incomingLink != null || showSettings
+    val launchDestination = remember { preferences.launchDestination }
+    // A new tab with the field focused. The blocker's question goes first, so
+    // it is not opened here before the answer.
+    val launchIntoSearch = !launchDeferred && blockingAsked &&
+        launchDestination == LaunchDestination.SEARCH
+    // The page on screen when the app last left, when one stayed.
+    val launchIntoLastPage = !launchDeferred &&
+        launchDestination == LaunchDestination.LAST_TAB &&
+        pages.store.lastUsedPage() != null
+    val launchIntoSpaces = signedIn && launchDestination == LaunchDestination.SPACES
+    // The browser is the app's screen; the spaces lie behind it on the right.
+    // With no page open the app starts on the spaces, otherwise on the
+    // overview of the open pages.
+    val drawer = rememberSpacesDrawerState(
+        initiallyOpen = !launchIntoSearch && !launchIntoLastPage &&
+            (openPages.isEmpty() || launchIntoSpaces),
+    )
 
     // A preview from the spaces or from a long-pressed link: whether its card
     // and scrim have come in, and a bump that asks for their close animation
@@ -301,11 +302,11 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // and only for readers who used an earlier version (see WhatsNewController).
     // Only the main activity reaches this: sharing from another app opens
     // ShareActivity, which never builds AppViewModel, so a share cannot
-    // trigger the sheet. A browser opened at launch (a link from another app)
-    // keeps the screen; the notes wait for the next launch.
+    // trigger the sheet. The browser is always the app's screen now, so the
+    // notes show over it as well as over the spaces.
     LaunchedEffect(Unit) {
         delay(450)
-        if (activeBrowserLaunch == null) viewModel.presentWhatsNewIfNeeded()
+        viewModel.presentWhatsNewIfNeeded()
     }
 
     val spaces = browser.snapshot.spaces
@@ -318,54 +319,13 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         pinned = emptyList(),
     )
 
-    val browserWanted = activeBrowserLaunch != null && blockingAsked
-    /** The browser is composed: up, or on its way in or out. */
-    var browserComposed by remember { mutableStateOf(browserWanted) }
-    /** How far the browser sits below the screen: 0 is up, 1 is gone. */
-    val coverOffset = remember { Animatable(if (browserWanted) 0f else 1f) }
-    /** The launch on screen, kept while the browser slides out after it ended. */
-    val shownLaunch = remember { arrayOfNulls<BrowserLaunch>(1) }
-    /** The reader left with pages open: they let go once the browser is gone. */
-    var leavePending by rememberSaveable { mutableStateOf(false) }
-    val reducedMotion = rememberReducedMotion()
-
-    fun finishLeaving() {
-        if (!leavePending) return
-        leavePending = false
-        pages.leaveBrowser(captured = true)
-    }
-
-    // A page comes up from the bottom and goes back down, all of it at once —
-    // page, bar and the color under them — like the cover on iOS. From home
-    // the overview fades in over the spaces on its own, dock included, so the
-    // screen itself only has to be there.
-    LaunchedEffect(browserWanted) {
-        if (browserWanted) {
-            browserComposed = true
-            if (reducedMotion || shownLaunch[0]?.overview == true) {
-                coverOffset.snapTo(0f)
-                return@LaunchedEffect
-            }
-            // The first frames build the page's WebView and are slow; a move
-            // started under them would be over before it was seen.
-            awaitSettledFrames()
-            coverOffset.animateTo(0f, BrowserCoverIn)
-        } else if (browserComposed) {
-            // A link's preview belongs to the browser it dims: it goes with it.
-            pages.endPeek()
-            if (!reducedMotion) {
-                // Leaving shoots the page for the overview, which costs a frame.
-                awaitSettledFrames()
-                coverOffset.animateTo(1f, BrowserCoverOut)
-            }
-            browserComposed = false
-            coverOffset.snapTo(1f)
-            shownLaunch[0] = null
-            finishLeaving()
-        } else {
-            // Recreated while the browser slid out: it is gone, its pages still have to go.
-            finishLeaving()
-        }
+    /** Opens a page in the one browser and closes the drawer over it. */
+    fun openPage(url: String?, title: String?, openedFromSpace: Boolean) {
+        pages.updateSpaces(spaces, currentSpace.id)
+        pages.open(url, title, openedFromSpace)
+        // A sheet would cover the page; close it like tapping a link does.
+        showSettings = false
+        drawer.showRequestedPage()
     }
 
     fun openBrowser(
@@ -390,15 +350,36 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             // instead of opening, until the reader opens or closes it.
             pages.updateSpaces(spaces, currentSpace.id)
             pages.startPeek(url, title)
+        } else if (!blockingAsked) {
+            // The first browser waits for the content-blocking answer, so its
+            // first page already loads with the reader's choice.
+            pendingPage = PendingPage(url, title, openedFromSpace)
         } else {
-            // Back before the last browser has slid away: its pages go first.
             // A preview left behind another way (a link from another app, a
-            // sent tab, the + button) goes too: the browser is what is wanted.
+            // sent tab) goes too: the browser is what is wanted.
             pages.endPeek()
-            finishLeaving()
-            pages.updateSpaces(spaces, currentSpace.id)
-            pages.open(url, title, openedFromSpace)
-            activeBrowserLaunch = BrowserLaunch(url, title, overview = false)
+            openPage(url, title, openedFromSpace)
+        }
+    }
+
+    // The answer came: the pages that waited load, and the page held for the
+    // answer opens now, with the choice made.
+    LaunchedEffect(blockingAsked) {
+        if (!blockingAsked) return@LaunchedEffect
+        pages.blockingAnswerGiven()
+        val page = pendingPage ?: return@LaunchedEffect
+        pendingPage = null
+        openPage(page.url, page.title, page.openedFromSpace)
+    }
+
+    // Showing the spaces leaves the browser, as going home did: the pages that
+    // stay are saved and put to sleep, the others go. A space's preview belongs
+    // to the spaces: with them gone, its card closes.
+    LaunchedEffect(drawer.isOpen) {
+        if (drawer.isOpen) {
+            if (pages.active != null) pages.leaveBrowser()
+        } else if (pages.peek != null && pages.peekOrigin !is PeekOrigin.Link) {
+            peekCloseRequest += 1
         }
     }
 
@@ -420,8 +401,10 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 Lifecycle.Event.ON_RESUME -> viewModel.receiveSentTabs()
                 Lifecycle.Event.ON_STOP ->
                     if ((context as? Activity)?.isChangingConfigurations != true) {
-                        viewModel.appWentToBackground()
                         pages.appWentToBackground()
+                        // The browser is never left now: a pin still waiting to
+                        // save goes through even if the process ends here.
+                        pages.saveStayingPages()
                         // The system may end the app while it is away. A
                         // sign-in a page made after it finished loading (a
                         // cookie set by script) would otherwise wait for the
@@ -435,16 +418,33 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val incomingLink by viewModel.incomingLink.collectAsState()
-    val searchOnOpenPending by viewModel.searchOnOpenPending.collectAsState()
-    LaunchedEffect(searchOnOpenPending) {
-        if (!searchOnOpenPending) return@LaunchedEffect
-        // Leave an open browser, settings or activity sheet where the user left
-        // it. A link from another app is the tab this launch is for.
-        if (incomingLink == null && activeBrowserLaunch == null && !showSettings && !showActivity) {
-            openBrowser(null, null)
+    val launchPending by viewModel.launchPending.collectAsState()
+    LaunchedEffect(launchPending) {
+        val destination = launchPending ?: return@LaunchedEffect
+        // Leave the settings or activity sheet where the user left it. A link
+        // from another app is the tab this launch is for.
+        if (incomingLink == null && !showSettings) {
+            when (destination) {
+                // A new tab with the address field focused and the keyboard
+                // up: the browser opened it on its first frame. Only when it
+                // could not (the blocker's question goes first) it opens here.
+                LaunchDestination.SEARCH -> if (pages.active == null) openBrowser(null, null)
+                // The tab switcher is where the browser starts already.
+                LaunchDestination.TABS -> Unit
+                // The page on screen when the app last left; the tab switcher
+                // when nothing stayed. The browser opened onto it already.
+                LaunchDestination.LAST_TAB -> {
+                    val last = pages.store.lastUsedPage()
+                    if (last != null && pages.active?.id != last.id) {
+                        pages.activate(last.id)
+                        drawer.showRequestedPage()
+                    }
+                }
+                // Already open from the first frame: nothing to do and no glide.
+                LaunchDestination.SPACES -> drawer.open()
+            }
         }
-        viewModel.consumeSearchOnOpen()
+        viewModel.consumeLaunchDestination()
     }
 
     // A web link from another app: the reader chose Z-Sync for it, so it opens
@@ -453,32 +453,43 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     LaunchedEffect(incomingLink) {
         val url = incomingLink ?: return@LaunchedEffect
         viewModel.consumeIncomingLink()
-        // A sheet would cover the page; close it like tapping a link does.
+        // A sheet would cover the page; openPage closes it too.
         showSettings = false
-        showActivity = false
         openBrowser(url, null, fromAnotherApp = true)
     }
 
+    // The archive in the history sheet belongs to the account, but the sheet
+    // belongs to the browser: its content is handed over here, built from the
+    // account's state, so the browser never owns the data.
+    val zenArchive: (@Composable (onOpenUrl: (String) -> Unit) -> Unit)? = if (signedIn) {
+        { onOpenUrl ->
+            SyncedActivityContent(
+                state = activityState,
+                onLoad = { viewModel.loadActivity() },
+                onOpenUrl = { url, _ -> onOpenUrl(url) },
+            )
+        }
+    } else {
+        null
+    }
+
     // Tabs another device sent: every one becomes an open page, the newest
-    // last and therefore on screen. Without a browser up, the newest opens.
+    // last and therefore on screen. The browser is the app's screen now, so
+    // the newest opens in it and the spaces get out of the way.
     LaunchedEffect(Unit) {
         viewModel.receivedTabs.collect { batch ->
             // Polled for the account that has since signed out: never open it.
             if (viewModel.isStaleReceivedTabs(batch.generation)) return@collect
             val tabs = batch.tabs
-            // Back before the pages land. A pending departure ends the browser
-            // session, and doing it after the pages opened would close the
-            // batch that just arrived. A preview up over the spaces goes too:
-            // the pages that arrived are what the reader is here for.
+            // A preview up over the spaces goes: the pages that arrived are
+            // what the reader is here for. The newest arrives through the
+            // browser, which puts it on top; the earlier ones wait beside it.
             pages.endPeek()
-            finishLeaving()
-            tabs.forEach { tab -> pages.open(tab.url, tab.title) }
+            tabs.dropLast(1).forEach { tab -> pages.open(tab.url, tab.title) }
             sendHint = SendTabHints.forTabs(tabs)
-            if (activeBrowserLaunch == null && tabs.isNotEmpty()) {
+            tabs.lastOrNull()?.let { newest ->
                 showSettings = false
-                showActivity = false
-                val newest = tabs.last()
-                activeBrowserLaunch = BrowserLaunch(newest.url, newest.title, overview = false)
+                openBrowser(newest.url, newest.title)
             }
         }
     }
@@ -489,17 +500,27 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         sendHint = null
     }
 
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val widthPx = constraints.maxWidth.toFloat()
+        val fullScreenSpaces = preferences.spacesFullScreen
+        val travelPx = with(density) {
+            DrawerMotion.travel(widthPx, DrawerMotion.MaxTravel.toPx(), fullScreen = fullScreenSpaces)
+        }
+        val travelDp = with(density) { travelPx.toDp() }
+        val widthDp = with(density) { widthPx.toDp() }
+        // Read by the drawer's layer and gesture code, never by composition.
+        SideEffect { drawer.travelPx = travelPx }
+
         // A preview is the only thing a screen reader reaches while it is up:
         // the spaces (or the page) behind it are dimmed, not offered.
         val behindPeek = if (peek != null) Modifier.clearAndSetSemantics { } else Modifier
-        Box(Modifier.fillMaxSize().then(behindPeek)) {
+
         SpacesBrowserScreen(
             signedIn = signedIn,
             isDemo = session?.isDemo == true,
             state = browser,
             essentialsColumns = preferences.essentialsColumns,
-            toolbarPlacement = preferences.toolbarPlacement,
             sessionNotice = sessionNotice,
             onSignIn = { showSignIn = true },
             onOpenSignInHelp = { showSignInHelp = true },
@@ -510,19 +531,83 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onRenameTab = { id, label -> viewModel.renameTab(id, label) },
             onMoveTab = { id, spaceId, folderId -> viewModel.moveTab(id, spaceId, folderId) },
             onPinTab = { id, spaceId -> viewModel.pinTab(id, spaceId) },
-            onOpenAccount = { showSettings = true },
-            onOpenActivity = { showActivity = true },
             onOpenBrowser = { url, title -> openBrowser(url, title, openedFromSpace = url != null) },
-            pageCount = openPages.size,
-            onOpenPages = {
-                // The overview is the browser: a preview up over the spaces goes.
-                pages.endPeek()
-                finishLeaving()
-                activeBrowserLaunch = BrowserLaunch(null, null, overview = true)
-            },
             onDismissSyncSetupHint = { viewModel.dismissSyncSetupHint() },
+            // The browser card covers this strip while the spaces are open.
+            contentStartInset = widthDp - travelDp,
+            modifier = Modifier
+                .drawerBackLayer(drawer)
+                .then(
+                    rememberDrawerClosePan(
+                        drawer = drawer,
+                        // The pager takes a rightward swipe unless it is on
+                        // its first space; without one, nothing does.
+                        pager = signedIn && spaces.isNotEmpty(),
+                        canStart = !signedIn || spaces.isEmpty() || browser.selectedIndex == 0,
+                    ),
+                )
+                .then(behindPeek),
         )
+
+        // In the tree from the first frame and never removed: every page opens
+        // in this one browser, over the spaces.
+        CompositionLocalProvider(LocalSpacesDrawer provides drawer) {
+            MiniBrowserScreen(
+                pages = pages,
+                signedIn = signedIn,
+                // A launch that lands on a page shows it from the first frame.
+                startsInOverview = !(launchIntoSearch || launchIntoLastPage),
+                startsOnLastPage = launchIntoLastPage,
+                launchUrl = null,
+                launchTitle = null,
+                currentSpace = currentSpace,
+                allSpaces = spaces,
+                browserRepository = viewModel.browserRepository,
+                forceDark = preferences.forceDark,
+                forceDarkSchedule = preferences.forceDarkSchedule,
+                minimalChrome = preferences.browserMinimalMode,
+                sendTabProvider = viewModel.sendTabProvider,
+                onDismiss = {},
+                onOpenSettings = { showSettings = true },
+                zenArchive = zenArchive,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawerCard(drawer, rememberDisplayCornerRadius())
+                    .then(behindPeek),
+            )
         }
+
+        // Over the strip of browser that stays: a tap or a drag brings it back.
+        // Full screen there is no strip; the grip at the start edge is the way back.
+        if (fullScreenSpaces) {
+            DrawerBackHandle(
+                drawer = drawer,
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
+        } else {
+            DrawerReturnStrip(
+                drawer = drawer,
+                stripWidth = widthDp - travelDp,
+                modifier = Modifier.align(Alignment.TopStart),
+            )
+        }
+
+        // After the browser, so it wins over the handlers inside it while the
+        // spaces are open. The gesture is the drawer's; back leaves the spaces.
+        PredictiveBackHandler(enabled = drawer.isOpen && peek == null) { progress ->
+            try {
+                progress.collect { event ->
+                    drawer.track(-event.progress * drawer.travelPx * 0.35f)
+                }
+                drawer.close()
+            } catch (cancelled: CancellationException) {
+                drawer.endTracking(0f)
+                throw cancelled
+            }
+        }
+
+        // Back with a preview up closes the preview first.
+        BackHandler(enabled = peek != null) { peekCloseRequest += 1 }
 
         if (showOnboarding) {
             OnboardingScreen(
@@ -533,63 +618,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             )
         }
 
-        val launch = activeBrowserLaunch
-        // The first browser waits for the content-blocking answer (below), so
-        // its first page already loads with the reader's choice.
-        if (launch != null && blockingAsked) shownLaunch[0] = launch
-        val presented = shownLaunch[0]
-        if (browserComposed && presented != null) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { translationY = coverOffset.value * size.height }
-                    // Under a link's preview: dimmed, and out of the screen
-                    // reader's way while the card owns the screen.
-                    .then(if (peek != null) Modifier.clearAndSetSemantics { } else Modifier),
-            ) {
-                // Keyed by launch: a link that arrives while the last browser is
-                // showing (its overview or history up) starts a browser of its own
-                // instead of putting the new page behind the old screen.
-                key(presented.id) {
-                    MiniBrowserScreen(
-                        pages = pages,
-                        signedIn = signedIn,
-                        startsInOverview = presented.overview,
-                        launchUrl = presented.url,
-                        launchTitle = presented.title,
-                        currentSpace = currentSpace,
-                        allSpaces = spaces,
-                        browserRepository = viewModel.browserRepository,
-                        sendTabProvider = viewModel.sendTabProvider,
-                        onDismiss = { activeBrowserLaunch = null },
-                        onLeave = {
-                            // Shot now, while the page still shows; the pages
-                            // let go once the screen is out of sight.
-                            pages.active?.let(pages::capture)
-                            leavePending = true
-                            activeBrowserLaunch = null
-                        },
-                    )
-                }
-                // On its way out the browser takes no touch and no back.
-                if (!browserWanted) {
-                    BackHandler {}
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false).consume()
-                                }
-                            },
-                    )
-                }
-            }
-        }
-
-        // Over whatever the preview came from, under the card: the gaps beside
-        // the card's rounded corners are dimmed too. Inside this Box the browser
-        // cover is composed first, so a link's scrim dims the browser as well.
+        // A preview is up: the spaces or the page behind it dim, and leave the
+        // screen reader's way while the card owns the screen.
         if (peek != null) {
             SpacePeekScrim(
                 shown = peekShown,
@@ -598,12 +628,14 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         }
 
         // The top layer while a preview is up: the page and the glass controls
-        // float over the spaces or over the browser. Main has no drawer strip,
-        // so the card keeps its 12dp margins on both sides.
+        // float over the spaces or over the browser. A space's card keeps clear
+        // of the strip of browser that still shows while the spaces are open.
         if (peek != null) {
             SpacePeekOverlay(
                 peek = peek,
-                stripWidth = 0.dp,
+                stripWidth = if (peekFromSpace) widthDp - travelDp else 0.dp,
+                forceDark = preferences.forceDark,
+                forceDarkSchedule = preferences.forceDarkSchedule,
                 closeRequest = peekCloseRequest,
                 openLabelRes = if (peekFromSpace) {
                     R.string.browser_open_as_page
@@ -616,30 +648,20 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 onClose = { pages.endPeek() },
                 onOpen = {
                     if (peekFromSpace) {
-                        val url = peek.webView?.url
-                            ?: peek.viewModel.state.value.currentUrl.ifEmpty { peek.startUrl }
-                        val title = peek.viewModel.state.value.currentTitle
-                        if (pages.openPeekAsPage() != null) {
-                            activeBrowserLaunch = BrowserLaunch(url, title, overview = false)
-                        }
-                    } else if (pages.openPeekInPlace()) {
-                        // The page the link came from was closed while the card
-                        // was up, so the link became a page of its own. A
-                        // browser already up follows its active page by itself.
-                        if (activeBrowserLaunch == null) {
-                            activeBrowserLaunch = BrowserLaunch(
-                                peek.webView?.url ?: peek.viewModel.state.value.currentUrl
-                                    .ifEmpty { peek.startUrl },
-                                peek.viewModel.state.value.currentTitle,
-                                overview = false,
-                            )
-                        }
+                        // The card's tab becomes an open page: the drawer gets
+                        // out of the way and the browser shows the page.
+                        if (pages.openPeekAsPage() != null) drawer.showRequestedPage()
+                    } else {
+                        // A link opens in the page it was pressed on. If that
+                        // page went while the card was up, the link becomes a
+                        // page of its own, and the browser follows it by itself.
+                        pages.openPeekInPlace()
                     }
                 },
             )
         }
 
-        // Above the page and the overview, never in the way of a touch.
+        // Above the browser, never in the way of a touch.
         sendHint?.let { hint ->
             SendTabHintBanner(
                 hint = hint,
@@ -652,20 +674,6 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         }
     }
 
-    // Back with a preview up closes the preview first.
-    BackHandler(enabled = peek != null) { peekCloseRequest += 1 }
-
-    if (showActivity && signedIn) {
-        SyncedActivitySheet(
-            state = activityState,
-            onLoad = { viewModel.loadActivity() },
-            onDismiss = { showActivity = false },
-            onOpenUrl = { url, title ->
-                showActivity = false
-                openBrowser(url, title)
-            },
-        )
-    }
 
     if (showSettings) {
         SettingsSheet(
@@ -684,11 +692,14 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onSetAlwaysOpenExternally = { viewModel.setAlwaysOpenExternally(it) },
             onSetEssentialsColumns = { viewModel.setEssentialsColumns(it) },
             onSetSaveKind = { viewModel.setSaveKind(it) },
-            onSetToolbarPlacement = { viewModel.setToolbarPlacement(it) },
-            onSetOpenIntoSearch = { viewModel.setOpenIntoSearch(it) },
+            onSetLaunchDestination = { viewModel.setLaunchDestination(it) },
+            onSetSpacesFullScreen = { viewModel.setSpacesFullScreen(it) },
             onSetKeepOnlyChosenPages = { viewModel.setKeepOnlyChosenPages(it) },
             onSetPeekSpaceTabs = { viewModel.setPeekSpaceTabs(it) },
             onSetKeptPageLifetime = { viewModel.setKeptPageLifetime(it) },
+            onSetForceDark = { viewModel.setForceDark(it) },
+            onSetForceDarkSchedule = { viewModel.setForceDarkSchedule(it) },
+            onSetBrowserMinimalMode = { viewModel.setBrowserMinimalMode(it) },
             onClearWebsiteData = { de.kjell.zencompanion.ui.browser.clearBrowserWebsiteData(context) },
             onSignOut = {
                 showSettings = false
@@ -739,9 +750,11 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         WhatsNewSheet(onDismiss = { viewModel.dismissWhatsNew() })
     }
 
-    // Asked once, in front of the first browser the reader opens, however it
-    // opens — signed in or not. Back does nothing: Continue is the answer.
-    if (!blockingAsked && activeBrowserLaunch != null) {
+    // Asked once, in front of the first browser page the reader opens, however
+    // it opens — signed in or not, from the spaces or from the browser's own
+    // New Page. Back does nothing: Continue is the answer. The page that
+    // waited opens as soon as it is given.
+    if (!blockingAsked && (pendingPage != null || pages.waitsForBlockingAnswer)) {
         Dialog(
             onDismissRequest = {},
             properties = DialogProperties(
@@ -754,4 +767,118 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             ContentBlockingSetupScreen()
         }
     }
+}
+
+/** How far the finger has come toward closing the drawer, across drag events. */
+private class DrawerPanTravel {
+    var px = 0f
+}
+
+/**
+ * A swipe to the right on the spaces brings the browser back with the finger.
+ * It starts only where the spaces pager cannot scroll right (its first space)
+ * or where there is none (signed out, no spaces), so paging between spaces and
+ * vertical scrolling stay untouched. Once past the end, a release closes the
+ * drawer when it went far enough or flicked toward the browser.
+ *
+ * With a pager the drag arrives as the scroll the pager could not take; without
+ * one it is read off the gesture itself.
+ */
+@Composable
+private fun rememberDrawerClosePan(
+    drawer: SpacesDrawerState,
+    /** A spaces pager is on screen and takes a rightward swipe. */
+    pager: Boolean,
+    /** The first space is in view, or there is no pager at all. */
+    canStart: Boolean,
+): Modifier {
+    // Read when the drag arrives, not when this is built: the pager moves on.
+    val canStartNow by rememberUpdatedState(canStart)
+    val travel = remember { DrawerPanTravel() }
+    val density = LocalDensity.current
+    val overscrollClosePx = with(density) { DrawerMotion.OverscrollClose.toPx() }
+
+    val connection = remember(drawer, overscrollClosePx) {
+        /** The finger lifted past the end: close if it went far or flicked. */
+        fun release(closingVelocityPx: Float) {
+            val overscroll = travel.px
+            travel.px = 0f
+            if (
+                DrawerMotion.closesFromOverscroll(
+                    overscrollPx = overscroll,
+                    closeDistancePx = overscrollClosePx,
+                    closingVelocityPx = closingVelocityPx,
+                    flickVelocityPx = drawer.flickVelocityPx,
+                )
+            ) {
+                drawer.close()
+            } else {
+                drawer.endTracking(-closingVelocityPx)
+            }
+        }
+        object : NestedScrollConnection {
+            /** A drag back to the left gives the drawer its travel back first. */
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!drawer.isOpen || !drawer.isTracking || available.x >= 0f) return Offset.Zero
+                val give = available.x.coerceAtLeast(-travel.px)
+                if (give == 0f) return Offset.Zero
+                travel.px += give
+                drawer.track(-travel.px)
+                return Offset(give, 0f)
+            }
+
+            /** What the pager could not take: the drawer follows the finger. */
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (!drawer.isOpen || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.x <= 0f) return Offset.Zero
+                // Past the first space only a drag already under way is ours.
+                if (!drawer.isTracking && !canStartNow) return Offset.Zero
+                travel.px += available.x
+                drawer.track(-travel.px)
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (!drawer.isTracking) return Velocity.Zero
+                release(available.x)
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (!drawer.isTracking) return Velocity.Zero
+                release(available.x)
+                return Velocity.Zero
+            }
+        }
+    }
+
+    val drag: Modifier = if (pager) {
+        Modifier
+    } else {
+        Modifier.pointerInput(drawer, canStart) {
+            if (!canStart) return@pointerInput
+            val tracker = VelocityTracker()
+            var dragged = 0f
+            detectHorizontalDragGestures(
+                onDragStart = {
+                    dragged = 0f
+                    tracker.resetTracking()
+                },
+                onDragEnd = { drawer.endTracking(-tracker.calculateVelocity().x) },
+                onDragCancel = { drawer.endTracking(0f) },
+            ) { change, amount ->
+                change.consume()
+                if (!drawer.isOpen) return@detectHorizontalDragGestures
+                dragged = (dragged + amount).coerceAtLeast(0f)
+                tracker.addPosition(change.uptimeMillis, change.position)
+                drawer.track(-dragged)
+            }
+        }
+    }
+
+    return Modifier.nestedScroll(connection).then(drag)
 }

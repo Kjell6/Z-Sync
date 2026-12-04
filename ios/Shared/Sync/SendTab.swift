@@ -7,7 +7,8 @@ import UIKit
 struct SendTabDevice: Identifiable, Hashable, Sendable {
     let id: String
     let name: String
-    /// "desktop", "mobile", "tablet", … as the device reports itself.
+    /// "desktop", "mobile", "tablet", … as the device reports itself; empty
+    /// when the account's list carries no kind.
     let type: String
     /// The device's send-tab keys as published: an encrypted JSON string.
     let keysBlob: String
@@ -358,7 +359,9 @@ enum SendTabProtocol {
             let device = SendTabDevice(
                 id: id,
                 name: (item["name"] as? String) ?? "Device",
-                type: (item["type"] as? String) ?? "desktop",
+                // The account names the kind itself; a device that doesn't
+                // say stays unstated rather than being called a desktop.
+                type: (item["type"] as? String) ?? "",
                 keysBlob: blob
             )
             return (device, seen)

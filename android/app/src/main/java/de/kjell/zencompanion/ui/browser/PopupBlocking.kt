@@ -42,6 +42,40 @@ internal object PopupBlocking {
     }
 
     /**
+     * What `onCreateWindow` does with a window the page asked for: keep it,
+     * block it with the notice that opens it anyway, or drop it without one.
+     *
+     * A window the page reported through `window.open` follows the same rule
+     * as everywhere else, tap or no tap: a tapped link, a sized window and a
+     * same-site or blank window open, and a cross-site script popup is
+     * blocked. A window with no report at all is one the reader's own tap
+     * opened (a typed `target=_blank` anchor makes no report), so it opens; an
+     * unreported window the page opened on its own has no address to name, so
+     * it is dropped as before.
+     */
+    fun windowDecision(
+        isUserGesture: Boolean,
+        linkTapped: Boolean,
+        reported: Boolean,
+        fromUrl: String?,
+        toUrl: String?,
+        sized: Boolean,
+    ): PopupWindowDecision {
+        if (!reported) return if (isUserGesture) PopupWindowDecision.OPEN else PopupWindowDecision.DROP
+        return if (blocksPopup(
+                linkTapped = isUserGesture && linkTapped,
+                fromUrl = fromUrl,
+                toUrl = toUrl,
+                sized = sized,
+            )
+        ) {
+            PopupWindowDecision.BLOCK
+        } else {
+            PopupWindowDecision.OPEN
+        }
+    }
+
+    /**
      * A page that, once loaded and with no touch, sends the tab to another
      * site. Loading, the app's own loads, a recent touch and the same site all
      * go through.
@@ -159,6 +193,9 @@ internal object PopupBlocking {
     /** `innerWidth` and `innerHeight` are the older spellings of a size. */
     private val sizeFeatures = setOf("width", "height", "innerwidth", "innerheight")
 }
+
+/** What a window a page asked for becomes: a page, a blocked notice, or nothing. */
+internal enum class PopupWindowDecision { OPEN, BLOCK, DROP }
 
 /**
  * One `window.open` call: its address, whether it asked for a size, and when

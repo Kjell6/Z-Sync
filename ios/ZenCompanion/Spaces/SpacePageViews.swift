@@ -1,4 +1,5 @@
 import SwiftUI
+import Observation
 
 // MARK: - One space page
 
@@ -11,7 +12,16 @@ struct SpacePageContainer: View {
     /// the grid is then kept screen-fixed during the swipe.
     let prevSharesEssentials: Bool
     let nextSharesEssentials: Bool
-    let scheme: ColorScheme
+    /// The tone this space's own content reads against. While a swipe is in
+    /// flight the pager's blended tone wins (see `SpaceSwipeState`), so the
+    /// background and everything on it never disagree.
+    let spaceScheme: ColorScheme
+    /// This page's place in the pager, so the background can follow where the
+    /// swipe has actually got to.
+    var index: Int = 0
+    /// The pager's live position. Read here, not in the pager's own body, so a
+    /// moving finger invalidates the pages only when the tone changes.
+    var swipe: SpaceSwipeState? = nil
     let containerWidth: CGFloat
     /// Width of one pager page. Wider than `containerWidth` when the window
     /// is wider than the centred column (iPad, iPhone sideways); a swipe then
@@ -33,10 +43,16 @@ struct SpacePageContainer: View {
     var body: some View {
         GeometryReader { pageGeo in
             // How far the page has been swiped from its resting place: 0 when
-            // it fills the pager, ±pageWidth when it has just left it.
+            // it fills the pager, ±pageWidth when it has just left it. Measured
+            // against the pager, not the screen: the pager need not start at
+            // the screen's left edge (it is inset beside the browser card), and
+            // the page itself is centred in a wider pager page.
             let pageWidth = pagerWidth ?? containerWidth
             let columnInset = (pageWidth - containerWidth) / 2
-            let minX = pageGeo.frame(in: pagerSpace.map { .named($0) } ?? .global).minX - columnInset
+            let minX = pageGeo.frame(in: .named(pagerSpace ?? SpacesPagerSpace.name)).minX - columnInset
+            // The background's tone on the screen right now: the reader sees
+            // one background, so every page draws its content against it.
+            let scheme = swipe?.scheme ?? spaceScheme
 
             // Page is only active on-screen when within (-pageWidth, pageWidth)
             let isVisible: Bool = (minX > -pageWidth + 0.5 && minX < pageWidth - 0.5)
@@ -81,6 +97,9 @@ struct SpacePageContainer: View {
                 )
             }
             .frame(width: containerWidth)
+            // The background needs the live fraction, not just the page index:
+            // this is the same measurement the essentials pinning already uses.
+            .preference(key: SpacePageOffsetKey.self, value: [index: minX])
         }
     }
 }
@@ -308,4 +327,84 @@ private struct SpacePageView: View {
         .accessibilityElement(children: .combine)
     }
 
+}
+
+/// The spaces pager's coordinate space, so a page knows where it stands
+/// within the pager wherever the pager sits on screen.
+enum SpacesPagerSpace {
+    static let name = "SpacesPager"
+}
+
+/// Where each space page stands in the pager: its index against its distance
+/// in points from its resting place. The background reads it so it can blend
+/// with the finger instead of waiting for a page to settle.
+struct SpacePageOffsetKey: PreferenceKey {
+    static var defaultValue: [Int: CGFloat] = [:]
+    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+/// The pager's live position, and the tone the spaces screen has to read
+/// against there. Deliberately not the view's own state: reading it in the
+/// background (and in the pages' tone only) keeps a moving finger from
+/// rebuilding the pages or the browser.
+@MainActor
+@Observable
+final class SpaceSwipeState {
+    /// Continuous position in pages: 1.25 is a quarter of the way from the
+    /// second space to the third.
+    private(set) var position: Double = 0
+    /// The tone at `position`, nil until the pager has reported once.
+    private(set) var scheme: ColorScheme?
+
+    /// Takes the pager's page offsets and settles on the space the finger is
+    /// closest to: the page with the smallest offset is the one moving, and
+    /// its own distance from rest is the fraction.
+    func update(
+        offsets: [Int: CGFloat],
+        pageWidth: CGFloat,
+        spaces: [ZenSpace],
+        systemScheme: ColorScheme,
+        darkenDots: Bool,
+        fallback: Int
+    ) {
+        guard !spaces.isEmpty else { return }
+        let last = Double(spaces.count - 1)
+        let moved: Double
+        if pageWidth > 0, let shown = offsets.min(by: { abs($0.value) < abs($1.value) }) {
+            moved = Double(shown.key) - Double(shown.value / pageWidth)
+        } else {
+            // Nothing reported yet (first frame): the selected space is the
+            // only thing known.
+            moved = Double(fallback)
+        }
+        let next = min(max(moved, 0), last)
+        let blend = SpaceBackgroundBlend.at(
+            position: next,
+            spaces: spaces,
+            systemScheme: systemScheme,
+            darkenDots: darkenDots
+        )
+        // Only write on a real change: an idle pager repeats the same offsets,
+        // and every write invalidates the views reading it.
+        if position != next { position = next }
+        if let tone = blend?.scheme, scheme != tone { scheme = tone }
+    }
+
+    /// Works the tone out again where the pager stands, for a change that is
+    /// not a swipe: the system switching between light and dark, or a space's
+    /// theme changing. Without it the text kept the old tone until the next
+    /// swipe.
+    func retone(spaces: [ZenSpace], systemScheme: ColorScheme, darkenDots: Bool) {
+        guard !spaces.isEmpty else { return }
+        let at = min(max(position, 0), Double(spaces.count - 1))
+        let blend = SpaceBackgroundBlend.at(
+            position: at,
+            spaces: spaces,
+            systemScheme: systemScheme,
+            darkenDots: darkenDots
+        )
+        if let tone = blend?.scheme, scheme != tone { scheme = tone }
+    }
 }

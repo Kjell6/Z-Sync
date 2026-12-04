@@ -20,10 +20,18 @@ struct MiniBrowserView: View {
     /// Whether saving into a space is offered at all. Signed out the pin
     /// control is hidden and no save can be started.
     var canSave = true
+    /// Opens Settings from the overview's top corner. Nil keeps the button
+    /// out; the spaces drawer hands it in.
+    var onOpenSettings: (() -> Void)?
     var onDismiss: () -> Void
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.spacesDrawer) private var spacesDrawer
+    /// "Minimal mode": the browser keeps only the dock, with the navigation
+    /// row moved into the page menu. Live: toggling it in Settings applies to
+    /// the browser that is on screen.
+    @AppStorage(PreferenceKeys.browserMinimalMode) private var minimalMode = false
     /// Stands in for the frame between the last page going and the cover closing.
     @State private var placeholder = MiniBrowserModel(initialURL: nil)
     /// The native address field owns the real first responder; this mirrors it
@@ -35,6 +43,10 @@ struct MiniBrowserView: View {
     /// First-frame search chrome when opened from the search pill, so the
     /// sheet never animates unfocused → focused (X button, toolbar, alignment).
     @State private var startsInSearch: Bool
+    /// Why the address edit is ending, while it is: a field that resigned for
+    /// a submitted address leaves the page alone, a field that went by itself
+    /// (a tap off it, the keyboard swiped down) cancels the edit.
+    @State private var addressEnding: AddressEnding?
     /// Chrome springs stay off while the sheet presents, so the address bar
     /// rides the sheet instead of running a second animation.
     @State private var animateAddressChrome = false
@@ -42,6 +54,10 @@ struct MiniBrowserView: View {
     @State private var keyboardOverlap: CGFloat = 0
     /// Home-indicator inset. The plate fills it; the buttons sit above it.
     @State private var safeBottom: CGFloat = Self.windowSafeBottom()
+    /// The key window's width. Sideways on an iPhone the browser's pane is a
+    /// strip narrower than it (the sensor housing's insets), and the address
+    /// sheet spans the window, not the strip.
+    @State private var windowWidth: CGFloat = 0
     /// The overview is up, over the page and the chrome.
     @State private var showOverview: Bool
     @State private var confirmCloseAll = false
@@ -78,6 +94,9 @@ struct MiniBrowserView: View {
     /// The browser's own history is up. It belongs to the browser, not to a
     /// page: the overview has no page behind it when it is opened from home.
     @State private var historyShown = false
+    /// The browser's downloads are up, in the same way the history is: they
+    /// belong to the browser, not to a page.
+    @State private var downloadsShown = false
     /// The browser's downloads: it belongs to the browser, not to a page, so
     /// the capsule shows on whichever page is in front.
     @State private var downloads = BrowserDownloads.shared
@@ -101,12 +120,22 @@ struct MiniBrowserView: View {
     /// Tabs other devices sent here, and the line that announces them.
     @State private var inbox = SendTabInbox.shared
 
+    /// Why the address edit is ending, while it is. See `addressEnding`.
+    private enum AddressEnding {
+        /// An address was submitted or picked: the page keeps it.
+        case submitted
+        /// The edit was dismissed, by its button or by the keyboard leaving:
+        /// a page that never loaded an address goes with it.
+        case cancelled
+    }
+
     init(
         pages: OpenPagesStore,
         space: ZenSpace,
         allSpaces: [ZenSpace],
         allowsNormalTabs: Bool = false,
         canSave: Bool = true,
+        onOpenSettings: (() -> Void)? = nil,
         startsInOverview: Bool = false,
         onDismiss: @escaping () -> Void
     ) {
@@ -115,6 +144,7 @@ struct MiniBrowserView: View {
         self.allSpaces = allSpaces
         self.allowsNormalTabs = allowsNormalTabs
         self.canSave = canSave
+        self.onOpenSettings = onOpenSettings
         self.onDismiss = onDismiss
         _startsInSearch = State(initialValue: pages.active?.model.opensWithSearch ?? false)
         _showOverview = State(initialValue: startsInOverview)
@@ -126,8 +156,37 @@ struct MiniBrowserView: View {
     /// The page on screen.
     private var model: MiniBrowserModel { pages.active?.model ?? placeholder }
 
+    /// A loaded page steps back behind the address sheet while it is edited.
+    /// A new page has nothing to step back. "Loaded" is not `pageURL != nil`:
+    /// a typed `data:` string, an `about:` page or a failed load has a document
+    /// on screen and no address the model kept, and it was the one page that
+    /// stayed full screen under the sheet — a black wall on a dark page.
+    private var pageRecedes: Bool {
+        addressEditing && !model.opensWithSearch && !showOverview && !pageFloats && !revealingNewPage
+    }
+
+    /// The receded page keeps a 12pt margin on each side.
+    private var recededScale: CGFloat {
+        guard paneWidth > 0 else { return 1 }
+        return (paneWidth - 24) / paneWidth
+    }
+
+    /// The receded card's corner on screen.
+    private static let recededCorner: CGFloat = 40
+
+    /// Behind the receded page: the tab switcher's fog.
+    private var recededBackdrop: some View { NebelwaldBackground() }
+
     /// Keyboard focus, the tap that opens the composer, or the search-open first paint.
     private var addressEditing: Bool { editingAddress || isAddressFocused || startsInSearch }
+
+    /// Minimal mode takes the upper row away once a page is there, leaving
+    /// the dock alone. Editing the address brings the row back exactly as it
+    /// is normally: the field, the suggestions, and no dock. With no page
+    /// nothing changes.
+    private var hidesTopBar: Bool {
+        minimalMode && pages.active != nil && !addressEditing
+    }
 
     /// The bar rides above the keyboard while the address is edited, so the
     /// text being typed stays visible. Otherwise it sits on the screen bottom.
@@ -194,6 +253,15 @@ struct MiniBrowserView: View {
         reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.86)
     }
 
+    /// How far a toast or pill sits above the screen bottom: the two-row
+    /// chrome's old fixed lift normally, and the dock it now sits on in
+    /// minimal mode.
+    private var noticeLift: CGFloat {
+        MiniBrowserChromeMetrics.toastLift(
+            minimal: hidesTopBar, bottomPadding: chromeBottomPadding
+        )
+    }
+
     /// A page without a theme color takes the app's normal background, so the
     /// browser starts on the same surface as the Settings sheet. The web view
     /// paints its own page over it.
@@ -204,6 +272,35 @@ struct MiniBrowserView: View {
     /// The page's own color, or the error panel's while it covers the page:
     /// the failed load leaves the previous page's color behind.
     private var sheetBackground: Color { pageColor(of: model) }
+
+    /// Nothing has loaded in the page on screen yet: a new tab. It wears the
+    /// tab switcher's fog instead of a blank white sheet. A private page keeps
+    /// its own dark look.
+    private var showsEmptyPage: Bool {
+        pages.active != nil && model.opensWithSearch && !model.isPrivate
+    }
+
+    /// The screen behind the page and the status bar's strip: the deck's fog
+    /// while a new tab has nothing in it yet.
+    @ViewBuilder
+    private var baseBackdrop: some View {
+        if showsEmptyPage {
+            NebelwaldBackground()
+        } else {
+            sheetBackground
+        }
+    }
+
+    /// Behind the page's clear web view. A new tab lets the fog below show
+    /// through; a loaded page paints its own colour up to its edges.
+    @ViewBuilder
+    private var pageBackdrop: some View {
+        if revealingNewPage || pageFloats || showsEmptyPage {
+            Color.clear
+        } else {
+            sheetBackground
+        }
+    }
 
     private func pageColor(of page: MiniBrowserModel) -> Color {
         if page.pageError != nil { return Palette.background(pageScheme(page)) }
@@ -241,24 +338,35 @@ struct MiniBrowserView: View {
                 space: space,
                 allSpaces: allSpaces,
                 canSave: canSave,
-                onToggleMenu: { model.toggleMenu() },
                 onClose: { leaveBrowser() },
                 addressEditing: addressEditing,
                 onPickSuggestion: pickSuggestion,
+                onPickAddress: pickAddress,
                 onPickVisit: pickVisit,
                 onOpenPages: openOverview,
                 overviewShown: overviewControls,
                 canSendToDevice: canSendToDevice,
                 onSendToDevice: presentSendToDevice,
-                onNewPage: openNewPage,
+                onNewPage: { overviewControls ? openNewPage() : openNewPageFromBar() },
                 onOpenHistory: openHistory,
+                onOpenDownloads: openDownloads,
                 onCloseAll: { confirmCloseAll = true },
+                onToggleMenu: { model.toggleMenu() },
+                hidesTopBar: hidesTopBar,
+                onBeginAddressEdit: beginAddressEditing,
+                onReturnToOpener: returnToOpener,
+                onSwipeStart: beginSwipe,
+                onSwipeMove: { pageSwipe = $0 },
+                onSwipeEnd: finishSwipe,
                 navBar: {
                     MiniBrowserTopBar(
                         model: model,
                         page: pages.active,
                         pages: pages,
                         addressEditing: addressEditing,
+                        menuOpen: model.menuExpanded,
+                        revealsNewPage: revealingNewPage,
+                        onToggleMenu: { model.toggleMenu() },
                         isAddressFocused: $isAddressFocused,
                         swipeOffset: $pageSwipe,
                         pageSpan: paneWidth + PageHostView.pageGap,
@@ -272,7 +380,8 @@ struct MiniBrowserView: View {
                         onPullChange: updatePagePull,
                         onPullEnd: endPagePull
                     )
-                }
+                },
+                screenWidth: windowWidth > 0 ? windowWidth : paneWidth
             )
             // On a wide display (iPad, the open iPhone Duo) the bar and the
             // overview's buttons keep a width the thumbs can span, centred,
@@ -291,104 +400,142 @@ struct MiniBrowserView: View {
             // With nothing left to show, the cover is on its way out.
             .opacity(chromeHidden || (pages.active == nil && !showOverview) ? 0 : Double(chromeFade))
             .allowsHitTesting(!committingPull && !chromeHidden)
-            .accessibilityHidden(chromeHidden)
+            // An explicit value here overrides one from further out, so the
+            // drawer's covering is folded in.
+            .accessibilityHidden(chromeHidden || spacesDrawer?.isOpen == true)
         }
     }
 
     /// Bottom to top: the page, the overview, the picture flying between them,
     /// and the chrome. The dock stays on top of it all, so a page zooming into
     /// its card passes under the buttons, never over them.
-    var body: some View {
-        NavigationStack {
+    /// The page, its card while it moves, and the menu scrim: the browser's
+    /// own layer under the controls.
+    private var pageLayer: some View {
+        ZStack {
+            if revealingNewPage {
+                newPagePeek
+            }
+
             ZStack {
-                ZStack {
-                    if revealingNewPage {
-                        newPagePeek
-                    }
-
+                // A new page is still blank while it flies in. Its own
+                // surface fills the card, so the deck behind it does
+                // not show through the empty web view.
+                if holdsNewPageSearch {
                     ZStack {
-                        // A new page is still blank while it flies in. Its own
-                        // surface fills the card, so the deck behind it does
-                        // not show through the empty web view.
-                        if holdsNewPageSearch {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: pagePose.corner, style: .continuous)
-                                    .fill(defaultBackground)
-                                RoundedRectangle(cornerRadius: pagePose.corner, style: .continuous)
-                                    .fill(Palette.lift(scheme))
-                            }
-                            .glassRim(cornerRadius: pagePose.corner)
-                        }
-
-                        webPane
-                            .overlay {
-                                if let error = model.pageError {
-                                    errorPanel(error)
-                                } else if model.isPrivate, model.opensWithSearch, !holdsNewPageSearch {
-                                    incognitoNote
-                                }
-                            }
-
-                        if let article = model.readerArticle {
-                            ReaderView(
-                                article: article,
-                                scheme: scheme,
-                                bottomClearance: pageBottomClearance
-                            ) {
-                                model.closeReader()
-                            }
-                            .transition(.opacity)
+                        RoundedRectangle(cornerRadius: pagePose.corner, style: .continuous)
+                            .fill(defaultBackground)
+                        if model.isPrivate {
+                            RoundedRectangle(cornerRadius: pagePose.corner, style: .continuous)
+                                .fill(Palette.lift(scheme))
+                        } else {
+                            // The fog the page shows once it is there,
+                            // so the flight does not start white.
+                            NebelwaldBackground()
+                                .clipShape(RoundedRectangle(
+                                    cornerRadius: pagePose.corner, style: .continuous
+                                ))
                         }
                     }
+                    .glassRim(cornerRadius: pagePose.corner)
+                }
+
+                webPane
                     .overlay {
-                        // On its way to its card the page already is the
-                        // card: the site never shows in the move, nor does
-                        // an article open in the reader over it.
-                        if model.isPrivate, pageFloats || privateCoverHolds {
-                            PrivatePageCover()
-                                // The page's own outline, corner for corner,
-                                // so nothing shows past it.
-                                .clipShape(floatingPageShape)
-                                .opacity(privateCoverFade)
-                                .allowsHitTesting(false)
+                        if let error = model.pageError {
+                            errorPanel(error)
+                        } else if model.isPrivate, model.opensWithSearch, !holdsNewPageSearch {
+                            incognitoNote
                         }
                     }
-                    .background(revealingNewPage || pageFloats ? Color.clear : sheetBackground)
-                    .background { floatingPageShadow }
-                    .overlay {
-                        // A tap on the page while it lands takes it back.
-                        if committingPull {
-                            Color.clear
-                                .contentShape(Rectangle())
-                                .onTapGesture { returnPage() }
-                        }
-                    }
-                    .offset(x: pageSwipe)
-                    .scaleEffect(pagePose.scale, anchor: .bottom)
-                    .offset(x: pagePose.x, y: pagePose.y)
 
-                    if model.menuExpanded {
-                        // UIKit scrim, not a SwiftUI tap gesture. A SwiftUI
-                        // gesture left on top of the web view kept eating
-                        // touches after the menu closed.
-                        PageDismissScrim {
-                            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                                model.collapseMenu()
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityLabel(Text("browser.close_menu"))
-                        .accessibilityAddTraits(.isButton)
+                if let article = model.readerArticle {
+                    ReaderView(
+                        article: article,
+                        scheme: scheme,
+                        bottomClearance: pageBottomClearance
+                    ) {
+                        model.closeReader()
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .overlay {
+                // On its way to its card the page already is the
+                // card: the site never shows in the move, nor does
+                // an article open in the reader over it.
+                if model.isPrivate, pageFloats || privateCoverHolds {
+                    PrivatePageCover()
+                        // The page's own outline, corner for corner,
+                        // so nothing shows past it.
+                        .clipShape(floatingPageShape)
+                        .opacity(privateCoverFade)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background(pageBackdrop)
+            .background { floatingPageShadow }
+            .overlay {
+                // A tap on the page while it lands takes it back.
+                if committingPull {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { returnPage() }
+                }
+            }
+            .offset(x: pageSwipe)
+            .scaleEffect(pagePose.scale, anchor: .bottom)
+            .offset(x: pagePose.x, y: pagePose.y)
+            // While the address is edited the page steps back: a
+            // dimmed card with round corners, the sheet in front.
+            .overlay {
+                Color.black
+                    .opacity(pageRecedes ? 0.18 : 0)
+                    .allowsHitTesting(false)
+                if pageRecedes {
+                    PageDismissScrim { cancelAddressEditing() }
+                        .accessibilityLabel(Text("common.cancel"))
+                }
+            }
+            .clipShape(RecedingPageClip(radius: pageRecedes ? Self.recededCorner / recededScale : 0))
+            .scaleEffect(pageRecedes ? recededScale : 1, anchor: .top)
+            .offset(y: pageRecedes ? 6 : 0)
+
+            if model.menuExpanded {
+                // UIKit scrim, not a SwiftUI tap gesture. A SwiftUI
+                // gesture left on top of the web view kept eating
+                // touches after the menu closed.
+                PageDismissScrim {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                        model.collapseMenu()
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                    pageFrame = $0
-                    paneWidth = $0.width
-                    // Turning the iPhone changes the home indicator's strip
-                    // (34pt upright, 21pt sideways); the bar follows it.
-                    safeBottom = Self.windowSafeBottom()
-                }
+                .accessibilityLabel(Text("browser.close_menu"))
+                .accessibilityAddTraits(.isButton)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            pageFrame = $0
+            paneWidth = $0.width
+            // Turning the iPhone changes the home indicator's strip
+            // (34pt upright, 21pt sideways); the bar follows it.
+            safeBottom = Self.windowSafeBottom()
+            // The sheet spans the window where the pane is only its
+            // safe-area content, and the pane's own width anywhere else.
+            windowWidth = MiniBrowserChromeMetrics.sheetWindowWidth(
+                pane: $0, windowWidth: Self.windowWidth()
+            )
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                // Type-erased: the full view type grew deep enough to
+                // overflow the main thread's stack at launch.
+                AnyView(pageLayer)
                 .zIndex(pageFloats ? 2 : 0)
 
                 if showOverview {
@@ -414,7 +561,7 @@ struct MiniBrowserView: View {
                     pinNoticeToast(notice)
                         .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
                         .padding(.horizontal, 20)
-                        .padding(.bottom, 132)
+                        .padding(.bottom, noticeLift)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .environment(\.colorScheme, barScheme)
                         .zIndex(5)
@@ -429,7 +576,7 @@ struct MiniBrowserView: View {
                     )
                     .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
                     .padding(.horizontal, 20)
-                    .padding(.bottom, model.pinNotice == nil ? 132 : 196)
+                    .padding(.bottom, model.pinNotice == nil ? noticeLift : noticeLift + 64)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .environment(\.colorScheme, barScheme)
                     .zIndex(5)
@@ -439,7 +586,7 @@ struct MiniBrowserView: View {
                     receivedTabsToast(hint)
                         .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
                         .padding(.horizontal, 20)
-                        .padding(.bottom, model.pinNotice == nil ? 132 : 196)
+                        .padding(.bottom, model.pinNotice == nil ? noticeLift : noticeLift + 64)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .environment(\.colorScheme, barScheme)
                         .zIndex(5)
@@ -449,7 +596,7 @@ struct MiniBrowserView: View {
                     downloadCapsule(capsule)
                         .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
                         .padding(.horizontal, 20)
-                        .padding(.bottom, 132
+                        .padding(.bottom, noticeLift
                             + (model.pinNotice == nil ? 0 : 64)
                             + (model.actionNotice == nil ? 0 : 64))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -467,7 +614,10 @@ struct MiniBrowserView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .background {
                 ZStack {
-                    sheetBackground
+                    baseBackdrop
+                    // Shows around the page while it steps back.
+                    recededBackdrop
+                        .opacity(pageRecedes ? 1 : 0)
                     // The status bar goes dark with the private page's cover.
                     if model.isPrivate, pageFloats || privateCoverHolds {
                         Palette.background(.dark).opacity(privateCoverFade)
@@ -483,11 +633,21 @@ struct MiniBrowserView: View {
             }
             .ignoresSafeArea(edges: .bottom)
             .ignoresSafeArea(.keyboard)
+            .modifier(DrawerAccessibility(drawer: spacesDrawer, shownWhenOpen: false))
             .presentationBackground(pages.active == nil ? Palette.background(scheme) : barBackground)
             // A long-pressed link previews over the browser, chrome included.
             .overlay { LinkPeekPresenter(pages: pages, scheme: scheme) }
             .modifier(BrowserDialogPresenter(model: model))
-            .modifier(BrowserHistoryPresenter(isPresented: $historyShown, onOpen: openVisit))
+            .modifier(BrowserArchivePresenter(
+                isPresented: $historyShown,
+                allSpaces: allSpaces,
+                scheme: scheme,
+                canSave: canSave,
+                onOpen: openVisit,
+                onOpenClosed: openClosedPage,
+                onOpenURL: openArchiveURL
+            ))
+            .modifier(BrowserDownloadsPresenter(isPresented: $downloadsShown, onOpen: openDownloadPage))
             .modifier(PageTranslationTask(translator: model.translation))
             .confirmationDialog(
                 Text("kept.close_all_title"),
@@ -517,10 +677,17 @@ struct MiniBrowserView: View {
             .onChange(of: pages.activeID) { _, id in
                 guard id != nil else {
                     // The overview stays up empty, like Safari's; its Done goes.
-                    if !showOverview { onDismiss() }
+                    // On the spaces drawer the browser never goes: it shows
+                    // the overview instead.
+                    if !showOverview {
+                        if spacesDrawer != nil { fadeOverviewIn() } else { onDismiss() }
+                    }
                     return
                 }
                 activePageChanged()
+            }
+            .onChange(of: spacesDrawer?.pageRequests) { _, _ in
+                cutToActivePage()
             }
             .onDisappear {
                 // A link's preview floats over this browser only: it goes with
@@ -575,6 +742,12 @@ struct MiniBrowserView: View {
             .onChange(of: model.currentURL) { _, newURL in
                 model.currentURLDidChange(newURL, isAddressFocused: isAddressFocused)
             }
+            .onChange(of: scheme, initial: true) { _, appearance in
+                applyForceDark(deviceIsDark: appearance == .dark)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+                applyForceDark(deviceIsDark: scheme == .dark)
+            }
             .onChange(of: model.failedURL) { _, _ in
                 model.pageErrorDidChange(isAddressFocused: isAddressFocused)
             }
@@ -602,12 +775,15 @@ struct MiniBrowserView: View {
                     // hit a live editor.
                     DispatchQueue.main.async {
                         guard !isAddressFocused else { return }
-                        editingAddress = false
-                        startsInSearch = false
-                        DispatchQueue.main.async {
-                            guard !isAddressFocused else { return }
-                            model.restoreAddressDisplay()
+                        let ending = addressEnding
+                        addressEnding = nil
+                        guard ending != nil else {
+                            // The keyboard left without a submit: the edit was
+                            // cancelled, and a new page with nothing in it goes.
+                            cancelAddressEditing()
+                            return
                         }
+                        finishAddressEditing()
                     }
                 }
             }
@@ -628,6 +804,7 @@ struct MiniBrowserView: View {
             topInset: pageFrame.minY,
             bottomClearance: MiniBrowserChromeMetrics.overviewDockHeight + MiniBrowserChromeMetrics.overviewDockLift
                 + chromeBottomPadding + 10,
+            onOpenSettings: onOpenSettings,
             onOpen: closeOverview(to:)
         )
     }
@@ -731,7 +908,7 @@ struct MiniBrowserView: View {
         // Nothing to keep clear of while the chrome is away, the find bar's
         // turn included.
         guard !chromeHidden else { return 0 }
-        return MiniBrowserChromeMetrics.height(above: chromeBottomInset)
+        return MiniBrowserChromeMetrics.height(minimal: hidesTopBar, above: chromeBottomInset)
     }
 
     /// What waits past the last page: not a page yet, so it does not pretend to
@@ -743,8 +920,10 @@ struct MiniBrowserView: View {
         return ZStack {
             Palette.background(scheme)
                 .ignoresSafeArea()
-            RoundedRectangle(cornerRadius: DisplayCorners.radius, style: .continuous)
-                .fill(defaultBackground)
+            // The new tab shows the deck's fog, not a white sheet, so pulling
+            // in one is no colour change.
+            NebelwaldBackground()
+                .clipShape(RoundedRectangle(cornerRadius: DisplayCorners.radius, style: .continuous))
                 .ignoresSafeArea()
                 .scaleEffect(0.9 + 0.1 * progress)
                 .offset(x: (1 - progress) * paneWidth * 0.3)
@@ -763,6 +942,14 @@ struct MiniBrowserView: View {
             .flatMap(\.windows)
             .first(where: \.isKeyWindow)?
             .safeAreaInsets.bottom ?? 0
+    }
+
+    private static func windowWidth() -> CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .bounds.width ?? 0
     }
 
     private static func keyboardOverlap(from note: Notification) -> CGFloat {
@@ -803,6 +990,14 @@ private extension MiniBrowserView {
     /// picture for the list is taken before the page goes away.
     private func leaveBrowser() {
         guard !leaving else { return }
+        if spacesDrawer != nil {
+            // On the spaces drawer the browser stays: the page goes, and the
+            // open pages' overview takes its place.
+            guard let page = pages.active else { return }
+            fadeOverviewIn()
+            pages.close(page.id)
+            return
+        }
         leaving = true
         Task { @MainActor in
             if let page = pages.active { await pages.capture(page) }
@@ -816,6 +1011,9 @@ private extension MiniBrowserView {
     /// step. A new page goes straight into the address field, the same way a
     /// tap on the bar does: the bar opens up while the keyboard comes.
     private func activePageChanged() {
+        // No cancel: a page change is not the user dismissing the address, and
+        // the page being left keeps its own ending.
+        addressEnding = .cancelled
         if isAddressFocused { isAddressFocused = false }
         keyboardOverlap = 0
         guard model.opensWithSearch else {
@@ -830,9 +1028,18 @@ private extension MiniBrowserView {
     }
 
     private func startNewPageSearch() {
+        addressEnding = nil
         startsInSearch = true
         editingAddress = true
         DispatchQueue.main.async { isAddressFocused = true }
+    }
+
+    /// "Force dark mode", its schedule and the device's own appearance: every
+    /// open page hears it at once, without a reload.
+    private func applyForceDark(deviceIsDark: Bool) {
+        for page in pages.pages {
+            page.model.applyForceDark(deviceIsDark: deviceIsDark)
+        }
     }
 
     /// The chrome's springs belong to the user editing the address, not to a
@@ -857,7 +1064,11 @@ private extension MiniBrowserView {
     /// Where the page has to be to lie exactly on its card.
     private func cardPose() -> PageCardPose? {
         guard screenSize.width > 0, screenSize.height > 0 else { return nil }
-        let deck = PageDeckGeometry(screen: screenSize, count: CGFloat(pages.pages.count), topInset: pageFrame.minY)
+        let deck = PageDeckGeometry(
+            screen: screenSize,
+            count: CGFloat(pages.pages.count),
+            topInset: pageFrame.minY
+        )
         let place = CGFloat(activeDeckIndex)
         let card = deck.frame(index: place, focus: place)
         let scale = card.width / screenSize.width
@@ -1029,6 +1240,28 @@ private extension MiniBrowserView {
         }
     }
 
+    /// A page opened from the spaces. The drawer covers the browser while it
+    /// closes, so the overview goes in a cut, without its way out.
+    private func cutToActivePage() {
+        guard showOverview else { return }
+        transitionEpoch += 1
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            showOverview = false
+            overviewControls = false
+            overviewReveal = 0
+            overviewHoldsCards = false
+            expandingCardID = nil
+            cardExpansion = 0
+            pageFloats = false
+            pagePose = .identity
+            hiddenCardID = nil
+            aheadReveal = 1
+        }
+        activePageChanged()
+    }
+
     private func fadeOverviewIn() {
         // A fade-out still running must not hide the deck coming back.
         transitionEpoch += 1
@@ -1134,9 +1367,29 @@ private extension MiniBrowserView {
         }
     }
 
-    /// The browser's own history, opened from the overview's dock.
+    /// The browser's own archive, opened from the overview's dock.
     private func openHistory() {
         historyShown = true
+    }
+
+    /// The browser's downloads, opened from the page menu.
+    private func openDownloads() {
+        downloadsShown = true
+    }
+
+    /// A page a download came from, picked from the downloads list. It lands
+    /// in the page on screen the way a visit from the history does, or in a new
+    /// page when the browser has none.
+    private func openDownloadPage(_ url: URL) {
+        let page: OpenPage
+        if let active = pages.active {
+            active.model.load(url: url)
+            page = active
+        } else {
+            page = pages.open(url: url)
+        }
+        guard showOverview else { return }
+        closeOverview(to: page)
     }
 
     /// A page from the browser's history. It lands in the page on screen, the
@@ -1153,6 +1406,32 @@ private extension MiniBrowserView {
         }
         guard showOverview else { return }
         // The sheet has already closed; the deck goes with it.
+        closeOverview(to: page)
+    }
+
+    /// A page from the Zen archive. The sheet goes and the page lands in the
+    /// one on screen, as a visit from this phone's history would; with the
+    /// overview opened from home there is no page yet, so a new one takes it.
+    private func openArchiveURL(_ url: URL) {
+        historyShown = false
+        let page: OpenPage
+        if let active = pages.active {
+            active.model.load(url: url)
+            page = active
+        } else {
+            page = pages.open(url: url)
+        }
+        guard showOverview else { return }
+        closeOverview(to: page)
+    }
+
+    /// A page from the archive's recently closed list: it comes back as a page
+    /// of its own, never a private one, and leaves the list.
+    private func openClosedPage(_ closed: ClosedPage) {
+        guard let url = URL(string: closed.url) else { return }
+        ClosedPagesStore.shared.remove(id: closed.id)
+        let page = pages.open(url: url, title: closed.title)
+        guard showOverview else { return }
         closeOverview(to: page)
     }
 
@@ -1173,7 +1452,11 @@ private extension MiniBrowserView {
     private func newPageStartPose() -> PageCardPose? {
         guard screenSize.width > 0, screenSize.height > 0 else { return nil }
         let count = pages.pages.count
-        let deck = PageDeckGeometry(screen: screenSize, count: CGFloat(count), topInset: pageFrame.minY)
+        let deck = PageDeckGeometry(
+            screen: screenSize,
+            count: CGFloat(count),
+            topInset: pageFrame.minY
+        )
         let last = CGFloat(max(0, count - 1))
         let card = deck.frame(index: last, focus: last - 1)
         let scale = card.width / screenSize.width
@@ -1244,6 +1527,40 @@ private extension MiniBrowserView {
         }
     }
 
+    /// The dock's plus on a page: the page slides off to the left and a blank
+    /// one grows in behind it, the same as swiping the bar past the last page.
+    /// An empty page needs no new one: its search opens instead.
+    private func openNewPageFromBar() {
+        // The model's own rule, so a page whose first load failed counts as a page.
+        guard !model.opensWithSearch else {
+            startNewPageSearch()
+            return
+        }
+        model.collapseMenu()
+        guard !reduceMotion else {
+            pages.open(url: nil)
+            return
+        }
+        transitionEpoch += 1
+        let epoch = transitionEpoch
+        revealingNewPage = true
+        let span = paneWidth + PageHostView.pageGap
+        withAnimation(.spring(duration: 0.38, bounce: 0), completionCriteria: .logicallyComplete) {
+            pageSwipe = -span
+        } completion: {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                // Another transition (the overview, say) took over meanwhile:
+                // the page comes back and no blank one opens under it.
+                if epoch == transitionEpoch { pages.open(url: nil) }
+                revealingNewPage = false
+                pageSwipe = 0
+            }
+        }
+        AppServices.haptics.selectionChanged()
+    }
+
     /// A swipe started: the neighbours wake and take their places beside the page.
     private func beginSwipe() {
         pages.beginSwitching()
@@ -1309,46 +1626,70 @@ private extension MiniBrowserView {
     private func beginAddressEditing() {
         // The full URL is written while the collapsed bar is still a label.
         // The text field is created afterwards, already holding that string.
+        addressEnding = nil
         model.prepareAddressForEditing()
         model.collapseMenu()
         editingAddress = true
     }
 
+    /// The edit ended and the field let go: the composer goes, and the short
+    /// label comes back once the editor is gone.
+    private func finishAddressEditing() {
+        editingAddress = false
+        startsInSearch = false
+        DispatchQueue.main.async {
+            guard !isAddressFocused else { return }
+            model.restoreAddressDisplay()
+        }
+    }
+
+    /// The edit ends without an address. A page that never loaded one is a tab
+    /// the user did not want: it goes, and the page before it comes back, or
+    /// the open pages when nothing came before. A loaded page stays as it is.
     private func cancelAddressEditing() {
-        if model.pageURL != nil {
-            if isAddressFocused {
-                isAddressFocused = false
-            } else {
-                editingAddress = false
-                startsInSearch = false
-                model.restoreAddressDisplay()
-            }
-        } else if let page = pages.active {
-            // A new page nothing was typed into: it ends, and the page before
-            // it comes back. The last one closes the browser.
-            if let previous = pages.neighbours.previous {
-                slideBack(from: page, to: previous)
-            } else if pages.pages.count > 1 {
-                pages.close(page.id)
-            } else {
-                leaveBrowser()
-            }
+        // Either way an ending: the unfocus that follows is this one, not the
+        // keyboard leaving on its own.
+        addressEnding = .cancelled
+        // The browser is closing: the page goes with the session, not back to
+        // another one.
+        guard !leaving else {
+            finishAddressEditing()
+            return
+        }
+        guard let page = pages.active, let ending = pages.emptyAddressEnding(of: page.id) else {
+            endAddressEditing()
+            return
+        }
+        endAddressEditing()
+        switch ending {
+        case .back:
+            slideBack(from: page)
+        case .overview:
+            // The empty page goes and the deck takes its place, the way the
+            // drawer's close fades it in: no cut to an empty screen.
+            fadeOverviewIn()
+            pages.endEmptyAddress(page.id)
         }
     }
 
     /// The way back from a new page runs the way it came: the keyboard goes
     /// down while the page before slides in from the side, live.
-    private func slideBack(from page: OpenPage, to previous: OpenPage) {
+    private func slideBack(from page: OpenPage) {
         pages.prepareNeighbours()
         peeking = true
-        // Resign first: the field goes once it has let go, so the keyboard
-        // leaves with the page instead of waiting for it.
-        if isAddressFocused {
-            isAddressFocused = false
-        } else {
-            editingAddress = false
-            startsInSearch = false
-        }
+        NewTabCloseTransition.run(
+            // Let the field go now, while it is still in the hierarchy. Only
+            // clearing the focus state asks the field on the next runloop,
+            // after the composer has started to leave, and the keyboard then
+            // waited for the slide to finish before it dropped. Resigning here
+            // starts its dismissal with the slide.
+            resign: AddressKeyboard.resignNow,
+            slide: { slidePageBack(from: page) }
+        )
+    }
+
+    private func slidePageBack(from page: OpenPage) {
+        endAddressEditing()
         withAnimation(
             .spring(duration: 0.34, bounce: 0),
             completionCriteria: .logicallyComplete
@@ -1359,8 +1700,7 @@ private extension MiniBrowserView {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 // The page that slid in stays; closing alone would pick by list.
-                pages.activate(previous.id)
-                pages.close(page.id)
+                pages.endEmptyAddress(page.id)
                 peeking = false
                 pageSwipe = 0
             }
@@ -1390,25 +1730,37 @@ private extension MiniBrowserView {
         // Resolve first. Closing the field clears the "just submitted" latch,
         // and a text change in between must not start a suggest request.
         model.submitAddress()
-        endAddressEditing()
+        endAddressEditing(afterSubmit: true)
     }
 
     private func pickSuggestion(_ suggestion: String) {
         model.selectSuggestion(suggestion)
-        endAddressEditing()
+        endAddressEditing(afterSubmit: true)
+    }
+
+    /// The list's own row for what was typed runs the Return key's path, so
+    /// "example.com" opens as an address and a phrase searches.
+    private func pickAddress(_ text: String) {
+        model.addressText = text
+        model.submitAddress()
+        endAddressEditing(afterSubmit: true)
     }
 
     private func pickVisit(_ visit: BrowserVisit) {
         model.openVisit(visit)
-        endAddressEditing()
+        endAddressEditing(afterSubmit: true)
     }
 
-    private func endAddressEditing() {
+    /// Ends the edit. The field lets go first; the composer and the short
+    /// label follow once it has. A submitted address marks the ending, so the
+    /// page is not taken for a new one that was cancelled: the URL reaches
+    /// the page only once the load starts.
+    private func endAddressEditing(afterSubmit: Bool = false) {
+        if afterSubmit { addressEnding = .submitted }
         if isAddressFocused {
             isAddressFocused = false
         } else {
-            editingAddress = false
-            startsInSearch = false
+            finishAddressEditing()
         }
     }
 
@@ -1439,24 +1791,7 @@ private extension MiniBrowserView {
     }
 
     private func pinNoticeToast(_ text: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: model.pinNoticeSymbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.primary)
-
-            Text(text)
-                .zenFont(16, weight: .semibold, design: .rounded)
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-        }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 48)
-        .liquidGlassCapsule(interactive: true)
-        .floatingGlassShadow(scheme: scheme)
-        .transition(.asymmetric(
-            insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.95)),
-            removal: .move(edge: .bottom).combined(with: .opacity)
-        ))
+        BrowserPlainNoticeView(text: text, symbol: model.pinNoticeSymbol, scheme: scheme)
     }
 
     // MARK: - Download Capsule
@@ -1760,18 +2095,93 @@ struct BrowserActionNoticeView: View {
     }
 }
 
-/// The browser's own history, over whatever is on screen: a page or the
-/// overview. A modifier of its own so the browser's body stays one expression
-/// the type checker can still read.
-private struct BrowserHistoryPresenter: ViewModifier {
+/// The browser's plain toast, drawn above the bottom chrome: a refusal or a
+/// dead end with no action to take (an app link nothing can open). Shared with
+/// the preview card, which has no chrome of its own to draw one on.
+struct BrowserPlainNoticeView: View {
+    let text: String
+    let symbol: String
+    let scheme: ColorScheme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.primary)
+
+            Text(text)
+                .zenFont(16, weight: .semibold, design: .rounded)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+        .liquidGlassCapsule(interactive: true)
+        .floatingGlassShadow(scheme: scheme)
+        .transition(.asymmetric(
+            insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.95)),
+            removal: .move(edge: .bottom).combined(with: .opacity)
+        ))
+    }
+}
+
+/// The browser's archive, over whatever is on screen: a page or the overview.
+/// One sheet with this phone's closed tabs, and the history behind its "…"
+/// menu. A modifier of its own so the browser's body stays one expression the
+/// type checker can still read.
+private struct BrowserArchivePresenter: ViewModifier {
     @Binding var isPresented: Bool
+    var allSpaces: [ZenSpace]
+    var scheme: ColorScheme
+    var canSave: Bool
     var onOpen: (BrowserVisit) -> Void
+    var onOpenClosed: (ClosedPage) -> Void
+    var onOpenURL: (URL) -> Void
 
     func body(content: Content) -> some View {
         content.sheet(isPresented: $isPresented) {
-            BrowserHistoryView(onOpen: onOpen)
+            BrowserArchiveSheet(
+                allSpaces: allSpaces,
+                scheme: scheme,
+                canSave: canSave,
+                onOpen: onOpen,
+                onOpenClosed: onOpenClosed,
+                onOpenURL: { url, _ in onOpenURL(url) }
+            )
+            .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+/// The browser's downloads, over whatever is on screen. A modifier of its own,
+/// like the history's, so the browser's body stays one expression the type
+/// checker can still read.
+private struct BrowserDownloadsPresenter: ViewModifier {
+    @Binding var isPresented: Bool
+    var onOpen: (URL) -> Void
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented) {
+            BrowserDownloadsView(onOpen: onOpen)
                 .presentationDragIndicator(.visible)
         }
+    }
+}
+
+/// Clips the page to a rounded card while it steps back. At radius 0 it does
+/// not clip at all: the page paints its color up into the status bar, past
+/// its own frame, and that must stay.
+private struct RecedingPageClip: Shape {
+    var radius: CGFloat
+
+    var animatableData: CGFloat {
+        get { radius }
+        set { radius = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        guard radius > 0.5 else { return Path(rect.insetBy(dx: -2000, dy: -2000)) }
+        return Path(roundedRect: rect, cornerRadius: radius, style: .continuous)
     }
 }
 
@@ -1782,4 +2192,29 @@ private struct SendTabTarget: Identifiable {
     let id = UUID()
     let url: URL
     let title: String
+}
+
+/// Gives up the first responder now, so the keyboard starts down in the same
+/// frame as the animation that follows.
+@MainActor
+enum AddressKeyboard {
+    static func resignNow() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil,
+            from: nil,
+            for: nil
+        )
+    }
+}
+
+/// The order a new tab closes in: the keyboard lets go of the field first, then
+/// the page slides back. The slide is what the user sees; the resign has to
+/// happen before it starts, never when the field leaves the hierarchy.
+@MainActor
+enum NewTabCloseTransition {
+    static func run(resign: () -> Void, slide: () -> Void) {
+        resign()
+        slide()
+    }
 }

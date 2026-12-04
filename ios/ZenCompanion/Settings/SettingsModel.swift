@@ -14,6 +14,66 @@ struct SettingsAccess: Equatable {
     var showsSaveKind: Bool { isSignedIn }
     /// Essentials per row shapes the synced start page.
     var showsEssentialsColumns: Bool { isSignedIn }
+    /// Without an account there are no spaces to open into.
+    var showsLaunchDestinationSpaces: Bool { isSignedIn }
+}
+
+/// When "Force dark mode" darkens pages: always, or only while the device
+/// itself is dark. `.always` by default.
+enum ForceDarkSchedule: String, CaseIterable, Identifiable, Equatable {
+    case always
+    case whenDeviceDark = "device_dark"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .always: return "Always"
+        case .whenDeviceDark: return "When device is dark"
+        }
+    }
+
+    /// Standard defaults; a missing or unknown value means `.always`.
+    @MainActor
+    static func stored(in preferences: PreferencesStoring) -> ForceDarkSchedule {
+        preferences.string(PreferenceKeys.forceDarkSchedule, scope: .standard)
+            .flatMap(ForceDarkSchedule.init(rawValue:)) ?? .always
+    }
+}
+
+/// What a cold start shows: a new search tab, the open pages' overview
+/// (default), the page used last, or the spaces. Read once per process by
+/// `BrowserModel`.
+enum LaunchDestination: String, CaseIterable, Identifiable, Equatable {
+    case search
+    case tabs
+    case lastTab = "last_tab"
+    case spaces
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .search: return String(localized: "settings.launch_destination.search")
+        case .tabs: return String(localized: "settings.launch_destination.tab_switcher")
+        case .lastTab: return String(localized: "settings.launch_destination.last_tab")
+        case .spaces: return String(localized: "settings.launch_destination.spaces")
+        }
+    }
+
+    /// Standard defaults; an older "Open into search" choice reads as
+    /// `.search`, and a missing or unknown value as `.tabs`.
+    @MainActor
+    static func stored(in preferences: PreferencesStoring) -> LaunchDestination {
+        if let raw = preferences.string(PreferenceKeys.launchDestination, scope: .standard),
+           let value = LaunchDestination(rawValue: raw) {
+            return value
+        }
+        if preferences.bool(PreferenceKeys.openIntoSearch, scope: .standard) {
+            return .search
+        }
+        return .tabs
+    }
 }
 
 /// Preferences state owner for `SettingsSheet`: search engine and
@@ -56,19 +116,15 @@ final class SettingsModel {
         }
     }
 
-    /// Where the spaces screen's action bar sits: bottom (default) or top.
-    var toolbarPlacement: ToolbarPlacement {
+    /// What a cold start shows. `.tabs` by default; read by `BrowserModel`
+    /// once per process launch. The old "Open into search" toggle is folded
+    /// into this on first read.
+    var launchDestination: LaunchDestination {
         didSet {
-            guard toolbarPlacement != oldValue else { return }
-            preferences.setString(toolbarPlacement.rawValue, PreferenceKeys.toolbarPlacement, scope: .appGroup)
-            preferences.setString(toolbarPlacement.rawValue, PreferenceKeys.toolbarPlacement, scope: .standard)
+            guard launchDestination != oldValue else { return }
+            preferences.setString(launchDestination.rawValue, PreferenceKeys.launchDestination, scope: .standard)
+            preferences.remove(PreferenceKeys.openIntoSearch, scope: .standard)
         }
-    }
-
-    /// Open the mini-browser with the search field focused whenever the app
-    /// comes to the foreground. Off by default; read by `BrowserModel`.
-    var openIntoSearch: Bool {
-        didSet { preferences.setBool(openIntoSearch, PreferenceKeys.openIntoSearch, scope: .standard) }
     }
 
     /// Pages stay open like in any browser, unless this is on: then only the
@@ -91,6 +147,21 @@ final class SettingsModel {
         didSet { preferences.setString(keptPageLifetime.rawValue, PreferenceKeys.keptPageLifetime, scope: .standard) }
     }
 
+    /// Show every page in the mini-browser dark, unless it has a dark look of
+    /// its own. Off by default; read by `MiniBrowserModel`.
+    var forceDark: Bool {
+        didSet { preferences.setBool(forceDark, PreferenceKeys.forceDark, scope: .standard) }
+    }
+
+    /// Whether "Force dark mode" darkens always or only while the device is
+    /// dark. `.always` by default; read by `MiniBrowserModel`.
+    var forceDarkSchedule: ForceDarkSchedule {
+        didSet {
+            guard forceDarkSchedule != oldValue else { return }
+            preferences.setString(forceDarkSchedule.rawValue, PreferenceKeys.forceDarkSchedule, scope: .standard)
+        }
+    }
+
     /// How many essentials sit on one grid row: adaptive (default) or a fixed
     /// 1–5. Read by `BrowserModel` for the start-page grid.
     var essentialsColumns: EssentialsColumns {
@@ -99,6 +170,18 @@ final class SettingsModel {
             preferences.setString(essentialsColumns.rawValue, PreferenceKeys.essentialsColumns, scope: .appGroup)
             preferences.setString(essentialsColumns.rawValue, PreferenceKeys.essentialsColumns, scope: .standard)
         }
+    }
+
+    /// The spaces open the whole width, with a handle on their left edge back
+    /// to the browser. Off by default; read by the browser screen.
+    var spacesFullScreen: Bool {
+        didSet { preferences.setBool(spacesFullScreen, PreferenceKeys.spacesFullScreen, scope: .standard) }
+    }
+
+    /// The browser shows only its lower bar, with back, forward, reload and
+    /// the address in the page menu. Off by default; read by the browser screen.
+    var browserMinimalMode: Bool {
+        didSet { preferences.setBool(browserMinimalMode, PreferenceKeys.browserMinimalMode, scope: .standard) }
     }
 
     /// The language pages are translated into. The empty string is the phone's
@@ -147,12 +230,15 @@ final class SettingsModel {
             : preferences.bool(key, scope: .standard)
         self.saveKind = Self.loadSaveKind(preferences)
         self.peekSpaceTabs = preferences.bool(PreferenceKeys.peekSpaceTabs, scope: .standard)
-        self.toolbarPlacement = Self.loadToolbarPlacement(preferences)
-        self.openIntoSearch = preferences.bool(PreferenceKeys.openIntoSearch, scope: .standard)
+        self.launchDestination = LaunchDestination.stored(in: preferences)
         self.keepOnlyChosenPages = preferences.bool(PreferenceKeys.keepOnlyChosenPages, scope: .standard)
         self.askBeforeOpeningApps = preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
         self.keptPageLifetime = KeptPageLifetime.stored(in: preferences)
+        self.forceDark = preferences.bool(PreferenceKeys.forceDark, scope: .standard)
+        self.forceDarkSchedule = ForceDarkSchedule.stored(in: preferences)
         self.essentialsColumns = Self.loadEssentialsColumns(preferences)
+        self.spacesFullScreen = preferences.bool(PreferenceKeys.spacesFullScreen, scope: .standard)
+        self.browserMinimalMode = preferences.bool(PreferenceKeys.browserMinimalMode, scope: .standard)
         self.translationTargetLanguage =
             preferences.string(PreferenceKeys.translationTargetLanguage, scope: .standard) ?? ""
         self.translatePagesAutomatically =
@@ -181,18 +267,6 @@ final class SettingsModel {
             return value
         }
         return .pinned
-    }
-
-    /// AppGroup first, standard defaults fallback, `.bottom` default.
-    private static func loadToolbarPlacement(_ preferences: PreferencesStoring) -> ToolbarPlacement {
-        let key = PreferenceKeys.toolbarPlacement
-        if let raw = preferences.string(key, scope: .appGroup), let value = ToolbarPlacement(rawValue: raw) {
-            return value
-        }
-        if let raw = preferences.string(key, scope: .standard), let value = ToolbarPlacement(rawValue: raw) {
-            return value
-        }
-        return .bottom
     }
 
     /// Validates and appends a custom engine, selecting it on success.

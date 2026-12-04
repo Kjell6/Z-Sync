@@ -19,7 +19,9 @@ class OpenPagesTests {
     private var clock = 1_000_000L
     private val exit = OpenPagesStore.PageExit(failed = false, pinnedHere = false, browsedAway = false)
 
-    private fun store(dir: java.io.File = folder.root) = OpenPagesStore(dir, now = { clock })
+    private fun store(dir: java.io.File = folder.root) =
+        // Recording is tested on its own: these pages never touch the archive.
+        OpenPagesStore(dir, now = { clock }, recordClosedPage = { _, _, _, _ -> })
 
     private fun sameDocument(a: String, b: String) = a == b
 
@@ -69,6 +71,27 @@ class OpenPagesTests {
         val reopened = store().pages.value.single()
         assertEquals(b, reopened.url)
         assertEquals("B", reopened.title)
+    }
+
+    @Test
+    fun thePageOnScreenLastIsTheOneToReopen() {
+        val pages = store()
+        val first = pages.open(a)
+        pages.toggleKeep(first.id, failed = false)
+        clock += 10
+        val second = pages.open(b)
+        pages.toggleKeep(second.id, failed = false)
+        pages.activate(first.id)
+        // Leaving the app marks the page on screen as used then.
+        clock += 10
+        pages.markActiveUsed()
+
+        assertEquals(first.id, store().lastUsedPage()?.id)
+    }
+
+    @Test
+    fun nothingToReopenWithoutSavedPages() {
+        assertNull(store().lastUsedPage())
     }
 
     @Test
@@ -178,6 +201,34 @@ class OpenPagesTests {
         pages.activate(second.id)
 
         assertEquals(first.id, pages.close(second.id))
+    }
+
+    @Test
+    fun closingANewPageBringsBackThePageBeforeIt() {
+        val pages = store()
+        val before = pages.open(a)
+        clock += 1
+        val blank = pages.open("")
+
+        assertEquals(blank.id, pages.activeId.value)
+        assertEquals(before.id, pages.close(blank.id))
+        assertEquals(before.id, pages.activeId.value)
+    }
+
+    @Test
+    fun aPageWithoutAnAddressIsNeverPutBack() {
+        val blank = OpenPage(id = "blank", url = "", title = "", keptAt = clock, lastUsedAt = clock)
+        java.io.File(folder.root, "pages.json").writeText(OpenPagesStore.encode(listOf(blank)))
+
+        assertTrue(store().pages.value.isEmpty())
+    }
+
+    @Test
+    fun aPageWithoutAnAddressIsNeverWritten() {
+        val blank = OpenPage(id = "blank", url = "", title = "", keptAt = clock, lastUsedAt = clock)
+        val kept = OpenPage(id = "kept", url = a, title = "A", keptAt = clock, lastUsedAt = clock)
+
+        assertEquals(listOf("kept"), OpenPagesStore.persisted(listOf(blank, kept)).map { it.id })
     }
 
     @Test

@@ -4,7 +4,13 @@ import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.BrowserActionNotice
-import de.kjell.zencompanion.ui.theme.PaperDark
+import de.kjell.zencompanion.ui.browser.ChromeBandCapture
+import de.kjell.zencompanion.ui.browser.GlassCapturePump
+import de.kjell.zencompanion.ui.browser.bandFrameFitsWindow
+import de.kjell.zencompanion.ui.browser.glassBackdropFrame
+import de.kjell.zencompanion.ui.browser.hasSecureWindow
+import de.kjell.zencompanion.ui.theme.BackgroundDark
+import de.kjell.zencompanion.ui.theme.PrivatePageDark
 import de.kjell.zencompanion.ui.theme.PrivateInk
 import de.kjell.zencompanion.ui.theme.ZenLayout
 import android.annotation.SuppressLint
@@ -13,6 +19,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.print.PrintManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
@@ -27,6 +35,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -73,6 +82,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,10 +99,12 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -107,6 +119,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -121,6 +134,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -130,6 +144,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -140,8 +155,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewFeature
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.util.FriendlyError
@@ -149,6 +166,8 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.BrowserRepository
 import de.kjell.zencompanion.ui.browser.BrowserDownload
+import de.kjell.zencompanion.ui.browser.AddressEditClose
+import de.kjell.zencompanion.ui.browser.AddressEditExit
 import de.kjell.zencompanion.ui.browser.BrowserDownloadCentre
 import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.DownloadFailure
@@ -161,6 +180,7 @@ import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.downloadPercent
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.downloadSummary
+import de.kjell.zencompanion.data.ClosedPages
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationMessage
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationTrigger
@@ -172,14 +192,20 @@ import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.data.BrowserVisit
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.TranslationSettings
 import de.kjell.zencompanion.data.siteTranslationKey
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
+import de.kjell.zencompanion.ui.components.ChromeGlassLook
+import de.kjell.zencompanion.ui.components.GlassBackdrop
+import de.kjell.zencompanion.ui.components.LocalChromeGlass
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
+import de.kjell.zencompanion.ui.motion.DragValue
+import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
@@ -188,6 +214,7 @@ import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.ZenType
+import de.kjell.zencompanion.ui.theme.nebelwaldBackground
 import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 import de.kjell.zencompanion.util.Haptics
@@ -220,6 +247,18 @@ private const val CardFilledScreen = 0.985f
 private val PageGap = 12.dp
 
 /**
+ * Whether the first frame shows a page rather than the deck, which decides
+ * whether the page's chrome is drawn and where the deck stands.
+ *
+ * The deck's own saved state is what decides it, not how the browser was
+ * opened: a recreated activity (a system theme flip, a font-size change) asks
+ * for its launch destination's "overview first" again while the restored
+ * state may already sit on a page. Starting from the launch request alone
+ * left the page's chrome invisible until the deck was left and re-entered.
+ */
+internal fun showsPageOnFirstFrame(overviewShowing: Boolean): Boolean = !overviewShowing
+
+/**
  * The browser: the page on screen with its chrome, and the overview of the open pages over it.
  * The pages themselves live in [pages]; closing this screen does not end them.
  */
@@ -230,29 +269,40 @@ fun MiniBrowserScreen(
     signedIn: Boolean,
     /** Opened from the count on home: the overview first, no page yet. */
     startsInOverview: Boolean,
+    /** A cold start onto the page that was on screen last. */
+    startsOnLastPage: Boolean = false,
     /** Set when the app came back without its pages, after the process died. */
     launchUrl: String?,
     launchTitle: String?,
     currentSpace: ZenSpaces.ZenSpace,
     allSpaces: List<ZenSpaces.ZenSpace>,
     browserRepository: BrowserRepository,
+    /** Darken every page through Dark Reader, when [forceDarkSchedule] says. */
+    forceDark: Boolean,
+    /** Always, or only while the device is dark. */
+    forceDarkSchedule: ForceDarkSchedule,
+    /** Minimal mode: the page keeps only the dock, with the rest in the menu. */
+    minimalChrome: Boolean = false,
     /** Sends the current page to another device of this account. */
     sendTabProvider: SendTabProvider,
     /** The browser goes with nothing left on screen. */
     onDismiss: () -> Unit,
-    /**
-     * The reader leaves the browser with its pages: the caller takes the
-     * screen away first and lets the pages go ([BrowserPages.leaveBrowser])
-     * once it is out of sight, so the page leaves with its chrome.
-     */
-    onLeave: () -> Unit,
+    /** The deck's Settings button; nil on screens without a settings sheet. */
+    onOpenSettings: (() -> Unit)? = null,
+    /** The Zen archive, its content handed to the history sheet; nil signed out. */
+    zenArchive: (@Composable (onOpenUrl: (String) -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    // The spaces behind the browser, when this screen is the app's screen:
+    // then the browser never leaves, it only gets out of the spaces' way.
+    val drawer = LocalSpacesDrawer.current
     var showOverview by rememberSaveable { mutableStateOf(startsInOverview) }
     /** The browser's own history is up. It belongs to the browser, not to a
      *  page: the overview opened from home has no page behind it. */
     var historyVisible by rememberSaveable { mutableStateOf(false) }
+    /** The downloads list, kept the same way as the history beside it. */
+    var downloadsVisible by rememberSaveable { mutableStateOf(false) }
     // Still set after the process died: the page to come back to is then the
     // last one in use, not the one this browser was first opened with.
     var launched by rememberSaveable { mutableStateOf(false) }
@@ -261,13 +311,23 @@ fun MiniBrowserScreen(
     remember {
         pages.updateSpaces(allSpaces, currentSpace.id)
         if (pages.active == null && !startsInOverview) {
-            val lastUsed = if (launched) pages.store.pages.value.maxByOrNull { it.lastUsedAt } else null
+            // A cold start onto the last page: it is simply there, with no way
+            // in of its own. Otherwise the page a choice in the spaces brought.
+            val lastUsed = if (launched || startsOnLastPage) {
+                pages.store.pages.value.maxByOrNull { it.lastUsedAt }
+            } else {
+                null
+            }
             if (lastUsed != null) pages.activate(lastUsed.id) else pages.open(launchUrl, launchTitle)
         }
         launched = true
     }
     val openPages by pages.store.pages.collectAsState()
     val session = pages.active
+    // Minimal mode removes the page's upper row: the deck and the cards below
+    // it then leave only the dock's height free, the same as the page does.
+    val minimalPageBand = minimalChrome && drawer != null &&
+        openPages.firstOrNull { it.id == session?.id }?.url.orEmpty().isNotEmpty()
     // The reader covers this page the way the overview does: while it is open
     // the download question cannot be shown, so automatic preparation waits.
     val readerOpen = session?.let { active ->
@@ -298,30 +358,38 @@ fun MiniBrowserScreen(
     val statusBars = WindowInsets.statusBars
     val navigationInset = dockNavigationInset()
     val bottomBand = with(density) {
-        pageBottomBand(navigationInset).toPx()
+        pageBottomBand(navigationInset, minimalPageBand).toPx()
     }
     /** The status bar's strip above the page: a card leaves it out. */
     val topBand = statusBars.getTop(density).toFloat()
     var screen by remember { mutableStateOf(Size.Zero) }
 
-    /** How far the deck has come in: 0 is only the page, 1 is the whole deck. */
-    val overviewReveal = remember { Animatable(if (startsInOverview) 1f else 0f) }
+    val startsOnPage = showsPageOnFirstFrame(showOverview)
+    /**
+     * How far the deck has come in: 0 is only the page, 1 is the whole deck.
+     * The pull writes it in the event that moved the finger ([DragValue]), so
+     * the deck follows the finger with no coroutine in between.
+     */
+    val overviewReveal = remember { DragValue(if (startsOnPage) 0f else 1f) }
     /**
      * The whole browser, deck, cards and dock in one. From home there is no
      * page to shrink into its card, so the overview comes and goes as one
      * layer instead of a backdrop fading under cards that stand there.
      */
     // Recreated on a page picked from the deck, the page simply stays.
-    val screenFade = remember { Animatable(if (startsInOverview && showOverview) 0f else 1f) }
+    val screenFade = remember { Animatable(if (startsOnPage) 1f else 0f) }
     /** The deck's cards above the page's own, once it has landed. */
     val aheadReveal = remember { Animatable(1f) }
-    /** The live page between full screen and its card. */
-    val poseX = remember { Animatable(0f) }
-    val poseY = remember { Animatable(0f) }
-    val poseScale = remember { Animatable(1f) }
+    /** The live page between full screen and its card, moved by the finger itself. */
+    val poseX = remember { DragValue(0f) }
+    val poseY = remember { DragValue(0f) }
+    val poseScale = remember { DragValue(1f) }
     /** How much of the strip under the page has been cut away. */
-    val poseBandCut = remember { Animatable(0f) }
-    val chromeAlpha = remember { Animatable(if (startsInOverview) 0f else 1f) }
+    val poseBandCut = remember { DragValue(0f) }
+    // A page on screen wears its chrome from the first frame, including after the
+    // activity is recreated (theme flip, rotation): only a deck that is actually
+    // showing has none to show.
+    val chromeAlpha = remember { DragValue(if (startsOnPage) 1f else 0f) }
     /** How far the tapped card has grown back into its page. */
     val cardExpansion = remember { Animatable(0f) }
     var overviewControls by remember { mutableStateOf(showOverview) }
@@ -387,13 +455,13 @@ fun MiniBrowserScreen(
 
     fun settleFloatingPage() {
         scope.launch {
-            poseX.snapTo(0f)
-            poseY.snapTo(0f)
-            poseScale.snapTo(1f)
-            poseBandCut.snapTo(0f)
-            overviewReveal.snapTo(1f)
+            poseX.snap(0f)
+            poseY.snap(0f)
+            poseScale.snap(1f)
+            poseBandCut.snap(0f)
+            overviewReveal.snap(1f)
             aheadReveal.snapTo(1f)
-            chromeAlpha.snapTo(0f)
+            chromeAlpha.snap(0f)
         }
         hiddenCardId = null
         pageFloats = false
@@ -441,14 +509,14 @@ fun MiniBrowserScreen(
         val progress = (-translation.y / travel).coerceIn(0f, 1f)
         val eased = 1f - (1f - progress).pow(1.7f)
         val appearing = ((progress - 0.03f) / 0.52f).coerceIn(0f, 1f)
-        scope.launch {
-            poseX.snapTo(translation.x * 0.6f)
-            poseY.snapTo(min(0f, translation.y))
-            poseScale.snapTo(1f - (1f - card.scale) * eased)
-            poseBandCut.snapTo(bottomBand * eased)
-            overviewReveal.snapTo(appearing * appearing * (3f - 2f * appearing))
-            chromeAlpha.snapTo(1f - ((progress - 0.1f) / 0.3f).coerceIn(0f, 1f))
-        }
+        // All of these in this frame: a launch per pointer event queued them
+        // behind each other, and the page trailed the finger.
+        poseX.snap(translation.x * 0.6f)
+        poseY.snap(min(0f, translation.y))
+        poseScale.snap(1f - (1f - card.scale) * eased)
+        poseBandCut.snap(bottomBand * eased)
+        overviewReveal.snap(appearing * appearing * (3f - 2f * appearing))
+        chromeAlpha.snap(1f - ((progress - 0.1f) / 0.3f).coerceIn(0f, 1f))
         val passed = progress > PullCommitPoint
         if (passed != pullPassedPoint) {
             pullPassedPoint = passed
@@ -483,10 +551,10 @@ fun MiniBrowserScreen(
             hiddenCardId = null
             pageFloats = false
             committingPull = false
-            poseX.snapTo(0f)
-            poseY.snapTo(0f)
-            poseScale.snapTo(1f)
-            poseBandCut.snapTo(0f)
+            poseX.snap(0f)
+            poseY.snap(0f)
+            poseScale.snap(1f)
+            poseBandCut.snap(0f)
             aheadReveal.animateTo(1f, spring(stiffness = 400f, visibilityThreshold = 0.002f))
         }
     }
@@ -540,8 +608,74 @@ fun MiniBrowserScreen(
             // Only ever without a page: nothing stays behind the deck, so all of it goes.
             screenFade.animateTo(0f, tween(200))
             showOverview = false
-            chromeAlpha.snapTo(1f)
+            chromeAlpha.snap(1f)
         }
+    }
+
+    /**
+     * The browser stays on the spaces: with no page under the overview, the
+     * overview fades in instead of the browser going.
+     */
+    fun fadeOverviewIn() {
+        if (showOverview) return
+        hiddenCardId = null
+        expandingCardId = null
+        excludedCardId = null
+        pageFloats = false
+        committingPull = false
+        overviewControls = true
+        showOverview = true
+        transition {
+            cardExpansion.snapTo(0f)
+            poseX.snap(0f)
+            poseY.snap(0f)
+            poseScale.snap(1f)
+            poseBandCut.snap(0f)
+            aheadReveal.snapTo(1f)
+            overviewReveal.snap(0f)
+            chromeAlpha.snap(0f)
+            overviewReveal.animateTo(1f, tween(220))
+        }
+    }
+
+    /**
+     * A page was chosen in the spaces: it is already the active one, so the
+     * overview goes at once, without a move of its own, and the page shows
+     * under the drawer as it closes.
+     */
+    fun leaveOverviewAtOnce() {
+        if (!showOverview) return
+        hiddenCardId = null
+        expandingCardId = null
+        excludedCardId = null
+        pageFloats = false
+        committingPull = false
+        overviewControls = false
+        transition {
+            overviewReveal.snap(0f)
+            aheadReveal.snapTo(1f)
+            cardExpansion.snapTo(0f)
+            poseX.snap(0f)
+            poseY.snap(0f)
+            poseScale.snap(1f)
+            poseBandCut.snap(0f)
+            chromeAlpha.snap(1f)
+        }
+        showOverview = false
+    }
+
+    /**
+     * The way out of the browser. With the spaces behind it the browser never
+     * goes: the page closes and its overview comes in.
+     */
+    fun leaveBrowser() {
+        if (drawer == null) {
+            pages.leaveBrowser()
+            onDismiss()
+            return
+        }
+        pages.active?.let { pages.close(it.id) }
+        if (!showOverview) fadeOverviewIn()
     }
 
     /**
@@ -633,11 +767,11 @@ fun MiniBrowserScreen(
         floatCardScale = scale
         pageFloats = true
         transition {
-            poseX.snapTo(card.center.x - screen.width / 2f)
-            poseY.snapTo(card.bottom + bottomBand * scale - screen.height)
-            poseScale.snapTo(scale)
-            poseBandCut.snapTo(bottomBand)
-            chromeAlpha.snapTo(0f)
+            poseX.snap(card.center.x - screen.width / 2f)
+            poseY.snap(card.bottom + bottomBand * scale - screen.height)
+            poseScale.snap(scale)
+            poseBandCut.snap(bottomBand)
+            chromeAlpha.snap(0f)
             // Building the WebView holds the main thread; the move starts after it.
             var waited = 0
             while (arriving.webView == null && waited++ < 40) withFrameNanos { }
@@ -672,25 +806,36 @@ fun MiniBrowserScreen(
         }
     }
 
-    // The overview stays up empty, like Safari's; its Done goes.
-    LaunchedEffect(session == null, showOverview) {
-        if (session == null && !showOverview) onDismiss()
+    // The overview stays up empty, like Safari's; its Done goes. With the
+    // spaces behind it the browser stays, so the overview comes in instead.
+    LaunchedEffect(session == null, showOverview, drawer) {
+        if (session != null || showOverview) return@LaunchedEffect
+        if (drawer == null) onDismiss() else fadeOverviewIn()
     }
 
-    /**
-     * A page from the browser's history: the page on screen takes it, or a new
-     * one when the overview came up without a page.
-     */
-    fun openHistoryVisit(visit: BrowserVisit) {
+    // A page chosen in the spaces: the drawer closes over it, so the overview
+    // goes at once. The first value is the one it already had.
+    LaunchedEffect(drawer) {
+        val spaces = drawer ?: return@LaunchedEffect
+        var seen = spaces.pageRequests
+        snapshotFlow { spaces.pageRequests }.collect { requests ->
+            if (requests == seen) return@collect
+            seen = requests
+            leaveOverviewAtOnce()
+        }
+    }
+
+    /** An address opened over the browser, from the history or the download list. */
+    fun openPageAddress(url: String) {
         // A page whose renderer died has no WebView to load into.
         val active = pages.active
         val view = active?.webView
         val page = if (active != null && view != null) {
             AppLoadClock.mark(view)
-            view.loadUrl(visit.url)
+            view.loadUrl(url)
             pages.store.page(active.id)
         } else {
-            pages.store.page(pages.open(visit.url).id)
+            pages.store.page(pages.open(url).id)
         }
         if (showOverview && page != null) closeOverview(page)
     }
@@ -747,7 +892,7 @@ fun MiniBrowserScreen(
                         .fillMaxSize()
                         .zIndex(-1f)
                         .graphicsLayer { alpha = privateCoverFade.value }
-                        .background(PaperDark),
+                        .background(PrivatePageDark),
                 )
             }
         }
@@ -792,6 +937,9 @@ fun MiniBrowserScreen(
                     currentSpace = currentSpace,
                     allSpaces = allSpaces,
                     browserRepository = browserRepository,
+                    forceDark = forceDark,
+                    forceDarkSchedule = forceDarkSchedule,
+                    minimalChrome = minimalChrome,
                     sendTabProvider = sendTabProvider,
                     chromeAlpha = { chromeAlpha.value },
                     // A new page flies in on its own color, not on its way there.
@@ -800,7 +948,9 @@ fun MiniBrowserScreen(
                     onPullChange = ::updatePagePull,
                     onPullEnd = ::endPagePull,
                     onOpenOverview = ::openOverview,
-                    onDismiss = onLeave,
+                    onShowOverview = ::fadeOverviewIn,
+                    onOpenDownloads = { downloadsVisible = true },
+                    onLeave = ::leaveBrowser,
                 )
                 // On its way to its card the page already is the card: the site
                 // never shows in the move.
@@ -818,8 +968,11 @@ fun MiniBrowserScreen(
         }
 
         if (showOverview) {
-            // Back leaves the overview, not the page underneath.
-            BackHandler {
+            // Back leaves the overview, not the page underneath. The spaces
+            // close first, and with nothing behind the overview the system
+            // back may take the app off the screen.
+            val backLeavesOverview = drawer == null || (session != null && !drawer.isOpen)
+            BackHandler(enabled = backLeavesOverview) {
                 pages.active?.let { active ->
                     pages.store.page(active.id)?.let(::closeOverview)
                 } ?: fadeOverviewOut()
@@ -868,6 +1021,23 @@ fun MiniBrowserScreen(
                     )
                 }
             }
+
+            // Settings waits in the deck's top corner, once the deck has
+            // landed: over cards still flying in it would sit on nothing.
+            val deckSettled by remember { derivedStateOf { overviewReveal.value >= 0.99f } }
+            if (onOpenSettings != null && deckSettled) {
+                DockButton(
+                    icon = Icons.Outlined.Settings,
+                    description = stringResource(R.string.settings_title),
+                    tint = LocalZenColors.current.ink,
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 8.dp, end = 16.dp)
+                        .zIndex(4f),
+                )
+            }
         }
 
         // A tap on the page while it lands takes it back.
@@ -897,13 +1067,18 @@ fun MiniBrowserScreen(
                 onNewPage = ::openNewPage,
                 onPlusLongPress = { if (openPages.isNotEmpty()) plusMenuOpen = true },
                 onLeave = {
-                    if (pages.active != null) {
-                        onLeave()
-                    } else {
+                    when {
+                        // The spaces lie behind the browser: the way out goes to them.
+                        drawer != null -> drawer.open()
+                        pages.active != null -> {
+                            pages.leaveBrowser()
+                            onDismiss()
+                        }
                         // Over home nothing is open behind it, only the overview goes.
-                        fadeOverviewOut()
+                        else -> fadeOverviewOut()
                     }
                 },
+                leavesToSpaces = drawer != null,
                 plusMenu = {
                     ZenMenu(expanded = plusMenuOpen, onDismissRequest = { plusMenuOpen = false }) {
                         ZenMenuGroup(index = 0, count = 1) {
@@ -967,12 +1142,32 @@ fun MiniBrowserScreen(
     }
 
     if (historyVisible) {
-        BrowserHistoryScreen(
-            onOpen = { visit ->
+        BrowserArchiveSheet(
+            signedIn = signedIn,
+            zenArchive = zenArchive,
+            onOpenUrl = { url ->
                 historyVisible = false
-                openHistoryVisit(visit)
+                openPageAddress(url)
+            },
+            onOpenClosed = { closed ->
+                // A closed page comes back as a page of its own, never a
+                // private one, and leaves the list.
+                ClosedPages.remove(closed.id)
+                val reopened = pages.store.page(pages.open(closed.url, title = closed.title).id)
+                historyVisible = false
+                if (showOverview && reopened != null) closeOverview(reopened)
             },
             onClose = { historyVisible = false },
+        )
+    }
+
+    if (downloadsVisible) {
+        BrowserDownloadsScreen(
+            onOpenPage = { url ->
+                downloadsVisible = false
+                openPageAddress(url)
+            },
+            onClose = { downloadsVisible = false },
         )
     }
 }
@@ -1047,6 +1242,10 @@ private fun BrowserPageScreen(
     currentSpace: ZenSpaces.ZenSpace,
     allSpaces: List<ZenSpaces.ZenSpace>,
     browserRepository: BrowserRepository,
+    forceDark: Boolean,
+    forceDarkSchedule: ForceDarkSchedule,
+    /** Minimal mode: the page keeps only the dock, with the rest in the menu. */
+    minimalChrome: Boolean,
     /** Sends the current page to another device of this account. */
     sendTabProvider: SendTabProvider,
     /** The bar's opacity: it goes as the page becomes a card. */
@@ -1057,18 +1256,50 @@ private fun BrowserPageScreen(
     onPullChange: (Offset) -> Unit,
     onPullEnd: (PagePullEnd) -> Unit,
     onOpenOverview: () -> Unit,
-    onDismiss: () -> Unit,
+    /** A page left without an address: the tab switcher over what is left. */
+    onShowOverview: () -> Unit,
+    /** The downloads sheet, shown over the browser, not over a page. */
+    onOpenDownloads: () -> Unit,
+    /** The way out of the browser; with the spaces behind it the page closes instead. */
+    onLeave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    // The view whose window owns the IME.
+    val hostView = LocalView.current
+    // Hide through the window's inset controller while the address field still
+    // holds the IME: the request must not wait for the composer to leave.
+    fun hideAddressKeyboard() {
+        context.activity()?.window?.let { window ->
+            WindowCompat.getInsetsController(window, hostView)
+                .hide(WindowInsetsCompat.Type.ime())
+        }
+    }
+    // The spaces own Back while they are open: they close first.
+    val drawerOpen = LocalSpacesDrawer.current?.isOpen == true
 
     val viewModel = session.viewModel
     val webView = session.webView
     val blocker = session.blocker
     val scope = rememberCoroutineScope()
-    val pageSwipe = remember { Animatable(0f) }
+    // Written by the finger in the event that moved it, so the page follows
+    // the bar with no coroutine in between. The spring on release takes it
+    // over from wherever the finger let go.
+    val pageSwipe = remember { DragValue(0f) }
+    // A swipe or a pull has the finger. The address pill must not take the
+    // release for a tap on itself: iOS guards its address button with the same
+    // `swiping`/`pulling` flags.
+    var barGesture by remember { mutableStateOf(false) }
+    fun barGestureEnded() {
+        // A beat later: the release still belongs to the gesture, not a tap.
+        scope.launch {
+            withFrameNanos { }
+            withFrameNanos { }
+            barGesture = false
+        }
+    }
     // At the end of a swipe the plate already shows the new page's color.
     var colorJumps by remember { mutableStateOf(false) }
     val shownSession by rememberUpdatedState(session)
@@ -1098,6 +1329,62 @@ private fun BrowserPageScreen(
     var barHidden by remember { mutableStateOf(false) }
     // Written on every scroll packet; a state write would recompose the screen.
     val scroll = remember { ScrollTracker() }
+
+    // The page behind the floating chrome: one small capture per refresh,
+    // blurred by the glass. Null means the tint alone (Tier 0): a private
+    // page, a secure window, or a blank GPU surface.
+    var glassBackdrop by remember(session.id) { mutableStateOf<GlassBackdrop?>(null) }
+    val glassScrolling = remember(session.id) { mutableStateOf(false) }
+    val glassCapture = remember(session.id) { ChromeBandCapture() }
+    val glassDensity = LocalDensity.current
+    // The band runs a little past the page's edge, mirrored, so the dock and
+    // the bar have page pixels under them.
+    val glassExtensionPx = with(glassDensity) {
+        (collapsedBarHeight(minimal = false) + 24.dp).roundToPx()
+    }
+    fun captureGlassBand() {
+        val view = session.webView
+        // A private page, or a window the OS will not let us copy, keeps to the
+        // tint: its pixels never reach the glass, and a band from before the
+        // page became private is dropped rather than left under the chrome.
+        if (session.isPrivate || view == null || view.hasSecureWindow()) {
+            glassBackdrop = null
+            return
+        }
+        val fill = state.siteThemeColor
+            .takeIf { state.pageError == null }
+            ?.toArgb()
+            ?: android.graphics.Color.WHITE
+        val image = glassCapture.capture(view, fill, glassExtensionPx)
+        val frame = if (image != null) glassBackdropFrame(view, glassExtensionPx) else null
+        val root = view.rootView
+        // A blank capture (WebGL, a video surface), a view not drawn yet, or
+        // one the window does not show where it was captured — a page sliding
+        // in the pager, a WebView still laid out at its old size after a turn —
+        // has no band to draw: the tint alone is honest, and a band from
+        // somewhere else would put sharp or shifted page pixels under the
+        // chrome.
+        if (image == null || frame == null || root == null ||
+            !bandFrameFitsWindow(frame, view.width, IntSize(root.width, root.height), glassExtensionPx)
+        ) {
+            glassBackdrop = null
+            return
+        }
+        glassBackdrop = GlassBackdrop(image, frame)
+    }
+    val captureGlassState = rememberUpdatedState<() -> Unit>(::captureGlassBand)
+    val glassPump = remember {
+        GlassCapturePump(
+            Handler(Looper.getMainLooper()),
+            onScrolling = { glassScrolling.value = it },
+        ) { captureGlassState.value() }
+    }
+    DisposableEffect(glassPump) { onDispose { glassPump.dispose() } }
+    // A page that turns private keeps no page pixels behind the chrome.
+    LaunchedEffect(session.isPrivate) {
+        if (session.isPrivate) glassBackdrop = null
+    }
+
     val onPageScroll: (Int, Boolean) -> Unit = { scrollY, userDriven ->
         val step = barScrollStep(
             delta = scrollY - scroll.lastY,
@@ -1112,6 +1399,10 @@ private fun BrowserPageScreen(
             BarScrollDecision.SHOW -> barHidden = false
             BarScrollDecision.HIDE -> barHidden = true
         }
+        // The glass drops to its tint while the page moves and takes its
+        // capture on the pause; the pump skips everything when the bar is
+        // tucked away.
+        glassPump.onScroll()
     }
 
     // Another page came on screen: the chrome starts over for it.
@@ -1163,34 +1454,47 @@ private fun BrowserPageScreen(
         }
     }
 
+    /** The field sent this page somewhere: it is no blank new page any more. */
+    var addressSubmitted by remember(session.id) { mutableStateOf(false) }
+
     /**
-     * A new page nothing was typed into ends, and the page before it comes
-     * back. The last one closes the browser.
+     * A new page nothing was typed into ends when its edit ends: a blank tab is
+     * never left behind. The page before it comes back, or the tab switcher
+     * when there is none; a page that loaded stays as it is.
      */
     fun closeIfStillEmpty() {
-        if (state.currentUrl.isNotEmpty() || session.startUrl.isNotEmpty()) return
-        when {
-            // The way back runs the way it came: the page before slides in, live.
-            pages.store.neighbours().first != null -> scope.launch {
-                val before = pages.store.neighbours().first
+        val previous = pages.store.neighbours().first
+        when (
+            AddressEditExit.of(
+                submitted = addressSubmitted,
+                loaded = state.currentUrl.isNotEmpty() || session.startUrl.isNotEmpty(),
+                previousExists = previous != null,
+            )
+        ) {
+            AddressEditExit.KEEP_PAGE -> Unit
+            AddressEditExit.SHOW_TAB_SWITCHER -> {
+                pages.discard(session.id)
+                onShowOverview()
+            }
+            AddressEditExit.REACTIVATE_PREVIOUS -> scope.launch {
+                // The way back runs the way it came: the page before slides in, live.
                 pages.prepareNeighbours()
                 pageSwipe.animateTo(paneWidth + pageGapPx, tween(300, easing = FastOutSlowInEasing))
                 colorJumps = true
                 // The page that slid in stays; closing alone would pick by list.
-                before?.let { pages.activate(it.id) }
-                pages.close(session.id)
-                pageSwipe.snapTo(0f)
+                previous?.let { pages.activate(it.id) }
+                pages.discard(session.id)
+                pageSwipe.snap(0f)
                 withFrameNanos { }
                 withFrameNanos { }
                 colorJumps = false
             }
-            pageCount > 1 -> pages.close(session.id)
-            else -> onDismiss()
         }
     }
 
-    // Back handling
-    BackHandler {
+    // Back handling. The spaces close first; while they are open the system
+    // back belongs to them, not to the page.
+    BackHandler(enabled = !drawerOpen) {
         when {
             state.findVisible -> viewModel.closeFind()
             state.readerArticle != null -> viewModel.closeReader()
@@ -1200,14 +1504,13 @@ private fun BrowserPageScreen(
             state.menuExpanded -> viewModel.collapseMenu()
             else -> when (viewModel.onBackPressed(webView?.canGoBack() == true)) {
                 MiniBrowserViewModel.BackAction.Handled -> Unit
-                MiniBrowserViewModel.BackAction.ClearAddressFocus -> {
-                    focusManager.clearFocus()
-                    closeIfStillEmpty()
-                }
+                // The edit ended: a new page nothing was typed into ends with
+                // it (see the effect below).
+                MiniBrowserViewModel.BackAction.ClearAddressFocus -> focusManager.clearFocus()
                 MiniBrowserViewModel.BackAction.GoBack -> webView?.goBack()
                 MiniBrowserViewModel.BackAction.Dismiss ->
                     // A page a link opened ends, and its opener comes back.
-                    if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onDismiss()
+                    if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onLeave()
             }
         }
     }
@@ -1248,6 +1551,38 @@ private fun BrowserPageScreen(
         viewModel.endAddressEdit()
     }
 
+    // The edit ended, however it ended: a tap on the page, Cancel, Back or the
+    // keyboard going away. A new page nothing was typed into ends with it.
+    // Only an edit that started here ends one; the first frame is not an edit.
+    var editedAddress by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isAddressFocused) {
+        if (state.isAddressFocused) {
+            editedAddress = true
+        } else if (editedAddress) {
+            editedAddress = false
+            closeIfStillEmpty()
+        }
+    }
+
+    // The keys go down before the field lets go, as on Back: the edit ends with
+    // them, so an empty new page does not stay behind a dismissed keyboard.
+    // Only a keyboard that was up counts, or the field would end the moment it
+    // opens, before the keys have risen.
+    val imeVisible = WindowInsets.isImeVisible
+    var imeWasUp by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isAddressFocused, imeVisible) {
+        if (!state.isAddressFocused) {
+            imeWasUp = false
+            return@LaunchedEffect
+        }
+        if (imeVisible) {
+            imeWasUp = true
+        } else if (imeWasUp) {
+            imeWasUp = false
+            finishAddressEdit()
+        }
+    }
+
     /**
      * Reload the page, remembering where the reader was: the reloaded document
      * may otherwise land somewhere else. The bar's button and a page pull share
@@ -1261,7 +1596,7 @@ private fun BrowserPageScreen(
     }
 
     // A private page is dark, whatever the system says.
-    val defaultSurface = if (session.isPrivate) PaperDark else MaterialTheme.colorScheme.surface
+    val defaultSurface = if (session.isPrivate) PrivatePageDark else MaterialTheme.colorScheme.surface
     // The error panel sits on the surface color. The failed load leaves the
     // previous page's color behind, so the bar ignores it while it shows.
     val targetBg = state.siteThemeColor.takeIf { state.pageError == null } ?: defaultSurface
@@ -1274,6 +1609,30 @@ private fun BrowserPageScreen(
     // spare: the plate would go back to the old page's color for a moment.
     val shownBgColor = if (colorJumps || colorArrives) targetBg else animatedBgColor
 
+    // A loaded page steps back behind the address sheet while the address is
+    // edited: a dimmed card with round corners, the tab switcher's fog behind
+    // it. A new page has nothing to step back, so it stays put.
+    val pageRecedes = state.isAddressFocused && state.readerArticle == null &&
+        !session.isBlank(state)
+    val recede by animateFloatAsState(
+        targetValue = if (pageRecedes) 1f else 0f,
+        animationSpec = tween(if (rememberReducedMotion()) 0 else BarMorphMs),
+        label = "pageRecede",
+    )
+    // A new page has nothing loaded in it yet: it wears the tab switcher's fog
+    // instead of a blank white sheet, until something loads in it. A private
+    // page keeps its own dark look.
+    val showsEmptyPage = !session.isPrivate && session.isBlank(state)
+
+    // Minimal mode drops the page's upper row: only the dock stays. The
+    // standalone browser ends on its Close and has no menu to hold the row, so
+    // the setting is ignored there. An empty new tab keeps the bar, and while
+    // the address is edited the composer takes the upper slot as always.
+    val hidesTopBar = minimalChrome &&
+        LocalSpacesDrawer.current != null &&
+        effectiveUrl.isNotEmpty() &&
+        !state.isAddressFocused
+
     // The bar stays put while a sheet, a reader, the find bar or a banner is up.
     val barVisible = !barHidden ||
         state.isAddressFocused ||
@@ -1285,21 +1644,82 @@ private fun BrowserPageScreen(
         state.readerArticle != null ||
         state.pageError != null
 
+    // The glass never refreshes while the bar is away, and takes a fresh
+    // capture whenever the bar comes back.
+    LaunchedEffect(barVisible) {
+        glassPump.setBarVisible(barVisible)
+        if (barVisible) glassPump.refreshNow()
+    }
+    // A load ends, the menu opens, a page is switched: the band is recaptured
+    // so the glass shows what is actually behind it. Two frames let a swapped
+    // WebView be measured before it is drawn; a page that has just committed
+    // can still return a blank first frame, so one retry lands the glass
+    // without waiting for the reader to scroll.
+    LaunchedEffect(session.id, state.isLoading, state.pageError, state.menuExpanded) {
+        if (state.isLoading && !state.menuExpanded) return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        glassPump.refreshNow()
+        // A freshly committed page can return a blank first frame while its
+        // first paint lands, and a page that is still sliding into place has
+        // no band yet; retrying for a couple of seconds makes the glass read
+        // from the page without waiting for the reader to scroll.
+        repeat(GlassCapturePump.RETRIES) {
+            if (glassBackdrop != null) return@LaunchedEffect
+            delay(GlassCapturePump.RETRY_MS)
+            glassPump.refreshNow()
+        }
+    }
+
+    // A turn, a fold or a resized window changes where the page's pixels sit
+    // and how big the band is: a capture from the old shape can never line up
+    // with the chrome again. It is dropped at once — the plain tint is always
+    // its own size — and retaken when the WebView is laid out at the new one.
+    val pageWindowSize = LocalWindowInfo.current.containerSize
+    var capturedWindowSize by remember(session.id) { mutableStateOf(pageWindowSize) }
+    LaunchedEffect(pageWindowSize) {
+        if (capturedWindowSize == pageWindowSize) return@LaunchedEffect
+        capturedWindowSize = pageWindowSize
+        glassBackdrop = null
+        withFrameNanos { }
+        withFrameNanos { }
+        glassPump.refreshNow()
+        repeat(GlassCapturePump.RETRIES) {
+            if (glassBackdrop != null) return@LaunchedEffect
+            delay(GlassCapturePump.RETRY_MS)
+            glassPump.refreshNow()
+        }
+    }
+
     // The page's color as-is, so the browser starts on the app's paper; the
     // plates that sit on it are nudged a touch for contrast.
     val barColor = shownBgColor.nudgedForBar()
-    val barIsDark = barColor.luminance() < 0.5f
+    // Whether the page under the status bar is dark, which is what decides the
+    // status bar's own glyphs: they sit on the page, not on the chrome.
+    val pageIsDark = barColor.luminance() < 0.5f
 
-    // The status and navigation bars sit on the same color. Restored on close,
-    // so the spaces screen keeps its own.
+    // The floating chrome wears the app's own scheme, not the page's. iOS gives
+    // it the environment's scheme (`MiniBrowserView.swift`: `.environment(
+    // \.colorScheme, privateChrome ? .dark : scheme)`), and only the sheet's
+    // presentation background follows the page — so a white page in dark mode
+    // keeps a dark dock, and a dark page in light mode keeps a light one
+    // (`76-youtube.png`). A private page is dark whatever the system says.
+    val ambient = LocalZenColors.current
+    val chromeIsDark = session.isPrivate || ambient.isDark
+    // The chrome's own ground. The floating surfaces bring the captured page
+    // and their tint; this is the wall between and below them, and the colour
+    // the page dissolves into at its bottom edge (`PageBottomFade`).
+    val chromeSurface = if (session.isPrivate) BackgroundDark else ambient.background
+
+    // The status bar sits on the page; the navigation bar sits on the chrome.
     val view = LocalView.current
-    DisposableEffect(view, barIsDark) {
+    DisposableEffect(view, pageIsDark, chromeIsDark) {
         val window = (view.context as? Activity)?.window
         val bars = window?.let { WindowCompat.getInsetsController(it, view) }
         val lightStatusBars = bars?.isAppearanceLightStatusBars
         val lightNavigationBars = bars?.isAppearanceLightNavigationBars
-        bars?.isAppearanceLightStatusBars = !barIsDark
-        bars?.isAppearanceLightNavigationBars = !barIsDark
+        bars?.isAppearanceLightStatusBars = !pageIsDark
+        bars?.isAppearanceLightNavigationBars = !chromeIsDark
         onDispose {
             if (bars != null && lightStatusBars != null && lightNavigationBars != null) {
                 bars.isAppearanceLightStatusBars = lightStatusBars
@@ -1358,9 +1778,9 @@ private fun BrowserPageScreen(
     }
 
     val navigationBarInset = dockNavigationInset()
-    val collapsedBarHeight = CollapsedBarHeightBase + barBottomGap(navigationBarInset)
+    val reservedHeight = collapsedBarHeight(hidesTopBar) + barBottomGap(navigationBarInset)
     val reservedBottom by animateDpAsState(
-        targetValue = if (barVisible) collapsedBarHeight else 0.dp,
+        targetValue = if (barVisible) reservedHeight else 0.dp,
         // When the bar tucks away the page must take the space in one step.
         // Animating it made the web view grow in slices, with a band of empty
         // bar background left over below it the whole time.
@@ -1399,28 +1819,33 @@ private fun BrowserPageScreen(
         previous = previousPage?.let { peekBar(pages, it) },
         next = nextPage?.let { peekBar(pages, it) } ?: if (offersNewPage) PeekBar(null, "") else null,
         onStart = {
+            barGesture = true
             pages.beginSwitching()
             pages.prepareNeighbours()
         },
-        onPullStart = onPullStart,
+        onPullStart = {
+            barGesture = true
+            onPullStart()
+        },
         onPullChange = onPullChange,
-        onPullEnd = onPullEnd,
+        onPullEnd = { end ->
+            onPullEnd(end)
+            barGestureEnded()
+        },
         onDrag = { amount ->
-            scope.launch {
-                val next = pageSwipe.value + amount
-                val hasTarget = if (next < 0) nextPage != null || offersNewPage else previousPage != null
-                // Page and finger move as one. With nothing that way the page
-                // gives a little and comes back.
-                pageSwipe.snapTo(if (hasTarget) next else pageSwipe.value + amount * 0.2f)
-            }
+            val next = pageSwipe.value + amount
+            val hasTarget = if (next < 0) nextPage != null || offersNewPage else previousPage != null
+            // Page and finger move as one. With nothing that way the page
+            // gives a little and comes back.
+            pageSwipe.snap(if (hasTarget) next else pageSwipe.value + amount * 0.2f)
         },
         onEnd = { velocity ->
             pages.finishSwitching()
+            barGestureEnded()
             scope.launch {
                 val span = paneWidth + pageGapPx
                 val moved = pageSwipe.value
-                val thrown = abs(velocity) > 1200f && (velocity < 0) == (moved < 0)
-                val leaving = abs(moved) > span * 0.5f || thrown
+                val leaving = PageSwipeMotion.leaves(moved, velocity, span)
                 val target = if (moved < 0) nextPage else previousPage
                 if (leaving && (target != null || (moved < 0 && offersNewPage))) {
                     Haptics.perform(context, Haptics.Kind.SELECTION)
@@ -1443,7 +1868,7 @@ private fun BrowserPageScreen(
                         while (shownSession.id != arriving) withFrameNanos { }
                         withFrameNanos { }
                     }
-                    pageSwipe.snapTo(0f)
+                    pageSwipe.snap(0f)
                     withFrameNanos { }
                     withFrameNanos { }
                     colorJumps = false
@@ -1454,10 +1879,45 @@ private fun BrowserPageScreen(
         },
     )
 
+    // The dock's plus: the page slides off to the left and a blank one takes
+    // its place, the same as swiping the bar past the last page. An empty page
+    // needs no new one: its search opens instead.
+    val openNewPageFromBar: () -> Unit = {
+        if (effectiveUrl.isEmpty()) {
+            viewModel.beginAddressEdit()
+        } else {
+            viewModel.collapseMenu()
+            scope.launch {
+                Haptics.perform(context, Haptics.Kind.SELECTION)
+                // Only past the last page is the blank sheet what slides in;
+                // elsewhere the next page would show, so it just appears.
+                if (nextPage == null) {
+                    pageSwipe.animateTo(-(paneWidth + pageGapPx), PageSpring)
+                }
+                colorJumps = true
+                val arriving = pages.open(null).id
+                while (shownSession.id != arriving) withFrameNanos { }
+                withFrameNanos { }
+                pageSwipe.snap(0f)
+                withFrameNanos { }
+                withFrameNanos { }
+                colorJumps = false
+            }
+        }
+    }
+
+    // Behind the page: the tab switcher's fog while a new page is still
+    // empty, and while a loaded page steps back for the address. Otherwise it
+    // is fully transparent and the page's own plate shows.
+    val recededBackdrop = Modifier.nebelwaldBackground(
+        alpha = { if (showsEmptyPage) 1f else recede },
+    )
+
     Surface(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind { drawRect(livePageColor()) },
+            .drawBehind { drawRect(livePageColor()) }
+            .then(recededBackdrop),
         color = Color.Transparent,
     ) {
         Box(
@@ -1494,78 +1954,146 @@ private fun BrowserPageScreen(
                     .onSizeChanged { paneWidth = it.width }
                     .clipToBounds(),
             ) {
-                PageStack(
-                    pages = pages,
-                    active = session,
-                    requests = requests,
-                    pageVisible = pageVisible,
-                    offset = { pageSwipe.value },
-                    gap = pageGapPx,
-                    offersNewPage = offersNewPage,
-                    blockingSettings = blockingSettings,
-                    consentBundle = consentBundle,
-                    onActiveScroll = onPageScroll,
-                    onActivePageStarted = {
-                        barHidden = false
-                        scroll.downRun = 0
-                        scroll.lastY = 0
-                    },
-                    // A web link peeks over the page instead of opening a
-                    // menu; an image without a link keeps its own actions.
-                    onHitLongPress = { menu ->
-                        val link = menu.link
-                        if (link != null) {
-                            Haptics.perform(context, Haptics.Kind.LONG_PRESS)
-                            pages.peekLink(link, session)
-                        } else {
-                            hitMenu = menu
-                        }
-                    },
-                    onPullRefresh = ::reloadPage,
-                )
-
-                if (state.readerArticle != null) {
-                    MiniBrowserReader(
-                        article = state.readerArticle!!,
-                        onClose = viewModel::closeReader,
-                    )
-                }
-
-                if (session.isPrivate && session.isBlank(state)) {
-                    PrivatePageNote()
-                }
-
-                state.pageError?.let { error ->
-                    val isDefaultBrowser by rememberIsDefaultBrowser()
-                    BrowserErrorPanel(
-                        error = error,
-                        host = addressDisplay(state.failedUrl),
-                        isLoading = state.isLoading,
-                        onRetry = {
-                            val target = state.failedUrl
-                            if (error == BrowserPageError.CRASHED) viewModel.clearPageError()
-                            openAddressTarget(target)
-                        },
-                        onSearch = { openAddressTarget(viewModel.searchForFailedHost()) },
-                        onOpenExternally = if (isDefaultBrowser) null else {
-                            { openURLExternally(context, state.failedUrl) }
-                        },
-                        onLeave = {
-                            val web = webView
-                            when (browserErrorExit(web?.url, state.failedUrl, web?.canGoBack() == true)) {
-                                BrowserErrorExit.REVEAL -> viewModel.revealPage(web?.url.orEmpty())
-                                BrowserErrorExit.GO_BACK -> web?.goBack()
-                                BrowserErrorExit.DISMISS -> {
-                                    viewModel.commitPendingPinSave()
-                                    if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onDismiss()
+                // While the address is edited the page steps back: a dimmed
+                // card with round corners, the app's own background behind it.
+                // A new page has nothing to step back and stays put.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (recede > 0f) {
+                                // Shrunk until 12dp stays free on each side,
+                                // about the top edge, and a touch down.
+                                transformOrigin = TransformOrigin(0.5f, 0f)
+                                val margin = 12.dp.toPx()
+                                if (size.width > 0f) {
+                                    scaleX = 1f - margin * 2f / size.width * recede
+                                    scaleY = scaleX
                                 }
+                                translationY = 6.dp.toPx() * recede
+                            }
+                            shape = RoundedCornerShape(40.dp * recede)
+                            clip = recede > 0f
+                        },
+                ) {
+                    PageStack(
+                        pages = pages,
+                        active = session,
+                        requests = requests,
+                        pageVisible = pageVisible,
+                        offset = { pageSwipe.value },
+                        gap = pageGapPx,
+                        offersNewPage = offersNewPage,
+                        blockingSettings = blockingSettings,
+                        consentBundle = consentBundle,
+                        forceDark = forceDark,
+                        forceDarkSchedule = forceDarkSchedule,
+                        onActiveScroll = onPageScroll,
+                        onActivePageStarted = {
+                            barHidden = false
+                            scroll.downRun = 0
+                            scroll.lastY = 0
+                        },
+                        onHitLongPress = { menu ->
+                            val link = menu.link
+                            if (link != null) {
+                                Haptics.perform(context, Haptics.Kind.LONG_PRESS)
+                                pages.peekLink(link, session)
+                            } else {
+                                hitMenu = menu
                             }
                         },
+                        onPullRefresh = ::reloadPage,
+                    )
+
+                    if (state.readerArticle != null) {
+                        MiniBrowserReader(
+                            article = state.readerArticle!!,
+                            onClose = viewModel::closeReader,
+                        )
+                    }
+
+                    if (session.isPrivate && session.isBlank(state)) {
+                        PrivatePageNote()
+                    }
+
+                    state.pageError?.let { error ->
+                        val isDefaultBrowser by rememberIsDefaultBrowser()
+                        BrowserErrorPanel(
+                            error = error,
+                            host = addressDisplay(state.failedUrl),
+                            isLoading = state.isLoading,
+                            onRetry = {
+                                val target = state.failedUrl
+                                if (error == BrowserPageError.CRASHED) viewModel.clearPageError()
+                                openAddressTarget(target)
+                            },
+                            onSearch = { openAddressTarget(viewModel.searchForFailedHost()) },
+                            onOpenExternally = if (isDefaultBrowser) null else {
+                                { openURLExternally(context, state.failedUrl) }
+                            },
+                            onLeave = {
+                                val web = webView
+                                when (browserErrorExit(web?.url, state.failedUrl, web?.canGoBack() == true)) {
+                                    BrowserErrorExit.REVEAL -> viewModel.revealPage(web?.url.orEmpty())
+                                    BrowserErrorExit.GO_BACK -> web?.goBack()
+                                    BrowserErrorExit.DISMISS -> {
+                                        viewModel.commitPendingPinSave()
+                                        if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onLeave()
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+
+                // The receded card takes no touches: a tap ends the edit, as
+                // the composer's Cancel does.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = recede }
+                        .background(Color.Black.copy(alpha = 0.18f))
+                        .then(
+                            if (pageRecedes) {
+                                Modifier.pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false).consume()
+                                        finishAddressEdit()
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            event.changes.forEach { it.consume() }
+                                        } while (event.changes.any { it.pressed })
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                )
+
+                // The page's last stretch dissolves into the chrome's colour
+                // (iOS `PageBottomFade`), so the page does not stop on a hard
+                // line against the bar. Away with the chrome (a tucked-down bar
+                // leaves the page running to the screen's edge) and with the
+                // page as it becomes a card, as on iOS.
+                val pageFade by animateFloatAsState(
+                    targetValue = if (barVisible) 1f else 0f,
+                    animationSpec = tween(if (rememberReducedMotion()) 0 else 300),
+                    label = "pageBottomFade",
+                )
+                if (pageFade > 0f) {
+                    PageBottomFade(
+                        color = { chromeSurface },
+                        backdrop = if (glassScrolling.value) null else glassBackdrop,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .graphicsLayer { alpha = pageFade * chromeAlpha() },
                     )
                 }
 
                 if (state.findVisible) {
-                    ZenTheme(darkTheme = barIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
+                    ZenTheme(darkTheme = chromeIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
                     MiniBrowserFindBar(
                         query = state.findQuery,
                         progress = state.findProgress,
@@ -1708,11 +2236,22 @@ private fun BrowserPageScreen(
                     // field must not push the whole bar up into the page.
                     .then(if (ridesKeyboard) Modifier.imePadding() else Modifier),
             ) {
-                ZenTheme(darkTheme = barIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
+                ZenTheme(darkTheme = chromeIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
+                    CompositionLocalProvider(
+                        LocalChromeGlass provides ChromeGlassLook(
+                            dark = chromeIsDark,
+                            pageColor = barColor,
+                            backdrop = if (glassScrolling.value) null else glassBackdrop,
+                        ),
+                    ) {
                     MiniBrowserBar(
                         state = state,
                         viewModel = viewModel,
                         signedIn = signedIn,
+                        onClose = onLeave,
+                        leavesToSpaces = LocalSpacesDrawer.current != null,
+                        hidesTopBar = hidesTopBar,
+                        onNewPage = openNewPageFromBar,
                         canSendToDevice = SendToDeviceMenu.isVisible(
                             signedIn = signedIn,
                             isPrivate = session.isPrivate,
@@ -1723,7 +2262,6 @@ private fun BrowserPageScreen(
                             viewModel.collapseMenu()
                             sendTarget = effectiveUrl to state.currentTitle
                         },
-                        onClose = onDismiss,
                         pageCount = pageCount,
                         onOpenPages = onOpenOverview,
                         canReturnToOpener = pages.canReturnToOpener(session.id),
@@ -1739,15 +2277,20 @@ private fun BrowserPageScreen(
                         focusRequester = focusRequester,
                         ridesKeyboard = ridesKeyboard,
                         onAddressFocusedChange = viewModel::onAddressFocusChange,
-                        onBeginAddressEdit = viewModel::beginAddressEdit,
+                        onBeginAddressEdit = { if (!barGesture) viewModel.beginAddressEdit() },
                         onCancelAddressEdit = {
-                            viewModel.endAddressEdit()
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                            closeIfStillEmpty()
+                            AddressEditClose.run(
+                                hideKeyboard = ::hideAddressKeyboard,
+                                then = {
+                                    viewModel.endAddressEdit()
+                                    focusManager.clearFocus()
+                                },
+                            )
                         },
                         onSubmitAddress = { input ->
-                            openAddressTarget(viewModel.submitAddress(input))
+                            val target = viewModel.submitAddress(input)
+                            addressSubmitted = target.isNotEmpty()
+                            openAddressTarget(target)
                             finishAddressEdit()
                         },
                         isPrivate = session.isPrivate.takeIf {
@@ -1757,11 +2300,15 @@ private fun BrowserPageScreen(
                         permissions = session.permissions,
                         translationRules = session.translationRules,
                         onPickSuggestion = { suggestion ->
-                            openAddressTarget(viewModel.selectSuggestion(suggestion))
+                            val target = viewModel.selectSuggestion(suggestion)
+                            addressSubmitted = target.isNotEmpty()
+                            openAddressTarget(target)
                             finishAddressEdit()
                         },
                         onPickVisit = { visit ->
-                            openAddressTarget(viewModel.selectVisit(visit))
+                            val target = viewModel.selectVisit(visit)
+                            addressSubmitted = target.isNotEmpty()
+                            openAddressTarget(target)
                             finishAddressEdit()
                         },
                         // A page that failed to load has nothing worth pinning.
@@ -1801,6 +2348,7 @@ private fun BrowserPageScreen(
                         },
                         onShare = { shareUrl(context, effectiveUrl, state.currentTitle) },
                         onOpenExternal = { openURLExternally(context, effectiveUrl) },
+                        onOpenDownloads = onOpenDownloads,
                         onPin = {
                             Haptics.perform(context, Haptics.Kind.CONFIRM)
                             viewModel.triggerPinBanner()
@@ -1875,8 +2423,8 @@ private fun BrowserPageScreen(
                             }
                         },
                         barColor = barColor,
-                        liveBarColor = livePageColor,
                     )
+                    }
                 }
             }
 
@@ -2007,6 +2555,8 @@ private fun PageStack(
     offersNewPage: Boolean,
     blockingSettings: ContentBlockingSettings,
     consentBundle: String?,
+    forceDark: Boolean,
+    forceDarkSchedule: ForceDarkSchedule,
     onActiveScroll: (scrollY: Int, userDriven: Boolean) -> Unit,
     onActivePageStarted: () -> Unit,
     onHitLongPress: (BrowserHitMenu) -> Unit,
@@ -2022,7 +2572,10 @@ private fun PageStack(
     BrowserPromptDialogs(active, requests)
     // A video on the whole display takes Back first. Composed here, inside the
     // screen's later part, so it outranks the browser's own back handling.
-    BackHandler(enabled = requests.isFullscreen) { requests.exitFullscreen() }
+    // While the spaces are open, Back is theirs.
+    BackHandler(enabled = requests.isFullscreen && LocalSpacesDrawer.current?.isOpen != true) {
+        requests.exitFullscreen()
+    }
     // While that video plays, leaving the app may enter Picture in Picture.
     LaunchedEffect(requests.isFullscreen) {
         PictureInPicture.fullscreenChanged(requests.isFullscreen)
@@ -2221,6 +2774,8 @@ private fun PageStack(
                         consentBundle = consentBundle,
                         blockingSettings = blockingSettings,
                         blockingReload = session.blockingReload,
+                        forceDark = forceDark,
+                        forceDarkSchedule = forceDarkSchedule,
                         // The page script's work: texts to translate, the end
                         // of the first paint, or a new address inside the same
                         // document. Only a live run takes them, and only once
@@ -2414,7 +2969,7 @@ private fun PinBanner(
 }
 
 @Composable
-private fun NoticeBanner(notice: MiniBrowserViewModel.Notice?) {
+internal fun NoticeBanner(notice: MiniBrowserViewModel.Notice?) {
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -2632,7 +3187,7 @@ private fun downloadTitle(summary: DownloadSummary): String {
 }
 
 @Composable
-private fun downloadFailureText(reason: DownloadFailure?): String = when (reason) {
+internal fun downloadFailureText(reason: DownloadFailure?): String = when (reason) {
     DownloadFailure.NETWORK -> stringResource(R.string.browser_download_reason_network)
     DownloadFailure.STORAGE -> stringResource(R.string.browser_download_reason_storage)
     DownloadFailure.SAVE, null -> stringResource(R.string.browser_download_reason_save)

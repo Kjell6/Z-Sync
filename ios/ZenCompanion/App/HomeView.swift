@@ -15,6 +15,7 @@ enum Legal {
 struct HomeView: View {
     @State private var model = SessionModel()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var scheme
     /// The first-run onboarding: up from the first frame on a fresh install,
     /// so the home screen never flashes before it.
     @State private var showsOnboarding = OnboardingStore().shouldPresent
@@ -78,7 +79,7 @@ struct HomeView: View {
             MozillaSignInView { snap in
                 model.completeSignIn(snap)
             }
-            .presentationBackground(Color(red: 251/255, green: 251/255, blue: 252/255))
+            .presentationBackground(Palette.sheet(scheme))
         }
         .sheet(isPresented: $model.showSignInHelp) {
             SignInHelpSheet()
@@ -112,7 +113,7 @@ private struct SignInHelpSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(24)
             }
-            .background(Palette.background(scheme).ignoresSafeArea())
+            .background(Palette.sheet(scheme).ignoresSafeArea())
             .navigationTitle(Text("signin.help.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

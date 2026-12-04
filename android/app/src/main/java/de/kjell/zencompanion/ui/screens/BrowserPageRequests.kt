@@ -205,7 +205,16 @@ internal class BrowserPageRequests(
     fun onSaveResult(uri: Uri?) {
         val next = saveQueue.removeFirstOrNull() ?: return
         // A cancel saves nothing and says nothing more.
-        if (uri == null) BrowserDownloadCentre.remove(next.taskId)
+        if (uri == null) {
+            BrowserDownloadCentre.remove(next.taskId)
+        } else {
+            // The reader chose the document, so its access outlives this run:
+            // the download list opens the file again after a restart.
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            BrowserDownloadCentre.documentChosen(next.taskId, uri)
+        }
         finishSave(next, uri)
         launchNextSave()
     }
@@ -236,7 +245,7 @@ internal class BrowserPageRequests(
      */
     private fun askWhereToSave(download: BrowserDownload, done: (Uri?, Long) -> Unit) {
         val target = DownloadTarget(announcedDownloadName(download), downloadMimeType(download))
-        val taskId = BrowserDownloadCentre.startChoosing(target.fileName)
+        val taskId = BrowserDownloadCentre.startChoosing(target.fileName, download)
         saveQueue.addLast(PendingSave(target, taskId, download, this, done))
         if (saveQueue.size == 1) launchNextSave()
     }
@@ -460,8 +469,10 @@ internal class BrowserPageRequests(
 /**
  * A video on the whole display. It sits on the window, above Compose, and turns
  * with the phone even where the system's rotation lock holds the app upright.
+ * The page and the preview card share it: both put the same WebView's
+ * fullscreen view over everything.
  */
-private class Fullscreen(
+internal class Fullscreen(
     private val activity: Activity,
     view: View,
     val callback: WebChromeClient.CustomViewCallback,

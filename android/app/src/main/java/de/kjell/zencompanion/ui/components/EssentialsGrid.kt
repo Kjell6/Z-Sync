@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -38,7 +39,8 @@ import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.sync.ZenSpaces
-import de.kjell.zencompanion.ui.theme.liftBorder
+import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.essentialRimBorder
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
@@ -57,6 +59,10 @@ fun EssentialsGrid(
     modifier: Modifier = Modifier,
     onOpenUrl: ((String, String?) -> Unit)? = null,
     onRenameTab: (String, String) -> Unit = { _, _ -> },
+    /** Tile fill; the spaces pager hands in the lift of the swipe-blended space. */
+    tileLift: Color = LocalZenColors.current.lift,
+    /** Whether the tiles read as the dark style (white lift/rim). */
+    tileDark: Boolean = LocalZenColors.current.isDark,
 ) {
     val columnCount = columns.columnCountFor(tabs.size)
     val rows = tabs.chunked(columnCount)
@@ -73,6 +79,8 @@ fun EssentialsGrid(
                             tab = tab,
                             onOpenUrl = onOpenUrl,
                             onRename = { label -> onRenameTab(tab.id, label) },
+                            tileLift = tileLift,
+                            tileDark = tileDark,
                         )
                     }
                 }
@@ -87,13 +95,14 @@ private fun EssentialTile(
     tab: ZenSpaces.ZenTab,
     onOpenUrl: ((String, String?) -> Unit)? = null,
     onRename: (String) -> Unit = {},
+    tileLift: Color = LocalZenColors.current.lift,
+    tileDark: Boolean = LocalZenColors.current.isDark,
 ) {
     val context = LocalContext.current
     val label = tab.displayTitle
     val renameText = stringResource(R.string.tabs_rename)
     var menuOpen by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
-    val zen = de.kjell.zencompanion.ui.theme.LocalZenColors.current
     val shape = RoundedCornerShape(16.dp)
     val source = remember { MutableInteractionSource() }
     val press = rememberTilePress(source, shape)
@@ -120,11 +129,14 @@ private fun EssentialTile(
                 customActions = listOf(CustomAccessibilityAction(renameText) { showRename = true; true })
             },
         shape = press.shape,
-        border = liftBorder(),
+        // The dense grid keeps iOS's lighter 7% rim, not the card's.
+        border = essentialRimBorder(isDark = tileDark),
         colors = CardDefaults.cardColors(
             // Same lift color as the top-bar cards (iOS: Palette.lift) so all
-            // tile backgrounds match across the screen.
-            containerColor = zen.lift,
+            // tile backgrounds match across the screen. During a space swipe
+            // the pager passes the lift of the blended backdrop, so the tiles
+            // change polarity on the same frame the background crosses.
+            containerColor = tileLift,
         ),
     ) {
         Box(

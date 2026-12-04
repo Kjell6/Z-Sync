@@ -58,7 +58,10 @@ object ZenType {
         fontSize = 17.sp,
     )
 
-    fun rounded(size: Int, weight: FontWeight): TextStyle = TextStyle(
+    fun rounded(size: Int, weight: FontWeight): TextStyle = rounded(size.toFloat(), weight)
+
+    /** iOS `zenFont` carries fractional sizes (13.5, 15.5); keep them as written. */
+    fun rounded(size: Float, weight: FontWeight): TextStyle = TextStyle(
         fontFamily = SystemFont,
         fontWeight = weight,
         fontSize = size.sp,
@@ -75,11 +78,12 @@ object ZenType {
 
 /**
  * The Material type scale, kept from the library defaults (sizes, line
- * heights, platform text metrics) but drawn in the app's system face and with
- * the weights the rest of the app already uses: semibold headings, medium
- * titles and labels, regular body. This is what `MaterialTheme.typography`
- * resolves to, so native components (list items, menus, buttons) share one
- * voice with [ZenType].
+ * heights, platform text metrics) but drawn in the app's rounded face with the
+ * weights the rest of the app already uses: semibold headings, medium titles
+ * and labels. This is what `MaterialTheme.typography` resolves to, so native
+ * components (list items, menus, buttons) share one voice with [ZenType].
+ * Body copy stays on the system face, exactly like the iOS styles that call
+ * `zenFont` without `design: .rounded`.
  */
 val ZenTypography: Typography = Typography().run {
     copy(

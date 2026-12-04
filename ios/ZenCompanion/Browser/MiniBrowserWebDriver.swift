@@ -111,6 +111,10 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// scrolls away changes the colour at the top, but one read per pause is
     /// enough.
     private var colorReadPending = false
+    /// When the app's own banner handling last clicked a control on this page.
+    /// A confirm() that follows within `CookieBannerConfirm.window` belongs to
+    /// that choice, not to the reader.
+    private var lastConsentClick: Date?
 
     init(model: MiniBrowserModel) {
         self.model = model
@@ -141,6 +145,15 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             let store = PrivateBrowsing.dataStore(id)
             if configuration.websiteDataStore !== store { configuration.websiteDataStore = store }
         }
+        let driver = MiniBrowserWebDriver(model: model)
+        // Cookie banner clicks by the app's own handling: the page reports
+        // every control a script clicks, so a confirm() that follows can be
+        // answered without a dialog.
+        configuration.userContentController.add(
+            CookieBannerClickHandler(driver: driver),
+            contentWorld: .page,
+            name: CookieBannerClicks.handlerName
+        )
         configuration.userContentController.addScriptMessageHandler(
             BrowserGeolocation.Handler(model: model),
             contentWorld: .page,
@@ -163,7 +176,6 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         )
         // A page restored from WebKit's back/forward cache answers none of the
         // load callbacks, so it reports its own `pageshow` instead.
-        let driver = MiniBrowserWebDriver(model: model)
         configuration.userContentController.add(
             BrowserPageShow.Handler(driver: driver),
             name: BrowserPageShow.handlerName
@@ -176,8 +188,9 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.allowsBackForwardNavigationGestures = true
         webView.isFindInteractionEnabled = true
         webView.isOpaque = false
-        // Sites with a dark look show it in private pages, like the chrome.
-        if model.isPrivate { webView.overrideUserInterfaceStyle = .dark }
+        // Sites with a dark look show it in private pages, like the chrome, and
+        // while "Force dark mode" darkens regardless of the device.
+        webView.overrideUserInterfaceStyle = model.webInterfaceStyle
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
 
@@ -346,6 +359,15 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         MainActor.assumeIsolated {
             guard let model else {
                 completionHandler(false)
+                return
+            }
+            // The page is confirming the banner choice the app just made:
+            // answer it here, so the reader never sees a dialog they did not
+            // cause. Any other confirm stays their question.
+            let mode = ContentBlocker.shared.settings.cookieBannerMode
+            if CookieBannerConfirm.shouldAnswer(mode: mode, clickedAt: lastConsentClick, now: Date()) {
+                lastConsentClick = nil
+                completionHandler(true)
                 return
             }
             let answer = DialogAnswer<Bool>(fallback: false, completionHandler)
@@ -875,8 +897,16 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     })()
     """
 
+    /// A control was clicked by a script on the page, which is how the app's
+    /// banner handling answers a banner.
+    func cookieBannerClicked() {
+        lastConsentClick = Date()
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         navigationInFlight = true
+        // A click from the page before this document is gone.
+        lastConsentClick = nil
         DispatchQueue.main.async {
             self.model?.isLoading = true
         }
@@ -1011,6 +1041,21 @@ enum BrowserPageShow {
             MainActor.assumeIsolated {
                 driver?.pageShownAgain(persisted: persisted)
             }
+        }
+    }
+}
+
+/// The page reports a control that something other than a tap clicked.
+final class CookieBannerClickHandler: NSObject, WKScriptMessageHandler {
+    private weak var driver: MiniBrowserWebDriver?
+
+    init(driver: MiniBrowserWebDriver) {
+        self.driver = driver
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        MainActor.assumeIsolated {
+            driver?.cookieBannerClicked()
         }
     }
 }

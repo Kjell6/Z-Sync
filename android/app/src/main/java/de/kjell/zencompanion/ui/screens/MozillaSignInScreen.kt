@@ -43,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -450,13 +449,13 @@ fun MozillaSignInScreen(
     val colors = LocalZenColors.current
     var pending by remember { mutableStateOf<FxAWebLogin?>(null) }
     var finishing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // The friendly line for a failed finish, kept as the string's id so it is
+    // read in composition; a WebView load error carries its own text.
+    var errorRes by remember { mutableStateOf<Int?>(null) }
+    var errorText by remember { mutableStateOf<String?>(null) }
     var unverifiedHint by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    // Read through the composition's resources, so a configuration change
-    // (font scale, locale) re-reads the line instead of a stale context.
-    val resources = LocalResources.current
     val cancelText = stringResource(R.string.common_cancel)
     val confirmText = stringResource(R.string.signin_confirm)
     val unverifiedText = stringResource(R.string.signin_unverified_hint)
@@ -464,7 +463,8 @@ fun MozillaSignInScreen(
     suspend fun finish(login: FxAWebLogin) {
         if (finishing) return
         finishing = true
-        error = null
+        errorRes = null
+        errorText = null
         unverifiedHint = false
         runCatching { onFinishLogin(login) }
             .onSuccess {
@@ -475,7 +475,7 @@ fun MozillaSignInScreen(
             .onFailure { e ->
                 finishing = false
                 // One friendly line; HTTP bodies and server detail stay in the log.
-                error = resources.getString(FriendlyError.messageRes(e))
+                errorRes = FriendlyError.messageRes(e)
             }
     }
 
@@ -609,7 +609,7 @@ fun MozillaSignInScreen(
                                 description: String?,
                                 failingUrl: String?,
                             ) {
-                                if (failingUrl == view.url) error = description
+                                if (failingUrl == view.url) errorText = description
                             }
                         }
                         webChromeClient = WebChromeClient()
@@ -656,7 +656,8 @@ fun MozillaSignInScreen(
                 }
             }
 
-            if (unverifiedHint || error != null) {
+            val errorMessage = errorText ?: errorRes?.let { stringResource(it) }
+            if (unverifiedHint || errorMessage != null) {
                 Column(
                     // Pinned under the header bar so the keyboard never
                     // pushes it over the page's input fields.
@@ -675,12 +676,15 @@ fun MozillaSignInScreen(
                             onClose = { unverifiedHint = false },
                         )
                     }
-                    error?.let { text ->
+                    errorMessage?.let { text ->
                         NoticeBubble(
                             text = text,
                             bubbleColor = ErrorBubbleRed12,
                             borderColor = androidx.compose.ui.graphics.Color(0xFFE03D33).copy(alpha = 0.35f),
-                            onClose = { error = null },
+                            onClose = {
+                                errorRes = null
+                                errorText = null
+                            },
                         )
                     }
                 }

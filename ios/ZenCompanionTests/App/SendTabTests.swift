@@ -844,6 +844,36 @@ final class SendTabTests: XCTestCase {
         XCTAssertEqual(devices.first?.keysBlob, "pixel-blob")
     }
 
+    /// FxA's `type` is the only kind the account gives a device, so the
+    /// row's icon is exactly that field: a desktop browser draws a laptop
+    /// whatever its name says, and a device that states no kind draws the
+    /// generic device rather than being assumed to be a desktop.
+    func testDeviceListTypesDriveTheRowIcons() throws {
+        let blob = [SendTabProtocol.command: "blob"]
+        let list: [[String: Any]] = [
+            [
+                "id": "twilight", "name": "kjell’s Twilight on Kjells-MacBook", "type": "desktop",
+                "lastAccessTime": 400, "availableCommands": blob
+            ],
+            ["id": "pixel", "name": "Firefox on Pixel", "type": "mobile",
+             "lastAccessTime": 300, "availableCommands": blob],
+            ["id": "pad", "name": "Firefox on iPad", "type": "tablet",
+             "lastAccessTime": 200, "availableCommands": blob],
+            ["id": "mystery", "name": "Some device",
+             "lastAccessTime": 100, "availableCommands": blob]
+        ]
+        let response = try JSONSerialization.jsonObject(with: try json(list))
+        let devices = SendTabProtocol.devices(from: response)
+        let byID = Dictionary(uniqueKeysWithValues: devices.map { ($0.id, $0) })
+
+        XCTAssertEqual(devices.map(\.id), ["twilight", "pixel", "pad", "mystery"])
+        XCTAssertEqual(byID["mystery"]?.type, "")
+        XCTAssertEqual(SendToDeviceKind.symbol(for: try XCTUnwrap(byID["twilight"]?.type)), "laptopcomputer")
+        XCTAssertEqual(SendToDeviceKind.symbol(for: try XCTUnwrap(byID["pixel"]?.type)), "iphone")
+        XCTAssertEqual(SendToDeviceKind.symbol(for: try XCTUnwrap(byID["pad"]?.type)), "ipad")
+        XCTAssertEqual(SendToDeviceKind.symbol(for: try XCTUnwrap(byID["mystery"]?.type)), "laptopcomputer.and.iphone")
+    }
+
     // MARK: - Sending
 
     func testSendEncryptsForTheTargetDevice() async throws {

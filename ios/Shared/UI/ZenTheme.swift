@@ -10,35 +10,84 @@ enum Palette {
             : Color(red: 38 / 255, green: 69 / 255, blue: 64 / 255)
     }
 
-    /// The normal surface for chrome, sheets and pages: a very light cool
-    /// white. The warmer `paper` below stays the base of an empty space.
+    /// The normal surface for chrome and pages: a very light cool white with
+    /// the faintest green in it. Sheets use `sheet` below, grouped lists
+    /// `groupedBackground`.
     static func background(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 31 / 255, green: 31 / 255, blue: 31 / 255)
-            : Color(red: 250 / 255, green: 247 / 255, blue: 241 / 255)
+            ? Color(red: 26 / 255, green: 29 / 255, blue: 27 / 255)
+            : Color(red: 248 / 255, green: 250 / 255, blue: 249 / 255)
     }
 
-    /// The paper base under a space. A space without its own colour shows
-    /// this warm tone; everything else uses `background` above.
+    /// The paper base under a space, and the ground of a grouped list. A
+    /// space without its own colour shows this near-white tone.
     static func paper(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 31 / 255, green: 31 / 255, blue: 31 / 255)
-            : Color(red: 243 / 255, green: 236 / 255, blue: 230 / 255)
+        let value = paperValue(scheme)
+        return Color(red: value.red, green: value.green, blue: value.blue)
     }
 
-    static func ink(_ scheme: ColorScheme) -> Color {
+    /// `paper` as components: a swipe blends the two tones in linear light
+    /// instead of switching between them at one instant, which needs the
+    /// numbers rather than a `Color`.
+    static func paperValue(_ scheme: ColorScheme) -> ZenColorValue {
         scheme == .dark
-            ? Color(red: 243 / 255, green: 236 / 255, blue: 230 / 255)
-            : Color(red: 46 / 255, green: 46 / 255, blue: 46 / 255)
+            ? ZenColorValue(r255: 17, g255: 20, b255: 18)
+            : ZenColorValue(r255: 243, g255: 245, b255: 244)
+    }
+
+    /// A sheet that fills the screen: opaque white in Light, the app's
+    /// near-black in Dark. Nothing behind a sheet shows through it.
+    static func sheet(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 26 / 255, green: 29 / 255, blue: 27 / 255)
+            : .white
+    }
+
+    /// The grouped ground behind settings, history and download cards. A step
+    /// below `sheet`, so the white `cell` cards read as cards on it. Light is
+    /// a near-neutral grey-white with only a trace of green, not `paper`, so tuning the grouped pages
+    /// never moves a space's own ground.
+    static func groupedBackground(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 17 / 255, green: 20 / 255, blue: 18 / 255)
+            : Color(red: 242 / 255, green: 244 / 255, blue: 243 / 255)
+    }
+
+    /// One card or row cell on a grouped list. Opaque, so the grouped tint
+    /// stays behind it instead of working through it.
+    static func cell(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 30 / 255, green: 34 / 255, blue: 32 / 255)
+            : .white
+    }
+
+    /// A separator the app draws itself on a grouped surface. System
+    /// separators keep their own colour.
+    static func separator(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.08)
+            : Color.black.opacity(0.07)
+    }
+
+    /// The app's foreground colour: pure white in Dark, pure black in Light.
+    /// It was a warm cream/near-black pair once; the cream is gone from the
+    /// design language, so text and glyphs use the plain iOS extremes now.
+    static func ink(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? .white : .black
     }
 
     /// Foreground for content placed on top of `coral` (the brand capsule):
-    /// paper on the dark light-mode brand, near-black on the light dark-mode
-    /// brand. Both hold AA contrast regardless of what shows through the glass.
+    /// white on the dark light-mode brand, black on the light dark-mode brand.
+    /// Both hold AA contrast regardless of what shows through the glass.
     static func onCoral(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 31 / 255, green: 31 / 255, blue: 31 / 255)
-            : Color(red: 243 / 255, green: 236 / 255, blue: 230 / 255)
+        scheme == .dark ? .black : .white
+    }
+
+    /// Labels on a filled `ink` pill. Its own token, not `paper`: the label
+    /// follows the foreground, not the surface. Its values match `onCoral` —
+    /// both sit on a filled pill and use iOS's plain white/black pair.
+    static func onInk(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? .black : .white
     }
 
     static func lift(_ scheme: ColorScheme) -> Color {
@@ -50,6 +99,10 @@ enum Palette {
     /// Continuous corner on the lift tiles. 16pt on a 44pt side is large
     /// enough to read as a squircle, and still leaves a flat edge.
     static let liftCornerRadius: CGFloat = 16
+
+    /// Grouped cards (settings, history, downloads, the sheets' sub-pages) use
+    /// the native Settings-app squircle: a big continuous corner, no rim.
+    static let groupedCornerRadius: CGFloat = 26
 
     /// One hairline weight for every lift surface, so a tile and a settings
     /// card share the same edge. Android keeps its own slightly lighter pair
@@ -84,17 +137,29 @@ extension View {
 
     /// The one card look: lift fill plus the hairline rim, on the shared
     /// continuous corner. Every tappable card uses this so the chrome reads
-    /// the same on every screen.
+    /// the same on every screen. A grouped list passes `Palette.cell` as the
+    /// fill; everything floating over content keeps the default lift.
     func liftCard(
         _ scheme: ColorScheme,
-        cornerRadius: CGFloat = Palette.liftCornerRadius
+        cornerRadius: CGFloat = Palette.liftCornerRadius,
+        fill: Color? = nil
     ) -> some View {
         self
             .background(
-                Palette.lift(scheme),
+                fill ?? Palette.lift(scheme),
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
             .glassRim(cornerRadius: cornerRadius)
+    }
+
+    /// A card on a grouped page: opaque `cell` fill on the shared big
+    /// continuous corner, with no rim and no shadow, like a Settings-app card.
+    /// Rows inside keep their own separators; only the outer edge goes.
+    func groupedCard(_ scheme: ColorScheme, fill: Color? = nil) -> some View {
+        self.background(
+            fill ?? Palette.cell(scheme),
+            in: RoundedRectangle(cornerRadius: Palette.groupedCornerRadius, style: .continuous)
+        )
     }
 
     /// Pressed state for a custom button. Starts the moment the finger goes

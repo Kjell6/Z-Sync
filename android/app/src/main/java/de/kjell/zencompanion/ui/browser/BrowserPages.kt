@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.BrowserSettings
+import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.InMemorySiteTranslationRules
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.OpenPage
@@ -45,10 +46,12 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -58,6 +61,22 @@ private const val TITLE_LOOKUP_MS = 1_000L
 
 /** How long a preview's throwaway popup WebView may wait for an address. */
 private const val POPUP_SHIM_MS = 2_000L
+
+/** Pictures a hair off a card's shape are of it: the page and its card are cut alike. */
+private const val PICTURE_SHAPE_TOLERANCE = 0.03f
+
+/** Whether a picture of [width]×[height] is of the shape [otherWidth]×[otherHeight]. */
+internal fun pictureMatches(width: Float, height: Float, otherWidth: Float, otherHeight: Float): Boolean {
+    if (width <= 0f || height <= 0f || otherWidth <= 0f || otherHeight <= 0f) return false
+    return abs(width / height - otherWidth / otherHeight) <= PICTURE_SHAPE_TOLERANCE
+}
+
+/**
+ * Whether every one of [pixels] is [colour]: a WebView asked for its picture
+ * before it has drawn since it changed size gives one flat field, white over
+ * all of it. That is not the page and must never replace a picture of it.
+ */
+internal fun pictureIsFlat(pixels: IntArray, colour: Int): Boolean = pixels.all { it == colour }
 
 /**
  * A tapped link to an app's site, offered to the reader once "Ask before
@@ -148,6 +167,12 @@ class PageSession(
     )
     /** The page as it last looked, for the overview. */
     var shot by mutableStateOf<ImageBitmap?>(null)
+    /**
+     * The picture from the screen's other shape. The screen can turn while the
+     * page sleeps, and a sleeping page cannot be drawn again; this is what its
+     * card showed on the shape it is turning back to.
+     */
+    var shotAlt: ImageBitmap? = null
     /** Bumped when [shot] is let go, so a load still under way does not bring it back. */
     var shotGeneration = 0
     /**
@@ -177,6 +202,11 @@ class PageSession(
      * returns to the page the reader left), not in place of it.
      */
     var wakeLoad: String? = null
+    /**
+     * The page's first address, held until the content-blocking question is
+     * answered, so the page never loads before the reader's choice is known.
+     */
+    var deferredStartUrl: String? = null
     /** A new page goes straight into the address field, once. */
     var opensWithSearch = false
     /** Private: see [OpenPage.privateProfile]. */
@@ -344,6 +374,14 @@ class BrowserPages(
         private set
 
     /**
+     * A page was opened before the content-blocking question was answered.
+     * The question belongs in front of it, and its first address waits for the
+     * answer (see [open] and [blockingAnswerGiven]).
+     */
+    var waitsForBlockingAnswer by mutableStateOf(false)
+        private set
+
+    /**
      * A tab from a space, floating over the spaces as a preview instead of
      * opening. It is not an open page: it never enters [store], never appears
      * in the tab switcher and is never saved, so it either goes or becomes a
@@ -458,10 +496,24 @@ class BrowserPages(
         val privateProfile = profile ?: openerId?.let(store::page)?.privateProfile?.let {
             if (popup != null) it else PrivateBrowsing.newProfile()
         }
-        val page = store.open(url.orEmpty(), title.orEmpty(), openedFromSpace, openerId, privateProfile)
+        // The first page waits for the blocking answer before it loads, however
+        // it was opened: from the browser's own "+", a history entry, a sent
+        // tab. Its card can still come in, so the question stands over it.
+        val waitsForAnswer = !ContentBlocking.asked.value
+        val page = store.open(
+            if (waitsForAnswer) "" else url.orEmpty(),
+            title.orEmpty(),
+            openedFromSpace,
+            openerId,
+            privateProfile,
+        )
         val session = makeSession(page)
         session.pendingPopup = popup
         session.opensWithSearch = url.isNullOrEmpty() && popup == null
+        if (waitsForAnswer) {
+            waitsForBlockingAnswer = true
+            if (!url.isNullOrEmpty()) session.deferredStartUrl = url
+        }
         sessions[page.id] = session
         // The app was offered on the page that opened this one, where the
         // reader could no longer see it: offer it here instead.
@@ -473,6 +525,28 @@ class BrowserPages(
         bringLive(session)
         syncActive()
         return session
+    }
+
+    /**
+     * The blocking question is answered. The first address of every page that
+     * waited for it loads now, with the reader's choice already in place.
+     */
+    fun blockingAnswerGiven() {
+        if (!waitsForBlockingAnswer) return
+        waitsForBlockingAnswer = false
+        sessions.values.toList().forEach { session ->
+            val url = session.deferredStartUrl ?: return@forEach
+            session.deferredStartUrl = null
+            val view = session.webView
+            if (view != null) {
+                AppLoadClock.mark(view)
+                view.loadUrl(url)
+            } else {
+                // Its WebView is not built yet; it reads [PageSession.startUrl]
+                // when it is.
+                session.startUrl = url
+            }
+        }
     }
 
     /**
@@ -669,6 +743,15 @@ class BrowserPages(
     }
 
     /**
+     * A page that never loaded (a blank new tab) is taken away without an
+     * archive entry: it did not close, it was never anything.
+     */
+    fun discard(id: String) {
+        store.discard(id)?.let { next -> session(next)?.let(::bringLive) }
+        syncActive()
+    }
+
+    /**
      * Turns a new page private or back. Its WebView belongs to the other
      * profile, so a fresh one takes its place.
      */
@@ -758,6 +841,19 @@ class BrowserPages(
         recent.clear()
         syncActive()
         keptShotsToDisk()
+    }
+
+    /**
+     * The app is going to the background and may not come back, but no page
+     * leaves the screen: a pin still waiting to save goes through, every page's
+     * history is written, and the pages that stay are saved as they are.
+     */
+    fun saveStayingPages() {
+        sessions.values.forEach {
+            it.viewModel.commitPendingPinSave()
+            saveHistory(it)
+        }
+        store.promote(keepEveryPage(), ::exit)
     }
 
     /** A page that stays is saved now: the app can end without saying so. */
@@ -871,20 +967,45 @@ class BrowserPages(
      * bar and menus never end up in it.
      */
     fun capture(session: PageSession) {
-        val view = session.webView ?: return
+        drawShot(session)
+    }
+
+    /**
+     * Draws the page into [session.shot], and says whether a picture was kept.
+     *
+     * A WebView asked for its picture right after the screen turned has not
+     * laid out at the new size yet and draws one flat colour, usually white;
+     * storing that made the card white until the screen turned back. When the
+     * card already has a picture, this one is left alone instead, and the
+     * caller may ask again a moment later.
+     */
+    private fun drawShot(session: PageSession): Boolean {
+        val view = session.webView ?: return false
         val width = view.width
         val height = view.height
-        if (width <= 0 || height <= 0) return
+        if (width <= 0 || height <= 0) return false
         val scale = minOf(1f, SHOT_WIDTH_PX.toFloat() / width)
         val bitmap = runCatching {
             Bitmap.createBitmap((width * scale).toInt(), (height * scale).toInt(), Bitmap.Config.RGB_565)
-        }.getOrNull() ?: return
+        }.getOrNull() ?: return false
         val canvas = Canvas(bitmap)
         canvas.drawColor(android.graphics.Color.WHITE)
         canvas.scale(scale, scale)
         // A WebView draws in page coordinates; move to what is on screen.
         canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
         runCatching { view.draw(canvas) }
+        // Nothing drawn yet: the card keeps the picture it has rather than
+        // trade it for a blank. A page with no picture at all still gets this
+        // one, since there is nothing better for it to show.
+        if (session.shot != null && bitmap.isFlatColour()) return false
+        // The screen turned: the picture the card was showing is of the other
+        // shape, and the one being drawn is of this one. Keep both, so a page
+        // that is asleep by the time it turns back can still show that shape.
+        session.shot?.let { held ->
+            if (!pictureMatches(held.width.toFloat(), held.height.toFloat(), width.toFloat(), height.toFloat())) {
+                session.shotAlt = held
+            }
+        }
         session.shot = bitmap.asImageBitmap()
         session.shotStored = false
         if (store.page(session.id)?.isKept == true) {
@@ -894,6 +1015,22 @@ class BrowserPages(
         } else {
             shotBitmaps[session.id] = bitmap
         }
+        return true
+    }
+
+    /**
+     * Whether [this] is one colour over all of it. Read a row at a time so a
+     * page with one line of text is never taken for blank.
+     */
+    private fun Bitmap.isFlatColour(): Boolean {
+        val row = IntArray(width)
+        getPixels(row, 0, width, 0, 0, width, 1)
+        val colour = row[0]
+        for (y in 0 until height) {
+            if (y > 0) getPixels(row, 0, width, 0, y, width, 1)
+            if (!pictureIsFlat(row, colour)) return false
+        }
+        return true
     }
 
     /**
@@ -1018,7 +1155,78 @@ class BrowserPages(
         if (session.shot != null && !(session.shotStored && store.snapshotFile(id).exists())) return
         session.shotGeneration++
         session.shot = null
+        session.shotAlt = null
         session.shotStored = false
+    }
+
+    /**
+     * The deck's cards changed shape (the screen turned): every page's picture
+     * is of the shape it had and would be squeezed into the new card, showing
+     * its content at the wrong scale. A page that still holds a view is drawn
+     * again at the size it has now. One that does not is asleep — the spaces
+     * put the browser's pages to sleep when they open — so nothing can draw it
+     * again; it shows the picture it had on the shape the card has now, if it
+     * kept one, rather than the other shape squeezed thin.
+     *
+     * A view is not asked for its picture with the card: the WebView lays out
+     * at the new size a moment after the screen turns, and one drawn before
+     * that gives a flat white frame, which used to become the page's picture.
+     * The picture is taken once the view has the card's shape, and again if it
+     * still came out blank.
+     */
+    suspend fun refreshShots(cardWidthPx: Float, cardHeightPx: Float) {
+        if (cardWidthPx <= 0f || cardHeightPx <= 0f) return
+        val redraw = ArrayList<PageSession>()
+        sessions.values.forEach { session ->
+            val shot = session.shot ?: return@forEach
+            if (pictureMatches(shot.width.toFloat(), shot.height.toFloat(), cardWidthPx, cardHeightPx)) {
+                return@forEach
+            }
+            // Whether the view has laid out at the new size yet says nothing
+            // here: the turn reaches this call before the WebView has it, and
+            // a page with a view is drawn again either way, after the wait
+            // below. Only a page with no view at all shows its other picture.
+            if (session.webView != null) redraw += session else showSleepingShot(session, cardWidthPx, cardHeightPx)
+        }
+        var tries = 0
+        while (redraw.isNotEmpty() && tries < TURN_SHOT_TRIES) {
+            delay(if (tries == 0) TURN_LAYOUT_MS else TURN_SHOT_RETRY_MS)
+            // A session leaves the list once its picture is stored; one whose
+            // view is still at the old size waits for the next try.
+            redraw.retainAll { session ->
+                val view = session.webView
+                if (view == null) {
+                    // Fell asleep while waiting: nothing can draw it any more.
+                    showSleepingShot(session, cardWidthPx, cardHeightPx)
+                    return@retainAll false
+                }
+                if (view.width <= 0 || view.height <= 0) return@retainAll true
+                if (!pictureMatches(view.width.toFloat(), view.height.toFloat(), cardWidthPx, cardHeightPx)) {
+                    return@retainAll true
+                }
+                !drawShot(session)
+            }
+            tries++
+        }
+        // A view that never came back gives the card its other shape's picture
+        // rather than the old one squeezed thin.
+        redraw.forEach { showSleepingShot(it, cardWidthPx, cardHeightPx) }
+    }
+
+    /**
+     * A page the deck cannot draw again shows the picture it kept of this
+     * shape, if it has one. Both pictures stay: a turn back finds the one it
+     * needs. The screen's picture also goes to disk, so a cold start on this
+     * shape comes back to the picture that fits it.
+     */
+    private fun showSleepingShot(session: PageSession, cardWidthPx: Float, cardHeightPx: Float) {
+        val shot = session.shot ?: return
+        val alt = session.shotAlt ?: return
+        if (!pictureMatches(alt.width.toFloat(), alt.height.toFloat(), cardWidthPx, cardHeightPx)) return
+        session.shotAlt = shot
+        session.shot = alt
+        session.shotStored = false
+        if (store.page(session.id)?.isKept == true) writeShot(session.id, alt.asAndroidBitmap())
     }
 
     private fun launchOnMain(block: () -> Unit) {
@@ -1037,6 +1245,15 @@ class BrowserPages(
 
         /** Sharp enough to stand in for the whole page while it zooms. */
         private const val SHOT_WIDTH_PX = 720
+
+        /** How long the WebView takes to lay out at the new size after a turn. */
+        private const val TURN_LAYOUT_MS = 500L
+
+        /** Wait between tries at a picture the page had not drawn yet. */
+        private const val TURN_SHOT_RETRY_MS = 250L
+
+        /** How often a turned card's picture is asked for before its old one stays. */
+        private const val TURN_SHOT_TRIES = 6
 
         @Volatile private var shared: BrowserPages? = null
 

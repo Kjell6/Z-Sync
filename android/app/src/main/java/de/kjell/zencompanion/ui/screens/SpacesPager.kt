@@ -14,10 +14,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -26,6 +27,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.data.EssentialsColumns
@@ -33,6 +35,8 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.components.EssentialsGrid
 import de.kjell.zencompanion.ui.motion.DampingSwitchSelect
 import de.kjell.zencompanion.ui.motion.StiffnessSwitchSelect
+import de.kjell.zencompanion.ui.theme.zenColors
+import de.kjell.zencompanion.util.Haptics
 import kotlin.math.abs
 
 /** Horizontal paging of `SpacePageContainer` — one page is full width. */
@@ -48,13 +52,15 @@ internal fun SpacesPager(
     onMoveTab: (String, String, String?) -> Unit,
     onPinTab: (String, String) -> Unit,
     onOpenUrl: (String, String?) -> Unit,
+    /** Owned by `SpacesBrowserScreen`, which reads the live position for the background. */
+    pagerState: PagerState,
+    /** The same live swipe the background uses, so the tiles change with it. */
+    swipe: State<SpaceSwipePosition>,
+    /** System dark mode, the fallback for spaces without a theme of their own. */
+    systemDark: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val pagerState = rememberPagerState(
-        initialPage = selectedIndex,
-        initialPageOffsetFraction = 0f,
-        pageCount = { spaces.size },
-    )
+    val context = LocalContext.current
 
     // Keep the index and callback fresh inside the long-lived effect below:
     // it never restarts, so plain captures would read the FIRST composition's
@@ -67,6 +73,8 @@ internal fun SpacesPager(
     // revert `selectedIndex`, cancel this effect, leave the pager on the old
     // page, and flash the destination theme over it.
     var programmaticTarget by remember { mutableStateOf<Int?>(null) }
+    // The pager's own width, so a width change can line the pages up again.
+    var pagerWidth by remember { mutableIntStateOf(0) }
 
     // Pager -> selection: report only the SETTLED page. `currentPage` also
     // changes while a scroll animation crosses an intermediate page (1 -> 3
@@ -77,6 +85,30 @@ internal fun SpacesPager(
         snapshotFlow { pagerState.settledPage }.collect { page ->
             if (shouldApplySettledPage(page, currentSelectedIndex, programmaticTarget)) {
                 currentOnSelect(page)
+            }
+        }
+    }
+    // The tick comes when the switch is decided, not when it lands. A drag
+    // flips `targetPage` the moment it crosses the page threshold; when only a
+    // flick decides (a short drag that still settles on the next page), it
+    // flips as the settle animation starts. Either way the finger has already
+    // decided, so the tick precedes the animation, like a real pager. One tick
+    // per scroll: the rest state resets the tick, so a multi-space jump or the
+    // intermediate pages of a far scroll cannot tick twice, and a swipe that
+    // never reaches another page never ticks at all. The first emission is the
+    // page the pager opened on, so launch stays silent.
+    LaunchedEffect(pagerState) {
+        var anchor = pagerState.settledPage
+        var ticked = false
+        snapshotFlow {
+            Triple(pagerState.settledPage, pagerState.targetPage, pagerState.isScrollInProgress)
+        }.collect { (settled, target, scrolling) ->
+            if (!scrolling) {
+                anchor = settled
+                ticked = false
+            } else if (!ticked && target != anchor) {
+                ticked = true
+                Haptics.perform(context, Haptics.Kind.SELECTION)
             }
         }
     }
@@ -98,10 +130,27 @@ internal fun SpacesPager(
         }
     }
 
+    // A new width (a rotation, a fold, full-screen spaces coming on) puts every
+    // page back through measure, and an offset measured against the old width
+    // is a page out: iOS rebuilds the pager on a width change for exactly that
+    // reason (`SpacesBrowserView`). The same reset here is an instant jump to
+    // the space that is selected, so the pages line up with the new width
+    // before anything is drawn, and a swipe in flight does not carry on with
+    // the old page size.
+    LaunchedEffect(pagerWidth) {
+        if (pagerWidth <= 0 || pagerState.pageCount == 0) return@LaunchedEffect
+        val page = selectedIndex.coerceIn(0, pagerState.pageCount - 1)
+        if (pagerState.currentPage != page || abs(pagerState.currentPageOffsetFraction) > 0.001f) {
+            pagerState.scrollToPage(page)
+        }
+    }
+
     HorizontalPager(
         state = pagerState,
         beyondViewportPageCount = 1,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { pagerWidth = it.width },
     ) { index ->
         val spaceEssentials = essentialsBySpace[spaces[index].id].orEmpty()
         val prevSharesEssentials = index > 0 &&
@@ -127,6 +176,9 @@ internal fun SpacesPager(
             prevSharesEssentials = prevSharesEssentials,
             nextSharesEssentials = nextSharesEssentials,
             pagerState = pagerState,
+            spaces = spaces,
+            swipe = swipe,
+            systemDark = systemDark,
             onDeleteTab = onDeleteTab,
             onRenameTab = onRenameTab,
             onMoveTab = { tabId, folderId -> onMoveTab(tabId, spaces[index].id, folderId) },
@@ -137,6 +189,34 @@ internal fun SpacesPager(
         }
     }
 }
+
+/**
+ * The two spaces a live pager position sits between, and how far into the
+ * second one it has moved. [position] is `currentPage + currentPageOffsetFraction`
+ * (Compose's offset fraction grows as the next page comes in), clamped here to
+ * the page range.
+ */
+internal data class SpaceSwipePosition(val fromIndex: Int, val toIndex: Int, val fraction: Float)
+
+internal fun spaceSwipePosition(position: Float, count: Int): SpaceSwipePosition {
+    if (count <= 0) return SpaceSwipePosition(0, 0, 0f)
+    val clamped = position.coerceIn(0f, (count - 1).toFloat())
+    val from = clamped.toInt().coerceIn(0, count - 1)
+    return SpaceSwipePosition(
+        fromIndex = from,
+        toIndex = (from + 1).coerceAtMost(count - 1),
+        fraction = clamped - from,
+    )
+}
+
+/**
+ * Essentials style for the swipe-blended backdrop. The background mixes the
+ * two spaces' grounds evenly, so its luminance crosses halfway through the
+ * page; the tiles follow that exact fraction. Spaces of the same polarity
+ * never flip, however far the swipe goes.
+ */
+internal fun swipeEssentialsAreDark(fromDark: Boolean, toDark: Boolean, fraction: Float): Boolean =
+    if (fromDark == toDark) fromDark else if (fraction < 0.5f) fromDark else toDark
 
 /**
  * Two pages share one pinned essentials grid exactly when their effective tab
@@ -196,6 +276,9 @@ internal fun SpacePageContainer(
     prevSharesEssentials: Boolean,
     nextSharesEssentials: Boolean,
     pagerState: PagerState,
+    spaces: List<ZenSpaces.ZenSpace>,
+    swipe: State<SpaceSwipePosition>,
+    systemDark: Boolean,
     onDeleteTab: (String) -> Unit,
     onRenameTab: (String, String) -> Unit,
     onMoveTab: (String, String?) -> Unit,
@@ -220,10 +303,12 @@ internal fun SpacePageContainer(
                     .offset { IntOffset(xOffsetPx.toInt(), 0) }
                     .alpha(gridOpacity),
             ) {
-                EssentialsGrid(
+                SwipeEssentialsGrid(
                     tabs = essentials,
                     columns = essentialsColumns,
-                    modifier = Modifier.fillMaxWidth(),
+                    spaces = spaces,
+                    swipe = swipe,
+                    systemDark = systemDark,
                     onOpenUrl = onOpenUrl,
                     onRenameTab = onRenameTab,
                 )
@@ -239,4 +324,34 @@ internal fun SpacePageContainer(
             onOpenUrl = onOpenUrl,
         )
     }
+}
+
+/**
+ * One page's essentials, lifted for the backdrop under the finger. Reads the
+ * live swipe here, in its own recompose scope: the grid changes on the same
+ * frame as the background while the rest of the page keeps its composition.
+ */
+@Composable
+private fun SwipeEssentialsGrid(
+    tabs: List<ZenSpaces.ZenTab>,
+    columns: EssentialsColumns,
+    spaces: List<ZenSpaces.ZenSpace>,
+    swipe: State<SpaceSwipePosition>,
+    systemDark: Boolean,
+    onOpenUrl: (String, String?) -> Unit,
+    onRenameTab: (String, String) -> Unit,
+) {
+    val position = swipe.value
+    val fromDark = spaces.getOrNull(position.fromIndex)?.theme?.isDarkTheme ?: systemDark
+    val toDark = spaces.getOrNull(position.toIndex)?.theme?.isDarkTheme ?: systemDark
+    val tileDark = swipeEssentialsAreDark(fromDark, toDark, position.fraction)
+    EssentialsGrid(
+        tabs = tabs,
+        columns = columns,
+        modifier = Modifier.fillMaxWidth(),
+        onOpenUrl = onOpenUrl,
+        onRenameTab = onRenameTab,
+        tileLift = zenColors(tileDark).lift,
+        tileDark = tileDark,
+    )
 }

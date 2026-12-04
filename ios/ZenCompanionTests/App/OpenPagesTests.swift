@@ -18,14 +18,30 @@ final class OpenPagesTests: XCTestCase {
     private func store(
         directory: URL? = nil,
         preferences: FakePreferences = FakePreferences(),
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        closedPages: ClosedPagesStore? = nil
     ) -> OpenPagesStore {
         OpenPagesStore(
             directory: directory ?? tempDirectory(),
             preferences: preferences,
             now: now,
+            closedPages: closedPages ?? closedStore(),
             makeModel: { MiniBrowserModel(initialURL: $0, preferences: preferences) }
         )
+    }
+
+    /// The archive's list for a test, on a file of its own so no test writes
+    /// the reader's own.
+    private func closedStore() -> ClosedPagesStore {
+        ClosedPagesStore(fileURL: tempFile(), saveDelay: .zero)
+    }
+
+    private func tempFile() -> URL {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent("closed-pages.json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        return file
     }
 
     private func choosing() -> FakePreferences {
@@ -358,6 +374,72 @@ final class OpenPagesTests: XCTestCase {
         XCTAssertTrue(page.isKept)
     }
 
+    // MARK: - A new page left without an address
+
+    func testCancellingANewPagesAddressPutsThePageBeforeBack() {
+        let pages = store()
+        let first = pages.open(url: a)
+        let blank = pages.open(url: nil)
+
+        XCTAssertEqual(pages.emptyAddressEnding(of: blank.id), .back(previousID: first.id))
+
+        pages.endEmptyAddress(blank.id)
+
+        XCTAssertNil(pages.page(blank.id), "The empty tab goes")
+        XCTAssertEqual(pages.activeID, first.id, "The page that was there comes back")
+    }
+
+    func testANewPageAloneEndsItsEditAtTheOverview() {
+        let pages = store()
+        let blank = pages.open(url: nil)
+
+        XCTAssertEqual(pages.emptyAddressEnding(of: blank.id), .overview)
+
+        let left = pages.endEmptyAddress(blank.id)
+
+        XCTAssertNil(left, "The overview takes its place")
+        XCTAssertNil(pages.activeID)
+        XCTAssertTrue(pages.pages.isEmpty)
+    }
+
+    func testCancellingALoadedPagesAddressKeepsThePage() {
+        let pages = store()
+        _ = pages.open(url: a)
+        let loaded = pages.open(url: b)
+
+        XCTAssertNil(pages.emptyAddressEnding(of: loaded.id))
+
+        let left = pages.endEmptyAddress(loaded.id)
+
+        XCTAssertEqual(left?.id, loaded.id)
+        XCTAssertEqual(pages.activeID, loaded.id)
+        XCTAssertEqual(pages.pages.count, 2)
+    }
+
+    func testAPageWrittenWithoutAnAddressIsNotWrittenOrRestored() throws {
+        let directory = tempDirectory()
+        let pages = store(directory: directory)
+        let blank = pages.open(url: nil)
+        // Even marked to stay, it has nothing to reopen.
+        blank.keptAt = Date()
+        pages.writeKeptPages()
+
+        XCTAssertTrue(store(directory: directory).pages.isEmpty)
+
+        // A file from an older build may hold one anyway.
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = Date().timeIntervalSinceReferenceDate
+        let written = """
+        [{"id":"gone","url":null,"title":"","keptAt":\(now),"lastUsedAt":\(now)},
+         {"id":"kept","url":"https://a.example/","title":"A","keptAt":\(now),"lastUsedAt":\(now)}]
+        """
+        try Data(written.utf8).write(to: directory.appendingPathComponent("pages.json"), options: .atomic)
+
+        let reopened = store(directory: directory)
+        XCTAssertEqual(reopened.pages.map(\.url), [a])
+        XCTAssertEqual(reopened.pages.map(\.id), ["kept"])
+    }
+
     // MARK: - Closing by themselves
 
     func testKeptPagesCloseAfterTheChosenPeriod() {
@@ -420,6 +502,29 @@ final class OpenPagesTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
+    // MARK: - Last tab
+
+    func testReopenLastUsedBringsBackThePageOnScreenLast() {
+        let directory = tempDirectory()
+        let pages = store(directory: directory)
+        pages.open(url: a, title: "A")
+        pages.open(url: b, title: "B")
+        pages.endBrowserSession()
+        XCTAssertNil(pages.activeID)
+
+        let reopened = store(directory: directory)
+
+        XCTAssertTrue(reopened.reopenLastUsed())
+        XCTAssertEqual(reopened.active?.url, b, "the page used last is the one that comes back")
+    }
+
+    func testReopenLastUsedLeavesTheTabSwitcherWhenNoPageStayed() {
+        let pages = store()
+
+        XCTAssertFalse(pages.reopenLastUsed())
+        XCTAssertNil(pages.activeID)
+    }
+
     // MARK: - Previews and history
 
     /// A history of its own, so a recorded visit does not reach the app's file.
@@ -438,6 +543,7 @@ final class OpenPagesTests: XCTestCase {
             directory: tempDirectory(),
             preferences: preferences,
             now: Date.init,
+            closedPages: closedStore(),
             makeModel: {
                 MiniBrowserModel(initialURL: $0, preferences: preferences, history: history)
             }
@@ -497,6 +603,33 @@ final class OpenPagesTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(500))
     }
 
+    // MARK: - Saving while the browser stays up
+
+    func testSavingStayingPagesKeepsThePageOnScreenAndSavesIt() {
+        let directory = tempDirectory()
+        let pages = store(directory: directory)
+        let page = pages.open(url: a, title: "A")
+
+        pages.saveStayingPages()
+
+        XCTAssertEqual(pages.activeID, page.id, "The page on screen stays the current one")
+        XCTAssertNotNil(page.model.webView, "It is not put to sleep like a closing browser would")
+        XCTAssertTrue(page.isKept, "With every page kept, a web page would stay")
+        XCTAssertEqual(store(directory: directory).pages.map(\.url), [a], "And it is saved as such")
+    }
+
+    func testSavingStayingPagesKeepsNothingWhenOnlyChosenPagesStay() {
+        let directory = tempDirectory()
+        let pages = store(directory: directory, preferences: choosing())
+        let page = pages.open(url: a, title: "A")
+
+        pages.saveStayingPages()
+
+        XCTAssertEqual(pages.activeID, page.id)
+        XCTAssertFalse(page.isKept)
+        XCTAssertTrue(store(directory: directory).pages.isEmpty)
+    }
+
     /// A private link preview shares its opener's store: the store is in use
     /// while the preview is up, and goes with the preview.
     func testAPrivatePreviewKeepsItsStoreUntilItEnds() {
@@ -517,5 +650,18 @@ final class OpenPagesTests: XCTestCase {
 
         pages.endPeek()
         XCTAssertFalse(PrivateBrowsing.holds(id), "The store went with the preview")
+    }
+
+    /// The X on a new tab drops the keyboard before the slide starts. The
+    /// reverse order is what left the keyboard up until the slide finished.
+    func testTheKeyboardLetsGoBeforeThePageSlidesBack() {
+        var events: [String] = []
+
+        NewTabCloseTransition.run(
+            resign: { events.append("resign") },
+            slide: { events.append("slide") }
+        )
+
+        XCTAssertEqual(events, ["resign", "slide"])
     }
 }

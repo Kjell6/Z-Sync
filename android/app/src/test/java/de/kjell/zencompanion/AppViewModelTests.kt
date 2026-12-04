@@ -8,11 +8,12 @@ import de.kjell.zencompanion.data.AppEvents
 import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.DemoCatalog
 import de.kjell.zencompanion.data.EssentialsColumns
+import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.KeptPageLifetime
+import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SnapshotCache
-import de.kjell.zencompanion.data.ToolbarPlacement
 import de.kjell.zencompanion.data.WhatsNewRepository
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.ReceivedTab
@@ -389,104 +390,136 @@ class AppViewModelTests {
         assertEquals(SaveKind.PINNED, repository.load().saveKind)
     }
 
-    @Test
-    fun toolbarPlacementPersistsThroughPreferencesRepository() {
-        val repository = AndroidPreferencesRepository(context)
-
-        assertEquals(ToolbarPlacement.BOTTOM, repository.load().toolbarPlacement)
-
-        repository.setToolbarPlacement(ToolbarPlacement.BOTTOM)
-        assertEquals(ToolbarPlacement.BOTTOM, repository.load().toolbarPlacement)
-
-        repository.setToolbarPlacement(ToolbarPlacement.TOP)
-        assertEquals(ToolbarPlacement.TOP, repository.load().toolbarPlacement)
-    }
-
-    @Test
-    fun toolbarPlacementFromStorageIgnoresUnknownValue() {
-        assertEquals(ToolbarPlacement.BOTTOM, ToolbarPlacement.fromStorage(null))
-        assertEquals(ToolbarPlacement.BOTTOM, ToolbarPlacement.fromStorage("sideways"))
-        assertEquals(ToolbarPlacement.BOTTOM, ToolbarPlacement.fromStorage("bottom"))
-    }
-
     private fun oneSpaceBrowser() = FakeBrowserRepository(
         snapshot = ZenSpaces.ZenSnapshot(
             listOf(ZenSpaces.ZenSpace("s1", "One", null, null, null, emptyList())),
         ),
     )
 
-    private fun searchPreferences(enabled: Boolean = true) =
-        FakePreferencesRepository().apply { state = state.copy(openIntoSearch = enabled) }
+    private fun launchPreferences(destination: LaunchDestination) =
+        FakePreferencesRepository().apply { state = state.copy(launchDestination = destination) }
 
     @Test
-    fun openIntoSearchAsksOncePerTripToTheForeground() = runTest(mainDispatcherRule.testDispatcher) {
-        val vm = newViewModel(browser = oneSpaceBrowser(), preferences = searchPreferences())
+    fun newSearchAsksOnceOnAColdStart() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = newViewModel(browser = oneSpaceBrowser(), preferences = launchPreferences(LaunchDestination.SEARCH))
         vm.completeSignIn(snapshot())
         advanceUntilIdle()
 
         vm.appCameToForeground()
-        assertEquals(true, vm.searchOnOpenPending.value)
-        vm.consumeSearchOnOpen()
+        assertEquals(LaunchDestination.SEARCH, vm.launchPending.value)
+        vm.consumeLaunchDestination()
 
         // A config change or a second start without leaving: no new tab.
         vm.appCameToForeground()
-        assertEquals(false, vm.searchOnOpenPending.value)
-
-        vm.appWentToBackground()
-        vm.appCameToForeground()
-        assertEquals(true, vm.searchOnOpenPending.value)
+        assertNull(vm.launchPending.value)
     }
 
     @Test
-    fun openIntoSearchStaysOnSpacesWhenOff() = runTest(mainDispatcherRule.testDispatcher) {
-        val vm = newViewModel(browser = oneSpaceBrowser(), preferences = searchPreferences(enabled = false))
+    fun leavingAndReturningDoesNotAskAgain() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = newViewModel(browser = oneSpaceBrowser(), preferences = launchPreferences(LaunchDestination.SEARCH))
         vm.completeSignIn(snapshot())
         advanceUntilIdle()
 
         vm.appCameToForeground()
-        vm.appWentToBackground()
-        vm.appCameToForeground()
+        assertEquals(LaunchDestination.SEARCH, vm.launchPending.value)
+        vm.consumeLaunchDestination()
 
-        assertEquals(false, vm.searchOnOpenPending.value)
+        // Back from the background is not a cold start: the app stays where
+        // the reader left it.
+        vm.appCameToForeground()
+        assertNull(vm.launchPending.value)
     }
 
     @Test
-    fun openIntoSearchOpensSignedOut() = runTest(mainDispatcherRule.testDispatcher) {
+    fun tabsAskForNothing() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = newViewModel(browser = oneSpaceBrowser(), preferences = launchPreferences(LaunchDestination.TABS))
+        vm.completeSignIn(snapshot())
+        advanceUntilIdle()
+
+        vm.appCameToForeground()
+        assertNull(vm.launchPending.value)
+    }
+
+    @Test
+    fun lastTabAsksForTheLastTab() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = newViewModel(browser = oneSpaceBrowser(), preferences = launchPreferences(LaunchDestination.LAST_TAB))
+        vm.completeSignIn(snapshot())
+        advanceUntilIdle()
+
+        vm.appCameToForeground()
+        assertEquals(LaunchDestination.LAST_TAB, vm.launchPending.value)
+        vm.consumeLaunchDestination()
+
+        vm.appCameToForeground()
+        assertNull(vm.launchPending.value)
+    }
+
+    @Test
+    fun lastTabSignedOutAsksForTheLastTab() = runTest(mainDispatcherRule.testDispatcher) {
+        // The pages belong to the phone, not the account: the last tab comes
+        // back signed out too. No pages is the tab switcher, which is nothing
+        // extra to do.
+        val vm = newViewModel(preferences = launchPreferences(LaunchDestination.LAST_TAB))
+
+        vm.appCameToForeground()
+        assertEquals(LaunchDestination.LAST_TAB, vm.launchPending.value)
+    }
+
+    @Test
+    fun newSearchOpensSignedOut() = runTest(mainDispatcherRule.testDispatcher) {
         // No account and no spaces: the signed-out home still opens the search
-        // tab, once per trip to the foreground.
-        val vm = newViewModel(preferences = searchPreferences())
+        // tab, once per cold start.
+        val vm = newViewModel(preferences = launchPreferences(LaunchDestination.SEARCH))
 
         vm.appCameToForeground()
-        assertEquals(true, vm.searchOnOpenPending.value)
-        vm.consumeSearchOnOpen()
+        assertEquals(LaunchDestination.SEARCH, vm.launchPending.value)
+        vm.consumeLaunchDestination()
 
         vm.appCameToForeground()
-        assertEquals(false, vm.searchOnOpenPending.value)
-
-        vm.appWentToBackground()
-        vm.appCameToForeground()
-        assertEquals(true, vm.searchOnOpenPending.value)
+        assertNull(vm.launchPending.value)
     }
 
     @Test
-    fun openIntoSearchWaitsForSpacesWhenSignedIn() = runTest(mainDispatcherRule.testDispatcher) {
+    fun newSearchWithoutSpacesSignedInAsksForNothing() = runTest(mainDispatcherRule.testDispatcher) {
         val browser = FakeBrowserRepository()
-        val vm = newViewModel(browser = browser, preferences = searchPreferences())
+        val vm = newViewModel(browser = browser, preferences = launchPreferences(LaunchDestination.SEARCH))
         vm.completeSignIn(snapshot())
         advanceUntilIdle()
 
-        // First launch after sign-in: the screen starts before any spaces load.
+        // The launch is considered once: signed in without a space to pin into
+        // yet, it stays on the tab switcher rather than opening late.
         vm.appCameToForeground()
-        assertEquals(false, vm.searchOnOpenPending.value)
+        assertNull(vm.launchPending.value)
 
         browser.snapshot = ZenSpaces.ZenSnapshot(
             listOf(ZenSpaces.ZenSpace("s1", "One", null, null, null, emptyList())),
         )
         vm.reload()
         advanceUntilIdle()
-        vm.appWentToBackground()
         vm.appCameToForeground()
-        assertEquals(true, vm.searchOnOpenPending.value)
+        assertNull(vm.launchPending.value)
+    }
+
+    @Test
+    fun spacesAsksForSpacesSignedIn() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = newViewModel(browser = oneSpaceBrowser(), preferences = launchPreferences(LaunchDestination.SPACES))
+        vm.completeSignIn(snapshot())
+        advanceUntilIdle()
+
+        vm.appCameToForeground()
+        assertEquals(LaunchDestination.SPACES, vm.launchPending.value)
+        vm.consumeLaunchDestination()
+
+        vm.appCameToForeground()
+        assertNull(vm.launchPending.value)
+    }
+
+    @Test
+    fun spacesFallsBackToTheTabSwitcherSignedOut() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = newViewModel(preferences = launchPreferences(LaunchDestination.SPACES))
+
+        vm.appCameToForeground()
+        assertNull(vm.launchPending.value)
     }
 
     @Test
@@ -548,6 +581,53 @@ class AppViewModelTests {
         vm.selectSpace(3)
         assertEquals(0, vm.browser.value.selectedIndex)
         assertNull(browser.lastSpace)
+    }
+
+    @Test
+    fun relaunchRestoresTheLastSpaceFromTheCache() {
+        AccountStore.save(context, snapshot())
+        val browser = FakeBrowserRepository(snapshot = ZenSpaces.ZenSnapshot(threeSpaces()))
+        browser.lastSpace = "c"
+
+        // Constructing the view model is the relaunch: the cache and the
+        // persisted id are read before the drawer is ever drawn.
+        val vm = newViewModel(browser = browser)
+
+        assertEquals(2, vm.browser.value.selectedIndex)
+    }
+
+    @Test
+    fun relaunchWithAGoneLastSpaceShowsTheFirst() {
+        AccountStore.save(context, snapshot())
+        val browser = FakeBrowserRepository(snapshot = ZenSpaces.ZenSnapshot(threeSpaces()))
+        browser.lastSpace = "gone"
+
+        val vm = newViewModel(browser = browser)
+
+        assertEquals(0, vm.browser.value.selectedIndex)
+    }
+
+    @Test
+    fun refreshWithNoCacheYetRestoresTheLastSpace() = runTest(mainDispatcherRule.testDispatcher) {
+        val browser = FakeBrowserRepository(snapshot = ZenSpaces.ZenSnapshot(threeSpaces()))
+        browser.lastSpace = "b"
+        val vm = newViewModel(browser = browser)
+
+        vm.completeSignIn(snapshot())
+        advanceUntilIdle()
+
+        assertEquals(1, vm.browser.value.selectedIndex)
+    }
+
+    private fun threeSpaces() = listOf("a", "b", "c").map { id ->
+        ZenSpaces.ZenSpace(
+            id = id,
+            name = id.uppercase(),
+            icon = null,
+            containerGuid = null,
+            theme = null,
+            pinned = emptyList(),
+        )
     }
 
     @Test
@@ -1046,12 +1126,12 @@ private class FakePreferencesRepository : PreferencesRepository {
         state = state.copy(saveKind = kind)
     }
 
-    override fun setToolbarPlacement(placement: ToolbarPlacement) {
-        state = state.copy(toolbarPlacement = placement)
+    override fun setLaunchDestination(destination: LaunchDestination) {
+        state = state.copy(launchDestination = destination)
     }
 
-    override fun setOpenIntoSearch(enabled: Boolean) {
-        state = state.copy(openIntoSearch = enabled)
+    override fun setSpacesFullScreen(enabled: Boolean) {
+        state = state.copy(spacesFullScreen = enabled)
     }
 
     override fun setKeepOnlyChosenPages(enabled: Boolean) {
@@ -1064,6 +1144,18 @@ private class FakePreferencesRepository : PreferencesRepository {
 
     override fun setKeptPageLifetime(lifetime: KeptPageLifetime) {
         state = state.copy(keptPageLifetime = lifetime)
+    }
+
+    override fun setForceDark(enabled: Boolean) {
+        state = state.copy(forceDark = enabled)
+    }
+
+    override fun setForceDarkSchedule(schedule: ForceDarkSchedule) {
+        state = state.copy(forceDarkSchedule = schedule)
+    }
+
+    override fun setBrowserMinimalMode(enabled: Boolean) {
+        state = state.copy(browserMinimalMode = enabled)
     }
 
     override fun syncSetupHintDismissed(): Boolean = syncSetupDismissedFlag

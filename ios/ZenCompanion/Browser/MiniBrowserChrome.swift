@@ -225,7 +225,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// The glyphs grow with their buttons.
     private var glyphSize: CGFloat { overviewShown ? 19 : 18 }
     /// Menu tiles keep the app's own tile corner.
-    private let tileRadius: CGFloat = Palette.liftCornerRadius
 
     private var motion: Animation {
         reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.24, dampingFraction: 0.82)
@@ -887,7 +886,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 zoomRow
             }
             .padding(.horizontal, 14)
-            .liftCard(scheme)
+            .menuCard(scheme)
 
             // Site settings and downloads: one destination each, in one card,
             // with the same divider the tools card uses between its rows.
@@ -896,11 +895,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 rowDivider
                 downloadsRow
             }
-            .liftCard(scheme)
+            .menuCard(scheme)
 
             if canSendToDevice {
                 sendToDeviceRow
-                    .liftCard(scheme)
+                    .menuCard(scheme)
             }
 
             actionRow
@@ -1000,7 +999,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
         .frame(minHeight: 44)
         .padding(.horizontal, 14)
-        .liftCard(scheme)
+        .menuCard(scheme)
     }
 
     @ViewBuilder
@@ -1049,11 +1048,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .foregroundStyle(ink.opacity(0.85))
         .frame(maxWidth: .infinity)
         .frame(height: 60)
-        .background(
-            Palette.lift(scheme),
-            in: RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
-        )
-        .glassRim(cornerRadius: tileRadius)
+        .menuCard(scheme)
     }
 
     /// With "Keep only chosen pages" on: keeps this page. Tap Kept to let it go.
@@ -1308,7 +1303,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(CardPressStyle())
-        .liftCard(scheme)
+        .menuCard(scheme)
     }
 
     private var siteSettingsRow: some View {
@@ -2282,5 +2277,17 @@ private struct ScrollsWhenTall<Content: View>: View {
             .scrollBounceBehavior(.basedOnSize)
             .defaultScrollAnchor(anchor)
         }
+    }
+}
+
+
+private extension View {
+    /// A card or tile inside the page menu: a flat grey fill on a big
+    /// continuous corner, with no rim, over the menu's glass.
+    func menuCard(_ scheme: ColorScheme) -> some View {
+        background(
+            scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+        )
     }
 }

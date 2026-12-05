@@ -16,6 +16,12 @@ enum MiniBrowserChromeMetrics {
     static let rowSpacing: CGFloat = 8
     /// The dock row. The side buttons are square at this size.
     static let dockHeight: CGFloat = 44
+    /// The menu's nav row in minimal mode: a touch taller than the bar
+    /// itself, so the pill has the air the rows around it have.
+    static let menuNavBarHeight: CGFloat = 50
+    /// How far the menu's rows reach past the nav row's glass: the pill sits
+    /// a little narrower than the options, so it reads as its own row.
+    static let menuNavBarSpread: CGFloat = 2
     /// The same row over the overview, where the buttons are all there is.
     static let overviewDockHeight: CGFloat = 48
     /// How much further up the dock sits over the overview.
@@ -750,16 +756,18 @@ struct MiniBrowserChrome<NavBar: View>: View {
             }
             if hidesTopBar {
                 menuNavigationRow
-                    .padding(.top, 8)
+                    .padding(.top, 14)
             }
         }
         .padding(14)
     }
 
     /// The page menu's last row in minimal mode: the same navigation row the
-    /// top bar would show. Back, forward and reload do their thing and close
-    /// the menu; the address closes it and opens the editor in its usual
-    /// place, where the suggestions are anchored, never inside the panel.
+    /// top bar would show, a touch taller and sitting a little narrower than
+    /// the menu's rows, so the pill reads as its own row rather than one of
+    /// the options. Back, forward and reload do their thing and close the
+    /// menu; the address closes it and opens the editor in its usual place,
+    /// where the suggestions are anchored, never inside the panel.
     private var menuNavigationRow: some View {
         let back = model.canGoBack || pages.active?.openerID != nil
         return BrowserNavigationBar(
@@ -791,8 +799,12 @@ struct MiniBrowserChrome<NavBar: View>: View {
             onReload: {
                 if model.isLoading { model.stopLoading() } else { model.reload() }
                 withAnimation(motion) { model.collapseMenu() }
-            }
+            },
+            height: MiniBrowserChromeMetrics.menuNavBarHeight
         )
+        // Inside the panel's inset, so the pill sits a little narrower than
+        // the menu's rows while keeping the taller height.
+        .padding(.horizontal, MiniBrowserChromeMetrics.menuNavBarSpread)
     }
 
     /// The menu's second page. Its header is a quiet inline nav bar: the
@@ -1558,6 +1570,9 @@ struct BrowserNavigationControls: View {
     var onForward: () -> Void
     var onAddress: () -> Void
     var onReload: () -> Void
+    /// The row's height: the bar's own, or taller in the menu, where the
+    /// buttons fill the row instead of sitting in a fixed slot.
+    var height: CGFloat = MiniBrowserChromeMetrics.navBarHeight
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.browserInk) private var inkOverride
@@ -1570,7 +1585,7 @@ struct BrowserNavigationControls: View {
     static let glyphSpacing: CGFloat = 2
     static let glyphSlot: CGFloat = 44
 
-    private var barHeight: CGFloat { MiniBrowserChromeMetrics.navBarHeight }
+    private var barHeight: CGFloat { height }
 
     /// Back and forward, each only when it is shown.
     static func leadingInset(back: Bool, forward: Bool) -> CGFloat {
@@ -1627,7 +1642,7 @@ struct BrowserNavigationControls: View {
                 .frame(width: 32, height: barHeight - 8)
                 // The glyph keeps its slot; the button around it takes the
                 // platform's least touch target, filling the bar's height.
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 44, minHeight: barHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(GlyphPressStyle())
@@ -1660,6 +1675,10 @@ struct BrowserNavigationBar: View {
     var onForward: () -> Void
     var onAddress: () -> Void
     var onReload: () -> Void
+    /// The pill's height: the bar's own 44, or a touch taller as the page
+    /// menu's last row in minimal mode, where the pill should read as its
+    /// own row rather than a copy of the bar above.
+    var height: CGFloat = MiniBrowserChromeMetrics.navBarHeight
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.browserInk) private var inkOverride
@@ -1667,7 +1686,7 @@ struct BrowserNavigationBar: View {
     private var ink: Color { inkOverride ?? Palette.ink(scheme) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var barHeight: CGFloat { MiniBrowserChromeMetrics.navBarHeight }
+    private var barHeight: CGFloat { height }
 
     var body: some View {
         BrowserNavigationControls(
@@ -1679,7 +1698,8 @@ struct BrowserNavigationBar: View {
             onBack: onBack,
             onForward: onForward,
             onAddress: onAddress,
-            onReload: onReload
+            onReload: onReload,
+            height: height
         )
         .padding(.horizontal, BrowserNavigationControls.barPadding)
         .frame(height: barHeight)

@@ -206,8 +206,7 @@ internal fun ZenMenuGroup(
         // The app's own surface container (never the baseline M3 purple-grey)
         // plus the hairline rim every popup card draws — or, on a glass panel,
         // the flat Settings card fill and no rim at all.
-        containerColor = card?.containerColor ?: MaterialTheme.colorScheme.surfaceContainer,
-        border = if (card != null) null else liftBorder(),
+        containerColor = card?.containerColor ?: MaterialTheme.colorScheme.surfaceContainerLow,
         // A card's rows go edge to edge, the way a Settings card's rows do.
         contentPadding = if (card != null) {
             PaddingValues(0.dp)
@@ -327,21 +326,6 @@ internal fun zenMenuItemColors(
  * sets, so it would land on the baseline purple; this keeps the app's primary.
  */
 @Composable
-internal fun zenSelectableMenuItemColors(): SelectableMenuItemColors {
-    val scheme = MaterialTheme.colorScheme
-    val disabled = scheme.onSurface.copy(alpha = 0.38f)
-    return MenuDefaults.selectableItemColors(
-        textColor = scheme.onSurface,
-        containerColor = Color.Transparent,
-        leadingIconColor = scheme.onSurfaceVariant,
-        trailingContentColor = scheme.onSurfaceVariant,
-        selectedTextColor = scheme.primary,
-        selectedContainerColor = scheme.primary.copy(alpha = 0.12f),
-        selectedLeadingIconColor = scheme.primary,
-        selectedTrailingContentColor = scheme.primary,
-        disabledTextColor = disabled,
-        disabledContainerColor = Color.Transparent,
-        disabledLeadingIconColor = disabled,
-        disabledTrailingContentColor = disabled,
-    )
-}
+internal fun zenSelectableMenuItemColors(): SelectableMenuItemColors =
+    // The scheme now defines every role, so the Expressive default is the brand's.
+    MenuDefaults.selectableItemColors()

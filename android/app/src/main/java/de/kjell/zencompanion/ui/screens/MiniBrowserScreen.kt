@@ -2667,13 +2667,11 @@ private fun PageStack(
         // The screen leaving ends the video's full screen with it.
         onDispose { PictureInPicture.fullscreenChanged(false) }
     }
-    // A blank page is the bare plate, in the app's paper: the same background
-    // the Settings sheet uses, not a darker version of it.
-    val surface = MaterialTheme.colorScheme.surface
     val pageCorners = RoundedCornerShape(28.dp)
 
-    // What waits past the last page: not a page yet, so it does not pretend to
-    // be one. A blank sheet grows up as the finger pulls it in.
+    // What waits past the last page: the tab switcher's fog, the same a new
+    // tab shows once it is there, so pulling one in is no colour change (iOS
+    // `newPagePeek`). It grows up as the finger pulls it in.
     if (offersNewPage) {
         Box(
             Modifier
@@ -2688,7 +2686,7 @@ private fun PageStack(
                     shape = pageCorners
                     clip = true
                 }
-                .background(surface),
+                .nebelwaldBackground(),
         )
     }
 

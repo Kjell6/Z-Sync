@@ -38,6 +38,10 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -302,18 +306,23 @@ fun SettingsSheet(
             }
         }
 
+        Column(Modifier.settingsSheetPage()) {
+            SettingsTopBar(
+                title = stringResource(R.string.settings_title),
+                onBack = null,
+                onDone = onDone,
+            )
         Column(
             Modifier
-                .settingsSheetPage()
+                .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = 16.dp)
                 .padding(
                     top = SheetContentTopSpacing,
                     bottom = SheetContentBottomSpacing,
                 ),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            SettingsSheetHeader(onDone = onDone)
 
             SettingsZenSyncEntry(onOpen = { page = SettingsPage.ZEN_SYNC })
 
@@ -352,36 +361,47 @@ fun SettingsSheet(
 
             SettingsFooter()
         }
+        }
     }
 }
 
+/**
+ * The sheet's native top app bar: back on a sub-page, the title, and close.
+ * Transparent on the sheet, with no insets of its own (the sheet has them).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsSheetHeader(onDone: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 4.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.settings_title),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        IconButton(
-            onClick = onDone,
-            shapes = IconButtonDefaults.shapes(),
-            modifier = Modifier.padding(end = 4.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Close,
-                contentDescription = stringResource(R.string.common_done),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+private fun SettingsTopBar(
+    title: String,
+    onBack: (() -> Unit)?,
+    onDone: () -> Unit,
+) {
+    TopAppBar(
+        title = { Text(title) },
+        navigationIcon = {
+            if (onBack != null) {
+                IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = stringResource(R.string.common_back),
+                    )
+                }
+            }
+        },
+        actions = {
+            IconButton(onClick = onDone, shapes = IconButtonDefaults.shapes()) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = stringResource(R.string.common_done),
+                )
+            }
+        },
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = Color.Transparent,
+            scrolledContainerColor = Color.Transparent,
+        ),
+    )
 }
 
 /**
@@ -405,14 +425,12 @@ private fun SettingsAccountCard(
                     Icon(
                         imageVector = Icons.Outlined.Person,
                         contentDescription = null,
-                        modifier = Modifier.size(22.dp),
                     )
                 },
                 trailingContent = {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp),
                     )
                 },
             )
@@ -444,7 +462,6 @@ private fun SettingsAccountCard(
                     Icon(
                         imageVector = Icons.Outlined.Person,
                         contentDescription = null,
-                        modifier = Modifier.size(22.dp),
                     )
                 },
             )
@@ -453,10 +470,10 @@ private fun SettingsAccountCard(
         FilledTonalIconButton(
             onClick = onSignOut,
             // Same corner as the account card beside it.
-            shapes = IconButtonDefaults.shapes(shape = RoundedCornerShape(ZenListCardCorner)),
+            shapes = IconButtonDefaults.shapes(),
             colors = IconButtonDefaults.filledTonalIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
-                contentColor = MaterialTheme.colorScheme.error,
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
             ),
             modifier = Modifier
                 .width(56.dp)
@@ -488,14 +505,12 @@ private fun SettingsZenSyncEntry(onOpen: () -> Unit) {
                 Icon(
                     imageVector = Icons.Outlined.Person,
                     contentDescription = null,
-                    modifier = Modifier.size(22.dp),
                 )
             },
             trailingContent = {
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     contentDescription = null,
-                    modifier = Modifier.size(20.dp),
                 )
             },
         )
@@ -531,9 +546,9 @@ private fun SettingsZenSyncBody(
         )
         Text(
             text = stringResource(R.string.home_disclaimer),
-            style = ZenType.rounded(12, FontWeight.Normal),
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.padding(start = 4.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp),
         )
     }
 
@@ -610,7 +625,6 @@ private fun SettingsSaveKindCard(
                         Icon(
                             imageVector = Icons.Outlined.PushPin,
                             contentDescription = null,
-                            modifier = Modifier.size(22.dp),
                         )
                     },
                     trailingContent = {
@@ -619,7 +633,6 @@ private fun SettingsSaveKindCard(
                             Icon(
                                 imageVector = Icons.Outlined.ArrowDropDown,
                                 contentDescription = null,
-                                modifier = Modifier.size(20.dp),
                             )
                         }
                     },
@@ -657,9 +670,9 @@ private fun SettingsSaveKindCard(
         if (normalTabsCapability == ZenSpaces.NormalTabsCapability.DISABLED) {
             Text(
                 text = stringResource(R.string.settings_save_kind_normal_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = LocalZenColors.current.ink.copy(alpha = 0.45f),
-                modifier = Modifier.padding(start = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
     }
@@ -693,7 +706,6 @@ private fun SettingsLaunchDestinationRow(
                 Icon(
                     imageVector = Icons.Outlined.Home,
                     contentDescription = null,
-                    modifier = Modifier.size(22.dp),
                 )
             },
             trailingContent = {
@@ -702,7 +714,6 @@ private fun SettingsLaunchDestinationRow(
                     Icon(
                         imageVector = Icons.Outlined.ArrowDropDown,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp),
                     )
                 }
             },
@@ -759,55 +770,21 @@ private fun SettingsSubpage(
     onDone: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    Column(
-        Modifier
-            .settingsSheetPage()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
-            .padding(
-                top = SheetContentTopSpacing,
-                bottom = SheetContentBottomSpacing,
-            ),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 4.dp),
+    Column(Modifier.settingsSheetPage()) {
+        SettingsTopBar(title = title, onBack = onBack, onDone = onDone)
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(
+                    top = SheetContentTopSpacing,
+                    bottom = SheetContentBottomSpacing,
+                ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            IconButton(
-                onClick = onBack,
-                shapes = IconButtonDefaults.shapes(),
-                modifier = Modifier.padding(end = 4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = stringResource(R.string.common_back),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                onClick = onDone,
-                shapes = IconButtonDefaults.shapes(),
-                modifier = Modifier.padding(end = 4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = stringResource(R.string.common_done),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            content()
         }
-
-        content()
     }
 }
 

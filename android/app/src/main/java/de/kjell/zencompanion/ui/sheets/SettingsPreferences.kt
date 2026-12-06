@@ -38,6 +38,14 @@ import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material.icons.outlined.CallToAction
+import androidx.compose.material.icons.outlined.TableRows
+import androidx.compose.material.icons.outlined.ViewCarousel
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -97,9 +105,9 @@ import de.kjell.zencompanion.ui.theme.ZenType
 internal fun SettingsSectionLabel(text: String) {
     Text(
         text = text,
-        style = ZenType.rounded(13.5f, FontWeight.SemiBold),
-        color = LocalZenColors.current.ink.copy(alpha = 0.62f),
-        modifier = Modifier.padding(start = 4.dp),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, top = 8.dp),
     )
 }
 
@@ -227,9 +235,9 @@ internal fun SettingsTranslationBody() {
 
     Text(
         text = stringResource(R.string.settings_translation_footer),
-        style = ZenType.rounded(13, FontWeight.Normal),
-        color = LocalZenColors.current.ink.copy(alpha = 0.6f),
-        modifier = Modifier.padding(start = 4.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp),
     )
 }
 
@@ -314,21 +322,17 @@ internal fun SettingsTabsBody(
             SettingsSectionLabel(stringResource(R.string.settings_layout_section))
 
             ZenListGroup {
-                ZenListItem(
-                    headline = stringResource(R.string.settings_tab_layout),
-                    supportingText = stringResource(R.string.settings_tab_layout_subtitle),
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.ViewAgenda,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    },
-                )
-                SettingsTabLayoutPicker(
-                    selected = preferences.tabLayout,
-                    onSelect = onSetTabLayout,
-                )
+                Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                    ZenListItem(
+                        headline = stringResource(R.string.settings_tab_layout),
+                        supportingText = stringResource(R.string.settings_tab_layout_subtitle),
+                        leadingContent = { Icon(Icons.Outlined.ViewAgenda, contentDescription = null) },
+                    )
+                    SettingsTabLayoutPicker(
+                        selected = preferences.tabLayout,
+                        onSelect = onSetTabLayout,
+                    )
+                }
             }
         }
 
@@ -648,7 +652,6 @@ internal fun SettingsNavRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(22.dp),
             )
         },
         trailingContent = {
@@ -704,214 +707,102 @@ internal fun SettingsEssentialsColumnsRow(
 }
 
 /**
- * Controls: the title in row type, then two phone silhouettes. Standard shows
- * two bars at the bottom; Minimal keeps only the lower dock. The choice is a
- * radio: a check dot under the selected phone.
+ * Controls: one segment with the row's title and a connected Material 3
+ * Expressive button group underneath, one toggle per mode.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SettingsControlsPicker(
     selected: BrowserControlsMode,
     onSelect: (BrowserControlsMode) -> Unit,
 ) {
-    Text(
-        text = stringResource(R.string.settings_controls),
-        style = ZenType.rounded(16, FontWeight.Medium),
-        color = MaterialTheme.colorScheme.onSurface,
-        // The same left edge the row labels use, without an icon.
-        modifier = Modifier.padding(start = 16.dp, top = 11.dp),
-    )
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        BrowserControlsMode.entries.forEach { mode ->
-            SettingsChoice(
-                label = stringResource(
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        ZenListItem(
+            headline = stringResource(R.string.settings_controls),
+            leadingContent = { Icon(Icons.Outlined.TableRows, contentDescription = null) },
+        )
+        SettingsConnectedChoice(
+            options = BrowserControlsMode.entries,
+            selected = selected,
+            onSelect = onSelect,
+            label = { mode ->
+                stringResource(
                     if (mode == BrowserControlsMode.STANDARD) {
                         R.string.settings_controls_standard
                     } else {
                         R.string.settings_controls_minimal
                     },
-                ),
-                selected = mode == selected,
-                onClick = { onSelect(mode) },
-                modifier = Modifier.weight(1f),
-            ) {
-                PhoneSilhouette(standard = mode == BrowserControlsMode.STANDARD, selected = mode == selected)
-            }
-        }
+                )
+            },
+            icon = { mode ->
+                if (mode == BrowserControlsMode.STANDARD) Icons.Outlined.ViewAgenda else Icons.Outlined.CallToAction
+            },
+        )
     }
 }
 
-/** Tab layout: the same choice style as Controls, with tab-switcher previews. */
+/** Tab layout: the same connected button group as Controls. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SettingsTabLayoutPicker(
     selected: TabLayout,
     onSelect: (TabLayout) -> Unit,
 ) {
+    SettingsConnectedChoice(
+        options = TabLayout.entries,
+        selected = selected,
+        onSelect = onSelect,
+        label = { layout ->
+            stringResource(
+                if (layout == TabLayout.APP_SWITCHER) {
+                    R.string.settings_tab_layout_app_switcher
+                } else {
+                    R.string.settings_tab_layout_grid
+                },
+            )
+        },
+        icon = { layout ->
+            if (layout == TabLayout.APP_SWITCHER) Icons.Outlined.ViewCarousel else Icons.Outlined.GridView
+        },
+    )
+}
+
+/**
+ * A single choice as a connected Expressive button group: the selected toggle
+ * fills with the secondary container and rounds off fully, the rest stay
+ * tonal. One toggle per option, sharing the row's width.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun <T> SettingsConnectedChoice(
+    options: List<T>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    label: @Composable (T) -> String,
+    icon: (T) -> ImageVector,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
-        TabLayout.entries.forEach { layout ->
-            SettingsChoice(
-                label = stringResource(
-                    if (layout == TabLayout.APP_SWITCHER) {
-                        R.string.settings_tab_layout_app_switcher
-                    } else {
-                        R.string.settings_tab_layout_grid
-                    },
-                ),
-                selected = layout == selected,
-                onClick = { onSelect(layout) },
-                modifier = Modifier.weight(1f),
-            ) {
-                TabLayoutPreview(layout = layout, selected = layout == selected)
-            }
-        }
-    }
-}
-
-/** One option: an illustration, its label and the check dot underneath. */
-@Composable
-private fun SettingsChoice(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    illustration: @Composable () -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .semantics { this.selected = selected }
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        illustration()
-        Text(
-            text = label,
-            style = ZenType.rounded(11, FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        SelectionDot(selected = selected)
-    }
-}
-
-/** The 16 dp radio dot: a ring, filled with a check when chosen. */
-@Composable
-private fun SelectionDot(selected: Boolean) {
-    val zen = LocalZenColors.current
-    val accent = MaterialTheme.colorScheme.primary
-    Box(
-        modifier = Modifier
-            .size(16.dp)
-            .clip(CircleShape)
-            .background(if (selected) accent else Color.Transparent)
-            .border(
-                width = 1.4.dp,
-                color = if (selected) accent else zen.ink.copy(alpha = 0.3f),
-                shape = CircleShape,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (selected) {
-            Icon(
-                imageVector = Icons.Outlined.Check,
-                contentDescription = null,
-                tint = zen.cell,
-                modifier = Modifier.size(10.dp),
-            )
-        }
-    }
-}
-
-/** A phone outline with two bottom bars (Standard) or one dock (Minimal). */
-@Composable
-private fun PhoneSilhouette(standard: Boolean, selected: Boolean) {
-    val accent = MaterialTheme.colorScheme.primary
-    val ink = if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-    Box(
-        modifier = Modifier
-            .width(46.dp)
-            .height(72.dp)
-            .border(1.4.dp, ink, RoundedCornerShape(11.dp)),
-    ) {
-        if (standard) {
-            Box(
+        options.forEachIndexed { index, option ->
+            ToggleButton(
+                checked = option == selected,
+                onCheckedChange = { onSelect(option) },
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 6.dp, end = 6.dp, bottom = 22.dp)
-                    .fillMaxWidth()
-                    .height(10.dp)
-                    .background(ink.copy(alpha = if (selected) 1f else 0.32f), RoundedCornerShape(2.5.dp)),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(start = 6.dp, end = 6.dp, bottom = 7.dp)
-                .fillMaxWidth()
-                .height(11.dp)
-                .background(ink.copy(alpha = if (selected) 1f else 0.32f), RoundedCornerShape(2.5.dp)),
-        )
-    }
-}
-
-/** The tab switcher's two arrangements, drawn small inside the choice. */
-@Composable
-private fun TabLayoutPreview(layout: TabLayout, selected: Boolean) {
-    val zen = LocalZenColors.current
-    val accent = MaterialTheme.colorScheme.primary
-    val cardColor = zen.cell
-    val borderColor = if (selected) accent else zen.ink.copy(alpha = 0.12f)
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(62.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(zen.grouped)
-            .border(0.8.dp, borderColor, RoundedCornerShape(9.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        when (layout) {
-            TabLayout.APP_SWITCHER -> Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .weight(1f)
+                    .semantics { role = Role.RadioButton },
+                shapes = when (index) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
             ) {
-                for (index in 0..2) {
-                    val center = index == 1
-                    Box(
-                        modifier = Modifier
-                            .width(if (center) 30.dp else 26.dp)
-                            .height(if (center) 46.dp else 40.dp)
-                            .background(cardColor, RoundedCornerShape(6.dp))
-                            .border(0.6.dp, zen.ink.copy(alpha = 0.08f), RoundedCornerShape(6.dp)),
-                    )
-                }
-            }
-            TabLayout.GRID -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (row in 0..1) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (column in 0..1) {
-                            Box(
-                                modifier = Modifier
-                                    .width(30.dp)
-                                    .height(17.dp)
-                                    .background(cardColor, RoundedCornerShape(4.dp))
-                                    .border(0.6.dp, zen.ink.copy(alpha = 0.08f), RoundedCornerShape(4.dp)),
-                            )
-                        }
-                    }
-                }
+                Icon(icon(option), contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(label(option), maxLines = 1)
             }
         }
     }
@@ -932,7 +823,6 @@ private fun SettingsMenuRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(22.dp),
             )
         },
         trailingContent = {
@@ -961,7 +851,6 @@ private fun DefaultBrowserRow(isDefault: Boolean, onRequestDefault: () -> Unit) 
             Icon(
                 imageVector = Icons.Outlined.Public,
                 contentDescription = null,
-                modifier = Modifier.size(22.dp),
             )
         },
         trailingContent = {
@@ -992,7 +881,6 @@ private fun SettingsActionRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(22.dp),
             )
         },
     )

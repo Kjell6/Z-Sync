@@ -76,31 +76,6 @@ object ZenType {
     )
 }
 
-/**
- * The Material type scale, kept from the library defaults (sizes, line
- * heights, platform text metrics) but drawn in the app's rounded face with the
- * weights the rest of the app already uses: semibold headings, medium titles
- * and labels. This is what `MaterialTheme.typography` resolves to, so native
- * components (list items, menus, buttons) share one voice with [ZenType].
- * Body copy stays on the system face, exactly like the iOS styles that call
- * `zenFont` without `design: .rounded`.
- */
-val ZenTypography: Typography = Typography().run {
-    copy(
-        displayLarge = displayLarge.copy(fontFamily = SystemFont, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp),
-        displayMedium = displayMedium.copy(fontFamily = SystemFont, fontWeight = FontWeight.SemiBold),
-        displaySmall = displaySmall.copy(fontFamily = SystemFont, fontWeight = FontWeight.SemiBold),
-        headlineLarge = headlineLarge.copy(fontFamily = SystemFont, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp),
-        headlineMedium = headlineMedium.copy(fontFamily = SystemFont, fontWeight = FontWeight.SemiBold),
-        headlineSmall = headlineSmall.copy(fontFamily = SystemFont, fontWeight = FontWeight.Bold),
-        titleLarge = titleLarge.copy(fontFamily = SystemFont, fontWeight = FontWeight.SemiBold),
-        titleMedium = titleMedium.copy(fontFamily = SystemFont, fontWeight = FontWeight.Medium),
-        titleSmall = titleSmall.copy(fontFamily = SystemFont, fontWeight = FontWeight.Medium),
-        bodyLarge = bodyLarge.copy(fontFamily = SystemFont),
-        bodyMedium = bodyMedium.copy(fontFamily = SystemFont),
-        bodySmall = bodySmall.copy(fontFamily = SystemFont),
-        labelLarge = labelLarge.copy(fontFamily = SystemFont, fontWeight = FontWeight.Medium),
-        labelMedium = labelMedium.copy(fontFamily = SystemFont, fontWeight = FontWeight.Medium),
-        labelSmall = labelSmall.copy(fontFamily = SystemFont, fontWeight = FontWeight.Medium),
-    )
-}
+
+/** Material 3's own type scale, unchanged. */
+val ZenTypography: androidx.compose.material3.Typography = androidx.compose.material3.Typography()

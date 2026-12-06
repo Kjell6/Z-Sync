@@ -1,12 +1,6 @@
 package de.kjell.zencompanion.ui.theme
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -16,73 +10,129 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * The corner of one grouped card: the Settings-app radius iOS uses
- * (`groupedCornerRadius`, a 26 point continuous corner), shared by every
- * sub-page so a settings group, a history day and a downloads list all round
- * off the same way. Compose has no continuous corner, so this is the plain
- * 26 dp arc: same radius, same silhouette at this size.
+ * Outer corner of a segmented list group (Material 3 Expressive "large
+ * increased"), shared by settings, history and downloads.
  */
-internal val ZenListCardCorner: Dp = 26.dp
+internal val ZenListCardCorner: Dp = 20.dp
 
-/** [ZenListCardCorner] as a shape, for cards built by hand out of rows. */
+/** Corner where two segments of one group meet. */
+internal val ZenListSegmentCorner: Dp = 4.dp
+
+/** Gap between two segments of one group. */
+internal val ZenListSegmentGap: Dp = 2.dp
+
+/** [ZenListCardCorner] as a shape, for surfaces built by hand. */
 internal val ZenListCardShape: Shape = RoundedCornerShape(ZenListCardCorner)
 
-/**
- * One settings-style row: iOS `SettingsRow` keeps a 54 point floor and 11
- * points of breathing room above and below, so a row grows with a second line
- * instead of squeezing it.
- */
-private val ZenListRowMinHeight: Dp = 54.dp
-private val ZenListRowVerticalPadding: Dp = 11.dp
+/** The segment fill: Material's bright surface on the container-tone page. */
+@Composable
+internal fun zenListSegmentColor(): Color = MaterialTheme.colorScheme.surfaceBright
+
+/** Where each segment was placed, read back when the group draws. */
+private class SegmentBounds {
+    val tops = ArrayList<Int>()
+    val heights = ArrayList<Int>()
+    var width = 0
+}
 
 /**
- * The app's grouped list: one rounded card per section holding native
- * Material 3 list items. The card is the opaque cell fill, flat on the grouped
- * page: no rim and no shadow, so its own white block is the only edge. The
- * items are transparent, so the native press morph and ripple read on top of
- * that fill.
+ * A Material 3 Expressive segmented list: every child of the group is its own
+ * segment, separated by a small gap, with the large corner at the group's two
+ * ends and the small corner where segments meet. Children paint no background
+ * of their own; the group draws the segments and clips their content (and its
+ * ripple) to them.
  */
 @Composable
 internal fun ZenListGroup(
     modifier: Modifier = Modifier,
-    shape: Shape = ZenListCardShape,
-    content: @Composable ColumnScope.() -> Unit,
+    @Suppress("UNUSED_PARAMETER") shape: Shape = ZenListCardShape,
+    content: @Composable () -> Unit,
 ) {
-    val zen = LocalZenColors.current
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = shape,
-        color = zen.cell,
-    ) {
-        Column(content = content)
+    val fill = zenListSegmentColor()
+    val bounds = remember { SegmentBounds() }
+    Layout(
+        content = content,
+        modifier = modifier
+            .fillMaxWidth()
+            .drawWithContent {
+                val outer = ZenListCardCorner.toPx()
+                val inner = ZenListSegmentCorner.toPx()
+                val path = Path()
+                val count = bounds.tops.size
+                for (i in 0 until count) {
+                    val top = if (i == 0) outer else inner
+                    val bottom = if (i == count - 1) outer else inner
+                    path.addRoundRect(
+                        RoundRect(
+                            left = 0f,
+                            top = bounds.tops[i].toFloat(),
+                            right = bounds.width.toFloat(),
+                            bottom = (bounds.tops[i] + bounds.heights[i]).toFloat(),
+                            topLeftCornerRadius = CornerRadius(top),
+                            topRightCornerRadius = CornerRadius(top),
+                            bottomRightCornerRadius = CornerRadius(bottom),
+                            bottomLeftCornerRadius = CornerRadius(bottom),
+                        ),
+                    )
+                }
+                drawPath(path, fill)
+                clipPath(path) { this@drawWithContent.drawContent() }
+            },
+    ) { measurables, constraints ->
+        val gap = ZenListSegmentGap.roundToPx()
+        val width = constraints.maxWidth
+        val placeables = measurables.map {
+            it.measure(constraints.copy(minWidth = width, minHeight = 0))
+        }
+        val visible = placeables.filter { it.height > 0 }
+        val height = visible.sumOf { it.height } + gap * (visible.size - 1).coerceAtLeast(0)
+        layout(width, height) {
+            bounds.tops.clear()
+            bounds.heights.clear()
+            bounds.width = width
+            var y = 0
+            placeables.forEach { placeable ->
+                placeable.place(0, y)
+                if (placeable.height > 0) {
+                    bounds.tops += y
+                    bounds.heights += placeable.height
+                    y += placeable.height + gap
+                }
+            }
+        }
     }
 }
 
 /**
- * Transparent list item colors so a row sits on its [ZenListGroup] instead of
- * painting a second surface over it. Headlines are ink, everything else is the
- * quieter ink the rest of the app uses for icons and supporting lines.
+ * Transparent list item colors so a row sits on its segment instead of
+ * painting a second surface over it.
  */
 @Composable
 internal fun zenListItemColors(
@@ -98,10 +148,9 @@ internal fun zenListItemColors(
     )
 
 /**
- * One native Material 3 list item row: leading icon or avatar, a headline, an
- * optional second line and optional trailing content (a value, a chevron, a
- * switch, a button). With [onClick] the row gets Material's press morph and
- * ripple; without it the row is read-only.
+ * One native Material 3 list item in Material's own metrics and type: leading
+ * icon or avatar, a headline, an optional second line and trailing content.
+ * With [onClick] the row is interactive (ripple, press state).
  */
 @Composable
 internal fun ZenListItem(
@@ -113,62 +162,36 @@ internal fun ZenListItem(
     supportingText: String? = null,
     trailingContent: (@Composable () -> Unit)? = null,
     colors: ListItemColors = zenListItemColors(),
-    /** Page titles and addresses: one line each, cut with an ellipsis, so a
-     * row keeps its height and its leading icon stays centred. */
+    /** Page titles and addresses: one line each, cut with an ellipsis. */
     singleLine: Boolean = false,
 ) {
     val maxLines = if (singleLine) 1 else Int.MAX_VALUE
     val overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip
-    // iOS rows: 11 points of breathing room and a 54 point floor, so a
-    // subtitle line grows the row instead of squeezing it.
-    val layoutDirection = LocalLayoutDirection.current
-    val rowPadding = PaddingValues(
-        start = ListItemDefaults.ContentPadding.calculateStartPadding(layoutDirection),
-        top = ZenListRowVerticalPadding,
-        end = ListItemDefaults.ContentPadding.calculateEndPadding(layoutDirection),
-        bottom = ZenListRowVerticalPadding,
-    )
-    val rowModifier = modifier.heightIn(min = ZenListRowMinHeight)
     val label: @Composable () -> Unit = {
-        Text(
-            text = headline,
-            style = ZenType.rounded(16, FontWeight.Medium),
-            maxLines = maxLines,
-            overflow = overflow,
-        )
+        Text(text = headline, maxLines = maxLines, overflow = overflow)
     }
     val supporting: (@Composable () -> Unit)? = supportingText?.let { line ->
-        {
-            Text(
-                text = line,
-                style = ZenType.rounded(12, FontWeight.Normal),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = maxLines,
-                overflow = overflow,
-            )
-        }
+        { Text(text = line, maxLines = maxLines, overflow = overflow) }
     }
     if (onClick != null) {
         ListItem(
             onClick = onClick,
-            modifier = rowModifier,
+            modifier = modifier,
             enabled = enabled,
             leadingContent = leadingContent,
             trailingContent = trailingContent,
             supportingContent = supporting,
             colors = colors,
-            contentPadding = rowPadding,
             content = label,
         )
     } else {
         ListItem(
-            modifier = rowModifier,
+            modifier = modifier,
             enabled = enabled,
             leadingContent = leadingContent,
             trailingContent = trailingContent,
             supportingContent = supporting,
             colors = colors,
-            contentPadding = rowPadding,
             content = label,
         )
     }
@@ -200,7 +223,7 @@ internal fun ZenSwitchListItem(
         onClick = { onCheckedChange(!checked) },
         enabled = enabled,
         leadingContent = icon?.let { vector ->
-            { Icon(imageVector = vector, contentDescription = null, modifier = Modifier.size(22.dp)) }
+            { Icon(imageVector = vector, contentDescription = null) }
         },
         supportingText = supportingText,
         trailingContent = {

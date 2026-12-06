@@ -158,6 +158,12 @@ import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sheets.icon
 import de.kjell.zencompanion.ui.sheets.title
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateDpAsState
 import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.rowPressFeedback
 import kotlinx.coroutines.flow.collectLatest
@@ -180,15 +186,15 @@ internal fun Color.nudgedForBar(amount: Float = 0.08f): Color {
 
 /** The chrome's shapes. Its surfaces are glass: the page's own pixels, blurred
  *  and tinted, under a dome and a gradient rim (see `GlassSurface.kt`). */
-private val DockShape = RoundedCornerShape(20.dp)
+private val DockShape = CircleShape
 
-private val BarHeight = 44.dp
-private val DockSide = 44.dp
-private val CloseWidth = 92.dp
-private val CloseHeight = 42.dp
+private val BarHeight = 56.dp
+private val DockSide = 56.dp
+private val CloseWidth = 96.dp
+private val CloseHeight = 56.dp
 /** The overview's plus: the same 100×46 as iOS. */
-private val OverviewPlusWidth = 100.dp
-private val OverviewPlusHeight = 46.dp
+private val OverviewPlusWidth = 104.dp
+private val OverviewPlusHeight = 56.dp
 private val RowGap = 8.dp
 
 /** The bar turning into the composer, and the dock fading as it does. */
@@ -714,7 +720,8 @@ private val SuggestionSheetShadow = 18.dp
  */
 @Composable
 private fun Modifier.pane(shape: Shape, pageColor: Color, onGlass: Boolean = false): Modifier =
-    glassFill(shape, pageColor = pageColor, onGlass = onGlass)
+    // Opaque, unlike the see-through lift: the bar sits right over page text.
+    clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
 
 /** Height of the chrome's rows, without the air below the dock. */
 internal fun pageBottomBand(navigationInset: Dp, minimal: Boolean = false): Dp =
@@ -1097,7 +1104,7 @@ internal fun PageCountBadge(count: Int, color: Color) {
     ) {
         Text(
             text = if (count > 99) "99+" else count.toString(),
-            style = ZenType.rounded(13, FontWeight.Bold),
+            style = MaterialTheme.typography.labelLarge,
             color = color,
             maxLines = 1,
         )
@@ -1148,17 +1155,14 @@ private fun NavBar(
         }
     }
     Box(modifier = modifier.fillMaxWidth().pane(DockShape, barColor)) {
-        // The page's own pixels, blurred, under the tint: the bar reads as a
-        // pane of glass over the page rather than a plate on it.
-        GlassBackdropLayer(Modifier.matchParentSize())
-        // Loading fills the whole bar from the left, behind its controls.
-        Box(
+        // Loading: Material 3 Expressive's wavy indicator along the bar's foot.
+        LinearWavyProgressIndicator(
+            progress = { fillWidth.value },
             modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer { alpha = fillAlpha.value }
-                .drawBehind {
-                    drawRect(zen.ink.copy(alpha = 0.1f), size = size.copy(width = size.width * fillWidth.value))
-                },
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp, vertical = 3.dp)
+                .graphicsLayer { alpha = fillAlpha.value },
         )
         NavControls(
             canGoBack = canGoBack,
@@ -1250,7 +1254,7 @@ private fun NavControls(
                 onClick = onBeginAddressEdit,
                 modifier = Modifier
                     .weight(1f)
-                    .height(BarHeight - 12.dp)
+                    .height(BarHeight - 8.dp)
                     // TalkBack hears the page's own name and the connection,
                     // while the eye gets the domain.
                     .semantics { contentDescription = listOfNotNull(name, connection).joinToString(", ") },
@@ -1299,8 +1303,8 @@ private fun NavControls(
 }
 
 /** The bar's side padding and the width of one glyph slot in it. */
-private val BarPadding = 6.dp
-private val GlyphWidth = 34.dp
+private val BarPadding = 8.dp
+private val GlyphWidth = 40.dp
 
 /** How long the fade is where a domain runs out of room. */
 private val DomainFade = 28.dp
@@ -1420,24 +1424,16 @@ private fun NavGlyph(
     /** The menu's second item, only where blocking is on for the site. */
     onReloadWithoutBlocking: (() -> Unit)? = null,
 ) {
-    val zen = LocalZenColors.current
-    val contentColor = zen.ink.copy(alpha = 0.8f)
+    val contentColor = MaterialTheme.colorScheme.onSurface
     if (onLongClick == null) {
         IconButton(
             onClick = onClick,
             shapes = IconButtonDefaults.shapes(shape = CircleShape),
-            modifier = Modifier.size(width = 34.dp, height = BarHeight - 12.dp),
             enabled = enabled,
-            colors = IconButtonDefaults.iconButtonColors(
-                containerColor = Color.Transparent,
-                contentColor = contentColor,
-                disabledContentColor = zen.ink.copy(alpha = 0.3f),
-            ),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = description,
-                modifier = Modifier.size(18.dp),
             )
         }
     } else {
@@ -1448,7 +1444,7 @@ private fun NavGlyph(
         Box {
             Box(
                 modifier = Modifier
-                    .size(width = 34.dp, height = BarHeight - 12.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -1462,8 +1458,7 @@ private fun NavGlyph(
                 Icon(
                     imageVector = icon,
                     contentDescription = description,
-                    tint = if (enabled) contentColor else zen.ink.copy(alpha = 0.3f),
-                    modifier = Modifier.size(18.dp),
+                    tint = if (enabled) contentColor else contentColor.copy(alpha = 0.38f),
                 )
             }
             DropdownMenu(
@@ -1517,19 +1512,15 @@ private fun Dock(
     ) {
         val zen = LocalZenColors.current
         val pagesDescription = pluralStringResource(R.plurals.browser_page_count, pageCount, pageCount)
-        Surface(
+        FilledTonalIconButton(
             onClick = onOpenPages,
             modifier = Modifier
                 .size(DockSide)
-                .glassFill(DockShape)
                 .semantics { contentDescription = pagesDescription },
-            shape = DockShape,
-            color = Color.Transparent,
+            shapes = IconButtonDefaults.shapes(),
+            colors = dockButtonColors(),
         ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                GlassBackdropLayer(Modifier.matchParentSize())
-                PageCountBadge(count = pageCount, color = ink.copy(alpha = 0.8f))
-            }
+            PageCountBadge(count = pageCount, color = LocalContentColor.current)
         }
 
         Spacer(Modifier.weight(1f))
@@ -1544,6 +1535,7 @@ private fun Dock(
                 tint = ink,
                 width = CloseWidth,
                 height = CloseHeight,
+                emphasized = true,
                 onClick = onNewPage,
             )
         } else {
@@ -1611,10 +1603,9 @@ internal fun OverviewDock(
                 // The same label the custom action carries: a long press is
                 // invisible to TalkBack, so the action has to be listed.
                 onLongClickLabel = stringResource(R.string.kept_close_all_label),
-                // The overview's plus is a little wider than a page's: 100×46
-                // like iOS, so three even buttons sit centred.
                 width = OverviewPlusWidth,
                 height = OverviewPlusHeight,
+                emphasized = true,
                 onClick = onNewPage,
             )
             plusMenu()
@@ -1668,52 +1659,56 @@ internal fun OverviewDock(
     }
 }
 
+/**
+ * One dock action as a Material 3 Expressive tonal icon button on the neutral
+ * grey fill (`emphasized` is kept for its call sites and changes nothing). Round
+ * at rest; the shape morphs on press. A long press falls back to a tonal
+ * surface with the same shape, since the icon buttons expose no long click.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DockButton(
     icon: ImageVector,
     description: String,
-    tint: Color,
+    @Suppress("UNUSED_PARAMETER") tint: Color,
     width: Dp = DockSide,
     height: Dp = DockSide,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    emphasized: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val zen = LocalZenColors.current
-    val content: @Composable () -> Unit = {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            GlassBackdropLayer(Modifier.matchParentSize())
-            Icon(
-                imageVector = icon,
-                contentDescription = description,
-                tint = tint.copy(alpha = 0.8f),
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
     if (onLongClick == null) {
-        // A native Material surface: the theme's ripple and press motion.
-        Surface(
+        FilledTonalIconButton(
             onClick = onClick,
-            modifier = modifier.size(width, height).glassFill(DockShape),
-            shape = DockShape,
-            color = Color.Transparent,
-            content = content,
-        )
+            modifier = modifier.size(width, height),
+            shapes = IconButtonDefaults.shapes(),
+            colors = dockButtonColors(),
+        ) {
+            Icon(imageVector = icon, contentDescription = description)
+        }
     } else {
-        // The overview's plus also has a long press, which a Material surface
-        // does not expose: the same look with the theme's press and ripple.
+        val scheme = MaterialTheme.colorScheme
+        val container = scheme.surfaceContainerHigh
+        val content = scheme.onSurface
         val source = remember { MutableInteractionSource() }
+        val pressed by source.collectIsPressedAsState()
+        // The Expressive press: the round shape squares off while held.
+        val corner by animateDpAsState(
+            targetValue = if (pressed) 16.dp else height / 2,
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "dockPressCorner",
+        )
+        val shape = RoundedCornerShape(corner)
         Box(
             modifier = modifier
                 .size(width, height)
-                .rowPressFeedback(source)
-                .glassFill(DockShape)
+                .clip(shape)
+                .background(container, shape)
                 .combinedClickable(
                     interactionSource = source,
-                    indication = ripple(color = zen.ink),
+                    indication = ripple(color = content),
                     onClick = onClick,
                     onLongClick = onLongClick,
                     onLongClickLabel = onLongClickLabel,
@@ -1737,10 +1732,17 @@ internal fun DockButton(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            content()
+            Icon(imageVector = icon, contentDescription = description, tint = content)
         }
     }
 }
+
+/** The dock's neutral, opaque grey: it floats over the live page. */
+@Composable
+private fun dockButtonColors() = IconButtonDefaults.filledTonalIconButtonColors(
+    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor = MaterialTheme.colorScheme.onSurface,
+)
 
 // MARK: - Suggestions
 

@@ -11,6 +11,7 @@ import de.kjell.zencompanion.ui.screens.imageAnchorMenu
 import de.kjell.zencompanion.ui.screens.incomingWebLink
 import de.kjell.zencompanion.ui.screens.isWebScheme
 import de.kjell.zencompanion.ui.screens.loadsInWebView
+import de.kjell.zencompanion.ui.screens.longPressMenu
 import de.kjell.zencompanion.ui.screens.openInAppMessage
 import de.kjell.zencompanion.ui.screens.schemeLoadsInWebView
 import de.kjell.zencompanion.ui.screens.sameTabUrl
@@ -492,6 +493,25 @@ class BrowserLinkPolicyTests {
         assertNull(imageAnchorMenu(link = "javascript:void(0)", image = "ftp://example.com/a.png"))
         assertNull(imageAnchorMenu(link = null, image = "   "))
         assertNull(imageAnchorMenu(link = null, image = null))
+    }
+
+    @Test
+    fun aPressOnAnImageLinkNoMenuCanShowLeavesThePressToThePage() {
+        // The press handler opens only the menu it is given: with no action on
+        // the link or the image, no menu comes back and the press is not
+        // consumed, so the WebView's own long press still runs.
+        assertNull(longPressMenu(WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE, "ftp://example.com/a.png", null))
+        assertNull(longPressMenu(WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE, "   ", null))
+        assertNull(longPressMenu(WebView.HitTestResult.UNKNOWN_TYPE, "https://example.com/a", null))
+        // The image alone still opens its own actions.
+        val imageOnly = longPressMenu(
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE,
+            "https://cdn.example.com/a.png",
+            null,
+        )
+        assertNotNull(imageOnly)
+        assertFalse(imageOnly!!.hasLinkActions)
+        assertTrue(imageOnly.hasImageActions)
     }
 
     @Test

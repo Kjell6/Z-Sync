@@ -959,44 +959,28 @@ internal fun MiniBrowserWebView(
                 }
 
                 setOnLongClickListener {
-                    val hit = hitTestResult
-                    when (hit.type) {
-                        WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
-                            // A link under the finger. The screen shows the peek
-                            // card when previews are on and the plain link menu
-                            // when they are off; the WebView's own text menu
-                            // never comes up for a press on a link.
-                            val link = tappedLinkUrl(hit.type, hit.extra)
-                                ?: return@setOnLongClickListener false
-                            hitLongPress(BrowserHitMenu(link = link))
-                            true
-                        }
-                        WebView.HitTestResult.IMAGE_TYPE -> {
-                            val image = hit.extra?.trim().orEmpty()
-                            val menu = BrowserHitMenu(image = image)
-                            // An address no action can take opens no empty menu.
-                            if (image.isEmpty() || !menu.hasImageActions) {
-                                return@setOnLongClickListener false
-                            }
-                            hitLongPress(menu)
-                            true
-                        }
-                        WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
-                            // The hit test reports the image; the link has to be
-                            // asked for. Both come back together, so one menu
-                            // carries link and image, whatever the previews
-                            // setting: the menu never changes, only which of
-                            // its actions can act.
-                            val image = hit.extra?.trim()?.takeIf { it.isNotEmpty() }
-                            val answer = Handler(Looper.getMainLooper()) { message ->
-                                imageAnchorMenu(message.data.getString("url"), image)?.let(hitLongPress)
-                                true
-                            }
-                            requestFocusNodeHref(answer.obtainMessage())
-                            true
-                        }
-                        else -> false
+                    val hit = webView.hitTestResult
+                    // An image link's link is not in the hit test: the page
+                    // names it, asked here before the press is answered. The
+                    // answer comes at once, so the menu is known now and a
+                    // press with nothing to show is left to the page instead
+                    // of being swallowed while the answer arrives.
+                    val linkOfImage = if (hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+                        focusedNodeHref(webView)
+                    } else {
+                        null
                     }
+                    // A link under the finger opens the link menu: the peek card
+                    // when previews are on, the plain link actions when they are
+                    // off; the WebView's own text menu never comes up for it. An
+                    // image link carries link and image together, whatever the
+                    // previews setting: the menu never changes, only which of
+                    // its actions can act. Null when neither side has an action,
+                    // and no empty menu opens.
+                    val menu = longPressMenu(hit.type, hit.extra, linkOfImage)
+                        ?: return@setOnLongClickListener false
+                    hitLongPress(menu)
+                    true
                 }
 
                 setFindListener { active, total, _ -> onFindResult(active, total) }

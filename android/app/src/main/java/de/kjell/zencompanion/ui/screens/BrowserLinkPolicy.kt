@@ -265,6 +265,23 @@ internal fun imageAnchorMenu(link: String?, image: String?): BrowserHitMenu? {
     return menu.takeIf { it.hasLinkActions || it.hasImageActions }
 }
 
+/**
+ * The menu a long press opens, or null when the press is left to the page.
+ *
+ * The hit test names a link's own address, an image's source, and for an image
+ * inside a link only the image; that link is read from the page beforehand and
+ * passed in as [linkOfImage]. A press that would open no menu at all must not
+ * consume the press, or the web view's own long press never runs.
+ */
+internal fun longPressMenu(hitType: Int, extra: String?, linkOfImage: String?): BrowserHitMenu? =
+    when (hitType) {
+        WebView.HitTestResult.SRC_ANCHOR_TYPE -> tappedLinkUrl(hitType, extra)?.let { BrowserHitMenu(link = it) }
+        WebView.HitTestResult.IMAGE_TYPE ->
+            BrowserHitMenu(image = extra?.trim().orEmpty()).takeIf { it.hasImageActions }
+        WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> imageAnchorMenu(linkOfImage, extra)
+        else -> null
+    }
+
 /** An address as a menu names it: a data: image's payload is far too long to show. */
 private fun menuTitle(address: String): String =
     if (address.length <= MENU_ADDRESS_LIMIT) address else address.take(MENU_ADDRESS_LIMIT - 1) + '…'

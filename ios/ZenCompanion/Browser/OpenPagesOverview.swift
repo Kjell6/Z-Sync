@@ -323,8 +323,10 @@ struct OpenPagesOverview: View {
     private enum DragAxis { case sideways, up, ignored }
     /// The grid's one decision per finger: a sideways swipe is the spaces
     /// drawer's pull, up and down belong to the scroll view. Nil until the
-    /// finger has moved far enough to tell.
-    @State private var gridDragIsSideways: Bool?
+    /// finger has moved far enough to tell, and nil again the moment the
+    /// gesture ends — even when it is cancelled, which never reaches
+    /// `onEnded` and would leave a plain state stuck on the last answer.
+    @GestureState private var gridDragIsSideways: Bool?
 
     init(
         pages: OpenPagesStore,
@@ -747,19 +749,27 @@ struct OpenPagesOverview: View {
     private func gridDrawerPullGesture() -> some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .updating($pullingDrawer) { _, pulling, _ in pulling = true }
+            // The one decision is latched here, in the gesture's own state:
+            // SwiftUI drops it when the finger lifts or the gesture is
+            // cancelled, so the next pull starts from nothing.
+            .updating($gridDragIsSideways) { value, sideways, _ in
+                if sideways == nil {
+                    sideways = abs(value.translation.width) > abs(value.translation.height)
+                }
+            }
             .onChanged { value in
                 guard let drawer = spacesDrawer else { return }
-                if gridDragIsSideways == nil {
-                    gridDragIsSideways = abs(value.translation.width) > abs(value.translation.height)
-                }
-                guard gridDragIsSideways == true || drawer.isTracking else { return }
+                // The latched answer, or the same rule on the travel so far if
+                // this is the very first event and it has not landed yet.
+                let sideways = gridDragIsSideways
+                    ?? (abs(value.translation.width) > abs(value.translation.height))
+                guard sideways || drawer.isTracking else { return }
                 // The grid sits where the deck's last card is, so the pull is
                 // the finger's travel alone.
                 let pull = -value.translation.width
                 if pull > 0 || drawer.isTracking { drawer.track(max(0, pull)) }
             }
             .onEnded { value in
-                gridDragIsSideways = nil
                 guard let drawer = spacesDrawer, drawer.isTracking else { return }
                 drawer.endTracking(velocity: -value.velocity.width)
             }

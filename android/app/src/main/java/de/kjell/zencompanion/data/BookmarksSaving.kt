@@ -1,6 +1,8 @@
 package de.kjell.zencompanion.data
 
 import android.content.Context
+import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.sync.BookmarkNodeKind
 import de.kjell.zencompanion.sync.BookmarkSaveResult
 import de.kjell.zencompanion.sync.BookmarksSyncService
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -50,6 +52,47 @@ object BookmarksSaving {
         return LocalBookmarks.isBookmarked(url)
     }
 
+    /**
+     * Removes [url] from the active source; false when it held no such
+     * bookmark. Zen can throw (a read-only account, the network), like [save].
+     */
+    suspend fun remove(context: Context, url: String): Boolean =
+        removeWithoutNotifying(context, url).also {
+            if (it) notifyChanged()
+        }
+
+    /**
+     * Re-reads the active source after a write. The Zen tree lives in a cache
+     * that a write does not touch, so the next read is what brings the new
+     * bookmark into it.
+     */
+    suspend fun refresh(context: Context) {
+        if (source(context) == BookmarksSource.ZEN) {
+            runCatching { BookmarksSyncService.fetchTree(context) }
+            return
+        }
+        LocalBookmarks.start(context)
+    }
+
+    private suspend fun removeWithoutNotifying(context: Context, url: String): Boolean {
+        if (source(context) == BookmarksSource.ZEN) {
+            if (AccountStore.isDemo(context)) {
+                val node = findBookmarkNode(DemoCatalog.bookmarks.tree(), url) ?: return false
+                return DemoCatalog.bookmarks.delete(node.id)
+            }
+            // The cached tree names the record to tombstone; without a cache
+            // the tree is fetched first (this read caches what it sees).
+            val tree = BookmarksSyncService.cachedTree(context)
+                ?: BookmarksSyncService.fetchTree(context)
+            val node = findBookmarkNode(tree, url) ?: return false
+            BookmarksSyncService.delete(context, node.id)
+            return true
+        }
+        LocalBookmarks.start(context)
+        val item = LocalBookmarks.bookmarkForUrl(url) ?: return false
+        return LocalBookmarks.delete(item.id)
+    }
+
     /** The source reads and writes actually use right now. */
     fun source(context: Context): BookmarksSource =
         BookmarksSource.effective(
@@ -57,4 +100,13 @@ object BookmarksSaving {
             isSignedIn = AccountStore.isSignedIn(context),
             isDemo = AccountStore.isDemo(context),
         )
+}
+
+/** The bookmark for [url] in [tree], its children included; null when absent. */
+internal fun findBookmarkNode(tree: List<BookmarkNode>, url: String): BookmarkNode? {
+    for (node in tree) {
+        if (node.kind == BookmarkNodeKind.BOOKMARK && node.url == url) return node
+        findBookmarkNode(node.children, url)?.let { return it }
+    }
+    return null
 }

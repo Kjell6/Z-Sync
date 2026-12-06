@@ -4,6 +4,7 @@ import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.browser.PeekOrigin
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.AppLoadClock
+import de.kjell.zencompanion.ui.browser.BookmarkStore
 import de.kjell.zencompanion.ui.browser.BrowserActionNotice
 import de.kjell.zencompanion.ui.browser.ChromeBandCapture
 import de.kjell.zencompanion.ui.browser.GlassCapturePump
@@ -183,6 +184,7 @@ import de.kjell.zencompanion.ui.browser.translation.showTranslationFailure
 import de.kjell.zencompanion.ui.browser.translation.siteRuleAction
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.data.BlockCategory
+import de.kjell.zencompanion.data.BookmarksSaving
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.ForceDarkSchedule
@@ -1360,6 +1362,22 @@ private fun BrowserPageScreen(
     // The browser's downloads, not this page's: a popup that started a file
     // may be gone while the capsule still reports it here.
     val downloadTasks by BrowserDownloadCentre.tasks.collectAsState()
+
+    // The Save tile's bookmarks: this screen holds the Context, the view model
+    // holds the state. Any write in this process refreshes the tile.
+    LaunchedEffect(viewModel) {
+        val appContext = context.applicationContext
+        viewModel.installBookmarks(
+            object : BookmarkStore {
+                override fun isBookmarked(url: String) = BookmarksSaving.isBookmarked(appContext, url)
+                override suspend fun save(url: String, title: String) =
+                    BookmarksSaving.save(appContext, url, title)
+                override suspend fun remove(url: String) = BookmarksSaving.remove(appContext, url)
+                override suspend fun refresh() = BookmarksSaving.refresh(appContext)
+            },
+        )
+        BookmarksSaving.changes.collect { viewModel.refreshBookmarkState() }
+    }
 
     // Scroll-driven bar: tucks away on the way down, returns on the way up.
     var barHidden by remember { mutableStateOf(false) }

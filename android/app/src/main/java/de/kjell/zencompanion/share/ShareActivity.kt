@@ -68,9 +68,12 @@ class ShareActivity : ComponentActivity() {
                     saveKind = state.saveKind,
                     savedAsPinnedFallback = state.savedAsPinnedFallback,
                     allowsNormalTabs = state.allowsNormalTabs,
+                    bookmarkSaved = state.bookmarkSaved,
+                    bookmarkAlreadySaved = state.bookmarkAlreadySaved,
                     onSelectDestination = viewModel::selectDestination,
                     onSelectSaveKind = viewModel::selectSaveKind,
                     onSave = viewModel::save,
+                    onAddToBookmark = viewModel::saveBookmark,
                     onCancel = viewModel::cancel,
                     sendTabProvider = sendTabProvider,
                 )

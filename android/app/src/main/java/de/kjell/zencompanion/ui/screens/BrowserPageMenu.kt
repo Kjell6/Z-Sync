@@ -21,6 +21,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
@@ -58,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -81,7 +84,6 @@ import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlockingSettings
-import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.data.SitePermissionChoice
 import de.kjell.zencompanion.data.SitePermissionStore
@@ -93,6 +95,11 @@ import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
 import de.kjell.zencompanion.ui.sheets.ZenSheet
+import de.kjell.zencompanion.ui.theme.ZenMenu
+import de.kjell.zencompanion.ui.theme.ZenMenuGroup
+import de.kjell.zencompanion.ui.theme.ZenMenuGroupGap
+import de.kjell.zencompanion.ui.theme.ZenMenuItem
+import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
 import de.kjell.zencompanion.ui.theme.ZenLayout
 
 /** How long the menu's two pages take to cross-fade. */
@@ -233,6 +240,9 @@ private fun MenuPage(
     onDismiss: () -> Unit,
     minimalNav: (@Composable () -> Unit)?,
 ) {
+    // Opening the menu re-reads the active source: the setting, or the Zen
+    // tree, may have changed since the page loaded.
+    LaunchedEffect(Unit) { viewModel.refreshBookmarkState() }
     Column(verticalArrangement = Arrangement.spacedBy(MenuGroupGap)) {
         // Destinations: the lists the sheet and its pages open.
         SheetGroup {
@@ -356,17 +366,7 @@ private fun MenuPage(
                 title = stringResource(R.string.browser_share),
                 onClick = onShare,
             )
-            if (signedIn) {
-                val effectiveKind = if (viewModel.allowsNormalTabs) state.saveKind else SaveKind.PINNED
-                MenuTile(
-                    icon = Icons.Outlined.PushPin,
-                    title = stringResource(
-                        if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_short else R.string.browser_pin_short,
-                    ),
-                    enabled = canPin,
-                    onClick = onPin,
-                )
-            }
+            SaveTile(state = state, viewModel = viewModel, canPin = canPin, onPin = onPin, signedIn = signedIn)
         }
 
         minimalNav?.invoke()
@@ -675,13 +675,13 @@ private fun RowScope.MenuTile(
     title: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier.weight(1f),
 ) {
     val shape = MaterialTheme.shapes.extraLarge
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier
-            .weight(1f)
+        modifier = modifier
             .heightIn(min = MenuTileMinHeight)
             // The ripple follows the tile's own corner, not its rectangle.
             .clip(shape),
@@ -706,6 +706,83 @@ private fun RowScope.MenuTile(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+/**
+ * The third quick action: everything that saves the page. One tile, a
+ * bookmark icon filled when the page is in the active source; it opens the
+ * Zen save as a second row when there is an account to save to, and otherwise
+ * toggles the bookmark straight away.
+ */
+@Composable
+private fun RowScope.SaveTile(
+    state: MiniBrowserViewModel.State,
+    viewModel: MiniBrowserViewModel,
+    signedIn: Boolean,
+    canPin: Boolean,
+    onPin: () -> Unit,
+) {
+    // No account and no bookmark store (a preview): nothing to save with.
+    if (!signedIn && !viewModel.canBookmark) return
+    val hasPage = state.pageError == null &&
+        (state.currentUrl.startsWith("http://") || state.currentUrl.startsWith("https://"))
+    val bookmarkIcon = if (state.bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder
+    var menuOpen by remember { mutableStateOf(false) }
+    // Inside the Box the Row's own scope is no longer the receiver.
+    val row = this
+    Box(Modifier.weight(1f)) {
+        row.MenuTile(
+            icon = bookmarkIcon,
+            title = stringResource(R.string.browser_save_short),
+            enabled = hasPage,
+            onClick = {
+                // Signed out there is no second choice: tap saves the bookmark.
+                if (canPin) menuOpen = true else viewModel.toggleBookmark()
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        ZenMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+            positionProvider = rememberAnchoredMenuPositionProvider(),
+        ) {
+            val groupCount = if (canPin) 2 else 1
+            ZenMenuGroup(index = 0, count = groupCount) {
+                ZenMenuItem(
+                    text = {
+                        Text(
+                            stringResource(
+                                if (state.bookmarked) R.string.bookmark_remove else R.string.bookmark_add,
+                            ),
+                        )
+                    },
+                    onClick = {
+                        menuOpen = false
+                        viewModel.toggleBookmark()
+                    },
+                    index = 0,
+                    count = 1,
+                    leadingIcon = { Icon(bookmarkIcon, contentDescription = null) },
+                    enabled = viewModel.canBookmark && !state.bookmarkBusy,
+                )
+            }
+            if (canPin) {
+                ZenMenuGroupGap()
+                ZenMenuGroup(index = 1, count = groupCount) {
+                    ZenMenuItem(
+                        text = { Text(stringResource(R.string.bookmark_save_to_zen)) },
+                        onClick = {
+                            menuOpen = false
+                            onPin()
+                        },
+                        index = 0,
+                        count = 1,
+                        leadingIcon = { Icon(Icons.Outlined.PushPin, contentDescription = null) },
+                    )
+                }
+            }
         }
     }
 }

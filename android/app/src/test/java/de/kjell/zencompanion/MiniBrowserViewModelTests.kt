@@ -6,10 +6,13 @@ import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngines
+import de.kjell.zencompanion.sync.BookmarkSaveResult
+import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.SyncError
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserRepository
+import de.kjell.zencompanion.ui.browser.BookmarkStore
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.SearchSuggestionClient
@@ -56,6 +59,7 @@ class MiniBrowserViewModelTests {
         suggestionClient: SearchSuggestionClient = ForbiddenSuggestionClient(),
         suggestionDebounceMs: Long = 200,
         readerParseDispatcher: CoroutineDispatcher = mainDispatcherRule.testDispatcher,
+        bookmarkDispatcher: CoroutineDispatcher = mainDispatcherRule.testDispatcher,
         isSignedIn: () -> Boolean = { true },
         initialDesktopSite: Boolean = false,
         initialPageZoom: Float = MiniBrowserZoom.default,
@@ -68,10 +72,74 @@ class MiniBrowserViewModelTests {
         suggestionClient = suggestionClient,
         suggestionDebounceMs = suggestionDebounceMs,
         readerParseDispatcher = readerParseDispatcher,
+        bookmarkDispatcher = bookmarkDispatcher,
         isSignedIn = isSignedIn,
         initialDesktopSite = initialDesktopSite,
         initialPageZoom = initialPageZoom,
     )
+
+    @Test
+    fun theSaveTileReadsTheBookmarksAndTogglesThem() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore()
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+
+        assertFalse(vm.state.value.bookmarked)
+
+        vm.addBookmark()
+        runCurrent()
+
+        assertEquals(listOf("https://start.example/" to "Start"), store.saved)
+        assertTrue(vm.state.value.bookmarked)
+        assertEquals(MiniBrowserViewModel.Notice(R.string.bookmark_saved_notice), vm.state.value.notice)
+
+        vm.removeBookmark()
+        runCurrent()
+
+        assertEquals(listOf("https://start.example/"), store.removed)
+        assertFalse(vm.state.value.bookmarked)
+        assertEquals(MiniBrowserViewModel.Notice(R.string.bookmark_removed_notice), vm.state.value.notice)
+    }
+
+    @Test
+    fun aBookmarkAlreadySavedSaysSoAndStaysMarked() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore(result = BookmarkSaveResult.ALREADY_SAVED)
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+
+        vm.addBookmark()
+        runCurrent()
+
+        assertTrue(vm.state.value.bookmarked)
+        assertEquals(MiniBrowserViewModel.Notice(R.string.bookmark_already_notice), vm.state.value.notice)
+    }
+
+    @Test
+    fun aFailedBookmarkWriteShowsTheMessage() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore(failure = BookmarksReadOnlyException())
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+
+        vm.addBookmark()
+        runCurrent()
+
+        assertFalse(vm.state.value.bookmarked)
+        assertEquals(MiniBrowserViewModel.Notice(R.string.bookmark_zen_read_only), vm.state.value.notice)
+        assertFalse(vm.state.value.bookmarkBusy)
+    }
+
+    @Test
+    fun aNewPageReadsItsOwnBookmarkState() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore()
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+        store.marked = true
+
+        vm.onCurrentUrlChange("https://other.example/page")
+        runCurrent()
+
+        assertTrue(vm.state.value.bookmarked)
+    }
 
     @Test
     fun signedOutNeverOpensThePinBanner() = runTest(mainDispatcherRule.testDispatcher) {
@@ -757,4 +825,32 @@ private class FakeMiniBrowserRepository(
     override fun isDemo(): Boolean = false
 
     override fun saveKind(): SaveKind = saveKind
+}
+
+/** The Save tile's bookmarks, in memory: no Context, no files. */
+private class FakeBookmarkStore(
+    var result: BookmarkSaveResult = BookmarkSaveResult.SAVED,
+    var failure: Exception? = null,
+) : BookmarkStore {
+    var marked = false
+    val saved = mutableListOf<Pair<String, String>>()
+    val removed = mutableListOf<String>()
+
+    override fun isBookmarked(url: String): Boolean = marked
+
+    override suspend fun save(url: String, title: String): BookmarkSaveResult {
+        failure?.let { throw it }
+        saved += url to title
+        marked = true
+        return result
+    }
+
+    override suspend fun remove(url: String): Boolean {
+        failure?.let { throw it }
+        removed += url
+        marked = false
+        return true
+    }
+
+    override suspend fun refresh() = Unit
 }

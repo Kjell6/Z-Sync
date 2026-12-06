@@ -208,6 +208,22 @@ class LocalBookmarksTests {
         assertFalse(bookmarks.isBookmarked("https://other.example/"))
     }
 
+    /** The local removal path: look the address up, delete the id it names. */
+    @Test
+    fun theBookmarkForAnAddressCanBeRemovedById() {
+        val bookmarks = LocalBookmarksFile(file())
+        bookmarks.addBookmark("https://keep.example/", "Keep")
+        bookmarks.addBookmark("https://remove.example/", "Remove")
+
+        val doomed = bookmarks.bookmarkForUrl("https://remove.example/")
+        assertTrue(bookmarks.delete(doomed!!.id))
+
+        assertFalse(bookmarks.isBookmarked("https://remove.example/"))
+        assertTrue(bookmarks.isBookmarked("https://keep.example/"))
+        // A second removal finds nothing to name.
+        assertNull(bookmarks.bookmarkForUrl("https://remove.example/"))
+    }
+
     @Test
     fun zenOnlyWhenChosenAndSignedIn() {
         assertEquals(

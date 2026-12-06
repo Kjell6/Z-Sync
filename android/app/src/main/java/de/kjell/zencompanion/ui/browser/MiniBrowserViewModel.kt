@@ -13,6 +13,8 @@ import de.kjell.zencompanion.data.BrowserVisit
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngines
 import de.kjell.zencompanion.data.SearchSuggestions
+import de.kjell.zencompanion.sync.BookmarkSaveResult
+import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserRepository
 import de.kjell.zencompanion.ui.components.PinDestination
@@ -99,6 +101,23 @@ data class BrowserActionNotice(
 )
 
 /**
+ * What the Save tile needs from the bookmarks: the active source only, no UI.
+ * The screen installs it, since it holds the Context; tests hand in their own.
+ */
+interface BookmarkStore {
+    /** Whether the active source already holds [url]. Never hits the network. */
+    fun isBookmarked(url: String): Boolean
+
+    suspend fun save(url: String, title: String): BookmarkSaveResult
+
+    /** False when the source held no such bookmark. */
+    suspend fun remove(url: String): Boolean
+
+    /** Re-reads the source after a write, so a cached Zen tree catches up. */
+    suspend fun refresh()
+}
+
+/**
  * Chrome and deferred-pin state for the mini browser (port of the state
  * machine that used to live inline in `MiniBrowserScreen`).
  */
@@ -112,6 +131,8 @@ class MiniBrowserViewModel(
     private val suggestionDebounceMs: Long = SearchSuggestions.DEBOUNCE_MS,
     /** Where the reader parse runs; tests hand in their own dispatcher. */
     private val readerParseDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Where a bookmark read or write to disk runs; tests hand in their own. */
+    private val bookmarkDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Whether an account can take a save; asked each time, so a sign-out lands. */
     private val isSignedIn: () -> Boolean = { true },
     /** The Settings default a new page starts with. */
@@ -142,6 +163,10 @@ class MiniBrowserViewModel(
         val saveKind: SaveKind = SaveKind.PINNED,
         /** Brief banner after a save: a pinned fallback or a failed write. */
         val notice: Notice? = null,
+        /** The page is in the active bookmark source: the Save tile reads filled. */
+        val bookmarked: Boolean = false,
+        /** A bookmark read or write is running: the Save rows stay quiet. */
+        val bookmarkBusy: Boolean = false,
         /** A brief notice with one action, such as a blocked popup's "Open anyway". */
         val actionNotice: BrowserActionNotice? = null,
         /** Set while a panel covers the page because it couldn't load. */
@@ -257,6 +282,102 @@ class MiniBrowserViewModel(
         this.currentSpaceId = currentSpaceId
     }
 
+    // MARK: - Bookmarks
+
+    /**
+     * The Save tile's bookmark store, installed by the screen after it composes.
+     * Null until then (and in previews), which only makes the tile a Zen save.
+     */
+    var bookmarks: BookmarkStore? = null
+        private set
+
+    /** Whether this page can be bookmarked at all: the screen installed a store. */
+    val canBookmark: Boolean get() = bookmarks != null
+
+    /** Installs the store and reads the current page's state once. */
+    fun installBookmarks(store: BookmarkStore) {
+        bookmarks = store
+        refreshBookmarkState()
+    }
+
+    /** Re-reads whether the page is bookmarked in the active source. */
+    fun refreshBookmarkState() {
+        val store = bookmarks ?: return
+        val url = effectiveUrl()
+        val marked = isBookmarkablePage(url) && runCatching { store.isBookmarked(url) }.getOrDefault(false)
+        _state.update { if (it.bookmarked == marked) it else it.copy(bookmarked = marked) }
+    }
+
+    fun toggleBookmark() {
+        if (_state.value.bookmarked) removeBookmark() else addBookmark()
+    }
+
+    fun addBookmark() {
+        val store = bookmarks ?: return
+        val url = effectiveUrl()
+        if (!isBookmarkablePage(url) || _state.value.bookmarkBusy) return
+        _state.update { it.copy(bookmarkBusy = true) }
+        viewModelScope.launch {
+            try {
+                val result = withContext(bookmarkDispatcher) {
+                    store.save(url, _state.value.currentTitle)
+                }
+                _state.update { it.copy(bookmarked = true) }
+                showNotice(
+                    when (result) {
+                        BookmarkSaveResult.SAVED -> Notice(R.string.bookmark_saved_notice)
+                        BookmarkSaveResult.ALREADY_SAVED -> Notice(R.string.bookmark_already_notice)
+                    },
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                showNotice(bookmarkFailureNotice(e))
+            } finally {
+                _state.update { it.copy(bookmarkBusy = false) }
+            }
+            // The Zen tree only learns of the write on its next read.
+            runCatching { store.refresh() }
+            refreshBookmarkState()
+        }
+    }
+
+    fun removeBookmark() {
+        val store = bookmarks ?: return
+        val url = effectiveUrl()
+        if (!isBookmarkablePage(url) || _state.value.bookmarkBusy) return
+        _state.update { it.copy(bookmarkBusy = true) }
+        viewModelScope.launch {
+            try {
+                val removed = withContext(bookmarkDispatcher) { store.remove(url) }
+                if (removed) {
+                    _state.update { it.copy(bookmarked = false) }
+                    showNotice(Notice(R.string.bookmark_removed_notice))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                showNotice(Notice(R.string.bookmark_remove_failed, FriendlyError.messageRes(e)))
+            } finally {
+                _state.update { it.copy(bookmarkBusy = false) }
+            }
+            runCatching { store.refresh() }
+            refreshBookmarkState()
+        }
+    }
+
+    /** A write that failed: the read-only Zen case says why, the rest is friendly. */
+    private fun bookmarkFailureNotice(error: Exception): Notice =
+        if (error is BookmarksReadOnlyException) {
+            Notice(R.string.bookmark_zen_read_only)
+        } else {
+            Notice(R.string.bookmark_save_failed, FriendlyError.messageRes(error))
+        }
+
+    /** The page's own address, when it is one the bookmark actions act on. */
+    private fun isBookmarkablePage(url: String): Boolean =
+        url.startsWith("http://") || url.startsWith("https://")
+
     // MARK: - Chrome state
 
     fun onAddressTextChange(value: TextFieldValue) {
@@ -358,6 +479,7 @@ class MiniBrowserViewModel(
             }
         }
         onPageChange(url, "")
+        refreshBookmarkState()
         // Leaving the pinned page saves it now instead of letting the banner
         // timer save whatever page is showing later.
         val pinned = pendingPin?.first

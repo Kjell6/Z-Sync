@@ -73,6 +73,12 @@ struct MiniBrowserRepresentable: UIViewRepresentable {
             view?.setPullToRefreshAllowed(pullToRefreshAllowed)
         }
         guard let webView = model.webView as? MiniBrowserWebView else { return }
+        // The page lays out at `width / zoom`: a new width (the phone turned,
+        // the window resized) has to reach the zoom, and it is only known once
+        // the web views have been laid out.
+        host.pageWidthDidChange = { [weak model] width in
+            model?.pageWidthDidChange(width)
+        }
         if !webView.isUserInteractionEnabled {
             webView.isUserInteractionEnabled = true
         }
@@ -109,6 +115,11 @@ final class PageHostView: UIView {
     private let nextBacking = UIView()
     private var topOverflow: CGFloat = 0
     private var currentTopOverflow: CGFloat = 0
+    /// Told the width the page's web views were last laid out at, once it has
+    /// changed. The page's zoom lays the document out at `width / zoom`, so a
+    /// rotation or a resize asks the model for it again.
+    var pageWidthDidChange: ((CGFloat) -> Void)?
+    private var laidOutWidth: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -209,6 +220,12 @@ final class PageHostView: UIView {
         for (shot, dx) in [(previousShot, -step), (nextShot, step)] {
             let ratio = shot.image.map { $0.size.height / max($0.size.width, 1) } ?? 0
             shot.frame = CGRect(x: dx, y: 0, width: bounds.width, height: bounds.width * ratio)
+        }
+        // The web views now hold their new width: a page zoom is laid out
+        // against it, so a rotation has to reach the page's model.
+        if bounds.width > 0, abs(bounds.width - laidOutWidth) > 0.5 {
+            laidOutWidth = bounds.width
+            pageWidthDidChange?(bounds.width)
         }
     }
 }

@@ -654,6 +654,10 @@ final class MiniBrowserModel {
     /// set the same zoom again.
     @ObservationIgnored private weak var zoomedWebView: WKWebView?
     @ObservationIgnored private var appliedPageZoom: Double?
+    /// The width the zoom was last laid out against. Rotating the phone or
+    /// resizing the window lays the page out anew, so the zoom goes on again
+    /// for the new width.
+    @ObservationIgnored private var appliedZoomWidth: CGFloat?
 
     /// A private page's own website data, which no other page sees; nil for
     /// a normal page. A private page leaves no history. Chosen while the page
@@ -1055,6 +1059,7 @@ final class MiniBrowserModel {
         appliedForceDark = nil
         zoomedWebView = nil
         appliedPageZoom = nil
+        appliedZoomWidth = nil
         reloadScrollY = nil
         isLoading = false
         estimatedProgress = 0
@@ -1722,14 +1727,28 @@ final class MiniBrowserModel {
     /// Puts the current zoom into the loaded document. A page keeps its zoom
     /// for its lifetime; the settings only start a new page. A woken page gets
     /// a new web view, so this runs again for it (see
-    /// `MiniBrowserRepresentable`). Skipped when the same web view already
-    /// shows this zoom, so repeated SwiftUI updates cost nothing.
+    /// `MiniBrowserRepresentable`). Also runs when the web view's own width
+    /// changes, since the page lays out at `width / zoom`: a rotation would
+    /// otherwise leave the document laid out for the old width. Skipped when
+    /// the same web view already shows this zoom at this width, so repeated
+    /// SwiftUI updates cost nothing.
     func applyPageZoom(force: Bool = false) {
         guard let webView else { return }
-        guard force || zoomedWebView !== webView || appliedPageZoom != pageZoom else { return }
+        let width = webView.bounds.width
+        let widthChanged = width > 0 && abs(width - (appliedZoomWidth ?? 0)) > 0.5
+        guard force || zoomedWebView !== webView || appliedPageZoom != pageZoom || widthChanged else { return }
         zoomedWebView = webView
         appliedPageZoom = pageZoom
+        appliedZoomWidth = width
         PageZoomScript.apply(pageZoom, to: webView, desktop: requestsDesktopSite)
+    }
+
+    /// The page's own width settled on something new: the phone turned, the
+    /// window resized. The zoom is laid out against the width, so it goes on
+    /// again for the new one.
+    func pageWidthDidChange(_ width: CGFloat) {
+        guard width > 0 else { return }
+        applyPageZoom()
     }
 
     // MARK: - Address field intents

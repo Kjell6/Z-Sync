@@ -1256,6 +1256,28 @@
         }
       }
     },
+    "demo.exit.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The sample spaces and tabs are removed. Your open pages and browsing history stay on this phone."
+          }
+        }
+      }
+    },
+    "demo.exit.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exit sample data?"
+          }
+        }
+      }
+    },
     "demo.logo_hint": {
       "localizations": {
         "en": {
@@ -2089,6 +2111,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sync"
+          }
+        }
+      }
+    },
+    "settings.sign_out.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign out of Z-Sync?"
+          }
+        }
+      }
+    },
+    "settings.sign_out.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spaces and tabs from your Mozilla account are removed from this phone. Your open pages and browsing history stay."
           }
         }
       }

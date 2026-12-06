@@ -305,16 +305,20 @@ struct SettingsSheet: View {
         }
         // On this page, not on the root behind it: the destructive card lives
         // here, and a dialog raised from the root would show behind this page.
-        .confirmationDialog(
-            LocalizedStringKey(account?.isDemo == true ? "demo.exit" : "home.sign_out"),
-            isPresented: $isShowingSignOutConfirm,
-            titleVisibility: .visible
+        // An alert, not a confirmation dialog: the system compact popover a
+        // dialog collapsed to repeated the button's own label and drew no
+        // Cancel, so this is a title, one destructive action and Cancel.
+        .alert(
+            LocalizedStringKey(account?.isDemo == true ? "demo.exit.title" : "settings.sign_out.title"),
+            isPresented: $isShowingSignOutConfirm
         ) {
             Button(LocalizedStringKey(account?.isDemo == true ? "demo.exit" : "home.sign_out"), role: .destructive) {
                 dismiss()
                 model.signOut()
             }
             Button("common.cancel", role: .cancel) {}
+        } message: {
+            Text(LocalizedStringKey(account?.isDemo == true ? "demo.exit.message" : "settings.sign_out.message"))
         }
     }
 

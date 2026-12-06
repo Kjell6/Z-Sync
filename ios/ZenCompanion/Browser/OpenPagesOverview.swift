@@ -626,6 +626,16 @@ struct OpenPagesOverview: View {
         .accessibilityAction(named: Text("kept.close_page")) { close(page) }
         .accessibilityHidden(spacesDrawer?.isOpen == true)
         .task { await pages.loadShot(of: page) }
+        // A cell the scroll leaves behind lets go of its picture, the way the
+        // deck's cards far from the focus do (see `pages.dropShot`): the store
+        // keeps it only when the page is the active one, lives in a web view or
+        // is not kept, and the file can give it back. A layout switch to the
+        // deck takes every cell with it, and there the deck wants the pictures
+        // its cards need: only a cell the grid itself leaves behind lets go.
+        .onDisappear {
+            guard TabLayout.stored(in: AppServices.preferences) == .grid else { return }
+            pages.dropShot(of: page)
+        }
     }
 
     /// A page's entry in the grid: the same name the deck's card shows.

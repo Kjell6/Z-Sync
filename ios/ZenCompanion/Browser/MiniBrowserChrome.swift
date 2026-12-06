@@ -841,6 +841,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
         }
         .environment(\.menuCardRadius, MiniBrowserChromeMetrics.menuSheetCardRadius)
+        // The chrome is light or dark with the page under it, not with the
+        // system. The sheet's glass is drawn by the system, so it is told the
+        // same appearance; otherwise a dark page's white ink and switches sat
+        // on light glass.
+        .preferredColorScheme(scheme)
         .onChange(of: menuSheetHeight, initial: true) { old, new in
             resizeMenuSheet(from: old, to: new)
         }
@@ -1223,7 +1228,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 )
             )
             .labelsHidden()
-            .tint(ink)
+            // The app's accent, as on Site Settings' switch. The ink is white
+            // on a dark page, and a white track vanished under the white knob.
+            .tint(Palette.coral(scheme))
         }
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)

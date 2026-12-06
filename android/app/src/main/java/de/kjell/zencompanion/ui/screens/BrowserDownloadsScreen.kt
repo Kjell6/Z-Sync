@@ -28,7 +28,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -94,7 +92,6 @@ internal fun BrowserDownloadsScreen(
     val active = remember(tasks) {
         tasks.filter { it.state == DownloadState.Downloading || it.state == DownloadState.ChoosingLocation }
     }
-    var confirmingClear by remember { mutableStateOf(false) }
     /** Whether the system can still open a saved file; null until it is asked. */
     var openable by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
 
@@ -125,18 +122,6 @@ internal fun BrowserDownloadsScreen(
                     color = zen.ink,
                     modifier = Modifier.weight(1f),
                 )
-                if (records.isNotEmpty()) {
-                    TextButton(
-                        onClick = { confirmingClear = true },
-                        shapes = ButtonDefaults.shapes(),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.downloads_clear),
-                            style = ZenType.rounded(14, FontWeight.Medium),
-                            color = zen.ink.copy(alpha = 0.7f),
-                        )
-                    }
-                }
                 IconButton(
                     onClick = onClose,
                     shapes = IconButtonDefaults.shapes(),
@@ -202,30 +187,6 @@ internal fun BrowserDownloadsScreen(
                 }
             }
         }
-    }
-
-    if (confirmingClear) {
-        AlertDialog(
-            onDismissRequest = { confirmingClear = false },
-            title = { Text(stringResource(R.string.downloads_clear_title)) },
-            text = { Text(stringResource(R.string.downloads_clear_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmingClear = false
-                        BrowserDownloadHistory.clear(context)
-                    },
-                    shapes = ButtonDefaults.shapes(),
-                ) {
-                    Text(stringResource(R.string.downloads_clear_confirm), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmingClear = false }, shapes = ButtonDefaults.shapes()) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-        )
     }
 }
 

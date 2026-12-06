@@ -95,6 +95,7 @@ import de.kjell.zencompanion.ui.screens.BrowserPageError
 import de.kjell.zencompanion.ui.screens.DockButton
 import de.kjell.zencompanion.ui.screens.Fullscreen
 import de.kjell.zencompanion.ui.screens.ImageMenu
+import de.kjell.zencompanion.ui.screens.LinkMenu
 import de.kjell.zencompanion.ui.screens.MiniBrowserWebView
 import de.kjell.zencompanion.ui.screens.NoticeBanner
 import de.kjell.zencompanion.ui.screens.PageRequests
@@ -594,23 +595,61 @@ fun SpacePeekOverlay(
     }
 
     hitMenu?.let { menu ->
-        // An image without a link, as in a page: the card has no downloads of
-        // its own, so Save is left out, and the image itself opens in the card
-        // because that is the page the reader is on.
-        ImageMenu(
-            menu = menu,
-            saveImage = false,
-            onSaveImage = {},
-            onOpenImageInNewPage = {
-                hitMenu = null
-                menu.image?.let { peek.webView?.loadUrl(it) }
-            },
-            onCopyImage = {
-                hitMenu = null
-                menu.image?.let { copyLink(context, it) }
-            },
-            onDismiss = { hitMenu = null },
-        )
+        val link = menu.link
+        if (link != null) {
+            // A link under the finger, previews off: the plain link menu the
+            // browser shows, with the card's own way of following it. A link
+            // that wraps an image adds the image's actions below.
+            LinkMenu(
+                menu = menu,
+                // A card is not the browser: there is no second page and no
+                // downloads behind it, so neither is offered.
+                canOpenInApp = false,
+                onOpenInApp = {},
+                openLabelRes = R.string.browser_open_here,
+                onOpenInNewPage = {
+                    hitMenu = null
+                    peek.webView?.loadUrl(link)
+                },
+                onCopy = {
+                    hitMenu = null
+                    copyLink(context, link)
+                },
+                onShare = {
+                    hitMenu = null
+                    shareUrl(context, link, state.currentTitle)
+                },
+                saveImage = false,
+                onSaveImage = {},
+                onOpenImageInNewPage = {
+                    hitMenu = null
+                    menu.image?.let { peek.webView?.loadUrl(it) }
+                },
+                onCopyImage = {
+                    hitMenu = null
+                    menu.image?.let { copyLink(context, it) }
+                },
+                onDismiss = { hitMenu = null },
+            )
+        } else {
+            // An image without a link, as in a page: the card has no downloads
+            // of its own, so Save is left out, and the image itself opens in
+            // the card because that is the page the reader is on.
+            ImageMenu(
+                menu = menu,
+                saveImage = false,
+                onSaveImage = {},
+                onOpenImageInNewPage = {
+                    hitMenu = null
+                    menu.image?.let { peek.webView?.loadUrl(it) }
+                },
+                onCopyImage = {
+                    hitMenu = null
+                    menu.image?.let { copyLink(context, it) }
+                },
+                onDismiss = { hitMenu = null },
+            )
+        }
     }
 }
 

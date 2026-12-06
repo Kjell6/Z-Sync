@@ -2,7 +2,9 @@ package de.kjell.zencompanion
 
 import de.kjell.zencompanion.ui.browser.BrowserDefaults
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BrowserDefaultsTests {
@@ -25,6 +27,19 @@ class BrowserDefaultsTests {
     fun valuesOutsideThePickerAreHeldToItsRange() {
         assertEquals(0.5f, BrowserDefaults.pageZoom(10), 0.0001f)
         assertEquals(2f, BrowserDefaults.pageZoom(1000), 0.0001f)
+    }
+
+    @Test
+    fun aPageStartsWithTheStoredDisplayChoices() {
+        // The browser seeds itself from Settings, before any effect runs, so a
+        // page made during the first composition already has these.
+        val defaults = BrowserDefaults.pageDefaults(desktopSite = true, storedZoomPercent = 115)
+        assertTrue(defaults.requestsDesktopSite)
+        assertEquals(1.15f, defaults.pageZoom, 0.0001f)
+
+        val plain = BrowserDefaults.pageDefaults(desktopSite = false, storedZoomPercent = 100)
+        assertFalse(plain.requestsDesktopSite)
+        assertEquals(1f, plain.pageZoom, 0.0001f)
     }
 
     @Test

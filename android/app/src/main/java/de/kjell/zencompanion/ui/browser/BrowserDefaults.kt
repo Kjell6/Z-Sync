@@ -21,6 +21,23 @@ object BrowserDefaults {
     fun pageZoom(percent: Int): Float =
         percent.coerceIn(minZoomPercent, maxZoomPercent) / 100f
 
+    /** The display choices a page starts with, before the reader changes them. */
+    data class PageDisplayDefaults(
+        val requestsDesktopSite: Boolean,
+        val pageZoom: Float,
+    )
+
+    /**
+     * The Settings choices a page starts with. Read when the browser is made,
+     * not only from the settings flow: a page can be created during the first
+     * composition, before any effect has had a chance to run.
+     */
+    fun pageDefaults(desktopSite: Boolean, storedZoomPercent: Int): PageDisplayDefaults =
+        PageDisplayDefaults(
+            requestsDesktopSite = desktopSite,
+            pageZoom = pageZoom(storedZoomPercent),
+        )
+
     /**
      * The zoom a page moves to when the global level changes from [previous]
      * to [next], or null when the page keeps its own. Only a page still sitting

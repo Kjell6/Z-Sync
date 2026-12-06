@@ -402,13 +402,22 @@ class BrowserPages(
     private var signedIn: Boolean = true
 
     /** The Settings defaults a page made from now on starts with. */
-    private var desktopSiteDefault: Boolean = false
-    private var pageZoomDefault: Float = MiniBrowserZoom.default
+    private var desktopSiteDefault: Boolean
+    private var pageZoomDefault: Float
 
     /** Told when a page's WebView goes, so the files it was reading end too. */
     var onPageLeft: ((String) -> Unit)? = null
 
     init {
+        // Read once, here, so a page made during the first composition (the
+        // overview's cards) already carries the stored choices; the settings
+        // effect only has to follow them from then on.
+        val defaults = BrowserDefaults.pageDefaults(
+            desktopSite = BrowserSettings.getRequestDesktopSite(context),
+            storedZoomPercent = BrowserSettings.getPageZoom(context),
+        )
+        desktopSiteDefault = defaults.requestsDesktopSite
+        pageZoomDefault = defaults.pageZoom
         // Private pages that stayed, on a WebView that has since lost its
         // profiles (an older one put back): they cannot open privately, so
         // they close rather than load into the phone's own data. Before the

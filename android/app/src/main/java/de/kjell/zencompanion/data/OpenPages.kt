@@ -2,6 +2,7 @@ package de.kjell.zencompanion.data
 
 import android.content.Context
 import de.kjell.zencompanion.util.PageTitle
+import de.kjell.zencompanion.util.moveOver
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -460,7 +461,7 @@ class OpenPagesStore(
             // holds and the next write tries again.
             val written = runCatching {
                 temp.writeText(encode(persisted(next)))
-                temp.renameTo(File(dir, FILE_NAME))
+                temp.moveOver(File(dir, FILE_NAME))
             }.getOrDefault(false)
             if (!written) temp.delete()
         }

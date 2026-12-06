@@ -3,6 +3,7 @@ package de.kjell.zencompanion.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import de.kjell.zencompanion.util.moveOver
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -196,7 +197,7 @@ internal object BrowserDownloadHistory {
             val temp = File(target.parentFile, "$FILE.tmp")
             runCatching {
                 temp.writeText(encodeDownloadRecords(_records.value))
-                temp.renameTo(target)
+                temp.moveOver(target)
             }
         }
     }

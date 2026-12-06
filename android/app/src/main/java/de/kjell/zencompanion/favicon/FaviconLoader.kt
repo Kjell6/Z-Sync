@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.util.LruCache
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.util.PageTitle
+import de.kjell.zencompanion.util.moveOver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -284,7 +285,7 @@ object FaviconLoader {
         runCatching {
             val tmp = File(dir, "$INDEX_FILE.tmp")
             tmp.writeText(objectJson.toString())
-            if (!tmp.renameTo(File(dir, INDEX_FILE))) {
+            if (!tmp.moveOver(File(dir, INDEX_FILE))) {
                 File(dir, INDEX_FILE).writeText(objectJson.toString())
             }
         }

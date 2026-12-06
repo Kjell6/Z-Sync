@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Bundle
 import android.util.Log
+import de.kjell.zencompanion.util.moveOver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -532,7 +533,7 @@ object ContentBlocking {
         target.parentFile?.mkdirs()
         val partial = File(target.parentFile, "${target.name}.part")
         val written = runCatching { partial.writeText(text) }.isSuccess
-        if (written && partial.renameTo(target)) return true
+        if (written && partial.moveOver(target)) return true
         partial.delete()
         return false
     }

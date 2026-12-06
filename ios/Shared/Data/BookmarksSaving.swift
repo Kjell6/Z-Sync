@@ -6,6 +6,34 @@ extension Notification.Name {
     static let bookmarksDidChange = Notification.Name("de.kjell.zencompanion.bookmarksDidChange")
 }
 
+/// What the browser's Save tile needs from the active source, with no UI and
+/// no settings of its own. Tests hand in their own, so they never touch the
+/// real bookmark file.
+@MainActor
+protocol BrowserBookmarksProviding {
+    /// Whether the active source already holds this address; never networked.
+    func isBookmarked(url: String) -> Bool
+    func save(url: String, title: String) async throws -> BookmarkSaveResult
+    /// False when the source held no such bookmark.
+    func remove(url: String) async throws -> Bool
+}
+
+/// The real sources behind `BrowserBookmarksProviding`.
+@MainActor
+struct LiveBrowserBookmarks: BrowserBookmarksProviding {
+    nonisolated init() {}
+
+    func isBookmarked(url: String) -> Bool { BookmarksSaving.isBookmarked(url: url) }
+
+    func save(url: String, title: String) async throws -> BookmarkSaveResult {
+        try await BookmarksSaving.save(url: url, title: title)
+    }
+
+    func remove(url: String) async throws -> Bool {
+        try await BookmarksSaving.remove(url: url)
+    }
+}
+
 /// One entry point for "save this page as a bookmark": writes to whichever
 /// source the settings choose. Local is the default and always available;
 /// Zen routes through Firefox Sync. The stored choice is read from the App
@@ -40,9 +68,42 @@ enum BookmarksSaving {
     /// Saves a page to the active source. `.alreadySaved` means the address
     /// was already there and nothing was written.
     static func save(url: String, title: String) async throws -> BookmarkSaveResult {
-        let result = try await saveWithoutNotifying(url: url, title: title)
-        if result == .saved { notifyChanged() }
+        let source = activeSource()
+        let result = try await saveWithoutNotifying(url: url, title: title, source: source)
+        if result == .saved {
+            if source == .zen { await refreshZenCache() }
+            notifyChanged()
+        }
         return result
+    }
+
+    /// Removes a page from the active source; false when it held no such
+    /// bookmark. Zen can throw (a read-only account, the network), like `save`.
+    static func remove(url: String) async throws -> Bool {
+        let source = activeSource()
+        let removed = try await removeWithoutNotifying(url: url, source: source)
+        if removed {
+            if source == .zen { await refreshZenCache() }
+            notifyChanged()
+        }
+        return removed
+    }
+
+    /// Re-reads the active source after a write. The Zen tree lives in a cache
+    /// that a write's re-read can miss, so this is what brings the new entry
+    /// (or its removal) into `isBookmarked`.
+    static func refresh() async {
+        if activeSource() == .zen { await refreshZenCache() }
+    }
+
+    /// A bookmark write's failure, as the browser toast and the sheet show it.
+    static func errorText(_ error: Error) -> String {
+        if let bookmarksError = error as? BookmarksSyncError {
+            return bookmarksError == .readOnly
+                ? String(localized: "bookmark.zen_read_only")
+                : bookmarksError.localizedDescription
+        }
+        return error.zenUserMessage
     }
 
     /// Tells open bookmark lists and menus to reload.
@@ -52,8 +113,12 @@ enum BookmarksSaving {
         }
     }
 
-    private static func saveWithoutNotifying(url: String, title: String) async throws -> BookmarkSaveResult {
-        switch activeSource() {
+    private static func saveWithoutNotifying(
+        url: String,
+        title: String,
+        source: BookmarksSource
+    ) async throws -> BookmarkSaveResult {
+        switch source {
         case .local:
             if LocalBookmarksStore.shared.bookmark(forURL: url) != nil {
                 return .alreadySaved
@@ -63,6 +128,42 @@ enum BookmarksSaving {
         case .zen:
             return try await BookmarksSyncService.add(url: url, title: title)
         }
+    }
+
+    private static func removeWithoutNotifying(url: String, source: BookmarksSource) async throws -> Bool {
+        switch source {
+        case .local:
+            guard let item = LocalBookmarksStore.shared.bookmark(forURL: url) else { return false }
+            LocalBookmarksStore.shared.delete(id: item.id)
+            return true
+        case .zen:
+            // The cached tree names the record to tombstone; without a cache
+            // the tree is fetched first (this read caches what it sees).
+            let tree: [BookmarkNode]
+            if let cached = BookmarksSyncService.cachedTree() {
+                tree = cached
+            } else {
+                tree = try await BookmarksSyncService.fetchTree()
+            }
+            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let id = bookmarkID(in: tree, url: trimmed) else { return false }
+            try await BookmarksSyncService.delete(id: id)
+            return true
+        }
+    }
+
+    private static func refreshZenCache() async {
+        guard let tree = try? await BookmarksSyncService.fetchTree() else { return }
+        BookmarksSyncService.cache(tree)
+    }
+
+    /// The first bookmark node for `url`, its children included.
+    private static func bookmarkID(in nodes: [BookmarkNode], url: String) -> String? {
+        for node in nodes {
+            if node.kind == .bookmark, node.url == url { return node.id }
+            if let found = bookmarkID(in: node.children, url: url) { return found }
+        }
+        return nil
     }
 
     /// Whether the active source already holds this address. The Zen source

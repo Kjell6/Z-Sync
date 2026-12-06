@@ -761,6 +761,19 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// The clearance change may have clamped the offset. Take whatever the
     /// page sits at now as the baseline, so the clamp is not read as the
     /// user scrolling up (which would bring the bar straight back).
+    /// The minimized bar was tapped open. A page still rolling on from the
+    /// swipe that folded the bar would fold it straight back, since its
+    /// deceleration counts as the reader's scroll. The page stops where it
+    /// is, as it does when a finger touches it, and its offset becomes the
+    /// new baseline.
+    func stopScrollForBar() {
+        guard let scrollView = webView?.scrollView else { return }
+        if scrollView.isDecelerating {
+            scrollView.setContentOffset(scrollView.contentOffset, animated: false)
+        }
+        rebaseScrollOrigin()
+    }
+
     private func rebaseScrollOrigin() {
         guard let scrollView = webView?.scrollView else { return }
         lastScrollY = scrollView.contentOffset.y

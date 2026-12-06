@@ -1346,6 +1346,13 @@ final class MiniBrowserModel {
         menuSiteSettings = false
     }
 
+    /// The minimized bar was tapped: it opens, and the page stops rolling so
+    /// its momentum cannot fold the bar away again.
+    func expandBarFromTap() {
+        driver?.stopScrollForBar()
+        setScrollHidesBar(false)
+    }
+
     /// Scroll-driven bar visibility. No-op when the value is unchanged so a
     /// long scroll does not re-render on every frame.
     func setScrollHidesBar(_ hidden: Bool) {

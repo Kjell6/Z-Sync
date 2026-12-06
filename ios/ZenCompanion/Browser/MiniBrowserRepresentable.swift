@@ -266,6 +266,98 @@ struct PageDismissScrim: UIViewRepresentable {
     }
 }
 
+/// The touch surface of the minimized address pill. UIKit, like
+/// `PageDismissScrim`: a SwiftUI gesture over the web view let a long press
+/// reach the page behind the pill. This view owns every touch that starts on
+/// it, reports the press so the pill can give under the finger, and counts
+/// only a short press as a tap. Held longer, the press lets go and does
+/// nothing, so a long press is never a tap and never the page's either.
+struct PillPressTarget: UIViewRepresentable {
+    /// Longer than this, a press is no tap.
+    static let tapLimit: CFTimeInterval = 0.55
+    /// How far the finger may wander past the edge before the press lets go.
+    static let slop: CGFloat = 24
+
+    var onPressChange: (Bool) -> Void
+    var onTap: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onPressChange: onPressChange, onTap: onTap)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isExclusiveTouch = true
+        let press = UILongPressGestureRecognizer(
+            target: context.coordinator, action: #selector(Coordinator.pressed(_:))
+        )
+        press.minimumPressDuration = 0
+        press.allowableMovement = .greatestFiniteMagnitude
+        press.cancelsTouchesInView = true
+        view.addGestureRecognizer(press)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.onPressChange = onPressChange
+        context.coordinator.onTap = onTap
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        coordinator.cancel()
+    }
+
+    final class Coordinator: NSObject {
+        var onPressChange: (Bool) -> Void
+        var onTap: () -> Void
+        private var startedAt: CFTimeInterval = 0
+        /// Still a candidate for a tap: short enough and on the pill.
+        private var live = false
+        private var timeout: DispatchWorkItem?
+
+        init(onPressChange: @escaping (Bool) -> Void, onTap: @escaping () -> Void) {
+            self.onPressChange = onPressChange
+            self.onTap = onTap
+        }
+
+        @objc func pressed(_ recognizer: UILongPressGestureRecognizer) {
+            guard let view = recognizer.view else { return }
+            switch recognizer.state {
+            case .began:
+                startedAt = CACurrentMediaTime()
+                setLive(true)
+                let work = DispatchWorkItem { [weak self] in self?.setLive(false) }
+                timeout = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + PillPressTarget.tapLimit, execute: work)
+            case .changed:
+                let inside = view.bounds
+                    .insetBy(dx: -PillPressTarget.slop, dy: -PillPressTarget.slop)
+                    .contains(recognizer.location(in: view))
+                if !inside { setLive(false) }
+            case .ended:
+                let tapped = live && CACurrentMediaTime() - startedAt <= PillPressTarget.tapLimit
+                cancel()
+                if tapped { onTap() }
+            default:
+                cancel()
+            }
+        }
+
+        func cancel() {
+            timeout?.cancel()
+            timeout = nil
+            setLive(false)
+        }
+
+        private func setLive(_ value: Bool) {
+            guard live != value else { return }
+            live = value
+            onPressChange(value)
+        }
+    }
+}
+
 // MARK: - Color Parsing Helpers
 
 extension Color {

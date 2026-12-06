@@ -5,11 +5,6 @@ import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.BrowserActionNotice
-import de.kjell.zencompanion.ui.browser.ChromeBandCapture
-import de.kjell.zencompanion.ui.browser.GlassCapturePump
-import de.kjell.zencompanion.ui.browser.bandFrameFitsWindow
-import de.kjell.zencompanion.ui.browser.glassBackdropFrame
-import de.kjell.zencompanion.ui.browser.hasSecureWindow
 import de.kjell.zencompanion.ui.theme.BackgroundDark
 import de.kjell.zencompanion.ui.theme.PrivatePageDark
 import de.kjell.zencompanion.ui.theme.PrivateInk
@@ -163,7 +158,14 @@ import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.AddressEditClose
 import de.kjell.zencompanion.ui.browser.AddressEditExit
 import de.kjell.zencompanion.ui.browser.BrowserDownloadCentre
+import de.kjell.zencompanion.ui.browser.BarGlow
+import de.kjell.zencompanion.ui.browser.BarGlowSampler
 import de.kjell.zencompanion.ui.browser.BrowserPages
+import de.kjell.zencompanion.ui.browser.LocalBarGlow
+import de.kjell.zencompanion.ui.browser.barGround
+import android.view.ViewTreeObserver
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import de.kjell.zencompanion.ui.browser.DownloadFailure
 import de.kjell.zencompanion.ui.browser.DownloadState
 import de.kjell.zencompanion.ui.browser.DownloadSummary
@@ -194,7 +196,6 @@ import de.kjell.zencompanion.data.siteTranslationKey
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.components.ChromeGlassLook
-import de.kjell.zencompanion.ui.components.GlassBackdrop
 import de.kjell.zencompanion.ui.components.LocalChromeGlass
 import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
@@ -1365,59 +1366,21 @@ private fun BrowserPageScreen(
     // Written on every scroll packet; a state write would recompose the screen.
     val scroll = remember { ScrollTracker() }
 
-    // The page behind the floating chrome: one small capture per refresh,
-    // blurred by the glass. Null means the tint alone (Tier 0): a private
-    // page, a secure window, or a blank GPU surface.
-    var glassBackdrop by remember(session.id) { mutableStateOf<GlassBackdrop?>(null) }
-    val glassScrolling = remember(session.id) { mutableStateOf(false) }
-    val glassCapture = remember(session.id) { ChromeBandCapture() }
-    val glassDensity = LocalDensity.current
-    // The band runs a little past the page's edge, mirrored, so the dock and
-    // the bar have page pixels under them.
-    val glassExtensionPx = with(glassDensity) {
-        (collapsedBarHeight(minimal = false) + 24.dp).roundToPx()
-    }
-    fun captureGlassBand() {
-        val view = session.webView
-        // A private page, or a window the OS will not let us copy, keeps to the
-        // tint: its pixels never reach the glass, and a band from before the
-        // page became private is dropped rather than left under the chrome.
-        if (session.isPrivate || view == null || view.hasSecureWindow()) {
-            glassBackdrop = null
-            return
+    // The bar's faint colour cast, read off the screen from the page's last
+    // visible rows (see `BarGlow`). Every draw of the window pokes the
+    // sampler; it reads at most every 80 ms and only while the bar shows.
+    val barGlow = remember { BarGlow() }
+    val glowSampler = remember { BarGlowSampler(barGlow) }
+    LaunchedEffect(barGlow) { barGlow.run { withFrameNanos { it } } }
+    DisposableEffect(hostView) {
+        glowSampler.window = context.activity()?.window
+        val listener = ViewTreeObserver.OnDrawListener { glowSampler.poke() }
+        val observer = hostView.viewTreeObserver
+        observer.addOnDrawListener(listener)
+        onDispose {
+            if (observer.isAlive) observer.removeOnDrawListener(listener)
+            glowSampler.dispose()
         }
-        val fill = state.siteThemeColor
-            .takeIf { state.pageError == null }
-            ?.toArgb()
-            ?: android.graphics.Color.WHITE
-        val image = glassCapture.capture(view, fill, glassExtensionPx)
-        val frame = if (image != null) glassBackdropFrame(view, glassExtensionPx) else null
-        val root = view.rootView
-        // A blank capture (WebGL, a video surface), a view not drawn yet, or
-        // one the window does not show where it was captured — a page sliding
-        // in the pager, a WebView still laid out at its old size after a turn —
-        // has no band to draw: the tint alone is honest, and a band from
-        // somewhere else would put sharp or shifted page pixels under the
-        // chrome.
-        if (image == null || frame == null || root == null ||
-            !bandFrameFitsWindow(frame, view.width, IntSize(root.width, root.height), glassExtensionPx)
-        ) {
-            glassBackdrop = null
-            return
-        }
-        glassBackdrop = GlassBackdrop(image, frame)
-    }
-    val captureGlassState = rememberUpdatedState<() -> Unit>(::captureGlassBand)
-    val glassPump = remember {
-        GlassCapturePump(
-            Handler(Looper.getMainLooper()),
-            onScrolling = { glassScrolling.value = it },
-        ) { captureGlassState.value() }
-    }
-    DisposableEffect(glassPump) { onDispose { glassPump.dispose() } }
-    // A page that turns private keeps no page pixels behind the chrome.
-    LaunchedEffect(session.isPrivate) {
-        if (session.isPrivate) glassBackdrop = null
     }
 
     val onPageScroll: (Int, Boolean) -> Unit = { scrollY, userDriven ->
@@ -1434,10 +1397,6 @@ private fun BrowserPageScreen(
             BarScrollDecision.SHOW -> barHidden = false
             BarScrollDecision.HIDE -> barHidden = true
         }
-        // The glass drops to its tint while the page moves and takes its
-        // capture on the pause; the pump skips everything when the bar is
-        // tucked away.
-        glassPump.onScroll()
     }
 
     // Another page came on screen: the chrome starts over for it.
@@ -1690,51 +1649,13 @@ private fun BrowserPageScreen(
         state.readerArticle != null ||
         state.pageError != null
 
-    // The glass never refreshes while the bar is away, and takes a fresh
-    // capture whenever the bar comes back.
-    LaunchedEffect(barVisible) {
-        glassPump.setBarVisible(barVisible)
-        if (barVisible) glassPump.refreshNow()
-    }
-    // A load ends, the menu opens, a page is switched: the band is recaptured
-    // so the glass shows what is actually behind it. Two frames let a swapped
-    // WebView be measured before it is drawn; a page that has just committed
-    // can still return a blank first frame, so one retry lands the glass
-    // without waiting for the reader to scroll.
-    LaunchedEffect(session.id, state.isLoading, state.pageError, state.menuExpanded) {
-        if (state.isLoading && !state.menuExpanded) return@LaunchedEffect
-        withFrameNanos { }
-        withFrameNanos { }
-        glassPump.refreshNow()
-        // A freshly committed page can return a blank first frame while its
-        // first paint lands, and a page that is still sliding into place has
-        // no band yet; retrying for a couple of seconds makes the glass read
-        // from the page without waiting for the reader to scroll.
-        repeat(GlassCapturePump.RETRIES) {
-            if (glassBackdrop != null) return@LaunchedEffect
-            delay(GlassCapturePump.RETRY_MS)
-            glassPump.refreshNow()
-        }
-    }
-
-    // A turn, a fold or a resized window changes where the page's pixels sit
-    // and how big the band is: a capture from the old shape can never line up
-    // with the chrome again. It is dropped at once — the plain tint is always
-    // its own size — and retaken when the WebView is laid out at the new one.
-    val pageWindowSize = LocalWindowInfo.current.containerSize
-    var capturedWindowSize by remember(session.id) { mutableStateOf(pageWindowSize) }
-    LaunchedEffect(pageWindowSize) {
-        if (capturedWindowSize == pageWindowSize) return@LaunchedEffect
-        capturedWindowSize = pageWindowSize
-        glassBackdrop = null
-        withFrameNanos { }
-        withFrameNanos { }
-        glassPump.refreshNow()
-        repeat(GlassCapturePump.RETRIES) {
-            if (glassBackdrop != null) return@LaunchedEffect
-            delay(GlassCapturePump.RETRY_MS)
-            glassPump.refreshNow()
-        }
+    // The page right above the bar is read while it is the page: not while
+    // the bar is away, nor under the menu's scrim or the receded address
+    // card. A private page's pixels never reach the bar.
+    val glowReads = barVisible && !session.isPrivate && !state.menuExpanded && !state.isAddressFocused
+    LaunchedEffect(glowReads, session.isPrivate) {
+        glowSampler.enabled = glowReads
+        if (session.isPrivate) barGlow.set(null)
     }
 
     // The page's color as-is, so the browser starts on the app's paper; the
@@ -2119,25 +2040,6 @@ private fun BrowserPageScreen(
                         ),
                 )
 
-                // The page's last stretch dissolves into the chrome's colour
-                // (iOS `PageBottomFade`), so the page does not stop on a hard
-                // line against the bar. Away with the chrome (a tucked-down bar
-                // leaves the page running to the screen's edge) and with the
-                // page as it becomes a card, as on iOS.
-                val pageFade by animateFloatAsState(
-                    targetValue = if (barVisible) 1f else 0f,
-                    animationSpec = tween(if (rememberReducedMotion()) 0 else 300),
-                    label = "pageBottomFade",
-                )
-                if (pageFade > 0f) {
-                    PageBottomFade(
-                        color = { chromeSurface },
-                        backdrop = if (glassScrolling.value) null else glassBackdrop,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .graphicsLayer { alpha = pageFade * chromeAlpha() },
-                    )
-                }
 
                 if (state.findVisible) {
                     ZenTheme(darkTheme = chromeIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
@@ -2249,7 +2151,20 @@ private fun BrowserPageScreen(
                 }
             }
 
-                Spacer(Modifier.height(reservedBottom))
+                // The bar's ground: solid, so the page ends above it, with a
+                // breath of the page's colours. Its top edge is where the
+                // sampler reads the page.
+                val glowRowsPx = with(LocalDensity.current) { 3.dp.roundToPx() }
+                Spacer(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(reservedBottom)
+                        .onGloballyPositioned {
+                            val b = it.boundsInWindow()
+                            glowSampler.setGround(b.left, b.top, b.right, glowRowsPx)
+                        }
+                        .barGround(barGlow, chromeIsDark),
+                )
             }
 
             // The open menu owns the screen, as on iOS: the page behind it takes
@@ -2299,10 +2214,11 @@ private fun BrowserPageScreen(
             ) {
                 ZenTheme(darkTheme = chromeIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
                     CompositionLocalProvider(
+                        LocalBarGlow provides barGlow,
                         LocalChromeGlass provides ChromeGlassLook(
                             dark = chromeIsDark,
                             pageColor = barColor,
-                            backdrop = if (glassScrolling.value) null else glassBackdrop,
+                            backdrop = null,
                         ),
                     ) {
                     MiniBrowserBar(
@@ -2473,6 +2389,7 @@ private fun BrowserPageScreen(
                             }
                         },
                         barColor = barColor,
+                        onControlsTop = glowSampler::setControlsTop,
                     )
                     }
                 }

@@ -98,6 +98,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -113,6 +114,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
@@ -161,10 +163,12 @@ import de.kjell.zencompanion.ui.sheets.icon
 import de.kjell.zencompanion.ui.sheets.title
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.chrome
+import de.kjell.zencompanion.ui.browser.LocalBarGlow
+import de.kjell.zencompanion.ui.browser.barPane
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -191,13 +195,15 @@ internal fun Color.nudgedForBar(amount: Float = 0.08f): Color {
  *  and tinted, under a dome and a gradient rim (see `GlassSurface.kt`). */
 private val DockShape = CircleShape
 
-private val BarHeight = 56.dp
-private val DockSide = 56.dp
-private val CloseWidth = 96.dp
-private val CloseHeight = 56.dp
+/** M3's minimum touch target: rows as low as Material allows, so the bar
+ *  takes as little of the page as it can. */
+private val BarHeight = 48.dp
+private val DockSide = 48.dp
+private val CloseWidth = 88.dp
+private val CloseHeight = 48.dp
 /** The overview's plus: the same 100×46 as iOS. */
-private val OverviewPlusWidth = 104.dp
-private val OverviewPlusHeight = 56.dp
+private val OverviewPlusWidth = 96.dp
+private val OverviewPlusHeight = 48.dp
 private val RowGap = 8.dp
 
 /** The bar turning into the composer, and the dock fading as it does. */
@@ -326,6 +332,8 @@ internal fun MiniBrowserBar(
     /** The page's own color, nudged: the profile for the bar's picture of it. */
     barColor: Color,
     modifier: Modifier = Modifier,
+    /** Where the controls begin in the window: the page is read above it. */
+    onControlsTop: (Float) -> Unit = {},
 ) {
     val zen = LocalZenColors.current
     // The temporary bypass only exists where blocking actually runs for the
@@ -354,6 +362,7 @@ internal fun MiniBrowserBar(
         label = "addressSheetCorner",
     )
     val sheetColor = zen.sheet
+    val barGlow = LocalBarGlow.current
     // In minimal mode the upper row's loading fill has no bar to live in: the
     // same fill runs as a thin line along the top edge of the dock instead.
     val dockFillWidth = remember { Animatable(0f) }
@@ -553,7 +562,9 @@ internal fun MiniBrowserBar(
                 // gaps between them and the tier-0 fallback.
                 .drawBehind {
                     val fade = 1f - sheetAlpha
-                    if (fade > 0f) drawRect(zen.background, alpha = fade)
+                    // On the browser's own bar the ground under the strip
+                    // (`barGround`) shows through instead.
+                    if (fade > 0f && barGlow == null) drawRect(zen.background, alpha = fade)
                     // Minimal controls: the loading fill above the dock, with the
                     // same progress as the upper row's. A 2dp line needs a
                     // stronger ink than the bar's wide fill to be seen at all.
@@ -570,7 +581,8 @@ internal fun MiniBrowserBar(
                 .widthIn(max = ZenLayout.MaxContentWidth + 32.dp)
                 // The background starts above the address row: it should not end
                 // hard against it.
-                .padding(start = 16.dp, end = 16.dp, top = TopGap),
+                .padding(start = 16.dp, end = 16.dp, top = TopGap)
+                .onGloballyPositioned { onControlsTop(it.boundsInWindow().top) },
             verticalArrangement = Arrangement.spacedBy(RowGap),
         ) {
             // The bar turns into the composer in place. In minimal mode the
@@ -635,6 +647,9 @@ internal fun MiniBrowserBar(
             Box(
                 Modifier.layout { measurable, constraints ->
                     val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                    // The dock stands as high as the overview's (a row gap over the
+                    // bottom gap), and `collapsedBarHeight` reserves exactly this:
+                    // any more and the controls would ride up over the page.
                     val resting = (DockSide + RowGap + barBottomGap(navigationInset)).roundToPx()
                     val lifted = if (ridesKeyboard) keyboard.getBottom(this) else 0
                     val height = if (lifted > 0) maxOf(resting - lifted, 8.dp.roundToPx()) else resting
@@ -738,9 +753,14 @@ private val SuggestionSheetShadow = 18.dp
  * A pane in the bar: the glass the dock buttons wear too, with no shadow.
  */
 @Composable
-private fun Modifier.pane(shape: Shape, pageColor: Color, onGlass: Boolean = false): Modifier =
+private fun Modifier.pane(shape: Shape, pageColor: Color, onGlass: Boolean = false): Modifier {
+    // On the browser's bar: a plain see-through fill over the tinted ground
+    // (see `BarGlow`). Elsewhere the milky fill.
+    val glow = LocalBarGlow.current
+    if (glow != null && !onGlass) return barPane({ shape }, LocalZenColors.current.isDark)
     // Opaque, unlike the see-through lift: the bar sits right over page text.
-    clip(shape).background(LocalZenColors.current.chrome, shape)
+    return clip(shape).background(LocalZenColors.current.chrome, shape)
+}
 
 /** Height of the chrome's rows, without the air below the dock. */
 internal fun pageBottomBand(navigationInset: Dp, minimal: Boolean = false): Dp =
@@ -751,7 +771,7 @@ internal fun pageBottomBand(navigationInset: Dp, minimal: Boolean = false): Dp =
  * upper row and its gap normally, the dock alone in minimal mode.
  */
 internal fun collapsedBarHeight(minimal: Boolean): Dp =
-    if (minimal) TopGap + DockSide else TopGap + BarHeight + RowGap + DockSide
+    if (minimal) TopGap + DockSide + RowGap else TopGap + BarHeight + RowGap + DockSide + RowGap
 
 // MARK: - Page bottom fade
 
@@ -1174,15 +1194,24 @@ private fun NavBar(
         }
     }
     Box(modifier = modifier.fillMaxWidth().pane(DockShape, barColor)) {
-        // Loading: Material 3 Expressive's wavy indicator along the bar's foot.
-        LinearWavyProgressIndicator(
-            progress = { fillWidth.value },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 28.dp, vertical = 3.dp)
-                .graphicsLayer { alpha = fillAlpha.value },
-        )
+        // Loading: a plain line with round ends along the bar's foot. Only
+        // composed while it shows.
+        if (fillAlpha.value > 0f) {
+            LinearProgressIndicator(
+                progress = { fillWidth.value },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp, vertical = 4.dp)
+                    .height(3.dp)
+                    .graphicsLayer { alpha = fillAlpha.value },
+                color = MaterialTheme.colorScheme.onSurface,
+                trackColor = Color.Transparent,
+                strokeCap = StrokeCap.Round,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
+            )
+        }
         NavControls(
             canGoBack = canGoBack,
             canGoForward = canGoForward,
@@ -1449,6 +1478,9 @@ private fun NavGlyph(
             onClick = onClick,
             shapes = IconButtonDefaults.shapes(shape = CircleShape),
             enabled = enabled,
+            // The bar's ink, like the reload next to it: the inherited
+            // content colour is black even on the dark bar.
+            colors = IconButtonDefaults.iconButtonColors(contentColor = contentColor),
         ) {
             Icon(
                 imageVector = icon,
@@ -1531,16 +1563,14 @@ private fun Dock(
     ) {
         val zen = LocalZenColors.current
         val pagesDescription = pluralStringResource(R.plurals.browser_page_count, pageCount, pageCount)
-        FilledTonalIconButton(
+        DockButton(
+            icon = Icons.Outlined.Add,
+            description = pagesDescription,
+            tint = ink,
             onClick = onOpenPages,
-            modifier = Modifier
-                .size(DockSide)
-                .semantics { contentDescription = pagesDescription },
-            shapes = IconButtonDefaults.shapes(),
-            colors = dockButtonColors(),
-        ) {
-            PageCountBadge(count = pageCount, color = LocalContentColor.current)
-        }
+            modifier = Modifier.semantics { contentDescription = pagesDescription },
+            face = { color -> PageCountBadge(count = pageCount, color = color) },
+        )
 
         Spacer(Modifier.weight(1f))
 
@@ -1697,15 +1727,18 @@ internal fun DockButton(
     emphasized: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Drawn instead of [icon] (the page count), in the content colour. */
+    face: (@Composable (Color) -> Unit)? = null,
 ) {
-    if (onLongClick == null) {
+    val glow = LocalBarGlow.current
+    if (onLongClick == null && glow == null) {
         FilledTonalIconButton(
             onClick = onClick,
             modifier = modifier.size(width, height),
             shapes = IconButtonDefaults.shapes(),
             colors = dockButtonColors(),
         ) {
-            Icon(imageVector = icon, contentDescription = description)
+            if (face != null) face(LocalContentColor.current) else Icon(imageVector = icon, contentDescription = description)
         }
     } else {
         val scheme = MaterialTheme.colorScheme
@@ -1723,8 +1756,13 @@ internal fun DockButton(
         Box(
             modifier = modifier
                 .size(width, height)
-                .clip(shape)
-                .background(container, shape)
+                .then(
+                    if (glow != null) {
+                        Modifier.barPane({ RoundedCornerShape(corner) }, LocalZenColors.current.isDark)
+                    } else {
+                        Modifier.clip(shape).background(container, shape)
+                    },
+                )
                 .combinedClickable(
                     interactionSource = source,
                     indication = ripple(color = content),
@@ -1736,7 +1774,7 @@ internal fun DockButton(
                 // down. The same action as its own entry makes it reachable
                 // from the actions list as well.
                 .then(
-                    if (onLongClickLabel != null) {
+                    if (onLongClickLabel != null && onLongClick != null) {
                         Modifier.semantics {
                             customActions = listOf(
                                 CustomAccessibilityAction(onLongClickLabel) {
@@ -1751,7 +1789,7 @@ internal fun DockButton(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(imageVector = icon, contentDescription = description, tint = content)
+            if (face != null) face(content) else Icon(imageVector = icon, contentDescription = description, tint = content)
         }
     }
 }

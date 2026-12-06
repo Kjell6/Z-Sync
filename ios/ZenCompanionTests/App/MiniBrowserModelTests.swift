@@ -340,6 +340,39 @@ final class MiniBrowserModelTests: XCTestCase {
 
     // MARK: - Page menu tools
 
+    /// Previews off, the long press builds its own menu over WebKit's. A link
+    /// that wraps an image keeps the image's actions (Save to Photos, Copy
+    /// Subject, ...) and drops the link ones, which our own menu replaces.
+    func testTheLinkMenuKeepsOnlyTheElementsImageActions() {
+        let action = { (identifier: String) in
+            UIAction(title: identifier, identifier: .init(identifier)) { _ in }
+        }
+        let suggested: [UIMenuElement] = [
+            action("WKElementActionTypeOpen"),
+            action("WKElementActionTypeCopy"),
+            action("WKElementActionTypeShare"),
+            action("WKElementActionTypeDownload"),
+            action("WKElementActionTypeOpenInNewTab"),
+            action("WKElementActionTypeSaveImage"),
+            action("WKElementActionTypeCopySubject"),
+            action("WKElementActionTypeRevealImage")
+        ]
+
+        let kept = BrowserImageMenuActions.kept(from: suggested)
+        XCTAssertEqual(
+            kept.compactMap { ($0 as? UIAction)?.identifier.rawValue },
+            ["WKElementActionTypeSaveImage", "WKElementActionTypeCopySubject", "WKElementActionTypeRevealImage"]
+        )
+    }
+
+    /// A plain link has no image actions to keep, so its menu is ours alone.
+    func testTheLinkMenuAddsNothingForAPlainLink() {
+        let open = UIAction(title: "Open", identifier: .init("WKElementActionTypeOpen")) { _ in }
+        let copy = UIAction(title: "Copy", identifier: .init("WKElementActionTypeCopy")) { _ in }
+
+        XCTAssertTrue(BrowserImageMenuActions.kept(from: [open, copy]).isEmpty)
+    }
+
     func testMenuOpensOnlyWhenAPageExists() {
         let (model, _) = makeModel(initialURL: nil)
         model.toggleMenu()
@@ -381,16 +414,48 @@ final class MiniBrowserModelTests: XCTestCase {
         model.zoomIn()
         XCTAssertEqual(model.pageZoom, 1.1, accuracy: 0.001)
 
-        model.setPageZoom(9)
+        model.applyPageZoomSetting(9)
         XCTAssertEqual(model.pageZoom, MiniBrowserTools.zoomMax, accuracy: 0.001)
         XCTAssertFalse(model.canZoomIn)
         model.zoomIn()
         XCTAssertEqual(model.pageZoom, MiniBrowserTools.zoomMax, accuracy: 0.001)
 
-        model.setPageZoom(0.01)
+        model.applyPageZoomSetting(0.01)
         XCTAssertEqual(model.pageZoom, MiniBrowserTools.zoomMin, accuracy: 0.001)
         XCTAssertFalse(model.canZoomOut)
         XCTAssertEqual(MiniBrowserTools.zoomPercentLabel(model.pageZoom), "50%")
+    }
+
+    func testPageZoomStepsToTheNextTenPercentLevel() {
+        // A settings level between two rungs steps onto the next one, in
+        // either direction, so both buttons move by the same ten percent.
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(0.85, up: true), 0.9, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(0.85, up: false), 0.8, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(0.75, up: true), 0.8, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(0.75, up: false), 0.7, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(1.15, up: true), 1.2, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(1.15, up: false), 1.1, accuracy: 0.001)
+
+        // A level already on the ladder moves one whole rung.
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(1.0, up: true), 1.1, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(1.0, up: false), 0.9, accuracy: 0.001)
+
+        // The ends stay inside the browser's limits.
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(2.0, up: true), 2.0, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(0.5, up: false), 0.5, accuracy: 0.001)
+    }
+
+    /// The page menu's buttons step from whatever level the settings gave the
+    /// page, not only from 100 %.
+    func testZoomButtonsStepFromASettingsLevel() {
+        let (model, _) = makeModel(initialURL: nil)
+        model.applyPageZoomSetting(0.85)
+
+        model.zoomIn()
+        XCTAssertEqual(model.pageZoom, 0.9, accuracy: 0.001)
+
+        model.zoomOut()
+        XCTAssertEqual(model.pageZoom, 0.8, accuracy: 0.001)
     }
 
     func testZoomReadoutResetsToOneHundredPercent() {
@@ -410,17 +475,132 @@ final class MiniBrowserModelTests: XCTestCase {
         XCTAssertEqual(model.pageZoom, 1, accuracy: 0.001)
     }
 
-    func testZoomScriptZoomsTheRootElement() {
-        let zoomed = PageZoomScript.source(for: 1.2)
-        XCTAssertTrue(zoomed.contains("root.style.zoom = '1.20'"))
-        XCTAssertTrue(zoomed.contains("document.documentElement"))
-        // Frames are already scaled with their parent's layout.
-        XCTAssertTrue(zoomed.contains("window.self !== window.top"))
+    /// A page's zoom narrows its viewport by the same factor, so the document
+    /// lays out at the zoomed size and text wraps to the screen instead of
+    /// running off the right edge.
+    func testPageZoomNarrowsTheViewport() {
+        // A 402 pt phone at 150%: the page lays out 268 pt wide and fills the
+        // screen back up.
+        XCTAssertEqual(
+            PageZoomScript.viewport(zoom: 1.5, screenWidth: 402),
+            PageZoomScript.Viewport(layoutWidth: 268, scale: 1.5)
+        )
+        XCTAssertEqual(
+            PageZoomScript.viewport(zoom: 0.5, screenWidth: 402),
+            PageZoomScript.Viewport(layoutWidth: 804, scale: 0.5)
+        )
+        XCTAssertEqual(
+            PageZoomScript.viewport(zoom: 2, screenWidth: 402),
+            PageZoomScript.Viewport(layoutWidth: 201, scale: 2)
+        )
 
-        // 100% takes the property off again instead of pinning it at 1.
-        let identity = PageZoomScript.source(for: 1)
-        XCTAssertTrue(identity.contains("root.style.removeProperty('zoom')"))
-        XCTAssertFalse(identity.contains("style.zoom ="))
+        // At 100% the page keeps its own viewport.
+        XCTAssertNil(PageZoomScript.viewport(zoom: 1, screenWidth: 402))
+        // A page with no size yet has nothing to divide.
+        XCTAssertNil(PageZoomScript.viewport(zoom: 1.5, screenWidth: 0))
+    }
+
+    /// Most mobile sites lay out no narrower than 320 points. A page that
+    /// cannot fit the zoom is laid out at its own width instead, so it fills
+    /// the screen without running off it, and the zoom shows what fits.
+    func testAPageTooWideForTheZoomIsLaidOutAtItsOwnWidth() {
+        let asked = PageZoomScript.viewport(zoom: 1.5, screenWidth: 402)!
+        XCTAssertEqual(
+            PageZoomScript.fitted(requested: asked, pageWidth: 320, screenWidth: 402),
+            PageZoomScript.Viewport(layoutWidth: 320, scale: 1.256)
+        )
+        // A page that lays out at the asked width keeps it.
+        XCTAssertNil(PageZoomScript.fitted(requested: asked, pageWidth: 268, screenWidth: 402))
+        // A fixed-wide table never shrinks the page below full size.
+        XCTAssertEqual(
+            PageZoomScript.fitted(requested: asked, pageWidth: 980, screenWidth: 402),
+            PageZoomScript.Viewport(layoutWidth: 402, scale: 1)
+        )
+    }
+
+    /// Fitting the page to a zoom-in never undoes a zoom-out: a wide element
+    /// on a 75% page stays where the reader put it.
+    func testFittingNeverUndoesAZoomOut() {
+        let zoomedOut = PageZoomScript.viewport(zoom: 0.75, screenWidth: 402)!
+        XCTAssertNil(PageZoomScript.fitted(requested: zoomedOut, pageWidth: 1200, screenWidth: 402))
+
+        // A zoom-in keeps the 320 pt fallback: the narrowest most sites go.
+        let zoomedIn = PageZoomScript.viewport(zoom: 1.5, screenWidth: 402)!
+        XCTAssertEqual(
+            PageZoomScript.fitted(requested: zoomedIn, pageWidth: 320, screenWidth: 402),
+            PageZoomScript.Viewport(layoutWidth: 320, scale: 1.256)
+        )
+    }
+
+    /// The script puts the viewport on the page and remembers the page's own,
+    /// so back at 100% the site's viewport is restored rather than lost.
+    func testTheViewportScriptRestoresThePagesOwn() {
+        let zoomed = PageZoomScript.source(viewport: .init(layoutWidth: 268, scale: 1.5))
+        XCTAssertTrue(zoomed.contains("data-zs-original"))
+        XCTAssertTrue(zoomed.contains("width=268, initial-scale=1.5"))
+
+        let restored = PageZoomScript.source(viewport: nil)
+        XCTAssertTrue(restored.contains("var content = null"))
+        XCTAssertTrue(restored.contains("removeChild"))
+    }
+
+    /// Desktop mode ignores the viewport, so it keeps WebKit's own page zoom.
+    func testDesktopModeZoomsWithPageZoom() {
+        let (model, _) = makeModel(initialURL: nil)
+        model.toggleDesktopSite()
+        let webView = WKWebView(frame: .zero)
+        model.webView = webView
+
+        model.applyPageZoomSetting(1.5)
+        XCTAssertEqual(webView.pageZoom, 1.5, accuracy: 0.001)
+    }
+
+    /// A woken page gets a new web view, and gets the page's zoom again.
+    func testAWokenPageGetsItsZoomAgain() {
+        let (model, _) = makeModel(initialURL: nil)
+        model.applyPageZoomSetting(1.2)
+
+        let woken = WKWebView(frame: .zero)
+        model.webView = woken
+        model.applyPageZoom()
+
+        XCTAssertEqual(model.pageZoom, 1.2, accuracy: 0.001)
+        XCTAssertEqual(woken.pageZoom, 1, accuracy: 0.001)
+    }
+
+    /// The global Page zoom setting starts a new page only: a page brought
+    /// back from the open pages keeps the zoom it was left at.
+    func testRestoredPageKeepsItsOwnZoom() {
+        let preferences = FakePreferences()
+        preferences.setString("150", PreferenceKeys.pageZoom, scope: .standard)
+
+        let (fresh, _) = makeModel(initialURL: URL(string: "https://example.com"), preferences: preferences)
+        XCTAssertEqual(fresh.pageZoom, 1.5, accuracy: 0.001)
+
+        fresh.restore(title: "Example", zoom: 1.1)
+        XCTAssertEqual(fresh.pageZoom, 1.1, accuracy: 0.001)
+
+        // A page restored from a file that predates the stored zoom starts at
+        // the reader's setting, as a new page does.
+        let (older, _) = makeModel(initialURL: URL(string: "https://example.com"), preferences: preferences)
+        older.restore(title: "Example")
+        XCTAssertEqual(older.pageZoom, 1.5, accuracy: 0.001)
+    }
+
+    /// A page restored with its own desktop choice keeps it, and one saved
+    /// before pages kept a choice starts at the reader's setting.
+    func testRestoredPageKeepsItsOwnDesktopChoice() {
+        let preferences = FakePreferences()
+        let (fresh, _) = makeModel(initialURL: URL(string: "https://example.com"), preferences: preferences)
+        XCTAssertFalse(fresh.requestsDesktopSite)
+
+        fresh.restore(title: "Example", desktop: true)
+        XCTAssertTrue(fresh.requestsDesktopSite)
+
+        preferences.setBool(true, PreferenceKeys.requestDesktopSite, scope: .standard)
+        let (older, _) = makeModel(initialURL: URL(string: "https://example.com"), preferences: preferences)
+        older.restore(title: "Example")
+        XCTAssertTrue(older.requestsDesktopSite)
     }
 
     func testDesktopSiteTogglesWithoutAWebView() {

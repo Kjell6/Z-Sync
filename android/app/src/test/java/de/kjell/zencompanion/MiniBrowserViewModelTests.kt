@@ -57,6 +57,8 @@ class MiniBrowserViewModelTests {
         suggestionDebounceMs: Long = 200,
         readerParseDispatcher: CoroutineDispatcher = mainDispatcherRule.testDispatcher,
         isSignedIn: () -> Boolean = { true },
+        initialDesktopSite: Boolean = false,
+        initialPageZoom: Float = MiniBrowserZoom.default,
     ) = MiniBrowserViewModel(
         repository = repository,
         initialUrl = initialUrl,
@@ -67,6 +69,8 @@ class MiniBrowserViewModelTests {
         suggestionDebounceMs = suggestionDebounceMs,
         readerParseDispatcher = readerParseDispatcher,
         isSignedIn = isSignedIn,
+        initialDesktopSite = initialDesktopSite,
+        initialPageZoom = initialPageZoom,
     )
 
     @Test
@@ -589,6 +593,14 @@ class MiniBrowserViewModelTests {
         assertTrue(vm.state.value.suggestions.isEmpty())
         // The text write that follows a pick must not start another lookup.
         assertEquals(1, client.requested.size)
+    }
+
+    @Test
+    fun aNewPageStartsWithTheSettingsDisplayChoices() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = newViewModel(initialDesktopSite = true, initialPageZoom = 1.15f)
+
+        assertTrue(vm.state.value.requestsDesktopSite)
+        assertEquals(1.15f, vm.state.value.pageZoom, 0.001f)
     }
 
     @Test

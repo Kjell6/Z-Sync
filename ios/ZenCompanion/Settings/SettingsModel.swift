@@ -41,6 +41,57 @@ enum ForceDarkSchedule: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
+/// How the browser's controls are laid out: the standard two bottom bars, or
+/// only the lower dock with the rest of the controls moved into the page menu.
+/// Replaces the old minimal-mode switch.
+enum BrowserControlsMode: String, CaseIterable, Identifiable, Equatable {
+    case standard
+    case minimal
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .standard: return String(localized: "settings.controls.standard")
+        case .minimal: return String(localized: "settings.controls.minimal")
+        }
+    }
+
+    /// Standard defaults. The old minimal-mode switch, when on, reads as
+    /// `.minimal`; its key is only read here, never written again.
+    @MainActor
+    static func stored(in preferences: PreferencesStoring) -> BrowserControlsMode {
+        if let raw = preferences.string(PreferenceKeys.browserControlsMode, scope: .standard),
+           let mode = BrowserControlsMode(rawValue: raw) {
+            return mode
+        }
+        return preferences.bool("browserMinimalMode", scope: .standard) ? .minimal : .standard
+    }
+}
+
+/// How the open tabs are arranged in the switcher. App switcher or grid, and
+/// the overview reads it.
+enum TabLayout: String, CaseIterable, Identifiable, Equatable {
+    case appSwitcher = "app_switcher"
+    case grid
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .appSwitcher: return String(localized: "settings.tab_layout.app_switcher")
+        case .grid: return String(localized: "settings.tab_layout.grid")
+        }
+    }
+
+    /// App switcher default; a missing or unknown value reads as that.
+    @MainActor
+    static func stored(in preferences: PreferencesStoring) -> TabLayout {
+        preferences.string(PreferenceKeys.tabLayout, scope: .standard)
+            .flatMap(TabLayout.init(rawValue:)) ?? .appSwitcher
+    }
+}
+
 /// What a cold start shows: a new search tab, the open pages' overview
 /// (default), the page used last, or the spaces. Read once per process by
 /// `BrowserModel`.
@@ -76,9 +127,9 @@ enum LaunchDestination: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-/// Preferences state owner for `SettingsSheet`: search engine and
-/// "always open externally" persistence plus the sign-out intent. The view
-/// keeps only presentation state (confirmation dialog visibility).
+/// Preferences state owner for `SettingsSheet`: persistence for the browsing,
+/// layout and sync choices plus the sign-out intent. The view keeps only
+/// presentation state (confirmation dialog visibility).
 @MainActor
 @Observable
 final class SettingsModel {
@@ -92,10 +143,13 @@ final class SettingsModel {
     /// Everything the picker and management UI shows: built-ins, then customs.
     var availableSearchEngines: [SearchEngine] { SearchEngines.builtIn + customSearchEngines }
 
-    var alwaysOpenExternally: Bool {
+    /// Links opened from the synced spaces drawer go to the default browser
+    /// instead of the built-in one. Off by default. Written to both stores so
+    /// the spaces drawer and the app read the same choice.
+    var openSpaceLinksExternally: Bool {
         didSet {
-            preferences.setBool(alwaysOpenExternally, PreferenceKeys.alwaysOpenExternally, scope: .appGroup)
-            preferences.setBool(alwaysOpenExternally, PreferenceKeys.alwaysOpenExternally, scope: .standard)
+            preferences.setBool(openSpaceLinksExternally, PreferenceKeys.openSpaceLinksExternally, scope: .appGroup)
+            preferences.setBool(openSpaceLinksExternally, PreferenceKeys.openSpaceLinksExternally, scope: .standard)
         }
     }
 
@@ -125,12 +179,6 @@ final class SettingsModel {
             preferences.setString(launchDestination.rawValue, PreferenceKeys.launchDestination, scope: .standard)
             preferences.remove(PreferenceKeys.openIntoSearch, scope: .standard)
         }
-    }
-
-    /// Pages stay open like in any browser, unless this is on: then only the
-    /// ones the user keeps do. Off by default; read by `OpenPagesStore`.
-    var keepOnlyChosenPages: Bool {
-        didSet { preferences.setBool(keepOnlyChosenPages, PreferenceKeys.keepOnlyChosenPages, scope: .standard) }
     }
 
     /// A tapped link to an app's site opens that app at once (iOS's own
@@ -178,10 +226,40 @@ final class SettingsModel {
         didSet { preferences.setBool(spacesFullScreen, PreferenceKeys.spacesFullScreen, scope: .standard) }
     }
 
-    /// The browser shows only its lower bar, with back, forward, reload and
-    /// the address in the page menu. Off by default; read by the browser screen.
-    var browserMinimalMode: Bool {
-        didSet { preferences.setBool(browserMinimalMode, PreferenceKeys.browserMinimalMode, scope: .standard) }
+    /// The browser's controls: the standard two bottom bars (default) or only
+    /// the lower dock. Read by the browser screen.
+    var browserControlsMode: BrowserControlsMode {
+        didSet {
+            guard browserControlsMode != oldValue else { return }
+            preferences.setString(browserControlsMode.rawValue, PreferenceKeys.browserControlsMode, scope: .standard)
+        }
+    }
+
+    /// How open tabs are arranged in the switcher. App switcher by default;
+    /// the overview reads it when it opens.
+    var tabLayout: TabLayout {
+        didSet {
+            guard tabLayout != oldValue else { return }
+            preferences.setString(tabLayout.rawValue, PreferenceKeys.tabLayout, scope: .standard)
+        }
+    }
+
+    /// The zoom every site loads at, as a percentage. 100% by default.
+    var pageZoom: Int {
+        didSet {
+            guard pageZoom != oldValue else { return }
+            preferences.setString(String(pageZoom), PreferenceKeys.pageZoom, scope: .standard)
+        }
+    }
+
+    /// Every site loads its desktop version. Off by default.
+    var requestDesktopSite: Bool {
+        didSet { preferences.setBool(requestDesktopSite, PreferenceKeys.requestDesktopSite, scope: .standard) }
+    }
+
+    /// A long press on a link previews the page. On by default.
+    var linkPreviews: Bool {
+        didSet { preferences.setBool(linkPreviews, PreferenceKeys.linkPreviews, scope: .standard) }
     }
 
     /// The language pages are translated into. The empty string is the phone's
@@ -214,6 +292,7 @@ final class SettingsModel {
     private let preferences: PreferencesStoring
     private let signerOut: SessionSigningOut
 
+    @MainActor
     init(
         searchEngine: SearchEngineProviding = AppServices.searchEngine,
         preferences: PreferencesStoring = AppServices.preferences,
@@ -224,25 +303,57 @@ final class SettingsModel {
         self.signerOut = signerOut
         self.selectedSearchEngine = searchEngine.current
         self.customSearchEngines = searchEngine.custom
-        let key = PreferenceKeys.alwaysOpenExternally
-        self.alwaysOpenExternally = preferences.hasObject(key, scope: .appGroup)
-            ? preferences.bool(key, scope: .appGroup)
-            : preferences.bool(key, scope: .standard)
+        self.openSpaceLinksExternally = Self.storedOpenSpaceLinks(in: preferences)
         self.saveKind = Self.loadSaveKind(preferences)
         self.peekSpaceTabs = preferences.bool(PreferenceKeys.peekSpaceTabs, scope: .standard)
         self.launchDestination = LaunchDestination.stored(in: preferences)
-        self.keepOnlyChosenPages = preferences.bool(PreferenceKeys.keepOnlyChosenPages, scope: .standard)
         self.askBeforeOpeningApps = preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
         self.keptPageLifetime = KeptPageLifetime.stored(in: preferences)
         self.forceDark = preferences.bool(PreferenceKeys.forceDark, scope: .standard)
         self.forceDarkSchedule = ForceDarkSchedule.stored(in: preferences)
         self.essentialsColumns = Self.loadEssentialsColumns(preferences)
         self.spacesFullScreen = preferences.bool(PreferenceKeys.spacesFullScreen, scope: .standard)
-        self.browserMinimalMode = preferences.bool(PreferenceKeys.browserMinimalMode, scope: .standard)
+        self.browserControlsMode = BrowserControlsMode.stored(in: preferences)
+        self.tabLayout = TabLayout.stored(in: preferences)
+        self.pageZoom = Self.loadPageZoom(preferences)
+        self.requestDesktopSite = preferences.bool(PreferenceKeys.requestDesktopSite, scope: .standard)
+        self.linkPreviews = LinkPreviewsSetting.enabled(in: preferences)
         self.translationTargetLanguage =
             preferences.string(PreferenceKeys.translationTargetLanguage, scope: .standard) ?? ""
         self.translatePagesAutomatically =
             preferences.bool(PreferenceKeys.translationAuto, scope: .standard)
+    }
+
+    /// The zoom levels the menu offers, in percent.
+    static let pageZoomLevels = [50, 75, 85, 100, 115, 125, 150, 175, 200]
+
+    /// Standard defaults; a stored level that is no longer offered reads as 100%.
+    private static func loadPageZoom(_ preferences: PreferencesStoring) -> Int {
+        guard let raw = preferences.string(PreferenceKeys.pageZoom, scope: .standard),
+              let value = Int(raw),
+              pageZoomLevels.contains(value) else {
+            return 100
+        }
+        return value
+    }
+
+    /// AppGroup first, standard fallback, off by default. Missing in both
+    /// stores, the old global "Open tabs in default browser" value carries
+    /// over so nobody loses the behaviour. Shared with the spaces drawer,
+    /// which reads it without the settings sheet ever being opened.
+    static func storedOpenSpaceLinks(in preferences: PreferencesStoring) -> Bool {
+        let key = PreferenceKeys.openSpaceLinksExternally
+        if preferences.hasObject(key, scope: .appGroup) {
+            return preferences.bool(key, scope: .appGroup)
+        }
+        if preferences.hasObject(key, scope: .standard) {
+            return preferences.bool(key, scope: .standard)
+        }
+        let legacyKey = "always_open_links_externally"
+        if preferences.hasObject(legacyKey, scope: .appGroup) {
+            return preferences.bool(legacyKey, scope: .appGroup)
+        }
+        return preferences.bool(legacyKey, scope: .standard)
     }
 
     /// AppGroup first, standard defaults fallback, `.automatic` default.

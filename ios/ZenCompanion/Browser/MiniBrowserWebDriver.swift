@@ -66,6 +66,34 @@ enum PrivateBrowsing {
     }
 }
 
+/// The image actions WebKit puts in its own menu for a link that wraps an
+/// image ("Save to Photos", "Copy Subject", "Show Text", "Look Up Image").
+/// The previews-off link menu takes the place of that menu, so it keeps these
+/// alongside its own, and nothing else: the link actions would only repeat
+/// "Open in New Page", "Copy Link" and "Share". Matched by identifier, never
+/// by title, so the menu reads the same whatever the phone's language; the
+/// raw values are WebKit's (`_WKElementAction.mm`).
+enum BrowserImageMenuActions {
+    static let identifiers: Set<String> = [
+        "WKElementActionTypeSaveImage",
+        "WKElementActionTypeCopySubject",
+        "WKElementActionTypeImageExtraction",
+        "WKElementActionTypeRevealImage",
+        "WKElementActionTypeViewSpatial",
+        "WKElementActionPlayAnimation",
+        "WKElementActionPauseAnimation"
+    ]
+
+    /// The image actions in [suggested], the element's own menu WebKit hands
+    /// over when the app builds the menu instead.
+    static func kept(from suggested: [UIMenuElement]) -> [UIMenuElement] {
+        suggested.filter { element in
+            guard let action = element as? UIAction else { return false }
+            return identifiers.contains(action.identifier.rawValue)
+        }
+    }
+}
+
 /// One page's WebKit side: builds its web view, feeds its model through KVO and
 /// answers the navigation and UI delegates. It lives as long as the web view
 /// and has no tie to the view hierarchy, so a page keeps running while another
@@ -282,8 +310,55 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
         completionHandler: @escaping (UIContextMenuConfiguration?) -> Void
     ) {
+        // Previews off: no card over the page, but the link still answers with
+        // its own actions, and a linked image keeps the image actions WebKit's
+        // own menu would offer. Anything but a web link keeps WebKit's
+        // behaviour.
+        guard let model else {
+            completionHandler(nil)
+            return
+        }
+        if !model.linkPreviewsEnabled {
+            guard let url = BrowserNavigationPolicy.sameTabURL(elementInfo.linkURL) else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(
+                UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { suggested in
+                    let open = UIAction(
+                        title: String(localized: "browser.open_in_new_page"),
+                        image: UIImage(systemName: "plus.square.on.square")
+                    ) { _ in
+                        MainActor.assumeIsolated {
+                            model.host?.openInNewPage(url, from: model)
+                        }
+                    }
+                    let copy = UIAction(
+                        title: String(localized: "browser.copy_link"),
+                        image: UIImage(systemName: "link")
+                    ) { _ in
+                        MainActor.assumeIsolated {
+                            model.copyLink(url)
+                        }
+                    }
+                    let share = UIAction(
+                        title: String(localized: "browser.share"),
+                        image: UIImage(systemName: "square.and.arrow.up")
+                    ) { _ in
+                        MainActor.assumeIsolated {
+                            model.presentShare(link: url)
+                        }
+                    }
+                    return UIMenu(
+                        children: [open, copy, share]
+                            + BrowserImageMenuActions.kept(from: suggested)
+                    )
+                }
+            )
+            return
+        }
         guard let url = BrowserNavigationPolicy.sameTabURL(elementInfo.linkURL),
-              let model, let host = model.host else {
+              let host = model.host else {
             completionHandler(nil)
             return
         }

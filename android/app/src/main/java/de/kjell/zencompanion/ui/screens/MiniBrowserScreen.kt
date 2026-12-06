@@ -18,6 +18,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.inputmethod.InputMethodManager
@@ -186,6 +187,7 @@ import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
+import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.data.TranslationSettings
 import de.kjell.zencompanion.data.siteTranslationKey
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
@@ -193,7 +195,9 @@ import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.components.ChromeGlassLook
 import de.kjell.zencompanion.ui.components.GlassBackdrop
 import de.kjell.zencompanion.ui.components.LocalChromeGlass
+import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
+import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
@@ -271,8 +275,12 @@ fun MiniBrowserScreen(
     forceDark: Boolean,
     /** Always, or only while the device is dark. */
     forceDarkSchedule: ForceDarkSchedule,
-    /** Minimal mode: the page keeps only the dock, with the rest in the menu. */
+    /** Minimal controls: the page keeps only the dock, with the rest in the menu. */
     minimalChrome: Boolean = false,
+    /** How the open pages are arranged: the app switcher or a two-column grid. */
+    tabLayout: TabLayout = TabLayout.APP_SWITCHER,
+    /** A long press on a link previews it; off falls back to the plain menu. */
+    linkPreviews: Boolean = true,
     /** Sends the current page to another device of this account. */
     sendTabProvider: SendTabProvider,
     /** The browser goes with nothing left on screen. */
@@ -314,7 +322,7 @@ fun MiniBrowserScreen(
     }
     val openPages by pages.store.pages.collectAsState()
     val session = pages.active
-    // Minimal mode removes the page's upper row: the deck and the cards below
+    // Minimal controls remove the page's upper row: the deck and the cards below
     // it then leave only the dock's height free, the same as the page does.
     val minimalPageBand = minimalChrome && drawer != null &&
         openPages.firstOrNull { it.id == session?.id }?.url.orEmpty().isNotEmpty()
@@ -400,6 +408,12 @@ fun MiniBrowserScreen(
     /** The card the page stands in for; it shows once the page lands. */
     var hiddenCardId by remember { mutableStateOf<String?>(null) }
     var expandingCardId by remember { mutableStateOf<String?>(null) }
+    /**
+     * A sleeping page opened from the grid: the fog holds at full strength
+     * until the page paints, so the empty view never shows around the card
+     * that stays there.
+     */
+    var gridBackdropHolds by remember { mutableStateOf(false) }
     /** A page that must not join the deck while it goes. */
     var excludedCardId by remember { mutableStateOf<String?>(null) }
     /** A new deck each time the page leaves for it, with the order fresh. */
@@ -709,19 +723,45 @@ fun MiniBrowserScreen(
         pages.activate(page.id)
         pages.finishSwitching(afterMs = BrowserPages.CHOSEN_SETTLE_MS)
         overviewControls = false
+        // The grid has no card that grows into the page: the tapped cell stays
+        // where it is, at full opacity, while the others and the backdrop fade
+        // (see `OpenPagesOverview`), and is taken away once the page shows.
+        val grows = tabLayout != TabLayout.GRID
         expandingCardId = page.id
         if (page.isPrivate) {
             privateCoverHolds = true
             scope.launch { privateCoverFade.snapTo(1f) }
         }
         transition {
-            launch { overviewReveal.animateTo(0f, DeckOpenSpring) }
-            // The spring's last stretch is invisible; the page takes over once
-            // the card fills the screen to the eye, not when the spring rests.
-            val expanding = launch { cardExpansion.animateTo(1f, DeckOpenSpring) }
-            snapshotFlow { cardExpansion.value >= CardFilledScreen }.first { it }
-            if (wasAsleep && target != null) awaitFirstPaint(target, paintsBefore)
-            expanding.cancel()
+            if (grows) {
+                launch { overviewReveal.animateTo(0f, DeckOpenSpring) }
+                // The spring's last stretch is invisible; the page takes over
+                // once the card fills the screen to the eye, not when the
+                // spring rests.
+                val expanding = launch { cardExpansion.animateTo(1f, DeckOpenSpring) }
+                snapshotFlow { cardExpansion.value >= CardFilledScreen }.first { it }
+                if (wasAsleep && target != null) awaitFirstPaint(target, paintsBefore)
+                expanding.cancel()
+            } else {
+                // The tapped cell stays where it is and the other cards fade.
+                // A sleeping page paints late, and until it does its empty
+                // view would show around the card: the fog holds at full
+                // strength meanwhile. Then fog and card go away together.
+                val others = launch { overviewReveal.animateTo(0f, DeckOpenSpring) }
+                if (wasAsleep && target != null) {
+                    gridBackdropHolds = true
+                    try {
+                        awaitFirstPaint(target, paintsBefore)
+                        // The fog waits for the cards' fade to end, so it
+                        // leaves in the same frame the card does.
+                        others.join()
+                    } finally {
+                        gridBackdropHolds = false
+                    }
+                } else {
+                    others.join()
+                }
+            }
             showOverview = false
             expandingCardId = null
             cardExpansion.snapTo(0f)
@@ -930,6 +970,7 @@ fun MiniBrowserScreen(
                     forceDark = forceDark,
                     forceDarkSchedule = forceDarkSchedule,
                     minimalChrome = minimalChrome,
+                    linkPreviews = linkPreviews,
                     sendTabProvider = sendTabProvider,
                     chromeAlpha = { chromeAlpha.value },
                     // A new page flies in on its own color, not on its way there.
@@ -976,11 +1017,13 @@ fun MiniBrowserScreen(
                         signedIn = signedIn,
                         spaces = allSpaces,
                         saveKind = saveKind,
+                        tabLayout = tabLayout,
                         hiddenCardId = hiddenCardId,
                         expandingCardId = expandingCardId,
                         expansion = { cardExpansion.value },
                         excludedCardId = excludedCardId,
                         reveal = { overviewReveal.value },
+                        gridBackdrop = { if (gridBackdropHolds) 1f else overviewReveal.value },
                         aheadReveal = { aheadReveal.value },
                         topInsetPx = topBand,
                         bottomBandPx = bottomBand,
@@ -1234,8 +1277,10 @@ private fun BrowserPageScreen(
     browserRepository: BrowserRepository,
     forceDark: Boolean,
     forceDarkSchedule: ForceDarkSchedule,
-    /** Minimal mode: the page keeps only the dock, with the rest in the menu. */
+    /** Minimal controls: the page keeps only the dock, with the rest in the menu. */
     minimalChrome: Boolean,
+    /** A long press on a link previews it; off falls back to the plain menu. */
+    linkPreviews: Boolean,
     /** Sends the current page to another device of this account. */
     sendTabProvider: SendTabProvider,
     /** The bar's opacity: it goes as the page becomes a card. */
@@ -1625,7 +1670,7 @@ private fun BrowserPageScreen(
     // page keeps its own dark look.
     val showsEmptyPage = !session.isPrivate && session.isBlank(state)
 
-    // Minimal mode drops the page's upper row: only the dock stays. The
+    // Minimal controls drop the page's upper row: only the dock stays. The
     // standalone browser ends on its Close and has no menu to hold the row, so
     // the setting is ignored there. An empty new tab keeps the bar, and while
     // the address is edited the composer takes the upper slot as always.
@@ -1996,7 +2041,9 @@ private fun BrowserPageScreen(
                         },
                         onHitLongPress = { menu ->
                             val link = menu.link
-                            if (link != null) {
+                            // With previews off the press is the plain link
+                            // menu, not the peek card.
+                            if (link != null && linkPreviews) {
                                 Haptics.perform(context, Haptics.Kind.LONG_PRESS)
                                 pages.peekLink(link, session)
                             } else {
@@ -2434,42 +2481,89 @@ private fun BrowserPageScreen(
     }
 
     hitMenu?.let { menu ->
-        // Only an image without a link reaches here: a long-pressed link peeks.
-        ImageMenu(
-            menu = menu,
-            onSaveImage = {
-                hitMenu = null
-                val image = menu.image
-                val view = webView
-                if (image != null && view != null) {
-                    // Chosen by the reader, so it goes straight to Downloads with
-                    // the same notices a page's own download gets.
-                    requests.forSession(session).download(
-                        view,
-                        BrowserDownload(
-                            url = image,
-                            userAgent = view.settings.userAgentString,
-                            contentDisposition = null,
-                            mimeType = null,
-                            referer = downloadReferrer(effectiveUrl, image),
-                            cookies = if (session.isPrivate) PrivateBrowsing.cookies(view) else null,
-                        ),
-                    )
-                }
-            },
-            onOpenImageInNewPage = {
-                hitMenu = null
-                menu.image?.let { image ->
+        // The image actions, shared by both menus: a link that wraps an image
+        // offers them below the link's own group.
+        val saveImage: () -> Unit = {
+            hitMenu = null
+            val image = menu.image
+            val view = webView
+            if (image != null && view != null) {
+                // Chosen by the reader, so it goes straight to Downloads with
+                // the same notices a page's own download gets.
+                requests.forSession(session).download(
+                    view,
+                    BrowserDownload(
+                        url = image,
+                        userAgent = view.settings.userAgentString,
+                        contentDisposition = null,
+                        mimeType = null,
+                        referer = downloadReferrer(effectiveUrl, image),
+                        cookies = if (session.isPrivate) PrivateBrowsing.cookies(view) else null,
+                    ),
+                )
+            }
+        }
+        val openImageInNewPage: () -> Unit = {
+            hitMenu = null
+            menu.image?.let { image ->
+                pages.capture(session)
+                pages.open(image, openerId = session.id)
+            }
+        }
+        val copyImage: () -> Unit = {
+            hitMenu = null
+            menu.image?.let { copyLink(context, it) }
+        }
+
+        if (menu.link != null) {
+            // Link previews are off: the plain link menu stands in for the
+            // peek card, with the link's own actions.
+            val link = menu.link
+            // A web link another app claims (an app link) offers that app, but
+            // only when the reader asks for it from this menu. From Android 11
+            // on the system finds the app when asked to open it, so every web
+            // link offers it; a link no app takes says so then.
+            val canOpenInApp = remember(link) {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ||
+                    nonBrowserApp(context, Uri.parse(link)) != null
+            }
+            LinkMenu(
+                menu = menu,
+                canOpenInApp = canOpenInApp,
+                onOpenInApp = {
+                    hitMenu = null
+                    if (!openURLInApp(context, Uri.parse(link))) viewModel.onLinkUnavailable()
+                },
+                onOpenInNewPage = {
+                    hitMenu = null
                     pages.capture(session)
-                    pages.open(image, openerId = session.id)
-                }
-            },
-            onCopyImage = {
-                hitMenu = null
-                menu.image?.let { copyLink(context, it) }
-            },
-            onDismiss = { hitMenu = null },
-        )
+                    pages.open(link, openerId = session.id)
+                },
+                onCopy = {
+                    hitMenu = null
+                    copyLink(context, link)
+                },
+                onShare = {
+                    hitMenu = null
+                    shareUrl(context, link, "")
+                },
+                // A link that wraps an image offers the image's actions below
+                // its own, as the same press does with previews on.
+                onSaveImage = saveImage,
+                onOpenImageInNewPage = openImageInNewPage,
+                onCopyImage = copyImage,
+                onDismiss = { hitMenu = null },
+            )
+        } else {
+            // An image without a link: only its own actions.
+            ImageMenu(
+                menu = menu,
+                onSaveImage = saveImage,
+                onOpenImageInNewPage = openImageInNewPage,
+                onCopyImage = copyImage,
+                onDismiss = { hitMenu = null },
+            )
+        }
     }
 
     sendTarget?.let { target ->

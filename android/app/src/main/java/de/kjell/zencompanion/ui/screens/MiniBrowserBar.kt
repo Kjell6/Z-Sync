@@ -250,7 +250,7 @@ internal fun MiniBrowserBar(
     /** The spaces lie behind the browser: the middle of the dock opens a new page. */
     leavesToSpaces: Boolean = false,
     /**
-     * Minimal mode: the upper row is gone with a page on screen, and its
+     * Minimal controls: the upper row is gone with a page on screen, and its
      * controls move into the menu; only the dock stays.
      */
     hidesTopBar: Boolean = false,
@@ -435,7 +435,7 @@ internal fun MiniBrowserBar(
                 onDismiss = viewModel::collapseMenu,
                 onOpenSiteSettings = viewModel::openSiteSettings,
                 onBackToMenu = viewModel::closeSiteSettings,
-                // Minimal mode: the upper row's navigation, last and nearest the
+                // Minimal controls: the upper row's navigation, last and nearest the
                 // bar. Back, forward and reload act and close the menu; the
                 // address opens the composer, which closes it itself.
                 minimalNav = if (hidesTopBar) {
@@ -529,7 +529,7 @@ internal fun MiniBrowserBar(
                 .drawBehind {
                     val fade = 1f - sheetAlpha
                     if (fade > 0f) drawRect(zen.background, alpha = fade)
-                    // Minimal mode: the loading fill above the dock, with the
+                    // Minimal controls: the loading fill above the dock, with the
                     // same progress as the upper row's. A 2dp line needs a
                     // stronger ink than the bar's wide fill to be seen at all.
                     if (hidesTopBar && dockFillAlpha.value > 0f) {
@@ -633,7 +633,7 @@ internal fun MiniBrowserBar(
                         )
                     }
                     if (hidesTopBar) {
-                        // Minimal mode: the dock is the only chrome, so the page
+                        // Minimal controls: the dock is the only chrome, so the page
                         // switch is dragged on it. It stays still — only the page
                         // moves — and an upward drag does nothing here.
                         SwipeTouchArea(swipe = swipe, allowsUp = false) { dock() }

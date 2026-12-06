@@ -8,31 +8,45 @@ import WebKit
 ///
 /// Android port: copy these constants into `MiniBrowserViewModel` rather than
 /// inventing new ones from the layout. Zoom is a fraction of 1.0 (1.0 = 100%),
-/// clamped to 0.5...2.0 in steps of 0.1. Forward is visible only when the page
-/// can go forward and the address field is not being edited.
+/// held between 0.5 and 2.0; the menu's buttons step it along a 10 % ladder,
+/// while a page always keeps the exact level it was given. Forward is visible
+/// only when the page can go forward and the address field is not being
+/// edited.
 enum MiniBrowserTools {
     static let zoomMin = 0.5
     static let zoomMax = 2.0
-    static let zoomStep = 0.1
     static let defaultZoom = 1.0
 
-    static func clampedZoom(_ value: Double) -> Double {
-        let steps = (value / zoomStep).rounded()
-        let stepped = steps * zoomStep
-        let clamped = min(zoomMax, max(zoomMin, stepped))
+    /// A zoom inside the browser's limits, without snapping it to the menu's
+    /// 10 % steps. The settings offer levels (85 %, 115 %, 175 %, ...) that
+    /// are not on that grid and must render as themselves.
+    static func plainZoom(_ value: Double) -> Double {
+        let clamped = min(zoomMax, max(zoomMin, value))
         return (clamped * 100).rounded() / 100
     }
 
     static func zoomPercentLabel(_ value: Double) -> String {
-        "\(Int((clampedZoom(value) * 100).rounded()))%"
+        "\(Int((plainZoom(value) * 100).rounded()))%"
+    }
+
+    /// The next level on the menu's 10 % ladder in [direction], whatever the
+    /// page sits on now. A settings level between two rungs (85 %, 115 %, ...)
+    /// steps onto the next one (90 % / 80 %, 120 % / 110 %), so both buttons
+    /// always move by the same rung. The ends clamp to the browser's limits.
+    static func steppedZoom(_ value: Double, up: Bool) -> Double {
+        let percent = Int((plainZoom(value) * 100).rounded())
+        // Integer division floors, which is the rung below; the ones above and
+        // below the value are the neighbouring multiples of ten.
+        let rung = up ? (percent / 10 + 1) * 10 : ((percent - 1) / 10) * 10
+        return plainZoom(Double(rung) / 100)
     }
 
     static func canZoomIn(_ value: Double) -> Bool {
-        clampedZoom(value) < zoomMax - 0.001
+        plainZoom(value) < zoomMax - 0.001
     }
 
     static func canZoomOut(_ value: Double) -> Bool {
-        clampedZoom(value) > zoomMin + 0.001
+        plainZoom(value) > zoomMin + 0.001
     }
 
 }
@@ -102,41 +116,202 @@ enum MiniBrowserRefresh {
     }
 }
 
-/// Page zoom inside a loaded document.
+/// The reader's "Page zoom" setting: the zoom a new page starts at, as a
+/// percentage of the page's own size. A page keeps its zoom for its lifetime,
+/// and its menu changes it for that page alone.
+@MainActor
+enum PageZoomSetting {
+    /// The stored level as a zoom factor (1.0 = 100%). A missing or no longer
+    /// offered level reads as 100%, the same as the settings sheet does.
+    static func zoom(percent: Int) -> Double {
+        SettingsModel.pageZoomLevels.contains(percent)
+            ? Double(percent) / 100
+            : MiniBrowserTools.defaultZoom
+    }
+
+    /// The zoom the stored setting asks for.
+    static func stored(in preferences: PreferencesStoring) -> Double {
+        guard let raw = preferences.string(PreferenceKeys.pageZoom, scope: .standard),
+              let percent = Int(raw) else {
+            return MiniBrowserTools.defaultZoom
+        }
+        return zoom(percent: percent)
+    }
+}
+
+/// The reader's "Link previews" setting. On when nothing is stored, so both
+/// a fresh install and an upgrade keep the long-press preview. The one reader
+/// of the default: the settings sheet and the browser both start from here.
+@MainActor
+enum LinkPreviewsSetting {
+    static func enabled(in preferences: PreferencesStoring) -> Bool {
+        preferences.hasObject(PreferenceKeys.linkPreviews, scope: .standard)
+            ? preferences.bool(PreferenceKeys.linkPreviews, scope: .standard)
+            : true
+    }
+}
+
+/// Page zoom of a loaded page.
 ///
-/// A browser's page zoom reflows the page: the layout viewport narrows, text
-/// wraps earlier, and images scale with it, so nothing runs off the screen.
-/// Setting CSS `zoom` on the root element does exactly that in both web views.
-/// `WKWebView.pageZoom` looks like the native answer but does not: WebKit
-/// scales the rendered page and leaves the layout width alone, so a zoomed-in
-/// page just runs off the right edge. Android's `WebSettings.textZoom` is no
-/// better - it grows fonts only and leaves images and spacing at their size.
+/// A browser's page zoom reflows the page: the layout narrows, text wraps
+/// earlier, and images scale with it, so nothing runs off the screen.
+/// `WKWebView.pageZoom` alone does not: WebKit scales the rendered page and
+/// keeps the layout width, so at 150% the right edge is cut and the page pans
+/// sideways instead (Safari's own zoom avoids this with the private
+/// `_viewScale`). The public way to the same result is the page's viewport:
+/// laid out at `width / zoom` and zoomed back to the screen, the page wraps at
+/// the zoomed size and still fits. At 100% the page keeps its own viewport.
+/// Desktop mode ignores the viewport, so it keeps `pageZoom` for its scaling.
 ///
-/// Android port: `PageZoomScript.source` in
-/// `ui/screens/MiniBrowserWebView.kt` builds the same function.
+/// Android port: `PageZoomScript` in `ui/screens/MiniBrowserWebView.kt` still
+/// applies a CSS root zoom, since Android's WebView has no reflowing page zoom.
 enum PageZoomScript {
-    /// Applies [zoom] (1.0 = 100%) to the document that is already loaded.
-    /// Idempotent, so it is safe to run again after every navigation.
-    static func source(for zoom: Double) -> String {
-        let body = abs(zoom - MiniBrowserTools.defaultZoom) <= 0.001
-            ? "root.style.removeProperty('zoom');"
-            : "root.style.zoom = '\(String(format: "%.2f", zoom))';"
+    /// A page's viewport for one zoom level: the width the page lays out at,
+    /// and the scale that fills the screen back up.
+    struct Viewport: Equatable {
+        let layoutWidth: Int
+        let scale: Double
+
+        var content: String { "width=\(layoutWidth), initial-scale=\(scale)" }
+    }
+
+    /// Applies [zoom] (1.0 = 100%) to [webView]. Idempotent, so it is safe to
+    /// ask again after every navigation.
+    @MainActor
+    static func apply(_ zoom: Double, to webView: WKWebView, desktop: Bool) {
+        let value = MiniBrowserTools.plainZoom(zoom)
+        let screenWidth = Int(webView.bounds.width.rounded())
+        // Any apply makes every earlier one stale, however this one ends: a
+        // reset, a new zoom, or a page woken with a fresh web view.
+        let generation = nextApply(for: webView)
+        if desktop {
+            if abs(webView.pageZoom - value) > 0.001 { webView.pageZoom = value }
+            webView.evaluateJavaScript(source(viewport: nil))
+            return
+        }
+        if abs(webView.pageZoom - 1) > 0.001 { webView.pageZoom = 1 }
+        let requested = viewport(zoom: value, screenWidth: screenWidth)
+        // The page lays out at the zoomed width, then reports the width it
+        // cannot go below: most mobile sites stop at 320 points. A page that
+        // cannot fit the zoom is laid out at its own width and scaled to the
+        // screen instead, so nothing runs off the right edge.
+        webView.evaluateJavaScript(source(viewport: requested, reportWidth: true)) { width, _ in
+            MainActor.assumeIsolated {
+                // The reader may have zoomed or reset while the page laid
+                // out: that answer is about a zoom the page no longer has.
+                guard isCurrent(generation, of: webView) else { return }
+                guard let asked = requested,
+                      let pageWidth = (width as? NSNumber)?.intValue,
+                      let fitted = fitted(requested: asked, pageWidth: pageWidth, screenWidth: screenWidth) else { return }
+                webView.evaluateJavaScript(source(viewport: fitted))
+            }
+        }
+    }
+
+    /// The count of applies per web view, kept with the view itself so a page
+    /// woken on a fresh view starts asking again from one.
+    private final class ApplyGeneration {
+        var count = 0
+    }
+
+    private static let generationKey = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+
+    @MainActor
+    private static func generation(of webView: WKWebView) -> ApplyGeneration {
+        if let held = objc_getAssociatedObject(webView, generationKey) as? ApplyGeneration {
+            return held
+        }
+        let fresh = ApplyGeneration()
+        objc_setAssociatedObject(webView, generationKey, fresh, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return fresh
+    }
+
+    /// Marks a new apply on [webView] and returns it: only the newest one's
+    /// width answer may change the page.
+    @MainActor
+    private static func nextApply(for webView: WKWebView) -> Int {
+        let held = generation(of: webView)
+        held.count += 1
+        return held.count
+    }
+
+    /// Whether [generation] is still the newest apply on [webView].
+    @MainActor
+    private static func isCurrent(_ generation: Int, of webView: WKWebView) -> Bool {
+        self.generation(of: webView).count == generation
+    }
+
+    /// The viewport a page lays out at for [zoom] on a screen of [screenWidth]
+    /// points, or nil at 100%, where its own stands.
+    static func viewport(zoom: Double, screenWidth: Int) -> Viewport? {
+        guard abs(zoom - MiniBrowserTools.defaultZoom) > 0.001, screenWidth > 0 else { return nil }
+        return viewport(layoutWidth: Int((Double(screenWidth) / zoom).rounded()), screenWidth: screenWidth)
+    }
+
+    /// The viewport for a page laid out [layoutWidth] points wide, scaled to
+    /// fill [screenWidth].
+    static func viewport(layoutWidth: Int, screenWidth: Int) -> Viewport? {
+        guard layoutWidth > 0, screenWidth > 0 else { return nil }
+        let scale = (Double(screenWidth) / Double(layoutWidth) * 1000).rounded() / 1000
+        return Viewport(layoutWidth: layoutWidth, scale: scale)
+    }
+
+    /// The viewport a page that laid out [pageWidth] wide really needs, when
+    /// that is wider than [requested] asked for: its own width, so nothing
+    /// runs off the right edge. Never past the screen itself, so a single
+    /// fixed-wide table cannot shrink the page below full size. Nil when the
+    /// asked width already holds.
+    ///
+    /// Only a zoom that narrows the layout is fitted: its asked width is the
+    /// narrower one, and a site that cannot go below 320 points gets laid out
+    /// at that instead. Zoomed out, the asked width is already wider than the
+    /// screen, and fitting a wide element there would lay the page out at the
+    /// screen's width — undoing the zoom-out the reader asked for.
+    static func fitted(requested: Viewport, pageWidth: Int, screenWidth: Int) -> Viewport? {
+        guard requested.layoutWidth < screenWidth else { return nil }
+        guard pageWidth > requested.layoutWidth + 1 else { return nil }
+        guard let fitted = viewport(layoutWidth: min(pageWidth, screenWidth), screenWidth: screenWidth),
+              fitted != requested else { return nil }
+        return fitted
+    }
+
+    /// The script that gives the document [viewport], remembering the page's
+    /// own so 100% puts it back exactly. With [reportWidth] it answers the
+    /// document's own width, laid out at that viewport.
+    static func source(viewport: Viewport?, reportWidth: Bool = false) -> String {
+        let content = viewport.map { "'\($0.content)'" } ?? "null"
+        // ES5 only: the script runs in whatever WebKit the phone has.
         return """
         (function () {
-          // Only the top document: an embedded frame is already scaled with
-          // its parent's layout, and zooming it again would double the size.
+          // Only the top document: a frame is laid out with its parent.
           try {
-            if (window.self !== window.top) return;
+            if (window.self !== window.top) return null;
           } catch (e) {
-            return;
+            return null;
           }
-          function apply() {
-            var root = document.documentElement;
-            if (!root) return;
-            \(body)
+          var content = \(content);
+          var meta = document.querySelector('meta[name="viewport"]');
+          if (content === null) {
+            if (!meta || !meta.hasAttribute('data-zs-zoom')) return null;
+            var original = meta.getAttribute('data-zs-original');
+            if (original) meta.setAttribute('content', original);
+            else meta.parentNode.removeChild(meta);
+            meta.removeAttribute('data-zs-original');
+            meta.removeAttribute('data-zs-zoom');
+            return null;
           }
-          if (document.documentElement) apply();
-          else document.addEventListener('DOMContentLoaded', apply, false);
+          if (!meta) {
+            meta = document.createElement('meta');
+            meta.setAttribute('name', 'viewport');
+            (document.head || document.documentElement).appendChild(meta);
+          } else if (!meta.hasAttribute('data-zs-zoom')) {
+            meta.setAttribute('data-zs-original', meta.getAttribute('content') || '');
+          }
+          meta.setAttribute('data-zs-zoom', '1');
+          meta.setAttribute('content', content);
+          // Reading the width here lays the document out, so the answer is
+          // the width it settles on rather than the one before the change.
+          return \(reportWidth ? "document.documentElement.scrollWidth" : "null");
         })()
         """
     }
@@ -469,15 +644,20 @@ final class MiniBrowserModel {
     /// the web view; the view ANDs it with the states that must keep the bar
     /// (editing the address, an open menu, a live toast).
     private(set) var scrollHidesBar = false
-    /// Session-only. Navigations request the desktop version of the site.
+    /// The page's own request for the desktop site. A new page starts from the
+    /// setting; changing it here never reaches another page.
     var requestsDesktopSite = false
     /// 1.0 is 100%. Always inside `MiniBrowserTools` limits.
     private(set) var pageZoom: Double = MiniBrowserTools.defaultZoom
 
-    /// The web view and zoom last written into a document, so repeated view
-    /// updates do not re-run the zoom script.
+    /// The web view and zoom last set on it, so repeated view updates do not
+    /// set the same zoom again.
     @ObservationIgnored private weak var zoomedWebView: WKWebView?
     @ObservationIgnored private var appliedPageZoom: Double?
+    /// The width the zoom was last laid out against. Rotating the phone or
+    /// resizing the window lays the page out anew, so the zoom goes on again
+    /// for the new width.
+    @ObservationIgnored private var appliedZoomWidth: CGFloat?
 
     /// A private page's own website data, which no other page sees; nil for
     /// a normal page. A private page leaves no history. Chosen while the page
@@ -696,6 +876,10 @@ final class MiniBrowserModel {
         self.translation.onFailure = { [weak self] failure, language in
             self?.showTranslationFailure(failure, language: language)
         }
+        // The settings decide where a new page starts. The page menu still
+        // changes either for this page alone.
+        pageZoom = PageZoomSetting.stored(in: preferences)
+        requestsDesktopSite = preferences.bool(PreferenceKeys.requestDesktopSite, scope: .standard)
     }
 
     /// The persisted "save shared tabs as" choice. AppGroup first, standard
@@ -875,6 +1059,7 @@ final class MiniBrowserModel {
         appliedForceDark = nil
         zoomedWebView = nil
         appliedPageZoom = nil
+        appliedZoomWidth = nil
         reloadScrollY = nil
         isLoading = false
         estimatedProgress = 0
@@ -905,9 +1090,15 @@ final class MiniBrowserModel {
         driver?.peekEnded()
     }
 
-    /// Brings a page back from the list with what was saved about it.
-    func restore(title: String) {
+    /// Brings a page back from the list with what was saved about it. The page
+    /// keeps the zoom it was left at: the global Page zoom setting only starts
+    /// a new page, never overrides one that already exists. The same holds for
+    /// its desktop choice: the setting seeds new pages, and a page saved with
+    /// one of its own keeps it.
+    func restore(title: String, zoom: Double? = nil, desktop: Bool? = nil) {
         pageTitle = title
+        if let zoom { pageZoom = MiniBrowserTools.plainZoom(zoom) }
+        if let desktop { requestsDesktopSite = desktop }
     }
 
     /// For a page kept from an earlier run: coming back to it is not a visit.
@@ -1208,8 +1399,13 @@ final class MiniBrowserModel {
         }
     }
 
-    func setPageZoom(_ value: Double) {
-        let next = MiniBrowserTools.clampedZoom(value)
+    /// The one place a page's zoom is set: the reader's Page zoom setting as
+    /// a page starts it, the menu's buttons, and the readout's reset. The
+    /// level is taken as it is, never snapped to the menu's 10 % steps: 85 %
+    /// renders at 85 %, as the settings sheet shows it, and any value is held
+    /// inside the browser's limits.
+    func applyPageZoomSetting(_ value: Double) {
+        let next = MiniBrowserTools.plainZoom(value)
         guard abs(next - pageZoom) > 0.001 else { return }
         pageZoom = next
         applyPageZoom()
@@ -1386,24 +1582,27 @@ final class MiniBrowserModel {
     /// Back to 100%, the way a browser resets its zoom.
     func resetPageZoom() {
         guard abs(pageZoom - MiniBrowserTools.defaultZoom) > 0.001 else { return }
-        setPageZoom(MiniBrowserTools.defaultZoom)
+        applyPageZoomSetting(MiniBrowserTools.defaultZoom)
     }
 
     func zoomIn() {
         guard canZoomIn else { return }
-        setPageZoom(pageZoom + MiniBrowserTools.zoomStep)
+        applyPageZoomSetting(MiniBrowserTools.steppedZoom(pageZoom, up: true))
         haptics.selectionChanged()
     }
 
     func zoomOut() {
         guard canZoomOut else { return }
-        setPageZoom(pageZoom - MiniBrowserTools.zoomStep)
+        applyPageZoomSetting(MiniBrowserTools.steppedZoom(pageZoom, up: false))
         haptics.selectionChanged()
     }
 
     func toggleDesktopSite() {
         requestsDesktopSite.toggle()
         applyWebpagePreferences()
+        // The page keeps the choice: it is written with the page now, so a
+        // relaunch brings it back the way the reader left it.
+        host?.pageDidChange(self)
         haptics.selectionChanged()
         if webView?.url != nil {
             webView?.reload()
@@ -1482,6 +1681,31 @@ final class MiniBrowserModel {
         return true
     }
 
+    /// Copies a link the page's context menu offers, not only this page's own
+    /// address.
+    func copyLink(_ url: URL) {
+        UIPasteboard.general.url = url
+        haptics.selectionChanged()
+    }
+
+    /// The system share sheet for one link, from a long press: the page's own
+    /// share also offers Print, which a link has no form of.
+    func presentShare(link url: URL) {
+        guard let presenter = BrowserDownloads.topViewController() else { return }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX,
+                y: presenter.view.bounds.maxY - 80,
+                width: 1,
+                height: 1
+            )
+            popover.permittedArrowDirections = .down
+        }
+        presenter.present(sheet, animated: true)
+    }
+
     /// Keeps WebKit's desktop mode aligned with the model. Called again when
     /// the web view is (re)attached.
     func applyWebpagePreferences() {
@@ -1495,16 +1719,36 @@ final class MiniBrowserModel {
             : nil
     }
 
-    /// Puts the current zoom into the loaded document. A new document starts
-    /// at 100%, so this runs again after every navigation (see
-    /// `MiniBrowserRepresentable`). Skipped when the same web view already
-    /// shows this zoom, so repeated SwiftUI updates cost nothing.
+    /// The reader's "Link previews" setting, live: a long press on a link
+    /// previews the page only while it is on. Read each time, so a change in
+    /// Settings reaches a page that is already open.
+    var linkPreviewsEnabled: Bool { LinkPreviewsSetting.enabled(in: preferences) }
+
+    /// Puts the current zoom into the loaded document. A page keeps its zoom
+    /// for its lifetime; the settings only start a new page. A woken page gets
+    /// a new web view, so this runs again for it (see
+    /// `MiniBrowserRepresentable`). Also runs when the web view's own width
+    /// changes, since the page lays out at `width / zoom`: a rotation would
+    /// otherwise leave the document laid out for the old width. Skipped when
+    /// the same web view already shows this zoom at this width, so repeated
+    /// SwiftUI updates cost nothing.
     func applyPageZoom(force: Bool = false) {
         guard let webView else { return }
-        guard force || zoomedWebView !== webView || appliedPageZoom != pageZoom else { return }
+        let width = webView.bounds.width
+        let widthChanged = width > 0 && abs(width - (appliedZoomWidth ?? 0)) > 0.5
+        guard force || zoomedWebView !== webView || appliedPageZoom != pageZoom || widthChanged else { return }
         zoomedWebView = webView
         appliedPageZoom = pageZoom
-        webView.evaluateJavaScript(PageZoomScript.source(for: pageZoom))
+        appliedZoomWidth = width
+        PageZoomScript.apply(pageZoom, to: webView, desktop: requestsDesktopSite)
+    }
+
+    /// The page's own width settled on something new: the phone turned, the
+    /// window resized. The zoom is laid out against the width, so it goes on
+    /// again for the new one.
+    func pageWidthDidChange(_ width: CGFloat) {
+        guard width > 0 else { return }
+        applyPageZoom()
     }
 
     // MARK: - Address field intents

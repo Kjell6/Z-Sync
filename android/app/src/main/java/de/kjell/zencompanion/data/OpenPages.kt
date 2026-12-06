@@ -12,8 +12,8 @@ import org.json.JSONObject
 
 /**
  * One page open on this phone. Pages stay open like in any browser, and on
- * disk, until they are closed; with "Keep only chosen pages" on, only those the
- * user keeps do. Neither kind ever enters Zen's data.
+ * disk, until they are closed or run out of their lifetime unused. They never
+ * enter Zen's data.
  */
 data class OpenPage(
     val id: String,
@@ -27,8 +27,6 @@ data class OpenPage(
     val openedFromSpace: Boolean = false,
     /** The page a link opened this one from. Back returns there. */
     val openerId: String? = null,
-    /** The user stopped keeping this page, so it goes with the browser. */
-    val released: Boolean = false,
     /** The address saved from this page into a space. */
     val pinnedUrl: String? = null,
     /**
@@ -37,6 +35,20 @@ data class OpenPage(
      * stays like any other.
      */
     val privateProfile: String? = null,
+    /**
+     * The page's own zoom, 1.0 = 100%. A page keeps it for its lifetime, so it
+     * is saved with the page and read back on a restart. Null for a page from
+     * a build that stored only the Settings level: it starts at the reader's
+     * setting, as a new page does.
+     */
+    val zoom: Float? = null,
+    /**
+     * Whether this page asks for the desktop version of a site. A page keeps
+     * its own choice for its lifetime, so it is saved with the page and read
+     * back on a restart. Null for a page from a build that stored only the
+     * Settings default: it starts at the reader's setting, as a new page does.
+     */
+    val desktop: Boolean? = null,
 ) {
     val isKept: Boolean get() = keptAt != null
     val isPrivate: Boolean get() = privateProfile != null
@@ -61,27 +73,22 @@ enum class LeaveAction { UPDATE, KEEP, DISCARD }
 
 object KeptPagesPolicy {
     /**
-     * A kept page stays and takes its latest address. Any other page stays too,
-     * unless "Keep only chosen pages" is on. Even then a page is not kept
-     * when there is nothing worth reopening (no web address, a failed load),
-     * when it was just pinned into a space, when the user stopped keeping it
-     * during this visit, or when it is a space's tab that was opened and left
-     * without browsing away from it.
+     * A page that stays takes its latest address. A page is not kept when there
+     * is nothing worth reopening (no web address, a failed load), when it was
+     * just pinned into a space, or when it is a space's tab that was opened and
+     * left without browsing away from it.
      */
     fun onLeave(
         isKept: Boolean,
-        keepEveryPage: Boolean,
         url: String,
         failed: Boolean,
         pinnedHere: Boolean,
-        releasedHere: Boolean,
         openedFromSpace: Boolean,
         browsedAway: Boolean,
     ): LeaveAction {
         if (isKept) return LeaveAction.UPDATE
-        if (!keepEveryPage) return LeaveAction.DISCARD
         if (!isWebAddress(url)) return LeaveAction.DISCARD
-        if (failed || pinnedHere || releasedHere) return LeaveAction.DISCARD
+        if (failed || pinnedHere) return LeaveAction.DISCARD
         if (openedFromSpace && !browsedAway) return LeaveAction.DISCARD
         return LeaveAction.KEEP
     }
@@ -176,9 +183,6 @@ class OpenPagesStore(
         _switchingOrder.value = null
     }
 
-    fun canKeep(page: OpenPage, failed: Boolean): Boolean =
-        page.isKept || (!failed && KeptPagesPolicy.isWebAddress(page.url))
-
     /** A new page turns private or back, before anything has loaded in it. */
     fun setPrivate(id: String, privateProfile: String?) {
         _pages.value = _pages.value.map { if (it.id == id) it.copy(privateProfile = privateProfile) else it }
@@ -251,24 +255,45 @@ class OpenPagesStore(
         }
     }
 
-    /** Keep Page / Kept. Tapping again lets the page go with the browser. */
-    fun toggleKeep(id: String, failed: Boolean) {
-        val page = page(id) ?: return
-        when {
-            page.isKept -> release(id)
-            canKeep(page, failed) -> keep(id)
+    /**
+     * The page's own zoom changed, or is set as the page is made. It stays with
+     * the page: a kept page writes it out at once, so a restart brings it back.
+     */
+    fun updateZoom(id: String, zoom: Float) {
+        val current = page(id) ?: return
+        if (current.zoom == zoom) return
+        val next = current.copy(zoom = zoom)
+        if (current.isKept) {
+            change { pages -> pages.map { if (it.id == id) next else it } }
+        } else {
+            _pages.value = _pages.value.map { if (it.id == id) next else it }
+        }
+    }
+
+    /**
+     * The page's own desktop choice changed, or is set as the page is made. It
+     * stays with the page: a kept page writes it out at once, so a restart
+     * brings it back instead of the Settings default.
+     */
+    fun updateDesktop(id: String, desktop: Boolean) {
+        val current = page(id) ?: return
+        if (current.desktop == desktop) return
+        val next = current.copy(desktop = desktop)
+        if (current.isKept) {
+            change { pages -> pages.map { if (it.id == id) next else it } }
+        } else {
+            _pages.value = _pages.value.map { if (it.id == id) next else it }
         }
     }
 
     private fun keep(id: String) {
         val at = now()
-        change { pages -> pages.map { if (it.id == id) it.copy(keptAt = at, released = false) else it } }
+        change { pages -> pages.map { if (it.id == id) it.copy(keptAt = at) else it } }
     }
 
-    private fun release(id: String, byUser: Boolean = true) {
-        change { pages ->
-            pages.map { if (it.id == id) it.copy(keptAt = null, released = it.released || byUser) else it }
-        }
+    /** A page pinned into a space stops staying on its own, here. */
+    private fun release(id: String) {
+        change { pages -> pages.map { if (it.id == id) it.copy(keptAt = null) else it } }
         removeFiles(id)
     }
 
@@ -294,7 +319,7 @@ class OpenPagesStore(
         val page = page(id) ?: return
         if (!page.isKept || !sameDocument(url, page.url)) return
         // Still on screen, it stays if the user browses on from here.
-        if (id == _activeId.value) release(id, byUser = false) else discard(id)
+        if (id == _activeId.value) release(id) else discard(id)
     }
 
     /**
@@ -355,36 +380,34 @@ class OpenPagesStore(
      * Saves the pages that stay. [leaving] answers what the
      * store cannot know about a page: whether it failed and has history.
      */
-    fun promote(keepEveryPage: Boolean, leaving: (OpenPage) -> PageExit) {
-        for (page in _pages.value) promote(page, keepEveryPage, leaving(page))
+    fun promote(leaving: (OpenPage) -> PageExit) {
+        for (page in _pages.value) promote(page, leaving(page))
     }
 
     /** One page, as soon as it has loaded: the app can end without saying so. */
-    fun promote(id: String, keepEveryPage: Boolean, leaving: (OpenPage) -> PageExit) {
+    fun promote(id: String, leaving: (OpenPage) -> PageExit) {
         val page = page(id) ?: return
-        promote(page, keepEveryPage, leaving(page))
+        promote(page, leaving(page))
     }
 
-    private fun promote(page: OpenPage, keepEveryPage: Boolean, exit: PageExit) {
+    private fun promote(page: OpenPage, exit: PageExit) {
         val action = KeptPagesPolicy.onLeave(
             isKept = page.isKept,
-            keepEveryPage = keepEveryPage,
             url = page.url,
             failed = exit.failed,
             pinnedHere = exit.pinnedHere,
-            releasedHere = page.released,
             openedFromSpace = page.openedFromSpace,
             browsedAway = exit.browsedAway,
         )
         if (action == LeaveAction.KEEP) keep(page.id)
     }
 
-    /** The browser is closing: pages that were not saved to stay go. */
-    fun endSession(keepEveryPage: Boolean, leaving: (OpenPage) -> PageExit) {
+    /** The browser is closing: what nothing loaded in, a failed page and a space's untouched tab go. */
+    fun endSession(leaving: (OpenPage) -> PageExit) {
         // What each page looked like as it left, asked once: the archive's
         // answer and the keep decision read the same moment.
         val exits = _pages.value.associate { it.id to leaving(it) }
-        for (page in _pages.value) promote(page, keepEveryPage, exits.getValue(page.id))
+        for (page in _pages.value) promote(page, exits.getValue(page.id))
         val at = now()
         val onScreen = _activeId.value
         val gone = _pages.value.filterNot { it.isKept }
@@ -431,9 +454,9 @@ class OpenPagesStore(
     }
 
     /**
-     * A page the browser does not carry into its next session: "Keep only
-     * chosen pages" let go of it, or there was nothing worth reopening. A page
-     * that moved into a space has not closed, so it is left out.
+     * A page the browser does not carry into its next session: there was
+     * nothing worth reopening. A page that moved into a space has not closed,
+     * so it is left out.
      */
     private fun recordDiscarded(page: OpenPage, exit: PageExit) {
         if (exit.pinnedHere) return
@@ -491,15 +514,20 @@ class OpenPagesStore(
         internal fun encode(pages: List<OpenPage>): String {
             val array = JSONArray()
             for (page in pages) {
-                array.put(
-                    JSONObject()
-                        .put("id", page.id)
-                        .put("url", page.url)
-                        .put("title", page.title)
-                        .put("keptAt", page.keptAt)
-                        .put("lastUsedAt", page.lastUsedAt)
-                        .put("privateProfile", page.privateProfile),
-                )
+                val item = JSONObject()
+                    .put("id", page.id)
+                    .put("url", page.url)
+                    .put("title", page.title)
+                    .put("keptAt", page.keptAt)
+                    .put("lastUsedAt", page.lastUsedAt)
+                    .put("privateProfile", page.privateProfile)
+                // Absent for a page that never had one of its own: it starts
+                // at the reader's Settings level when it comes back.
+                page.zoom?.let { item.put("zoom", it) }
+                // Same for the page's own desktop choice: absent means the
+                // reader's Settings default starts it.
+                page.desktop?.let { item.put("desktop", it) }
+                array.put(item)
             }
             return array.toString()
         }
@@ -525,6 +553,20 @@ class OpenPagesStore(
                     privateProfile = item.optString("privateProfile").ifEmpty {
                         // Written before each private page had a profile of its own.
                         if (item.optBoolean("isPrivate")) "private-" + item.getString("id") else null
+                    },
+                    // Written before pages kept a zoom of their own: there is
+                    // none to restore, so the reader's setting starts it.
+                    zoom = if (item.has("zoom") && !item.isNull("zoom")) {
+                        item.optDouble("zoom").takeIf { !it.isNaN() }?.toFloat()
+                    } else {
+                        null
+                    },
+                    // Written before pages kept a desktop choice of their own:
+                    // there is none to restore, so the reader's setting starts it.
+                    desktop = if (item.has("desktop") && !item.isNull("desktop")) {
+                        item.optBoolean("desktop")
+                    } else {
+                        null
                     },
                 )
             }

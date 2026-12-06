@@ -154,6 +154,7 @@ class AndroidWhatsNewRepository(private val context: Context) : WhatsNewReposito
             "selected_search_engine",
             "zen_companion_custom_search_engines",
             "lastSpaceId",
+            "keep_only_chosen_pages",
         )
     }
 }

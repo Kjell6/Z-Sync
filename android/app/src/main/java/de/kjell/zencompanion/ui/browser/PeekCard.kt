@@ -95,6 +95,7 @@ import de.kjell.zencompanion.ui.screens.BrowserPageError
 import de.kjell.zencompanion.ui.screens.DockButton
 import de.kjell.zencompanion.ui.screens.Fullscreen
 import de.kjell.zencompanion.ui.screens.ImageMenu
+import de.kjell.zencompanion.ui.screens.LinkMenu
 import de.kjell.zencompanion.ui.screens.MiniBrowserWebView
 import de.kjell.zencompanion.ui.screens.NoticeBanner
 import de.kjell.zencompanion.ui.screens.PageRequests
@@ -166,6 +167,8 @@ fun SpacePeekOverlay(
     /** Darken the previewed page through Dark Reader, like the browser does. */
     forceDark: Boolean,
     forceDarkSchedule: ForceDarkSchedule,
+    /** A long press on a link previews it; off falls back to the plain menu. */
+    linkPreviews: Boolean = true,
     /** Bumped to ask for the close animation (a tap on the scrim or Back). */
     closeRequest: Int,
     /** "Open as page" for a space's tab, "Open here" for a link. */
@@ -383,8 +386,10 @@ fun SpacePeekOverlay(
                         initialUrl = state.currentUrl.ifEmpty { peek.startUrl },
                         privateProfile = peek.privateProfile,
                         isAddressFocused = false,
-                        desktopSite = false,
-                        pageZoom = MiniBrowserZoom.default,
+                        // A preview is a page too: the desktop default and
+                        // zoom apply to it as they do to every page.
+                        desktopSite = state.requestsDesktopSite,
+                        pageZoom = state.pageZoom,
                         pageThemeColor = state.siteThemeColor,
                         savedHistory = { null },
                         takePopup = { null },
@@ -417,9 +422,11 @@ fun SpacePeekOverlay(
                         onHitLongPress = { menu ->
                             val link = menu.link
                             Haptics.perform(context, Haptics.Kind.LONG_PRESS)
-                            // A web link keeps loading in the card; an image
-                            // without one gets the image menu a page shows.
-                            if (link != null) onPeekLink(link) else hitMenu = menu
+                            // A web link peeks in the card when previews are
+                            // on; with them off it gets the plain link menu,
+                            // as in the main browser. An image without a link
+                            // always gets the image menu a page shows.
+                            if (link != null && linkPreviews) onPeekLink(link) else hitMenu = menu
                         },
                         onLoadingChange = peek.viewModel::onLoadingChange,
                         onPageLoaded = { },
@@ -588,23 +595,61 @@ fun SpacePeekOverlay(
     }
 
     hitMenu?.let { menu ->
-        // An image without a link, as in a page: the card has no downloads of
-        // its own, so Save is left out, and the image itself opens in the card
-        // because that is the page the reader is on.
-        ImageMenu(
-            menu = menu,
-            saveImage = false,
-            onSaveImage = {},
-            onOpenImageInNewPage = {
-                hitMenu = null
-                menu.image?.let { peek.webView?.loadUrl(it) }
-            },
-            onCopyImage = {
-                hitMenu = null
-                menu.image?.let { copyLink(context, it) }
-            },
-            onDismiss = { hitMenu = null },
-        )
+        val link = menu.link
+        if (link != null) {
+            // A link under the finger, previews off: the plain link menu the
+            // browser shows, with the card's own way of following it. A link
+            // that wraps an image adds the image's actions below.
+            LinkMenu(
+                menu = menu,
+                // A card is not the browser: there is no second page and no
+                // downloads behind it, so neither is offered.
+                canOpenInApp = false,
+                onOpenInApp = {},
+                openLabelRes = R.string.browser_open_here,
+                onOpenInNewPage = {
+                    hitMenu = null
+                    peek.webView?.loadUrl(link)
+                },
+                onCopy = {
+                    hitMenu = null
+                    copyLink(context, link)
+                },
+                onShare = {
+                    hitMenu = null
+                    shareUrl(context, link, state.currentTitle)
+                },
+                saveImage = false,
+                onSaveImage = {},
+                onOpenImageInNewPage = {
+                    hitMenu = null
+                    menu.image?.let { peek.webView?.loadUrl(it) }
+                },
+                onCopyImage = {
+                    hitMenu = null
+                    menu.image?.let { copyLink(context, it) }
+                },
+                onDismiss = { hitMenu = null },
+            )
+        } else {
+            // An image without a link, as in a page: the card has no downloads
+            // of its own, so Save is left out, and the image itself opens in
+            // the card because that is the page the reader is on.
+            ImageMenu(
+                menu = menu,
+                saveImage = false,
+                onSaveImage = {},
+                onOpenImageInNewPage = {
+                    hitMenu = null
+                    menu.image?.let { peek.webView?.loadUrl(it) }
+                },
+                onCopyImage = {
+                    hitMenu = null
+                    menu.image?.let { copyLink(context, it) }
+                },
+                onDismiss = { hitMenu = null },
+            )
+        }
     }
 }
 

@@ -199,7 +199,7 @@ final class SessionModelTests: XCTestCase {
         let history = BrowserHistoryStore(fileURL: folder.appendingPathComponent("history.json"))
         let address = URL(string: "https://sign-out-keeps.example/kept")!
         let page = pages.open(url: address, title: "Kept")
-        pages.toggleKeep(page.id)
+        pages.saveStayingPages()
         history.record(address, title: "Kept")
 
         // The account side is left out: the simulator's own account stays, and

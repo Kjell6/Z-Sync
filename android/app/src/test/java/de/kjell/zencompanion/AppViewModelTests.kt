@@ -5,15 +5,18 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import de.kjell.zencompanion.data.AccountStore
 import de.kjell.zencompanion.data.AppEvents
+import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.DemoCatalog
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.LaunchDestination
+import de.kjell.zencompanion.data.OpenPagesStore
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SnapshotCache
+import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.data.WhatsNewRepository
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.ReceivedTab
@@ -207,14 +210,20 @@ class AppViewModelTests {
         val pages = BrowserPages.shared(context, repository)
         val address = "https://sign-out-keeps.example/page"
         val page = pages.open(address, "Kept")
-        pages.toggleKeep(page.id)
+        // The browser leaves: the page is stored, not only held in memory.
+        pages.saveStayingPages()
         BrowserHistory.record(address, "Kept")
 
         try {
             vm.signOut()
 
             assertTrue(BrowserHistory.visits.value.any { it.url == address })
-            assertEquals(listOf(page.id), pages.store.pages.value.map { it.id })
+            val stored = pages.store.page(page.id)
+            assertEquals(page.id, stored?.id)
+            assertTrue(stored?.isKept == true)
+            // And a restart reads it back from disk.
+            val reopened = OpenPagesStore(File(context.noBackupFilesDir, "open_pages"))
+            assertEquals(listOf(page.id), reopened.pages.value.map { it.id })
         } finally {
             pages.closeAll()
             BrowserHistory.clear()
@@ -1114,8 +1123,8 @@ private class FakePreferencesRepository : PreferencesRepository {
         state = state.copy(customSearchEngines = engines)
     }
 
-    override fun setAlwaysOpenExternally(enabled: Boolean) {
-        state = state.copy(alwaysOpenExternally = enabled)
+    override fun setOpenSpaceLinksExternally(enabled: Boolean) {
+        state = state.copy(openSpaceLinksExternally = enabled)
     }
 
     override fun setEssentialsColumns(columns: EssentialsColumns) {
@@ -1134,10 +1143,6 @@ private class FakePreferencesRepository : PreferencesRepository {
         state = state.copy(spacesFullScreen = enabled)
     }
 
-    override fun setKeepOnlyChosenPages(enabled: Boolean) {
-        state = state.copy(keepOnlyChosenPages = enabled)
-    }
-
     override fun setPeekSpaceTabs(enabled: Boolean) {
         state = state.copy(peekSpaceTabs = enabled)
     }
@@ -1154,8 +1159,24 @@ private class FakePreferencesRepository : PreferencesRepository {
         state = state.copy(forceDarkSchedule = schedule)
     }
 
-    override fun setBrowserMinimalMode(enabled: Boolean) {
-        state = state.copy(browserMinimalMode = enabled)
+    override fun setControlsMode(mode: BrowserControlsMode) {
+        state = state.copy(controlsMode = mode)
+    }
+
+    override fun setTabLayout(layout: TabLayout) {
+        state = state.copy(tabLayout = layout)
+    }
+
+    override fun setPageZoom(zoom: Int) {
+        state = state.copy(pageZoom = zoom)
+    }
+
+    override fun setRequestDesktopSite(enabled: Boolean) {
+        state = state.copy(requestDesktopSite = enabled)
+    }
+
+    override fun setLinkPreviews(enabled: Boolean) {
+        state = state.copy(linkPreviews = enabled)
     }
 
     override fun syncSetupHintDismissed(): Boolean = syncSetupDismissedFlag
@@ -1374,6 +1395,82 @@ class PrivatePagesWithoutProfilesTests {
 
             assertEquals(listOf(normal.id), pages.store.pages.value.map { it.id })
             assertTrue(pages.store.privateProfiles().isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}
+
+/** The Settings Page zoom starts a new page only: an open page keeps its own. */
+class PageZoomLifetimeTests {
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun theSettingsZoomDoesNotTouchAPageAlreadyOpen() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "zen-zoom-${System.nanoTime()}")
+        try {
+            val store = OpenPagesStore(dir)
+            val pages = BrowserPages(FakeAppContext(), store, FakeBrowserRepository())
+            val first = pages.open("https://a.example/")
+            assertEquals(1f, pages.session(first.id)!!.viewModel.state.value.pageZoom, 0.0001f)
+
+            pages.updateDisplayDefaults(desktopSite = false, pageZoom = 1.5f)
+
+            // Still at the level it was made at, not the one just chosen.
+            assertEquals(1f, pages.session(first.id)!!.viewModel.state.value.pageZoom, 0.0001f)
+            // The page opened after the change starts at the new level.
+            val second = pages.open("https://b.example/")
+            assertEquals(1.5f, pages.session(second.id)!!.viewModel.state.value.pageZoom, 0.0001f)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}
+
+/** The Settings "Request desktop site" starts a new page only: an open page keeps its own. */
+class PageDesktopLifetimeTests {
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun theSettingsDesktopDefaultDoesNotFlipAPageAlreadyOpen() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "zen-desktop-${System.nanoTime()}")
+        try {
+            val store = OpenPagesStore(dir)
+            val pages = BrowserPages(FakeAppContext(), store, FakeBrowserRepository())
+            val first = pages.open("https://a.example/")
+            assertFalse(pages.session(first.id)!!.viewModel.state.value.requestsDesktopSite)
+
+            pages.updateDisplayDefaults(desktopSite = true, pageZoom = 1f)
+
+            // The open page stays mobile; only the page opened after the
+            // change starts in desktop mode.
+            assertFalse(pages.session(first.id)!!.viewModel.state.value.requestsDesktopSite)
+            val second = pages.open("https://b.example/")
+            assertTrue(pages.session(second.id)!!.viewModel.state.value.requestsDesktopSite)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aKeptPageKeepsItsDesktopChoiceAfterTheGlobalDefaultChanged() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "zen-desktop-${System.nanoTime()}")
+        try {
+            val store = OpenPagesStore(dir)
+            val pages = BrowserPages(FakeAppContext(), store, FakeBrowserRepository())
+            val page = pages.open("https://a.example/")
+            pages.store.promote(page.id) { OpenPagesStore.PageExit(failed = false, pinnedHere = false, browsedAway = false) }
+
+            // The next launch reads the Settings default as on, but the page
+            // comes back mobile: the default only starts a page.
+            val reopened = BrowserPages(FakeAppContext(), OpenPagesStore(dir), FakeBrowserRepository())
+            reopened.updateDisplayDefaults(desktopSite = true, pageZoom = 1f)
+            assertFalse(reopened.session(page.id)!!.viewModel.state.value.requestsDesktopSite)
+            // A new page still takes the default.
+            val fresh = reopened.open("https://b.example/")
+            assertTrue(reopened.session(fresh.id)!!.viewModel.state.value.requestsDesktopSite)
         } finally {
             dir.deleteRecursively()
         }

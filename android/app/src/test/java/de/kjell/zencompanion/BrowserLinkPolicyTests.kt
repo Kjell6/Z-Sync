@@ -6,11 +6,12 @@ import de.kjell.zencompanion.ui.components.externalLinkRoute
 import de.kjell.zencompanion.ui.screens.BrowserHitMenu
 import de.kjell.zencompanion.ui.screens.BrowserLinkAction
 import de.kjell.zencompanion.ui.screens.OPEN_IN_APP_ACTION
-import de.kjell.zencompanion.ui.screens.OPEN_IN_APP_LABEL
 import de.kjell.zencompanion.ui.screens.browserLinkAction
+import de.kjell.zencompanion.ui.screens.imageAnchorMenu
 import de.kjell.zencompanion.ui.screens.incomingWebLink
 import de.kjell.zencompanion.ui.screens.isWebScheme
 import de.kjell.zencompanion.ui.screens.loadsInWebView
+import de.kjell.zencompanion.ui.screens.longPressMenu
 import de.kjell.zencompanion.ui.screens.openInAppMessage
 import de.kjell.zencompanion.ui.screens.schemeLoadsInWebView
 import de.kjell.zencompanion.ui.screens.sameTabUrl
@@ -19,6 +20,8 @@ import de.kjell.zencompanion.ui.screens.webLinkAction
 import de.kjell.zencompanion.ui.screens.zsyncWebLink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -199,7 +202,6 @@ class BrowserLinkPolicyTests {
         assertEquals("Open in app?", openInAppMessage(""))
         assertEquals("Open in app?", openInAppMessage("   "))
         assertEquals("Open", OPEN_IN_APP_ACTION)
-        assertEquals("Open in App", OPEN_IN_APP_LABEL)
     }
 
     @Test
@@ -443,10 +445,79 @@ class BrowserLinkPolicyTests {
     fun aTextLinkOffersOnlyTheLinkActions() {
         val menu = BrowserHitMenu(link = "https://example.com/a")
         assertEquals("https://example.com/a", menu.title)
+        assertTrue(menu.hasLinkActions)
         assertFalse(menu.hasImageActions)
         assertFalse(menu.canSaveImage)
         assertFalse(menu.canOpenImage)
         assertFalse(menu.canCopyImage)
+    }
+
+    @Test
+    fun aPressOnAnImageInALinkAsksThePageForTheLinkAndKeepsBoth() {
+        // What the page answers for the link under the finger.
+        val menu = imageAnchorMenu(
+            link = "https://example.com/article",
+            image = "https://cdn.example.com/picture.png",
+        )
+        assertNotNull(menu)
+        // The link leads the menu; the image sits under it with its own actions.
+        assertEquals("https://example.com/article", menu!!.title)
+        assertTrue(menu.hasLinkActions)
+        assertTrue(menu.hasImageActions)
+        assertTrue(menu.canSaveImage)
+        assertTrue(menu.canOpenImage)
+        assertTrue(menu.canCopyImage)
+    }
+
+    @Test
+    fun anImageLinkWithNoPageForTheLinkKeepsTheImageActions() {
+        // A link the page cannot name, or one no web view follows: the image
+        // under the finger still has its own actions.
+        val noLink = imageAnchorMenu(link = null, image = "https://cdn.example.com/picture.png")
+        assertNotNull(noLink)
+        assertNull(noLink!!.link)
+        assertFalse(noLink.hasLinkActions)
+        assertTrue(noLink.hasImageActions)
+
+        val scriptLink = imageAnchorMenu(
+            link = "javascript:void(0)",
+            image = "https://cdn.example.com/picture.png",
+        )
+        assertNull(scriptLink!!.link)
+        assertTrue(scriptLink.hasImageActions)
+    }
+
+    @Test
+    fun anImageNoActionCanTakeAsksThePageAndOpensNothing() {
+        // Nothing under the finger offers an action: no empty menu.
+        assertNull(imageAnchorMenu(link = "javascript:void(0)", image = "ftp://example.com/a.png"))
+        assertNull(imageAnchorMenu(link = null, image = "   "))
+        assertNull(imageAnchorMenu(link = null, image = null))
+    }
+
+    @Test
+    fun aPressOnAnImageLinkNoMenuCanShowLeavesThePressToThePage() {
+        // The press handler opens only the menu it is given: with no action on
+        // the link or the image, no menu comes back and the press is not
+        // consumed, so the WebView's own long press still runs.
+        assertNull(longPressMenu(WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE, "ftp://example.com/a.png", null))
+        assertNull(longPressMenu(WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE, "   ", null))
+        assertNull(longPressMenu(WebView.HitTestResult.UNKNOWN_TYPE, "https://example.com/a", null))
+        // The image alone still opens its own actions.
+        val imageOnly = longPressMenu(
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE,
+            "https://cdn.example.com/a.png",
+            null,
+        )
+        assertNotNull(imageOnly)
+        assertFalse(imageOnly!!.hasLinkActions)
+        assertTrue(imageOnly.hasImageActions)
+    }
+
+    @Test
+    fun anImageAddressIsTrimmedForTheMenu() {
+        val menu = imageAnchorMenu(link = null, image = "  https://cdn.example.com/a.png  ")
+        assertEquals("https://cdn.example.com/a.png", menu!!.image)
     }
 
     @Test

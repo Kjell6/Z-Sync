@@ -10,6 +10,7 @@ import de.kjell.zencompanion.data.AccountStore
 import de.kjell.zencompanion.data.AppEvents
 import de.kjell.zencompanion.data.AndroidWhatsNewRepository
 import de.kjell.zencompanion.data.BrowserSettings
+import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.DemoCatalog
 import de.kjell.zencompanion.data.EssentialsColumns
@@ -20,6 +21,7 @@ import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngines
 import de.kjell.zencompanion.data.SearchEngineTemplate
 import de.kjell.zencompanion.data.SearchEngineValidation
+import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.data.SnapshotCache
 import de.kjell.zencompanion.data.SpacesSyncCacheOps
 import de.kjell.zencompanion.data.WhatsNewController
@@ -177,7 +179,8 @@ data class PreferencesState(
     val searchEngine: SearchEngine = SearchEngine.DUCKDUCKGO,
     /** User-defined engines shown after the built-ins in the picker. */
     val customSearchEngines: List<SearchEngine> = emptyList(),
-    val alwaysOpenExternally: Boolean = false,
+    /** Links opened from the synced spaces drawer leave Z-Sync for the default browser. */
+    val openSpaceLinksExternally: Boolean = false,
     /** How many essentials share one grid row: adaptive (default) or a fixed 1-5. */
     val essentialsColumns: EssentialsColumns = EssentialsColumns.AUTOMATIC,
     /** Pinned (default) or normal tab for tabs saved from share/mini browser. */
@@ -186,8 +189,6 @@ data class PreferencesState(
     val launchDestination: LaunchDestination = LaunchDestination.TABS,
     /** The spaces open over the whole width, with a handle at the start edge to go back. */
     val spacesFullScreen: Boolean = false,
-    /** Only the pages the user keeps stay open. */
-    val keepOnlyChosenPages: Boolean = false,
     /** A tab tapped in a space floats over the spaces as a preview card. */
     val peekSpaceTabs: Boolean = false,
     /** How long an open page stays once it was last used. */
@@ -196,8 +197,16 @@ data class PreferencesState(
     val forceDark: Boolean = false,
     /** When force dark applies: always, or only while the device is dark. */
     val forceDarkSchedule: ForceDarkSchedule = ForceDarkSchedule.ALWAYS,
-    /** The browser shows only its lower bar; the upper row moves into the menu. */
-    val browserMinimalMode: Boolean = false,
+    /** The browser shows both bars (default) or only its lower dock. */
+    val controlsMode: BrowserControlsMode = BrowserControlsMode.STANDARD,
+    /** How open tabs are arranged in the tab switcher. */
+    val tabLayout: TabLayout = TabLayout.APP_SWITCHER,
+    /** Global page zoom in percent. */
+    val pageZoom: Int = 100,
+    /** Pages load the desktop version of a site when it has one. */
+    val requestDesktopSite: Boolean = false,
+    /** Long-pressing a link shows a preview of the page. */
+    val linkPreviews: Boolean = true,
 )
 
 /**
@@ -208,17 +217,20 @@ interface PreferencesRepository {
     fun load(): PreferencesState
     fun setSearchEngine(engine: SearchEngine)
     fun setCustomSearchEngines(engines: List<SearchEngine>)
-    fun setAlwaysOpenExternally(enabled: Boolean)
+    fun setOpenSpaceLinksExternally(enabled: Boolean)
     fun setEssentialsColumns(columns: EssentialsColumns)
     fun setSaveKind(kind: SaveKind)
     fun setLaunchDestination(destination: LaunchDestination)
     fun setSpacesFullScreen(enabled: Boolean)
-    fun setKeepOnlyChosenPages(enabled: Boolean)
     fun setPeekSpaceTabs(enabled: Boolean)
     fun setKeptPageLifetime(lifetime: KeptPageLifetime)
     fun setForceDark(enabled: Boolean)
     fun setForceDarkSchedule(schedule: ForceDarkSchedule)
-    fun setBrowserMinimalMode(enabled: Boolean)
+    fun setControlsMode(mode: BrowserControlsMode)
+    fun setTabLayout(layout: TabLayout)
+    fun setPageZoom(zoom: Int)
+    fun setRequestDesktopSite(enabled: Boolean)
+    fun setLinkPreviews(enabled: Boolean)
     fun syncSetupHintDismissed(): Boolean
     fun setSyncSetupHintDismissed(dismissed: Boolean)
     fun didRequestReview(): Boolean
@@ -234,17 +246,20 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
     override fun load(): PreferencesState = PreferencesState(
         searchEngine = SearchEngines.resolve(context),
         customSearchEngines = SearchEngines.custom(context),
-        alwaysOpenExternally = BrowserSettings.get(context),
+        openSpaceLinksExternally = BrowserSettings.getOpenSpaceLinksExternally(context),
         essentialsColumns = BrowserSettings.getEssentialsColumns(context),
         saveKind = BrowserSettings.getSaveKind(context),
         launchDestination = BrowserSettings.getLaunchDestination(context),
         spacesFullScreen = BrowserSettings.getSpacesFullScreen(context),
-        keepOnlyChosenPages = BrowserSettings.getKeepOnlyChosenPages(context),
         peekSpaceTabs = BrowserSettings.getPeekSpaceTabs(context),
         keptPageLifetime = BrowserSettings.getKeptPageLifetime(context),
         forceDark = BrowserSettings.getForceDark(context),
         forceDarkSchedule = BrowserSettings.getForceDarkSchedule(context),
-        browserMinimalMode = BrowserSettings.minimalMode(context),
+        controlsMode = BrowserSettings.getControlsMode(context),
+        tabLayout = BrowserSettings.getTabLayout(context),
+        pageZoom = BrowserSettings.getPageZoom(context),
+        requestDesktopSite = BrowserSettings.getRequestDesktopSite(context),
+        linkPreviews = BrowserSettings.getLinkPreviews(context),
     )
 
     override fun setSearchEngine(engine: SearchEngine) = SearchEngines.set(context, engine)
@@ -252,7 +267,8 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
     override fun setCustomSearchEngines(engines: List<SearchEngine>) =
         SearchEngines.setCustom(context, engines)
 
-    override fun setAlwaysOpenExternally(enabled: Boolean) = BrowserSettings.set(context, enabled)
+    override fun setOpenSpaceLinksExternally(enabled: Boolean) =
+        BrowserSettings.setOpenSpaceLinksExternally(context, enabled)
 
     override fun setEssentialsColumns(columns: EssentialsColumns) =
         BrowserSettings.setEssentialsColumns(context, columns)
@@ -265,9 +281,6 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
     override fun setSpacesFullScreen(enabled: Boolean) =
         BrowserSettings.setSpacesFullScreen(context, enabled)
 
-    override fun setKeepOnlyChosenPages(enabled: Boolean) =
-        BrowserSettings.setKeepOnlyChosenPages(context, enabled)
-
     override fun setPeekSpaceTabs(enabled: Boolean) =
         BrowserSettings.setPeekSpaceTabs(context, enabled)
 
@@ -279,8 +292,19 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
     override fun setForceDarkSchedule(schedule: ForceDarkSchedule) =
         BrowserSettings.setForceDarkSchedule(context, schedule)
 
-    override fun setBrowserMinimalMode(enabled: Boolean) =
-        BrowserSettings.setMinimalMode(context, enabled)
+    override fun setControlsMode(mode: BrowserControlsMode) =
+        BrowserSettings.setControlsMode(context, mode)
+
+    override fun setTabLayout(layout: TabLayout) =
+        BrowserSettings.setTabLayout(context, layout)
+
+    override fun setPageZoom(zoom: Int) = BrowserSettings.setPageZoom(context, zoom)
+
+    override fun setRequestDesktopSite(enabled: Boolean) =
+        BrowserSettings.setRequestDesktopSite(context, enabled)
+
+    override fun setLinkPreviews(enabled: Boolean) =
+        BrowserSettings.setLinkPreviews(context, enabled)
 
     override fun syncSetupHintDismissed(): Boolean =
         onboardingPrefs().getBoolean(KEY_DISMISSED_SYNC_SETUP, false)
@@ -927,9 +951,9 @@ class AppViewModel(
         _preferences.value = _preferences.value.copy(customSearchEngines = custom, searchEngine = engine)
     }
 
-    fun setAlwaysOpenExternally(enabled: Boolean) {
-        preferencesRepository.setAlwaysOpenExternally(enabled)
-        _preferences.value = _preferences.value.copy(alwaysOpenExternally = enabled)
+    fun setOpenSpaceLinksExternally(enabled: Boolean) {
+        preferencesRepository.setOpenSpaceLinksExternally(enabled)
+        _preferences.value = _preferences.value.copy(openSpaceLinksExternally = enabled)
     }
 
     fun setEssentialsColumns(columns: EssentialsColumns) {
@@ -952,11 +976,6 @@ class AppViewModel(
         _preferences.value = _preferences.value.copy(spacesFullScreen = enabled)
     }
 
-    fun setKeepOnlyChosenPages(enabled: Boolean) {
-        preferencesRepository.setKeepOnlyChosenPages(enabled)
-        _preferences.value = _preferences.value.copy(keepOnlyChosenPages = enabled)
-    }
-
     fun setPeekSpaceTabs(enabled: Boolean) {
         preferencesRepository.setPeekSpaceTabs(enabled)
         _preferences.value = _preferences.value.copy(peekSpaceTabs = enabled)
@@ -977,9 +996,29 @@ class AppViewModel(
         _preferences.value = _preferences.value.copy(forceDarkSchedule = schedule)
     }
 
-    fun setBrowserMinimalMode(enabled: Boolean) {
-        preferencesRepository.setBrowserMinimalMode(enabled)
-        _preferences.value = _preferences.value.copy(browserMinimalMode = enabled)
+    fun setControlsMode(mode: BrowserControlsMode) {
+        preferencesRepository.setControlsMode(mode)
+        _preferences.value = _preferences.value.copy(controlsMode = mode)
+    }
+
+    fun setTabLayout(layout: TabLayout) {
+        preferencesRepository.setTabLayout(layout)
+        _preferences.value = _preferences.value.copy(tabLayout = layout)
+    }
+
+    fun setPageZoom(zoom: Int) {
+        preferencesRepository.setPageZoom(zoom)
+        _preferences.value = _preferences.value.copy(pageZoom = zoom)
+    }
+
+    fun setRequestDesktopSite(enabled: Boolean) {
+        preferencesRepository.setRequestDesktopSite(enabled)
+        _preferences.value = _preferences.value.copy(requestDesktopSite = enabled)
+    }
+
+    fun setLinkPreviews(enabled: Boolean) {
+        preferencesRepository.setLinkPreviews(enabled)
+        _preferences.value = _preferences.value.copy(linkPreviews = enabled)
     }
 
     /**

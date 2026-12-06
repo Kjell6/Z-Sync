@@ -13,7 +13,10 @@ enum PreferenceKeys {
     static let didRequestReview = "didRequestReview"
     static let didArmReviewPrompt = "didArmReviewPrompt"
     static let selectedSearchEngine = "selected_search_engine"
-    static let alwaysOpenExternally = "always_open_links_externally"
+    /// Links opened from the synced spaces drawer go to the default browser.
+    /// Replaces the old global external-browser value, which is read once to
+    /// carry an existing choice over.
+    static let openSpaceLinksExternally = "open_space_links_externally"
     /// A tab tapped inside a space floats as a preview card over the spaces.
     static let peekSpaceTabs = "peek_space_tabs"
     static let saveKind = "save_kind"
@@ -24,7 +27,6 @@ enum PreferenceKeys {
     /// What a cold start opens. Replaces `openIntoSearch`; the old key is read
     /// once so an existing choice carries over.
     static let launchDestination = "launch_destination"
-    static let keepOnlyChosenPages = "keep_only_chosen_pages"
     static let askBeforeOpeningApps = "ask_before_opening_apps"
     static let keptPageLifetime = "kept_page_lifetime"
     static let forceDark = "force_dark"
@@ -32,8 +34,17 @@ enum PreferenceKeys {
     static let essentialsColumns = "essentials_columns"
     /// The spaces take the whole width, with a handle back to the browser.
     static let spacesFullScreen = "spaces_full_screen"
-    /// The browser shows only its lower bar; the upper row moves into the menu.
-    static let browserMinimalMode = "browserMinimalMode"
+    /// The browser's controls: two bottom bars (`standard`) or only the lower
+    /// dock (`minimal`). Replaces the old minimal-mode switch.
+    static let browserControlsMode = "browser_controls_mode"
+    /// How open tabs are arranged in the switcher: app switcher or grid.
+    static let tabLayout = "tab_layout"
+    /// The page zoom every site loads at, as a percentage.
+    static let pageZoom = "page_zoom"
+    /// Every site loads its desktop version.
+    static let requestDesktopSite = "request_desktop_site"
+    /// A long press on a link previews the page.
+    static let linkPreviews = "link_previews"
     /// The language pages are translated into; empty is the phone's own.
     static let translationTargetLanguage = "translation_target_language"
     /// Pages are translated as they load, without a tap.

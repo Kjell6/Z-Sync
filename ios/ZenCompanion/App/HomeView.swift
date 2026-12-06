@@ -19,13 +19,19 @@ struct HomeView: View {
     /// The first-run onboarding: up from the first frame on a fresh install,
     /// so the home screen never flashes before it.
     @State private var showsOnboarding = OnboardingStore().shouldPresent
+    /// The onboarding was opened again from Settings › About: the same screens
+    /// as the first launch, and finishing must not touch the stored flags.
+    @State private var isReplayingOnboarding = false
 
     var body: some View {
         ZStack {
             home
             if showsOnboarding {
                 OnboardingView {
-                    OnboardingStore().markCompleted()
+                    if !isReplayingOnboarding {
+                        OnboardingStore().markCompleted()
+                    }
+                    isReplayingOnboarding = false
                     withAnimation(.easeOut(duration: 0.3)) { showsOnboarding = false }
                 }
                 .transition(.opacity)
@@ -42,7 +48,11 @@ struct HomeView: View {
             onConsumeIncomingLink: { model.consumePendingOpenURL() },
             onPresentSignIn: { model.presentSignIn() },
             onPresentSignInHelp: { model.presentSignInHelp() },
-            onDemoTap: { model.registerDemoTap() }
+            onDemoTap: { model.registerDemoTap() },
+            onReplayOnboarding: {
+                isReplayingOnboarding = true
+                withAnimation(.easeIn(duration: 0.25)) { showsOnboarding = true }
+            }
         )
         // One screen per session. Signing in or out builds the home anew, the
         // same way a launch does, instead of switching the old one in place:

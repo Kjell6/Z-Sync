@@ -30,40 +30,10 @@ class OpenPagesTests {
     private val c = "https://c.example/"
 
     @Test
-    fun closingTheBrowserDropsThrowawayPagesAndLeavesKeptOnes() {
-        val pages = store()
-        val removed = mutableListOf<String>()
-        pages.onPageRemoved = { removed += it }
-        val kept = pages.open(a)
-        val throwaway = pages.open(b)
-        pages.toggleKeep(kept.id, failed = false)
-
-        pages.endSession(keepEveryPage = false) { exit }
-
-        assertEquals(listOf(kept.id), pages.pages.value.map { it.id })
-        assertNull(pages.activeId.value)
-        assertEquals(listOf(throwaway.id), removed)
-    }
-
-    @Test
-    fun keptPagesSurviveARestartAndThrowawayOnesDoNot() {
-        val pages = store()
-        val kept = pages.open(a, "A")
-        pages.open(b, "B")
-        pages.toggleKeep(kept.id, failed = false)
-
-        val reopened = store().pages.value
-
-        assertEquals(listOf(kept.id), reopened.map { it.id })
-        assertEquals(a, reopened.single().url)
-        assertEquals("A", reopened.single().title)
-    }
-
-    @Test
-    fun aKeptPageTakesItsLatestAddressAcrossARestart() {
+    fun aPageTakesItsLatestAddressAcrossARestart() {
         val pages = store()
         val page = pages.open(a, "A")
-        pages.toggleKeep(page.id, failed = false)
+        pages.promote(page.id) { exit }
 
         pages.update(page.id, b, "")
         pages.update(page.id, "", "B")
@@ -74,13 +44,63 @@ class OpenPagesTests {
     }
 
     @Test
+    fun aPageKeepsItsOwnZoomAcrossARestart() {
+        val pages = store()
+        val page = pages.open(a)
+        pages.promote(page.id) { exit }
+        pages.updateZoom(page.id, 1.25f)
+
+        // The next launch reads the page back at the zoom it was left at, not
+        // at the Settings level that would start a new page.
+        assertEquals(1.25f, store().pages.value.single().zoom ?: 0f, 0.0001f)
+    }
+
+    @Test
+    fun aPageFromBeforeStoredZoomsStillLoads() {
+        val raw = """[{"id":"a","url":"https://a.example/","title":"A","keptAt":1,"lastUsedAt":1}]"""
+        val page = OpenPagesStore.decode(raw).single()
+        assertEquals("https://a.example/", page.url)
+        assertEquals("A", page.title)
+        // No zoom of its own: the reader's setting starts it, as a new page.
+        assertNull(page.zoom)
+    }
+
+    @Test
+    fun aPageKeepsItsOwnDesktopChoiceAcrossARestart() {
+        val pages = store()
+        val page = pages.open(a)
+        pages.promote(page.id) { exit }
+        pages.updateDesktop(page.id, true)
+
+        // The next launch reads the page back in desktop mode, whatever the
+        // Settings default says then.
+        assertEquals(true, store().pages.value.single().desktop)
+    }
+
+    @Test
+    fun theDesktopChoiceSurvivesTheJsonAndOldPagesStillLoad() {
+        val stored = listOf(
+            OpenPage(id = "a", url = a, title = "A", keptAt = 1L, lastUsedAt = 1L, desktop = true),
+            OpenPage(id = "b", url = b, title = "B", keptAt = 2L, lastUsedAt = 2L, desktop = false),
+            OpenPage(id = "c", url = c, title = "C", keptAt = 3L, lastUsedAt = 3L),
+        )
+        val read = OpenPagesStore.decode(OpenPagesStore.encode(stored))
+        assertEquals(listOf<Boolean?>(true, false, null), read.map { it.desktop })
+
+        // A file from before pages kept a choice has no key: it loads, and the
+        // Settings default starts it.
+        val raw = """[{"id":"a","url":"https://a.example/","title":"A","keptAt":1,"lastUsedAt":1}]"""
+        assertNull(OpenPagesStore.decode(raw).single().desktop)
+    }
+
+    @Test
     fun thePageOnScreenLastIsTheOneToReopen() {
         val pages = store()
         val first = pages.open(a)
-        pages.toggleKeep(first.id, failed = false)
+        pages.promote(first.id) { exit }
         clock += 10
         val second = pages.open(b)
-        pages.toggleKeep(second.id, failed = false)
+        pages.promote(second.id) { exit }
         pages.activate(first.id)
         // Leaving the app marks the page on screen as used then.
         clock += 10
@@ -95,79 +115,46 @@ class OpenPagesTests {
     }
 
     @Test
-    fun tappingKeptAgainMakesThePageThrowaway() {
-        val pages = store()
-        val page = pages.open(a)
-        pages.toggleKeep(page.id, failed = false)
-        pages.toggleKeep(page.id, failed = false)
-
-        assertFalse(pages.page(page.id)!!.isKept)
-        assertTrue(store().pages.value.isEmpty())
-    }
-
-    @Test
-    fun aNewOrFailedPageCannotBeKept() {
+    fun aNewOrFailedPageIsNotSavedToStay() {
         val pages = store()
         val blank = pages.open("")
-        pages.toggleKeep(blank.id, failed = false)
+        pages.promote(blank.id) { exit }
         assertFalse(pages.page(blank.id)!!.isKept)
 
         val failed = pages.open(a)
-        pages.toggleKeep(failed.id, failed = true)
+        pages.promote(failed.id) { exit.copy(failed = true) }
         assertFalse(pages.page(failed.id)!!.isKept)
     }
 
     @Test
-    fun keepEveryPageKeepsOnClose() {
-        val pages = store()
-        val page = pages.open(a)
-        pages.endSession(keepEveryPage = true) { exit }
-        assertTrue(pages.page(page.id)!!.isKept)
-    }
-
-    @Test
-    fun keepEveryPageSkipsAnUntouchedTabFromASpaceButNotOneBrowsedAwayFrom() {
+    fun anUntouchedTabFromASpaceDoesNotStayButOneBrowsedAwayFromDoes() {
         val pages = store()
         pages.open(a, openedFromSpace = true)
-        pages.endSession(keepEveryPage = true) { exit }
+        pages.endSession { exit }
         assertTrue(pages.pages.value.isEmpty())
 
         val browsed = pages.open(a, openedFromSpace = true)
-        pages.endSession(keepEveryPage = true) { exit.copy(browsedAway = true) }
+        pages.endSession { exit.copy(browsedAway = true) }
         assertEquals(listOf(browsed.id), pages.pages.value.map { it.id })
-    }
-
-    @Test
-    fun keepEveryPageSkipsAPageTheUserReleased() {
-        val pages = store()
-        val page = pages.open(a)
-        pages.toggleKeep(page.id, failed = false)
-        pages.toggleKeep(page.id, failed = false)
-        pages.endSession(keepEveryPage = true) { exit }
-        assertTrue(pages.pages.value.isEmpty())
     }
 
     @Test
     fun leavePolicy() {
         fun action(
             isKept: Boolean = false,
-            keepEvery: Boolean = true,
             url: String = a,
             failed: Boolean = false,
             pinned: Boolean = false,
-            released: Boolean = false,
             fromSpace: Boolean = false,
             browsedAway: Boolean = false,
-        ) = KeptPagesPolicy.onLeave(isKept, keepEvery, url, failed, pinned, released, fromSpace, browsedAway)
+        ) = KeptPagesPolicy.onLeave(isKept, url, failed, pinned, fromSpace, browsedAway)
 
-        assertEquals(LeaveAction.UPDATE, action(isKept = true, keepEvery = false))
-        assertEquals(LeaveAction.DISCARD, action(keepEvery = false))
+        assertEquals(LeaveAction.UPDATE, action(isKept = true))
         assertEquals(LeaveAction.KEEP, action())
         assertEquals(LeaveAction.DISCARD, action(url = "about:blank"))
         assertEquals(LeaveAction.DISCARD, action(url = ""))
         assertEquals(LeaveAction.DISCARD, action(failed = true))
         assertEquals(LeaveAction.DISCARD, action(pinned = true))
-        assertEquals(LeaveAction.DISCARD, action(released = true))
         assertEquals(LeaveAction.DISCARD, action(fromSpace = true))
         assertEquals(LeaveAction.KEEP, action(fromSpace = true, browsedAway = true))
     }
@@ -255,7 +242,7 @@ class OpenPagesTests {
         val first = pages.open(a)
         val second = pages.open(b)
         val third = pages.open(c)
-        listOf(first, second, third).forEach { pages.toggleKeep(it.id, failed = false) }
+        listOf(first, second, third).forEach { pages.promote(it.id) { exit } }
 
         pages.move(first.id, third.id)
         assertEquals(listOf(second.id, third.id, first.id), pages.pages.value.map { it.id })
@@ -288,10 +275,10 @@ class OpenPagesTests {
     }
 
     @Test
-    fun pinningAKeptPageTakesItOutOfTheList() {
+    fun pinningAPageTakesItOutOfTheList() {
         val pages = store()
         val page = pages.open(a)
-        pages.toggleKeep(page.id, failed = false)
+        pages.promote(page.id) { exit }
 
         pages.pinned(page.id, a, ::sameDocument)
 
@@ -303,7 +290,7 @@ class OpenPagesTests {
     fun aPinOfAnEarlierAddressLeavesAMovedPageKept() {
         val pages = store()
         val page = pages.open(a)
-        pages.toggleKeep(page.id, failed = false)
+        pages.promote(page.id) { exit }
         pages.update(page.id, b, "")
 
         pages.pinned(page.id, a, ::sameDocument)
@@ -312,13 +299,13 @@ class OpenPagesTests {
     }
 
     @Test
-    fun aKeptPageLosesItsWayBackWhenItsOpenerGoesWithTheBrowser() {
+    fun aPagesWayBackEndsWhenItsOpenerGoesWithTheBrowser() {
         val pages = store()
-        val opener = pages.open(a)
+        // A space's untouched tab: it is the one that does not stay.
+        val opener = pages.open(a, openedFromSpace = true)
         val linked = pages.open(b, openerId = opener.id)
-        pages.toggleKeep(linked.id, failed = false)
 
-        pages.endSession(keepEveryPage = false) { exit }
+        pages.endSession { exit }
 
         assertEquals(listOf(linked.id), pages.pages.value.map { it.id })
         assertEquals(null, pages.page(linked.id)!!.openerId)
@@ -344,20 +331,10 @@ class OpenPagesTests {
         val loaded = pages.open(a)
         val blank = pages.open("")
 
-        pages.promote(loaded.id, keepEveryPage = true) { exit }
-        pages.promote(blank.id, keepEveryPage = true) { exit }
+        pages.promote(loaded.id) { exit }
+        pages.promote(blank.id) { exit }
 
         assertEquals(listOf(loaded.id), store().pages.value.map { it.id })
-    }
-
-    @Test
-    fun aLoadedPageIsNotSavedWhenOnlyChosenPagesStay() {
-        val pages = store()
-        val loaded = pages.open(a)
-
-        pages.promote(loaded.id, keepEveryPage = false) { exit }
-
-        assertEquals(emptyList<String>(), store().pages.value.map { it.id })
     }
 
     @Test
@@ -379,7 +356,7 @@ class OpenPagesTests {
         val start = clock
 
         clock += 20 * KeptPageLifetime.DAY.millis!!
-        pages.endSession(keepEveryPage = true) { exit }
+        pages.endSession { exit }
         assertEquals(start, pages.page(idle.id)!!.lastUsedAt)
         assertEquals(clock, pages.page(used.id)!!.lastUsedAt)
 
@@ -389,11 +366,10 @@ class OpenPagesTests {
     }
 
     @Test
-    fun keptPagesCloseAfterTheChosenPeriod() {
+    fun pagesCloseAfterTheChosenPeriod() {
         val pages = store()
-        val page = pages.open(a)
-        pages.toggleKeep(page.id, failed = false)
-        pages.endSession(keepEveryPage = false) { exit }
+        pages.open(a)
+        pages.endSession { exit }
 
         clock += KeptPageLifetime.DAY.millis!! - 1
         pages.closeExpired(KeptPageLifetime.DAY)
@@ -409,7 +385,7 @@ class OpenPagesTests {
     fun thePageOnScreenNeverExpires() {
         val pages = store()
         val page = pages.open(a)
-        pages.toggleKeep(page.id, failed = false)
+        pages.promote(page.id) { exit }
 
         clock += 10 * KeptPageLifetime.DAY.millis!!
         pages.closeExpired(KeptPageLifetime.DAY)
@@ -418,11 +394,10 @@ class OpenPagesTests {
     }
 
     @Test
-    fun keptPagesStayByDefault() {
+    fun pagesStayWhenNoLifetimeIsChosen() {
         val pages = store()
         val page = pages.open(a)
-        pages.toggleKeep(page.id, failed = false)
-        pages.endSession(keepEveryPage = false) { exit }
+        pages.endSession { exit }
 
         clock += 365 * KeptPageLifetime.DAY.millis!!
         pages.closeExpired(KeptPageLifetime.NEVER)
@@ -441,7 +416,7 @@ class OpenPagesTests {
     fun pagesStayWhenTheBrowserClosesLikeInAnyBrowser() {
         val pages = store()
         val page = pages.open(a)
-        pages.endSession(keepEveryPage = true) { exit }
+        pages.endSession { exit }
 
         assertEquals(listOf(page.id), pages.pages.value.map { it.id })
         assertEquals(listOf(a), store().pages.value.map { it.url })
@@ -451,13 +426,13 @@ class OpenPagesTests {
     fun aPageThatWasPinnedStaysOnceTheUserBrowsesOn() {
         val pages = store()
         val page = pages.open(a)
-        pages.toggleKeep(page.id, failed = false)
+        pages.promote(page.id) { exit }
 
         pages.pinned(page.id, a, ::sameDocument)
         assertFalse(pages.page(page.id)!!.isKept)
 
         pages.update(page.id, b, "")
-        pages.endSession(keepEveryPage = true) { exit }
+        pages.endSession { exit }
         assertEquals(listOf(page.id), pages.pages.value.map { it.id })
     }
 
@@ -475,7 +450,7 @@ class OpenPagesTests {
         val pages = store(blocked)
 
         val page = pages.open(a)
-        pages.toggleKeep(page.id, failed = false)
+        pages.promote(page.id) { exit }
 
         assertTrue(pages.page(page.id)!!.isKept)
         assertEquals(listOf(page.id), pages.pages.value.map { it.id })
@@ -486,7 +461,7 @@ class OpenPagesTests {
         val dir = java.io.File(folder.root, "pages")
         val pages = store(dir)
         val page = pages.open(a)
-        pages.toggleKeep(page.id, failed = false)
+        pages.promote(page.id) { exit }
 
         pages.closeAll()
 

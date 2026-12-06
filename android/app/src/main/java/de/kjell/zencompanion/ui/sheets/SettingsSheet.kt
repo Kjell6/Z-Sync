@@ -19,10 +19,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
@@ -50,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.EssentialsColumns
+import de.kjell.zencompanion.data.BrowserControlsMode
+import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.SaveKind
@@ -67,6 +72,7 @@ import de.kjell.zencompanion.ui.theme.ZenMenuCheck
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
+import de.kjell.zencompanion.ui.theme.ZenType
 
 /**
  * Settings rows that only make sense with a Mozilla account. Signed out they
@@ -106,20 +112,24 @@ fun SettingsSheet(
     onSetSearchEngine: (SearchEngine) -> Unit,
     onAddSearchEngine: (String, String) -> SearchEngineValidation?,
     onDeleteSearchEngine: (String) -> Unit,
-    onSetAlwaysOpenExternally: (Boolean) -> Unit,
+    onSetOpenSpaceLinksExternally: (Boolean) -> Unit,
     onClearWebsiteData: () -> Unit,
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
     onSetLaunchDestination: (LaunchDestination) -> Unit,
     onSetSpacesFullScreen: (Boolean) -> Unit,
-    onSetKeepOnlyChosenPages: (Boolean) -> Unit,
     onSetPeekSpaceTabs: (Boolean) -> Unit,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
     onSetForceDark: (Boolean) -> Unit,
     onSetForceDarkSchedule: (ForceDarkSchedule) -> Unit,
-    onSetBrowserMinimalMode: (Boolean) -> Unit,
+    onSetControlsMode: (BrowserControlsMode) -> Unit,
+    onSetTabLayout: (TabLayout) -> Unit,
+    onSetPageZoom: (Int) -> Unit,
+    onSetRequestDesktopSite: (Boolean) -> Unit,
+    onSetLinkPreviews: (Boolean) -> Unit,
     onSignOut: () -> Unit,
     onOpenWhatsNew: () -> Unit,
+    onOpenOnboarding: () -> Unit,
     onDone: () -> Unit,
 ) {
     var showSignOutDialog by remember { mutableStateOf(false) }
@@ -193,7 +203,7 @@ fun SettingsSheet(
             SettingsPage.MAIN -> Unit
             SettingsPage.SEARCH -> {
                 SettingsSubpage(
-                    title = stringResource(R.string.settings_search),
+                    title = stringResource(R.string.settings_search_engine),
                     onBack = { page = page.parent },
                     onDone = onDone,
                 ) {
@@ -206,21 +216,34 @@ fun SettingsSheet(
                 }
                 return@ZenSheet
             }
-            SettingsPage.PAGES -> {
+            SettingsPage.TABS -> {
                 SettingsSubpage(
-                    title = stringResource(R.string.settings_pages_tabs),
+                    title = stringResource(R.string.settings_tabs),
                     onBack = { page = page.parent },
                     onDone = onDone,
                 ) {
-                    SettingsPagesBody(
+                    SettingsTabsBody(
                         preferences = preferences,
-                        onSetKeepOnlyChosenPages = onSetKeepOnlyChosenPages,
-                        onSetPeekSpaceTabs = onSetPeekSpaceTabs,
+                        onSetTabLayout = onSetTabLayout,
                         onSetKeptPageLifetime = onSetKeptPageLifetime,
-                        onSetAlwaysOpenExternally = onSetAlwaysOpenExternally,
+                    )
+                }
+                return@ZenSheet
+            }
+            SettingsPage.GLOBAL -> {
+                SettingsSubpage(
+                    title = stringResource(R.string.settings_global_site_settings),
+                    onBack = { page = page.parent },
+                    onDone = onDone,
+                ) {
+                    SettingsGlobalBody(
+                        preferences = preferences,
+                        onClearWebsiteData = onClearWebsiteData,
                         onSetForceDark = onSetForceDark,
                         onSetForceDarkSchedule = onSetForceDarkSchedule,
-                        onSetBrowserMinimalMode = onSetBrowserMinimalMode,
+                        onSetRequestDesktopSite = onSetRequestDesktopSite,
+                        onSetPageZoom = onSetPageZoom,
+                        onSetLinkPreviews = onSetLinkPreviews,
                     )
                 }
                 return@ZenSheet
@@ -231,17 +254,7 @@ fun SettingsSheet(
                     onBack = { page = page.parent },
                     onDone = onDone,
                 ) {
-                    SettingsPrivacyBody(onClearWebsiteData = onClearWebsiteData)
-                }
-                return@ZenSheet
-            }
-            SettingsPage.TRANSLATION -> {
-                SettingsSubpage(
-                    title = stringResource(R.string.settings_translation),
-                    onBack = { page = page.parent },
-                    onDone = onDone,
-                ) {
-                    SettingsTranslationBody()
+                    SettingsPrivacyBody()
                 }
                 return@ZenSheet
             }
@@ -252,6 +265,39 @@ fun SettingsSheet(
                     onBack = { page = page.parent },
                     onDone = onDone,
                 )
+                return@ZenSheet
+            }
+            SettingsPage.ZEN_SYNC -> {
+                SettingsSubpage(
+                    title = stringResource(R.string.settings_zen_sync),
+                    onBack = { page = page.parent },
+                    onDone = onDone,
+                ) {
+                    SettingsZenSyncBody(
+                        signedIn = signedIn,
+                        email = email,
+                        isDemo = isDemo,
+                        preferences = preferences,
+                        normalTabsCapability = normalTabsCapability,
+                        onSignIn = onSignIn,
+                        onSignOut = { showSignOutDialog = true },
+                        onSetSaveKind = onSetSaveKind,
+                        onSetSpacesFullScreen = onSetSpacesFullScreen,
+                        onSetPeekSpaceTabs = onSetPeekSpaceTabs,
+                        onSetEssentialsColumns = onSetEssentialsColumns,
+                        onSetOpenSpaceLinksExternally = onSetOpenSpaceLinksExternally,
+                    )
+                }
+                return@ZenSheet
+            }
+            SettingsPage.LICENSES -> {
+                SettingsSubpage(
+                    title = stringResource(R.string.settings_licenses),
+                    onBack = { page = page.parent },
+                    onDone = onDone,
+                ) {
+                    SettingsLicensesBody()
+                }
                 return@ZenSheet
             }
         }
@@ -269,57 +315,40 @@ fun SettingsSheet(
         ) {
             SettingsSheetHeader(onDone = onDone)
 
-            SettingsAccountCard(
-                signedIn = signedIn,
-                email = email,
-                isDemo = isDemo,
-                onSignIn = onSignIn,
-                onSignOut = { showSignOutDialog = true },
-            )
+            SettingsZenSyncEntry(onOpen = { page = SettingsPage.ZEN_SYNC })
 
-            if (AccountOnlySettings.showsSaveKind(signedIn) &&
-                normalTabsCapability != ZenSpaces.NormalTabsCapability.ABSENT
-            ) {
-                SettingsSaveKindCard(
-                    saveKind = preferences.saveKind,
-                    normalTabsCapability = normalTabsCapability,
-                    onSetSaveKind = onSetSaveKind,
+            ZenListGroup(modifier = Modifier.fillMaxWidth()) {
+                SettingsControlsPicker(
+                    selected = preferences.controlsMode,
+                    onSelect = onSetControlsMode,
                 )
-            }
 
-            SettingsLaunchDestinationCard(
-                launchDestination = preferences.launchDestination,
-                signedIn = signedIn,
-                onSetLaunchDestination = onSetLaunchDestination,
-            )
+                SettingsLaunchDestinationRow(
+                    launchDestination = preferences.launchDestination,
+                    signedIn = signedIn,
+                    onSetLaunchDestination = onSetLaunchDestination,
+                )
 
-            if (AccountOnlySettings.showsSpacesFullScreen(signedIn)) {
-                ZenListGroup(modifier = Modifier.fillMaxWidth()) {
-                    ZenSwitchListItem(
-                        headline = stringResource(R.string.settings_spaces_full_screen),
-                        icon = Icons.Outlined.Fullscreen,
-                        checked = preferences.spacesFullScreen,
-                        onCheckedChange = onSetSpacesFullScreen,
-                    )
-                }
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_tabs),
+                    icon = Icons.Outlined.BookmarkBorder,
+                    onClick = { page = SettingsPage.TABS },
+                )
             }
 
             SettingsBrowserSection(
                 onOpenSearch = { page = SettingsPage.SEARCH },
-                onOpenPages = { page = SettingsPage.PAGES },
                 onOpenPrivacy = { page = SettingsPage.PRIVACY },
-                onOpenTranslation = { page = SettingsPage.TRANSLATION },
-            )
-
-            SettingsLayoutSection(
-                signedIn = signedIn,
-                preferences = preferences,
-                onSetEssentialsColumns = onSetEssentialsColumns,
+                onOpenGlobal = { page = SettingsPage.GLOBAL },
             )
 
             SettingsFeedbackSection()
 
-            SettingsAboutSection(onOpenWhatsNew = onOpenWhatsNew)
+            SettingsAboutSection(
+                onOpenWhatsNew = onOpenWhatsNew,
+                onOpenOnboarding = onOpenOnboarding,
+                onOpenLicenses = { page = SettingsPage.LICENSES },
+            )
 
             SettingsFooter()
         }
@@ -445,9 +474,119 @@ private fun SettingsAccountCard(
 }
 
 /**
- * Pinned or normal tabs for links shared into the app. Stands on its own above
- * the groups: it is the only choice about what happens to a shared link.
+ * Zen Sync on the root: one row into the account page, with the line that
+ * explains what it syncs. Signed out the page adds the sign-in entry.
  */
+@Composable
+private fun SettingsZenSyncEntry(onOpen: () -> Unit) {
+    ZenListGroup(modifier = Modifier.fillMaxWidth()) {
+        ZenListItem(
+            headline = stringResource(R.string.settings_zen_sync),
+            supportingText = stringResource(R.string.settings_zen_sync_subtitle),
+            onClick = onOpen,
+            leadingContent = {
+                Icon(
+                    imageVector = Icons.Outlined.Person,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                )
+            },
+            trailingContent = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+            },
+        )
+    }
+}
+
+/**
+ * The Zen Sync page: the account (or sign-in when signed out), the disclaimer
+ * straight under it, then the sync and spaces choices that need an account.
+ */
+@Composable
+private fun SettingsZenSyncBody(
+    signedIn: Boolean,
+    email: String?,
+    isDemo: Boolean,
+    preferences: PreferencesState,
+    normalTabsCapability: ZenSpaces.NormalTabsCapability,
+    onSignIn: () -> Unit,
+    onSignOut: () -> Unit,
+    onSetSaveKind: (SaveKind) -> Unit,
+    onSetSpacesFullScreen: (Boolean) -> Unit,
+    onSetPeekSpaceTabs: (Boolean) -> Unit,
+    onSetEssentialsColumns: (EssentialsColumns) -> Unit,
+    onSetOpenSpaceLinksExternally: (Boolean) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SettingsAccountCard(
+            signedIn = signedIn,
+            email = email,
+            isDemo = isDemo,
+            onSignIn = onSignIn,
+            onSignOut = onSignOut,
+        )
+        Text(
+            text = stringResource(R.string.home_disclaimer),
+            style = ZenType.rounded(12, FontWeight.Normal),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 4.dp),
+        )
+    }
+
+    if (AccountOnlySettings.showsSaveKind(signedIn) &&
+        normalTabsCapability != ZenSpaces.NormalTabsCapability.ABSENT
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionLabel(stringResource(R.string.settings_sync_section))
+            SettingsSaveKindCard(
+                saveKind = preferences.saveKind,
+                normalTabsCapability = normalTabsCapability,
+                onSetSaveKind = onSetSaveKind,
+            )
+        }
+    }
+
+    if (signedIn) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionLabel(stringResource(R.string.settings_spaces_section))
+
+            ZenListGroup {
+                ZenSwitchListItem(
+                    headline = stringResource(R.string.settings_spaces_full_screen),
+                    icon = Icons.Outlined.Fullscreen,
+                    checked = preferences.spacesFullScreen,
+                    onCheckedChange = onSetSpacesFullScreen,
+                )
+                ZenSwitchListItem(
+                    headline = stringResource(R.string.settings_peek_space_tabs),
+                    supportingText = stringResource(R.string.settings_peek_space_tabs_subtitle),
+                    icon = Icons.Outlined.Layers,
+                    checked = preferences.peekSpaceTabs,
+                    onCheckedChange = onSetPeekSpaceTabs,
+                )
+                SettingsEssentialsColumnsRow(
+                    preferences = preferences,
+                    onSetEssentialsColumns = onSetEssentialsColumns,
+                )
+                ZenSwitchListItem(
+                    headline = stringResource(R.string.settings_open_space_links_externally),
+                    supportingText = stringResource(
+                        R.string.settings_open_space_links_externally_subtitle,
+                    ),
+                    icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                    checked = preferences.openSpaceLinksExternally,
+                    onCheckedChange = onSetOpenSpaceLinksExternally,
+                )
+            }
+        }
+    }
+}
+
+
 @Composable
 private fun SettingsSaveKindCard(
     saveKind: SaveKind,
@@ -532,7 +671,7 @@ private fun SettingsSaveKindCard(
  * kind choice.
  */
 @Composable
-private fun SettingsLaunchDestinationCard(
+private fun SettingsLaunchDestinationRow(
     launchDestination: LaunchDestination,
     signedIn: Boolean,
     onSetLaunchDestination: (LaunchDestination) -> Unit,
@@ -546,52 +685,48 @@ private fun SettingsLaunchDestinationCard(
     }
     val options = LaunchDestination.entries.filter { signedIn || it != LaunchDestination.SPACES }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ZenListGroup {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                ZenListItem(
-                    headline = stringResource(R.string.settings_launch_destination),
-                    onClick = { menuExpanded = true },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.Home,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    },
-                    trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ZenListValue(stringResource(displayed.labelRes()))
-                            Icon(
-                                imageVector = Icons.Outlined.ArrowDropDown,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    },
+    Box(modifier = Modifier.fillMaxWidth()) {
+        ZenListItem(
+            headline = stringResource(R.string.settings_launch_destination),
+            onClick = { menuExpanded = true },
+            leadingContent = {
+                Icon(
+                    imageVector = Icons.Outlined.Home,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
                 )
+            },
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ZenListValue(stringResource(displayed.labelRes()))
+                    Icon(
+                        imageVector = Icons.Outlined.ArrowDropDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            },
+        )
 
-                // The value and its arrow sit at the row's end: the menu opens there.
-                Box(modifier = Modifier.align(Alignment.BottomEnd)) {
-                    ZenMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                    ) {
-                        ZenMenuGroup(index = 0, count = 1) {
-                            options.forEachIndexed { index, destination ->
-                                ZenSelectableMenuItem(
-                                    selected = destination == displayed,
-                                    onClick = {
-                                        onSetLaunchDestination(destination)
-                                        menuExpanded = false
-                                    },
-                                    text = { Text(stringResource(destination.labelRes())) },
-                                    index = index,
-                                    count = options.size,
-                                    selectedLeadingIcon = { ZenMenuCheck() },
-                                )
-                            }
-                        }
+        // The value and its arrow sit at the row's end: the menu opens there.
+        Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+            ZenMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+            ) {
+                ZenMenuGroup(index = 0, count = 1) {
+                    options.forEachIndexed { index, destination ->
+                        ZenSelectableMenuItem(
+                            selected = destination == displayed,
+                            onClick = {
+                                onSetLaunchDestination(destination)
+                                menuExpanded = false
+                            },
+                            text = { Text(stringResource(destination.labelRes())) },
+                            index = index,
+                            count = options.size,
+                            selectedLeadingIcon = { ZenMenuCheck() },
+                        )
                     }
                 }
             }
@@ -601,7 +736,7 @@ private fun SettingsLaunchDestinationCard(
 
 /** Which screen the sheet shows; [parent] is where Back leads. */
 private enum class SettingsPage {
-    MAIN, SEARCH, PAGES, PRIVACY, TRANSLATION, ADD_ENGINE;
+    MAIN, SEARCH, TABS, GLOBAL, PRIVACY, ADD_ENGINE, ZEN_SYNC, LICENSES;
 
     val parent: SettingsPage
         get() = if (this == ADD_ENGINE) SEARCH else MAIN

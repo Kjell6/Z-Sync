@@ -959,41 +959,28 @@ internal fun MiniBrowserWebView(
                 }
 
                 setOnLongClickListener {
-                    val hit = hitTestResult
-                    when (hit.type) {
-                        WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
-                            val link = tappedLinkUrl(hit.type, hit.extra)
-                                ?: return@setOnLongClickListener false
-                            hitLongPress(BrowserHitMenu(link = link))
-                            true
-                        }
-                        WebView.HitTestResult.IMAGE_TYPE -> {
-                            val image = hit.extra?.trim().orEmpty()
-                            val menu = BrowserHitMenu(image = image)
-                            // An address no action can take opens no empty menu.
-                            if (image.isEmpty() || !menu.hasImageActions) {
-                                return@setOnLongClickListener false
-                            }
-                            hitLongPress(menu)
-                            true
-                        }
-                        WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
-                            // The hit test reports the image; the link has to be asked for.
-                            // Both come back together, so one menu carries link and image.
-                            val image = hit.extra?.trim()?.takeIf { it.isNotEmpty() }
-                            val answer = Handler(Looper.getMainLooper()) { message ->
-                                val menu = BrowserHitMenu(
-                                    link = sameTabUrl(message.data.getString("url")),
-                                    image = image,
-                                )
-                                if (menu.link != null || menu.hasImageActions) hitLongPress(menu)
-                                true
-                            }
-                            requestFocusNodeHref(answer.obtainMessage())
-                            true
-                        }
-                        else -> false
+                    val hit = webView.hitTestResult
+                    // An image link's link is not in the hit test: the page
+                    // names it, asked here before the press is answered. The
+                    // answer comes at once, so the menu is known now and a
+                    // press with nothing to show is left to the page instead
+                    // of being swallowed while the answer arrives.
+                    val linkOfImage = if (hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+                        focusedNodeHref(webView)
+                    } else {
+                        null
                     }
+                    // A link under the finger opens the link menu: the peek card
+                    // when previews are on, the plain link actions when they are
+                    // off; the WebView's own text menu never comes up for it. An
+                    // image link carries link and image together, whatever the
+                    // previews setting: the menu never changes, only which of
+                    // its actions can act. Null when neither side has an action,
+                    // and no empty menu opens.
+                    val menu = longPressMenu(hit.type, hit.extra, linkOfImage)
+                        ?: return@setOnLongClickListener false
+                    hitLongPress(menu)
+                    true
                 }
 
                 setFindListener { active, total, _ -> onFindResult(active, total) }
@@ -1024,9 +1011,17 @@ internal fun MiniBrowserWebView(
                     )
                 }
 
-                // Before the first load, which happens ahead of `update`.
+                // Before the first load, which happens ahead of `update`: the
+                // first document already has the zoom and, in desktop mode, the
+                // desktop user agent and viewport, so it never loads twice.
                 consent.sync(this, blocker, consentBundle, runNow = false)
                 forceDarkSlot.sync(this, forceDark, forceDarkActive)
+                pageZoomSlot.sync(this, pageZoom)
+                desktopViewport.sync(this, desktopSite)
+                val stockUserAgent = tag as? String
+                if (desktopSite && stockUserAgent != null) {
+                    settings.userAgentString = DesktopUserAgent
+                }
                 val loadTarget = formatBrowserInput(initialUrl ?: "")
                 if (!canLoad) {
                     // Nothing: see above.

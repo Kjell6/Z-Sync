@@ -710,7 +710,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                                 }
                                 if (pages.peek !== cover) return@launch
                                 peekCoverFading = true
-                                delay(200)
+                                delay(350)
                                 if (pages.peek === cover) pages.endPeek()
                             }
                         }

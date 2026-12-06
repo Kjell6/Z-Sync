@@ -222,7 +222,9 @@ fun SpacePeekOverlay(
     val grow = remember { Animatable(0f) }
     val coverAlpha by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (coverFading) 0f else 1f,
-        animationSpec = tween(200),
+        // A slow dissolve, so the grown card (the page as the card had it)
+        // melts into the page as the screen lays it out.
+        animationSpec = tween(350, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         label = "peekCover",
     )
     // The card's own frame in the window, to turn the press into its pivot.
@@ -384,25 +386,28 @@ fun SpacePeekOverlay(
         val cardHeight = (safeHeight * 0.82f - PeekGroupRoom).coerceAtLeast(0.dp)
         // Grown open, the page takes the browser page's own place: under the
         // status bar, down to the screen's bottom edge, side to side, with the
-        // controls hanging below the bottom edge. It is laid out at that size
-        // once, as opening starts; the growth only scales it up from where the
-        // card sat and uncovers it downwards, so the page never re-lays out
-        // on the way.
+        // controls hanging below the bottom edge. It keeps the card's width
+        // the whole way, so it never re-wraps: it only gets taller once, as
+        // opening starts, and the growth scales it up from where the card sat
+        // and uncovers it downwards. The page underneath, laid out at the
+        // screen's width, then dissolves in under it.
         val growing = growsOnOpen && exit == PeekExit.OPEN
         val fullWidth = safeWidth + insetLeft + insetRight
         val fullHeight = safeHeight + insetBottom
         val cardX = stripWidth + PeekInset
         val cardY = (safeHeight - cardHeight - PeekGroupRoom) / 2
-        val pageWidth = if (growing) fullWidth else cardWidth
-        val pageHeight = if (growing) fullHeight else cardHeight
-        val pageX = if (growing) -insetLeft else cardX
-        val pageY = if (growing) 0.dp else cardY
-        val startScale = if (fullWidth > 0.dp) cardWidth / fullWidth else 1f
+        // How far the card's width has to grow to span the screen.
+        val endScale = if (cardWidth > 0.dp) fullWidth / cardWidth else 1f
+        val grownHeight = fullHeight / endScale
+        val pageWidth = cardWidth
+        val pageHeight = if (growing) grownHeight else cardHeight
+        val pageX = cardX
+        val pageY = cardY
         val shiftXPx = with(density) { (cardX + insetLeft).toPx() }
         val shiftYPx = with(density) { cardY.toPx() }
-        val revealStartPx = with(density) { (cardHeight / startScale).toPx() }
-        val revealEndPx = with(density) { (fullHeight + PeekGroupRoom).toPx() }
-        val cornerStartPx = with(density) { (PeekCorner / startScale).toPx() }
+        val revealStartPx = with(density) { cardHeight.toPx() }
+        val revealEndPx = with(density) { grownHeight.toPx() }
+        val cornerStartPx = with(density) { PeekCorner.toPx() }
         val pageShape = if (growing) androidx.compose.ui.graphics.RectangleShape else shape
 
         Column(
@@ -422,12 +427,12 @@ fun SpacePeekOverlay(
                     this.alpha = fade.value * coverAlpha
                     if (growing) {
                         val t = grow.value
-                        val s = startScale + (1f - startScale) * t
+                        val s = 1f + (endScale - 1f) * t
                         scaleX = s
                         scaleY = s
                         transformOrigin = TransformOrigin(0f, 0f)
-                        translationX = shiftXPx * (1f - t)
-                        translationY = shiftYPx * (1f - t)
+                        translationX = -shiftXPx * t
+                        translationY = -shiftYPx * t
                         clip = true
                         this.shape = RevealShape(
                             height = revealStartPx + (revealEndPx - revealStartPx) * t,

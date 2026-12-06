@@ -87,28 +87,30 @@ struct SpacePeekOverlay: View {
 
             // Grown open, the page fills the screen edge to edge, past the
             // safe area, and the controls row hangs below the bottom edge.
-            // The page is laid out at that full size once, the moment opening
-            // starts; the growth itself only scales it up from the card and
-            // uncovers it downwards, so the page never re-lays out mid-move.
+            // The page keeps the card's width the whole way, so it never
+            // re-wraps: it only gets taller once, the moment opening starts,
+            // and the growth scales it up from the card and uncovers it
+            // downwards. The page underneath, laid out at the screen's width,
+            // then dissolves in under it (see `LinkPeekLayer`).
             let grown = growsOnOpen && exit == .open
             let insets = proxy.safeAreaInsets
             let fullWidth = width + insets.leading + insets.trailing
             let fullHeight = height + insets.top + insets.bottom
-            let frameWidth = grown ? fullWidth : cardWidth
-            let frameHeight = grown ? fullHeight + 58 : groupHeight
-            let centerX = grown ? fullWidth / 2 - insets.leading : 12 + cardWidth / 2
-            let centerY = grown ? frameHeight / 2 - insets.top : height / 2
-            // Where the card sat, as a scale and offset of the full page.
-            let startScale = fullWidth > 0 ? cardWidth / fullWidth : 1
+            // How far the card's width has to grow to span the screen.
+            let endScale = cardWidth > 0 ? fullWidth / cardWidth : 1
+            let pageHeight = fullHeight / endScale
+            let frameHeight = grown ? pageHeight + 58 : groupHeight
             let cardTop = height / 2 - groupHeight / 2
+            let centerX = 12 + cardWidth / 2
+            let centerY = grown ? cardTop + frameHeight / 2 : height / 2
             let t = grown ? growth : 1
-            let scale = grown ? startScale + (1 - startScale) * t : 1
-            let shiftX = grown ? (12 + insets.leading) * (1 - t) : 0
-            let shiftY = grown ? (cardTop + insets.top) * (1 - t) : 0
+            let scale = grown ? 1 + (endScale - 1) * t : 1
+            let shiftX = grown ? -(12 + insets.leading) * t : 0
+            let shiftY = grown ? -(cardTop + insets.top) * t : 0
             let revealHeight = grown
-                ? cardHeight / startScale + (fullHeight + 58 - cardHeight / startScale) * t
+                ? cardHeight + (pageHeight - cardHeight) * t
                 : frameHeight
-            let revealCorner = grown ? 32 / startScale * (1 - t) : 0
+            let revealCorner = grown ? 32 * (1 - t) : 0
 
             SpacePeekCard(
                 peek: peek,
@@ -123,7 +125,7 @@ struct SpacePeekOverlay: View {
                 onClose: onClose,
                 onOpen: onOpen
             )
-            .frame(width: frameWidth, height: frameHeight)
+            .frame(width: cardWidth, height: frameHeight)
             .mask(alignment: .top) {
                 RoundedRectangle(cornerRadius: revealCorner, style: .continuous)
                     .frame(height: revealHeight)
@@ -131,7 +133,7 @@ struct SpacePeekOverlay: View {
             .scaleEffect(scale, anchor: .topLeading)
             .offset(x: shiftX, y: shiftY)
             .position(x: centerX, y: centerY)
-            // The switch to the full-size layout is not animated: it lands
+            // The switch to the taller frame is not animated: it lands
             // exactly where the card was. Only `growth` moves it after.
             .animation(nil, value: grown)
             .onChange(of: grown) { _, isGrown in
@@ -227,8 +229,10 @@ private struct LinkPeekLayer: View {
                 }
                 try? await Task.sleep(for: .milliseconds(16))
             }
-            withAnimation(.easeOut(duration: 0.2)) { coverFading = true }
-            try? await Task.sleep(for: .milliseconds(200))
+            // A slow dissolve, so the grown card (the page as the card had
+            // it) melts into the page as the screen lays it out.
+            withAnimation(.easeInOut(duration: 0.35)) { coverFading = true }
+            try? await Task.sleep(for: .milliseconds(350))
             pages.endPeek()
             reset()
         }

@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -138,11 +139,14 @@ internal fun BrowserDownloadsScreen(
 
             if (active.isEmpty() && records.isEmpty()) {
                 // Near the top, not centred: the sheet opens half-open, and the
-                // middle of its full height is below the fold.
+                // middle of its full height is below the fold. A short window
+                // (a phone held sideways) has little of the half left under
+                // the title, so the note moves up close to it there.
+                val shortWindow = LocalConfiguration.current.screenHeightDp < 500
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .padding(top = 72.dp),
+                        .padding(top = if (shortWindow) 16.dp else 72.dp),
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {

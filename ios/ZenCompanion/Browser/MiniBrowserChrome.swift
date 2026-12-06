@@ -38,6 +38,11 @@ enum MiniBrowserChromeMetrics {
     static let menuSheetSideInset: CGFloat = 16
     static let menuSheetTopInset: CGFloat = 20
     static let menuSheetNavSpacing: CGFloat = 16
+    /// Every row of the page menu and Site Settings: the air above and below
+    /// its text, and the height of a one-line row. A row with a second line
+    /// grows by that line and keeps the same air.
+    static let menuRowTextInset: CGFloat = 12
+    static let menuRowMinHeight: CGFloat = 44
     /// The sheet's cards: its top corner less the inset, so the first card
     /// is concentric with it, and every other card takes the same corner.
     static let menuSheetCardRadius: CGFloat = 26
@@ -1207,6 +1212,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 .frame(width: 24)
             Text("browser.desktop_site")
                 .zenFont(16, weight: .medium, design: .rounded)
+                .menuRowText()
                 .lineLimit(2)
             Spacer(minLength: 8)
             Toggle(
@@ -1232,6 +1238,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 .frame(width: 24)
             Text("browser.page_zoom")
                 .zenFont(16, weight: .medium, design: .rounded)
+                .menuRowText()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Spacer(minLength: 8)
@@ -1305,6 +1312,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(copied ? ink : Color.primary)
                 Text(copied ? "browser.copied" : "browser.copy_link")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(copied ? ink : Color.primary)
                 Spacer(minLength: 0)
             }
@@ -1330,6 +1338,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text("browser.reader")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 if model.readerLoading {
@@ -1366,6 +1375,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text(translateLabel)
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 if model.translation.isWorking {
@@ -1404,6 +1414,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text("browser.site_settings")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
@@ -1431,6 +1442,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text("send_tab.title")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
@@ -1464,6 +1476,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text("browser.downloads.title")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
@@ -2415,6 +2428,15 @@ private struct ScrollsWhenTall<Content: View>: View {
 extension View {
     func menuCard(_ scheme: ColorScheme) -> some View {
         modifier(MenuCard(scheme: scheme))
+    }
+}
+
+extension View {
+    /// A menu row's text, with the air every row keeps above and below it.
+    /// On the text, not the row: a switch or a stepper beside it is taller
+    /// than one line and would add its own height to the air.
+    func menuRowText() -> some View {
+        padding(.vertical, MiniBrowserChromeMetrics.menuRowTextInset)
     }
 }
 

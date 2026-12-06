@@ -323,6 +323,7 @@ private struct SiteBlockingCard: View {
                             .zenFont(13, design: .rounded)
                             .foregroundStyle(Color.primary.opacity(0.6))
                     }
+                    .menuRowText()
                 } icon: {
                     Image(systemName: "checkmark.shield")
                         .font(.system(size: 16, weight: .semibold))
@@ -335,8 +336,7 @@ private struct SiteBlockingCard: View {
             .padding(.horizontal, 16)
             // Two lines of text keep the same air above and below as the
             // one-line rows: the row grows with its text, not into a fixed box.
-            .padding(.vertical, 12)
-            .frame(minHeight: 48)
+            .frame(minHeight: MiniBrowserChromeMetrics.menuRowMinHeight)
 
             SiteCardDivider()
 
@@ -377,6 +377,7 @@ private struct SiteCookieBannerRow: View {
                 .frame(width: 24)
             Text("blocking.cookie_banners")
                 .zenFont(16, weight: .medium, design: .rounded)
+                .menuRowText()
             Spacer(minLength: 8)
             if canChange {
                 Menu {
@@ -397,7 +398,7 @@ private struct SiteCookieBannerRow: View {
         }
         .foregroundStyle(Color.primary)
         .padding(.horizontal, 16)
-        .frame(minHeight: 48)
+        .frame(minHeight: MiniBrowserChromeMetrics.menuRowMinHeight)
     }
 
     private func option(on: Bool, title: LocalizedStringKey) -> some View {
@@ -454,6 +455,7 @@ private struct SiteTranslationRow: View {
                 .frame(width: 24)
             Text("browser.translate.site")
                 .zenFont(16, weight: .medium, design: .rounded)
+                .menuRowText()
             Spacer(minLength: 8)
             Menu {
                 option(.default, current: current)
@@ -468,7 +470,7 @@ private struct SiteTranslationRow: View {
         }
         .foregroundStyle(Color.primary)
         .padding(.horizontal, 16)
-        .frame(minHeight: 48)
+        .frame(minHeight: MiniBrowserChromeMetrics.menuRowMinHeight)
     }
 
     private func option(_ rule: SiteTranslationRule, current: SiteTranslationRule) -> some View {
@@ -527,6 +529,7 @@ private struct SitePermissionRow: View {
                 .frame(width: 24)
             Text(kind.title)
                 .zenFont(16, weight: .medium, design: .rounded)
+                .menuRowText()
             Spacer(minLength: 8)
             Menu {
                 option(nil, current: current)
@@ -541,7 +544,7 @@ private struct SitePermissionRow: View {
         }
         .foregroundStyle(Color.primary)
         .padding(.horizontal, 16)
-        .frame(minHeight: 48)
+        .frame(minHeight: MiniBrowserChromeMetrics.menuRowMinHeight)
     }
 
     @ViewBuilder

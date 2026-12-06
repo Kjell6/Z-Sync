@@ -350,7 +350,10 @@ private struct SiteBlockingCard: View {
             .disabled(!canChange)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
-            .frame(minHeight: 54)
+            // Two lines of text keep the same air above and below as the
+            // one-line rows: the row grows with its text, not into a fixed box.
+            .padding(.vertical, 12)
+            .frame(minHeight: 48)
 
             SiteCardDivider()
 

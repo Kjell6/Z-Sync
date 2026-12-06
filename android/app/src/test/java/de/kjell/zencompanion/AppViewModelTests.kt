@@ -1159,8 +1159,24 @@ private class FakePreferencesRepository : PreferencesRepository {
         state = state.copy(forceDarkSchedule = schedule)
     }
 
-    override fun setBrowserMinimalMode(enabled: Boolean) {
-        state = state.copy(browserMinimalMode = enabled)
+    override fun setControlsMode(mode: BrowserControlsMode) {
+        state = state.copy(controlsMode = mode)
+    }
+
+    override fun setTabLayout(layout: TabLayout) {
+        state = state.copy(tabLayout = layout)
+    }
+
+    override fun setPageZoom(zoom: Int) {
+        state = state.copy(pageZoom = zoom)
+    }
+
+    override fun setRequestDesktopSite(enabled: Boolean) {
+        state = state.copy(requestDesktopSite = enabled)
+    }
+
+    override fun setLinkPreviews(enabled: Boolean) {
+        state = state.copy(linkPreviews = enabled)
     }
 
     override fun syncSetupHintDismissed(): Boolean = syncSetupDismissedFlag

@@ -28,10 +28,16 @@ struct MiniBrowserView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.spacesDrawer) private var spacesDrawer
-    /// "Minimal mode": the browser keeps only the dock, with the navigation
+    /// The controls mode: `.minimal` keeps only the dock, with the navigation
     /// row moved into the page menu. Live: toggling it in Settings applies to
-    /// the browser that is on screen.
-    @AppStorage(PreferenceKeys.browserMinimalMode) private var minimalMode = false
+    /// the browser that is on screen. Nothing stored yet, the migrated older
+    /// switch decides (see `BrowserControlsMode.stored`).
+    @AppStorage(PreferenceKeys.browserControlsMode) private var controlsMode = ""
+
+    private var minimalMode: Bool {
+        (BrowserControlsMode(rawValue: controlsMode)
+            ?? BrowserControlsMode.stored(in: AppServices.preferences)) == .minimal
+    }
     /// Stands in for the frame between the last page going and the cover closing.
     @State private var placeholder = MiniBrowserModel(initialURL: nil)
     /// The native address field owns the real first responder; this mirrors it

@@ -314,7 +314,7 @@ fun MiniBrowserScreen(
     }
     val openPages by pages.store.pages.collectAsState()
     val session = pages.active
-    // Minimal mode removes the page's upper row: the deck and the cards below
+    // Minimal controls remove the page's upper row: the deck and the cards below
     // it then leave only the dock's height free, the same as the page does.
     val minimalPageBand = minimalChrome && drawer != null &&
         openPages.firstOrNull { it.id == session?.id }?.url.orEmpty().isNotEmpty()
@@ -1234,8 +1234,10 @@ private fun BrowserPageScreen(
     browserRepository: BrowserRepository,
     forceDark: Boolean,
     forceDarkSchedule: ForceDarkSchedule,
-    /** Minimal mode: the page keeps only the dock, with the rest in the menu. */
+    /** Minimal controls: the page keeps only the dock, with the rest in the menu. */
     minimalChrome: Boolean,
+    /** A long press on a link previews it; off falls back to the plain menu. */
+    linkPreviews: Boolean,
     /** Sends the current page to another device of this account. */
     sendTabProvider: SendTabProvider,
     /** The bar's opacity: it goes as the page becomes a card. */
@@ -1625,7 +1627,7 @@ private fun BrowserPageScreen(
     // page keeps its own dark look.
     val showsEmptyPage = !session.isPrivate && session.isBlank(state)
 
-    // Minimal mode drops the page's upper row: only the dock stays. The
+    // Minimal controls drop the page's upper row: only the dock stays. The
     // standalone browser ends on its Close and has no menu to hold the row, so
     // the setting is ignored there. An empty new tab keeps the bar, and while
     // the address is edited the composer takes the upper slot as always.

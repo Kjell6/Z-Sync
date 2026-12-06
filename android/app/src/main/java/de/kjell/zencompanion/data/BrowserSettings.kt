@@ -91,13 +91,43 @@ enum class ForceDarkSchedule(val storageValue: String) {
 }
 
 /**
+ * How much browser chrome the mini browser shows: both bars (the default) or
+ * only the lower dock.
+ */
+enum class BrowserControlsMode(val storageValue: String) {
+    STANDARD("standard"),
+    MINIMAL("minimal"),
+    ;
+
+    companion object {
+        fun fromStorage(value: String?): BrowserControlsMode =
+            entries.firstOrNull { it.storageValue == value } ?: STANDARD
+    }
+}
+
+/** How open tabs are arranged in the tab switcher: app switcher (default) or grid. */
+enum class TabLayout(val storageValue: String) {
+    APP_SWITCHER("app_switcher"),
+    GRID("grid"),
+    ;
+
+    companion object {
+        fun fromStorage(value: String?): TabLayout =
+            entries.firstOrNull { it.storageValue == value } ?: APP_SWITCHER
+    }
+}
+
+/**
  * Whether tapping a tab opens the URL in the system default browser
  * instead of the in-app mini-browser, plus the essentials grid columns and
  * the pinned/normal save kind.
  */
 object BrowserSettings {
     const val PREFS_NAME = "zen_prefs"
-    const val KEY_ALWAYS_OPEN_EXTERNALLY = "always_open_links_externally"
+
+    /** Where the earlier global "open tabs in default browser" left its answer; read, never written. */
+    private const val KEY_LEGACY_ALWAYS_OPEN_EXTERNALLY = "always_open_links_externally"
+    const val KEY_OPEN_SPACE_LINKS_EXTERNALLY = "open_space_links_externally"
     const val KEY_ESSENTIALS_COLUMNS = "essentials_columns"
     const val KEY_SAVE_KIND = "save_tab_kind"
     const val KEY_LAUNCH_DESTINATION = "launch_destination"
@@ -105,13 +135,19 @@ object BrowserSettings {
 
     /** Where the earlier "open into search" switch left its answer; read, never written. */
     private const val KEY_LEGACY_OPEN_INTO_SEARCH = "open_into_search"
-    const val KEY_KEEP_ONLY_CHOSEN_PAGES = "keep_only_chosen_pages"
     const val KEY_PEEK_SPACE_TABS = "peek_space_tabs"
     const val KEY_KEPT_PAGE_LIFETIME = "kept_page_lifetime"
     const val KEY_FORCE_DARK = "force_dark"
     const val KEY_FORCE_DARK_SCHEDULE = "force_dark_schedule"
     const val KEY_ASK_BEFORE_APPS = "ask_before_opening_apps"
-    const val KEY_MINIMAL_MODE = "browser_minimal_mode"
+    const val KEY_BROWSER_CONTROLS_MODE = "browser_controls_mode"
+    const val KEY_TAB_LAYOUT = "tab_layout"
+    const val KEY_PAGE_ZOOM = "page_zoom"
+    const val KEY_REQUEST_DESKTOP_SITE = "request_desktop_site"
+    const val KEY_LINK_PREVIEWS = "link_previews"
+
+    /** Where the earlier minimal-mode switch left its answer; read, never written. */
+    private const val KEY_LEGACY_MINIMAL_MODE = "browser_minimal_mode"
 
     /**
      * Whether a tapped link asks before it opens another app. Off (the
@@ -129,28 +165,95 @@ object BrowserSettings {
     }
 
     /**
-     * Whether the browser shows only its lower bar, with back, forward,
-     * reload and the address in the page menu. Off when never chosen.
+     * How much chrome the browser shows. A stored choice wins; before the
+     * enum, the old minimal-mode switch on meant [BrowserControlsMode.MINIMAL].
      */
-    fun minimalMode(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_MINIMAL_MODE, false)
+    fun getControlsMode(context: Context): BrowserControlsMode {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.getString(KEY_BROWSER_CONTROLS_MODE, null)?.let {
+            return BrowserControlsMode.fromStorage(it)
+        }
+        return if (prefs.getBoolean(KEY_LEGACY_MINIMAL_MODE, false)) {
+            BrowserControlsMode.MINIMAL
+        } else {
+            BrowserControlsMode.STANDARD
+        }
+    }
 
-    fun setMinimalMode(context: Context, minimal: Boolean) {
+    fun setControlsMode(context: Context, mode: BrowserControlsMode) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_MINIMAL_MODE, minimal)
+            .putString(KEY_BROWSER_CONTROLS_MODE, mode.storageValue)
             .apply()
     }
 
-    fun get(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ALWAYS_OPEN_EXTERNALLY, false)
+    /** How open tabs are arranged; the app switcher when never chosen. */
+    fun getTabLayout(context: Context): TabLayout =
+        TabLayout.fromStorage(
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_TAB_LAYOUT, null),
+        )
 
-    fun set(context: Context, enabled: Boolean) {
+    fun setTabLayout(context: Context, layout: TabLayout) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_ALWAYS_OPEN_EXTERNALLY, enabled)
+            .putString(KEY_TAB_LAYOUT, layout.storageValue)
+            .apply()
+    }
+
+    /** Global page zoom in percent; 100 when never chosen. */
+    fun getPageZoom(context: Context): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_PAGE_ZOOM, 100)
+
+    fun setPageZoom(context: Context, zoom: Int) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_PAGE_ZOOM, zoom)
+            .apply()
+    }
+
+    /** Whether pages load the desktop version of a site; off when never chosen. */
+    fun getRequestDesktopSite(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_REQUEST_DESKTOP_SITE, false)
+
+    fun setRequestDesktopSite(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_REQUEST_DESKTOP_SITE, enabled)
+            .apply()
+    }
+
+    /** Whether a long-press shows a link preview; on when never chosen. */
+    fun getLinkPreviews(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LINK_PREVIEWS, true)
+
+    fun setLinkPreviews(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LINK_PREVIEWS, enabled)
+            .apply()
+    }
+
+    /**
+     * Whether links opened from the synced spaces drawer leave Z-Sync. Before
+     * this scoped option, a global switch carried the same answer; its value is
+     * read until the new one is stored, so nobody loses the behaviour.
+     */
+    fun getOpenSpaceLinksExternally(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.contains(KEY_OPEN_SPACE_LINKS_EXTERNALLY)) {
+            return prefs.getBoolean(KEY_OPEN_SPACE_LINKS_EXTERNALLY, false)
+        }
+        return prefs.getBoolean(KEY_LEGACY_ALWAYS_OPEN_EXTERNALLY, false)
+    }
+
+    fun setOpenSpaceLinksExternally(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_OPEN_SPACE_LINKS_EXTERNALLY, enabled)
             .apply()
     }
 
@@ -218,18 +321,6 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_SPACES_FULL_SCREEN, enabled)
-            .apply()
-    }
-
-    /** Whether only the pages the user keeps stay open; off when never chosen. */
-    fun getKeepOnlyChosenPages(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_KEEP_ONLY_CHOSEN_PAGES, false)
-
-    fun setKeepOnlyChosenPages(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_KEEP_ONLY_CHOSEN_PAGES, enabled)
             .apply()
     }
 

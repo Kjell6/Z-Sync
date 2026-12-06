@@ -3,51 +3,65 @@ package de.kjell.zencompanion
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.ui.AndroidPreferencesRepository
 import de.kjell.zencompanion.ui.PreferencesState
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * "Minimal mode": off when never chosen, so the browser keeps both bars, and
- * the choice survives a restart once it is made.
+ * "Controls": Standard when never chosen, Minimal after the old minimal-mode
+ * switch was on, and the choice survives a restart once it is made.
  */
-class MinimalModeTests {
-    private val context = MinimalModePrefsContext()
+class ControlsModeTests {
+    private val context = ControlsModePrefsContext()
 
     @Test
-    fun offWhenNeverChosen() {
-        assertFalse(PreferencesState().browserMinimalMode)
-        assertFalse(repository().load().browserMinimalMode)
+    fun standardWhenNeverChosen() {
+        assertEquals(BrowserControlsMode.STANDARD, PreferencesState().controlsMode)
+        assertEquals(BrowserControlsMode.STANDARD, repository().load().controlsMode)
     }
 
     @Test
     fun theChoicePersists() {
-        repository().setBrowserMinimalMode(true)
+        repository().setControlsMode(BrowserControlsMode.MINIMAL)
 
-        assertTrue(context.prefs.getBoolean("browser_minimal_mode", false))
-        assertTrue(repository().load().browserMinimalMode)
+        assertEquals("minimal", context.prefs.getString("browser_controls_mode", null))
+        assertEquals(BrowserControlsMode.MINIMAL, repository().load().controlsMode)
 
-        repository().setBrowserMinimalMode(false)
+        repository().setControlsMode(BrowserControlsMode.STANDARD)
 
-        assertFalse(context.prefs.getBoolean("browser_minimal_mode", true))
-        assertFalse(repository().load().browserMinimalMode)
+        assertEquals("standard", context.prefs.getString("browser_controls_mode", null))
+        assertEquals(BrowserControlsMode.STANDARD, repository().load().controlsMode)
+    }
+
+    @Test
+    fun oldMinimalSwitchOnBecomesMinimal() {
+        context.prefs.edit().putBoolean("browser_minimal_mode", true).apply()
+
+        assertEquals(BrowserControlsMode.MINIMAL, repository().load().controlsMode)
+    }
+
+    @Test
+    fun oldMinimalSwitchOffBecomesStandard() {
+        context.prefs.edit().putBoolean("browser_minimal_mode", false).apply()
+
+        assertEquals(BrowserControlsMode.STANDARD, repository().load().controlsMode)
     }
 
     private fun repository() = AndroidPreferencesRepository(context)
 }
 
-private class MinimalModePrefsContext : ContextWrapper(null) {
+private class ControlsModePrefsContext : ContextWrapper(null) {
     private val values = mutableMapOf<String, Any>()
-    val prefs: SharedPreferences = MinimalModePrefs(values)
+    val prefs: SharedPreferences = ControlsModePrefs(values)
 
     override fun getApplicationContext(): Context = this
 
     override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
 }
 
-private class MinimalModePrefs(
+private class ControlsModePrefs(
     private val values: MutableMap<String, Any>,
 ) : SharedPreferences {
     override fun getAll(): MutableMap<String, *> = values
@@ -66,7 +80,7 @@ private class MinimalModePrefs(
 
     override fun contains(key: String?): Boolean = values.containsKey(key)
 
-    override fun edit(): SharedPreferences.Editor = MinimalModePrefsEditor(values)
+    override fun edit(): SharedPreferences.Editor = ControlsModePrefsEditor(values)
 
     override fun registerOnSharedPreferenceChangeListener(
         listener: SharedPreferences.OnSharedPreferenceChangeListener?,
@@ -77,7 +91,7 @@ private class MinimalModePrefs(
     ) = Unit
 }
 
-private class MinimalModePrefsEditor(
+private class ControlsModePrefsEditor(
     private val values: MutableMap<String, Any>,
 ) : SharedPreferences.Editor {
     override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply {

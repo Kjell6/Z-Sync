@@ -10,6 +10,7 @@ import de.kjell.zencompanion.data.AccountStore
 import de.kjell.zencompanion.data.AppEvents
 import de.kjell.zencompanion.data.AndroidWhatsNewRepository
 import de.kjell.zencompanion.data.BrowserSettings
+import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.DemoCatalog
 import de.kjell.zencompanion.data.EssentialsColumns
@@ -20,6 +21,7 @@ import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngines
 import de.kjell.zencompanion.data.SearchEngineTemplate
 import de.kjell.zencompanion.data.SearchEngineValidation
+import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.data.SnapshotCache
 import de.kjell.zencompanion.data.SpacesSyncCacheOps
 import de.kjell.zencompanion.data.WhatsNewController
@@ -194,8 +196,16 @@ data class PreferencesState(
     val forceDark: Boolean = false,
     /** When force dark applies: always, or only while the device is dark. */
     val forceDarkSchedule: ForceDarkSchedule = ForceDarkSchedule.ALWAYS,
-    /** The browser shows only its lower bar; the upper row moves into the menu. */
-    val browserMinimalMode: Boolean = false,
+    /** The browser shows both bars (default) or only its lower dock. */
+    val controlsMode: BrowserControlsMode = BrowserControlsMode.STANDARD,
+    /** How open tabs are arranged in the tab switcher. */
+    val tabLayout: TabLayout = TabLayout.APP_SWITCHER,
+    /** Global page zoom in percent. */
+    val pageZoom: Int = 100,
+    /** Pages load the desktop version of a site when it has one. */
+    val requestDesktopSite: Boolean = false,
+    /** Long-pressing a link shows a preview of the page. */
+    val linkPreviews: Boolean = true,
 )
 
 /**
@@ -277,8 +287,19 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
     override fun setForceDarkSchedule(schedule: ForceDarkSchedule) =
         BrowserSettings.setForceDarkSchedule(context, schedule)
 
-    override fun setBrowserMinimalMode(enabled: Boolean) =
-        BrowserSettings.setMinimalMode(context, enabled)
+    override fun setControlsMode(mode: BrowserControlsMode) =
+        BrowserSettings.setControlsMode(context, mode)
+
+    override fun setTabLayout(layout: TabLayout) =
+        BrowserSettings.setTabLayout(context, layout)
+
+    override fun setPageZoom(zoom: Int) = BrowserSettings.setPageZoom(context, zoom)
+
+    override fun setRequestDesktopSite(enabled: Boolean) =
+        BrowserSettings.setRequestDesktopSite(context, enabled)
+
+    override fun setLinkPreviews(enabled: Boolean) =
+        BrowserSettings.setLinkPreviews(context, enabled)
 
     override fun syncSetupHintDismissed(): Boolean =
         onboardingPrefs().getBoolean(KEY_DISMISSED_SYNC_SETUP, false)
@@ -970,9 +991,29 @@ class AppViewModel(
         _preferences.value = _preferences.value.copy(forceDarkSchedule = schedule)
     }
 
-    fun setBrowserMinimalMode(enabled: Boolean) {
-        preferencesRepository.setBrowserMinimalMode(enabled)
-        _preferences.value = _preferences.value.copy(browserMinimalMode = enabled)
+    fun setControlsMode(mode: BrowserControlsMode) {
+        preferencesRepository.setControlsMode(mode)
+        _preferences.value = _preferences.value.copy(controlsMode = mode)
+    }
+
+    fun setTabLayout(layout: TabLayout) {
+        preferencesRepository.setTabLayout(layout)
+        _preferences.value = _preferences.value.copy(tabLayout = layout)
+    }
+
+    fun setPageZoom(zoom: Int) {
+        preferencesRepository.setPageZoom(zoom)
+        _preferences.value = _preferences.value.copy(pageZoom = zoom)
+    }
+
+    fun setRequestDesktopSite(enabled: Boolean) {
+        preferencesRepository.setRequestDesktopSite(enabled)
+        _preferences.value = _preferences.value.copy(requestDesktopSite = enabled)
+    }
+
+    fun setLinkPreviews(enabled: Boolean) {
+        preferencesRepository.setLinkPreviews(enabled)
+        _preferences.value = _preferences.value.copy(linkPreviews = enabled)
     }
 
     /**

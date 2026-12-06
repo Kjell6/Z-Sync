@@ -363,6 +363,7 @@ internal fun OpenPagesOverview(
             pages = pages,
             openPages = orderedOpen,
             activeId = activeId,
+            hiddenCardId = hiddenCardId,
             reveal = reveal,
             bottomBandPx = bottomBandPx,
             spaces = spaces,
@@ -887,6 +888,8 @@ private fun OpenPagesGrid(
     pages: BrowserPages,
     openPages: List<OpenPage>,
     activeId: String?,
+    /** The card the page itself stands in for: its cell goes while the page floats. */
+    hiddenCardId: String?,
     reveal: () -> Float,
     /** The strip under the page, so the grid ends above the dock. */
     bottomBandPx: Float,
@@ -905,10 +908,13 @@ private fun OpenPagesGrid(
     val drawer = LocalSpacesDrawer.current
     // The card whose menu is up, as in the deck.
     var menuCardId by remember { mutableStateOf<String?>(null) }
+    // The page that floats over the grid has no cell of its own: the same page
+    // twice is the page and its picture.
+    val cells = openPages.filter { it.id != hiddenCardId }
     // The grid lands on the page in use: it can be taller than a screen, and
     // the card that matters must not wait below the fold when it comes up.
     val gridState = rememberLazyGridState()
-    val pageInUse = openPages.indexOfFirst { it.id == activeId }
+    val pageInUse = cells.indexOfFirst { it.id == activeId }
     LaunchedEffect(Unit) {
         if (pageInUse >= 0) gridState.scrollToItem(pageInUse)
     }
@@ -921,7 +927,7 @@ private fun OpenPagesGrid(
                 .graphicsLayer { alpha = reveal() },
             dark = zen.isDark,
         )
-        if (openPages.isEmpty()) {
+        if (cells.isEmpty()) {
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -964,7 +970,7 @@ private fun OpenPagesGrid(
                 horizontalArrangement = Arrangement.spacedBy(cellSpacing),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(openPages, key = { it.id }) { page ->
+                items(cells, key = { it.id }) { page ->
                     GridPageCard(
                         page = page,
                         pages = pages,

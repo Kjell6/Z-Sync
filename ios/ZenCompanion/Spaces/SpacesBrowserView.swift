@@ -38,12 +38,14 @@ struct SpacesBrowserView: View {
         case account
         case syncSetup
         case whatsNew
+        case bookmarks
 
         var id: String {
             switch self {
             case .account: return "account"
             case .syncSetup: return "syncSetup"
             case .whatsNew: return "whatsNew"
+            case .bookmarks: return "bookmarks"
             }
         }
 
@@ -87,6 +89,9 @@ struct SpacesBrowserView: View {
     /// and the content's tone. A swipe moves it every frame; nothing else here
     /// reads it, so the pages are not rebuilt per frame.
     @State private var swipe = SpaceSwipeState()
+    /// The bookmarks page's state, shared by the pager's leading page and the
+    /// sheet used when there is no pager to put it in.
+    @State private var bookmarks = BookmarksModel()
 
     /// A page to open once the content-blocking question is answered.
     private struct PendingPage {
@@ -135,7 +140,7 @@ struct SpacesBrowserView: View {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                pager.scrollTo(model.selectedIndex, anchor: .leading)
+                pager.scrollTo(model.pagerPosition, anchor: .leading)
             }
         }
     }
@@ -203,10 +208,12 @@ struct SpacesBrowserView: View {
             // One background over the whole screen; the content keeps to the
             // part the browser card uncovers.
             spacesScreen(inset: max(0, width - travel), showsBackHandle: fullScreen)
-                // Before the first space (or anywhere without a pager) a swipe
-                // to the right brings the browser back with the finger.
+                // Before the first page (or anywhere without a pager) a swipe
+                // to the right brings the browser back with the finger. The
+                // bookmarks page is that first page now: at it, the swipe
+                // closes the drawer again.
                 .drawerClosePan(drawer) { [model, isSignedIn] in
-                    !isSignedIn || model.snapshot.spaces.isEmpty || model.selectedIndex == 0
+                    !isSignedIn || model.snapshot.spaces.isEmpty || model.isShowingBookmarks
                 }
                 .modifier(DrawerBackLayer(drawer: drawer))
 
@@ -257,6 +264,14 @@ struct SpacesBrowserView: View {
                             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     }
 
+                    // Without a pager (signed out or no spaces) the bookmarks
+                    // page has no place to swipe to, so a quiet row opens it
+                    // as a sheet. With a pager the page sits before the first
+                    // space and the switcher's leading glyph reaches it.
+                    if !isSignedIn || model.snapshot.spaces.isEmpty {
+                        bookmarksRow(scheme: effectiveScheme)
+                    }
+
                     // The browser is the search and Settings has moved up to
                     // its overview, so the spaces open straight into content.
                     if !isSignedIn {
@@ -300,6 +315,17 @@ struct SpacesBrowserView: View {
                             ScrollViewReader { pager in
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyHStack(spacing: 0) {
+                                    // The bookmarks page sits before the first
+                                    // space: swiping right from it finds this.
+                                    BookmarksPageView(
+                                        model: bookmarks,
+                                        scheme: swipe.scheme ?? scheme,
+                                        onOpen: { openBookmark($0) }
+                                    )
+                                    .frame(maxWidth: SpacesLayout.maxWidth)
+                                    .frame(width: width, height: height)
+                                    .id(BrowserModel.bookmarksPage)
+
                                     ForEach(Array(model.snapshot.spaces.enumerated()), id: \.element.id) { index, space in
                                         let spaceScheme = SpaceBackgroundBlend.tone(of: space, system: scheme)
                                         let spaceEssentials = essentialsBySpace[index]
@@ -370,8 +396,8 @@ struct SpacesBrowserView: View {
                                 Rectangle().padding(.vertical, -10_000)
                             }
                             .scrollPosition(id: Binding(
-                                get: { model.selectedIndex },
-                                set: { if let val = $0 { model.selectSpace(val) } }
+                                get: { model.pagerPosition },
+                                set: { if let val = $0 { model.pagerMoved(to: val) } }
                             ))
                             // The live swipe fraction: the background and the
                             // content's tone follow this instead of the page
@@ -383,7 +409,10 @@ struct SpacesBrowserView: View {
                                     spaces: model.snapshot.spaces,
                                     systemScheme: scheme,
                                     darkenDots: scheme == .dark,
-                                    fallback: model.selectedIndex
+                                    fallback: model.isShowingBookmarks
+                                        ? BrowserModel.bookmarksPage
+                                        : model.selectedIndex,
+                                    leadingPages: 1
                                 )
                             }
                             // A tone change without a swipe: the system's
@@ -443,8 +472,17 @@ struct SpacesBrowserView: View {
 
                         SpaceSwitcher(
                             spaces: model.snapshot.spaces,
-                            selectedIndex: $model.selectedIndex,
-                            scheme: effectiveScheme
+                            selectedIndex: Binding(
+                                get: { model.selectedIndex },
+                                set: { model.pagerMoved(to: $0) }
+                            ),
+                            scheme: effectiveScheme,
+                            isShowingBookmarks: model.isShowingBookmarks,
+                            onSelectBookmarks: {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                    model.showBookmarks()
+                                }
+                            }
                         )
                         // The switcher is the last row, so it takes the air
                         // above the screen's bottom edge.
@@ -532,6 +570,19 @@ struct SpacesBrowserView: View {
                 WhatsNewSheet(release: whatsNew.release, scheme: effectiveScheme)
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
+            case .bookmarks:
+                // Signed out or without spaces there is no pager to hold the
+                // page, so the drawer row opens it here. The page keeps its
+                // own title and Done.
+                BookmarksPageView(
+                    model: bookmarks,
+                    scheme: scheme,
+                    onOpen: { openBookmark($0) },
+                    onClose: { activeSheet = nil },
+                    drawsBackground: true
+                )
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
             }
         }
         // Asked once, in front of the first browser the reader opens.
@@ -657,6 +708,13 @@ struct SpacesBrowserView: View {
     private func prepareOpenPages() {
         openPages.allowsNormalTabs = model.snapshot.normalTabsCapability.allowsNormalTabs
         openPages.canSave = isSignedIn
+    }
+
+    /// A tapped bookmark opens in the mini-browser exactly like a tab row in
+    /// a space: the same page viewer, the same save capability.
+    private func openBookmark(_ row: BookmarkRow) {
+        guard let string = row.url, let url = URL(string: string) else { return }
+        presentBrowser(url: url, title: row.title, openedFromSpace: true)
     }
 
     private func openTab(_ tab: ZenTab, in space: ZenSpace) {
@@ -804,6 +862,36 @@ struct SpacesBrowserView: View {
     }
 
     // MARK: States (shown until the first successful sync)
+
+    /// The drawer's row to the bookmarks page. With a pager it jumps there;
+    /// signed out or without spaces there is no pager, so the same page is
+    /// presented as a sheet.
+    private func bookmarksRow(scheme: ColorScheme) -> some View {
+        Button {
+            if !isSignedIn || model.snapshot.spaces.isEmpty {
+                activeSheet = .bookmarks
+            } else {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) {
+                    model.showBookmarks()
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "bookmark")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("bookmarks.title")
+                    .zenFont(13, weight: .semibold, design: .rounded)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Palette.ink(scheme).opacity(model.isShowingBookmarks ? 0.9 : 0.6))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressedButtonStyle())
+        .frame(maxWidth: SpacesLayout.maxWidth)
+        .accessibilityAddTraits(model.isShowingBookmarks ? [.isSelected] : [])
+    }
 
     /// A quiet line between the content and the space switcher, shown only
     /// when a delete or a refresh over cached spaces failed. Sitting above the
@@ -976,7 +1064,27 @@ private struct SpaceBlendBackground: View {
     let darkenDots: Bool
 
     var body: some View {
-        if let blend = SpaceBackgroundBlend.at(
+        if swipe.position < 0, let first = spaces.first {
+            // The bookmarks page before the first space: the neutral app
+            // paper, melting into the first space's theme as the finger
+            // pulls that page in.
+            let neutral = SpaceBackgroundSide(
+                theme: nil,
+                scheme: systemScheme,
+                darkenDots: darkenDots
+            )
+            let side = SpaceBackgroundSide(
+                theme: first.theme,
+                scheme: SpaceBackgroundBlend.tone(of: first, system: systemScheme),
+                darkenDots: darkenDots
+            )
+            let blend = SpaceBackgroundBlend.between(
+                neutral,
+                side,
+                fraction: min(max(swipe.position + 1, 0), 1)
+            )
+            ZenSpaceGradientBackground(blend: blend, darkenDots: darkenDots)
+        } else if let blend = SpaceBackgroundBlend.at(
             position: swipe.position,
             spaces: spaces,
             systemScheme: systemScheme,

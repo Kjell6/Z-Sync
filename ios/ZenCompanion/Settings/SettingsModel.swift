@@ -179,6 +179,9 @@ final class SettingsModel {
             guard bookmarksSource != oldValue else { return }
             preferences.setString(bookmarksSource.rawValue, PreferenceKeys.bookmarksSource, scope: .appGroup)
             preferences.setString(bookmarksSource.rawValue, PreferenceKeys.bookmarksSource, scope: .standard)
+            // Open bookmark lists (and the browser's own bookmark state)
+            // switch to the new source at once.
+            BookmarksSaving.notifyChanged()
         }
     }
 

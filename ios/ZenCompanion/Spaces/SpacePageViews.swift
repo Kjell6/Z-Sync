@@ -353,10 +353,14 @@ struct SpacePageOffsetKey: PreferenceKey {
 @Observable
 final class SpaceSwipeState {
     /// Continuous position in pages: 1.25 is a quarter of the way from the
-    /// second space to the third.
+    /// second space to the third. Negative values are the bookmarks page the
+    /// pager keeps before the first space.
     private(set) var position: Double = 0
     /// The tone at `position`, nil until the pager has reported once.
     private(set) var scheme: ColorScheme?
+    /// Pages before the first space that belong to no space (the bookmarks
+    /// page). Their position is -1, -2, …
+    private(set) var leadingPages = 0
 
     /// Takes the pager's page offsets and settles on the space the finger is
     /// closest to: the page with the smallest offset is the one moving, and
@@ -367,9 +371,12 @@ final class SpaceSwipeState {
         spaces: [ZenSpace],
         systemScheme: ColorScheme,
         darkenDots: Bool,
-        fallback: Int
+        fallback: Int,
+        leadingPages: Int = 0
     ) {
+        self.leadingPages = leadingPages
         guard !spaces.isEmpty else { return }
+        let first = -Double(leadingPages)
         let last = Double(spaces.count - 1)
         let moved: Double
         if pageWidth > 0, let shown = offsets.min(by: { abs($0.value) < abs($1.value) }) {
@@ -379,9 +386,9 @@ final class SpaceSwipeState {
             // only thing known.
             moved = Double(fallback)
         }
-        let next = min(max(moved, 0), last)
+        let next = min(max(moved, first), last)
         let blend = SpaceBackgroundBlend.at(
-            position: next,
+            position: max(next, 0),
             spaces: spaces,
             systemScheme: systemScheme,
             darkenDots: darkenDots
@@ -389,7 +396,8 @@ final class SpaceSwipeState {
         // Only write on a real change: an idle pager repeats the same offsets,
         // and every write invalidates the views reading it.
         if position != next { position = next }
-        if let tone = blend?.scheme, scheme != tone { scheme = tone }
+        let tone = next < 0 ? systemScheme : blend?.scheme
+        if let tone, scheme != tone { scheme = tone }
     }
 
     /// Works the tone out again where the pager stands, for a change that is
@@ -398,6 +406,11 @@ final class SpaceSwipeState {
     /// swipe.
     func retone(spaces: [ZenSpace], systemScheme: ColorScheme, darkenDots: Bool) {
         guard !spaces.isEmpty else { return }
+        guard position >= 0 else {
+            // The bookmarks page is the neutral paper: it follows the system.
+            if scheme != systemScheme { scheme = systemScheme }
+            return
+        }
         let at = min(max(position, 0), Double(spaces.count - 1))
         let blend = SpaceBackgroundBlend.at(
             position: at,

@@ -260,6 +260,19 @@ struct SettingsSheet: View {
                 }
             }
 
+            // Where the bookmarks page reads from. Signed out, Zen still shows
+            // so the choice is discoverable, but it cannot be picked.
+            VStack(alignment: .leading, spacing: 8) {
+                bookmarksSourceRow
+                    .groupedCard(scheme)
+
+                Text("bookmarks.source_footer")
+                    .zenFont(12, design: .rounded)
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            }
+
             if access.isSignedIn {
                 SettingsSection(title: "settings.spaces", scheme: scheme) {
                     VStack(spacing: 0) {
@@ -316,6 +329,34 @@ struct SettingsSheet: View {
             Button("common.cancel", role: .cancel) {}
         } message: {
             Text(LocalizedStringKey(account?.isDemo == true ? "demo.exit.message" : "settings.sign_out.message"))
+        }
+    }
+
+    /// The bookmarks page's source. Signed out, a stored Zen choice reads as
+    /// "In This App" and Zen cannot be picked: it needs an account. The stored
+    /// value stays, so signing back in brings the choice back.
+    private var displayedBookmarksSource: BookmarksSource {
+        account == nil && model.bookmarksSource == .zen ? .local : model.bookmarksSource
+    }
+
+    private var bookmarksSourceRow: some View {
+        SettingsRow(title: "bookmarks.title", systemImage: "bookmark", scheme: scheme) {
+            Menu {
+                ForEach(BookmarksSource.allCases, id: \.self) { source in
+                    Button {
+                        model.bookmarksSource = source
+                    } label: {
+                        if displayedBookmarksSource == source {
+                            Label(source.title, systemImage: "checkmark")
+                        } else {
+                            Text(source.title)
+                        }
+                    }
+                    .disabled(source == .zen && account == nil)
+                }
+            } label: {
+                SettingsMenuValue(text: displayedBookmarksSource.title, scheme: scheme)
+            }
         }
     }
 

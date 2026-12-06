@@ -204,6 +204,7 @@ struct MiniBrowserView: View {
     /// place until the keyboard reaches it: it goes up in one move, never
     /// down first.
     private var chromeBottomInset: CGFloat {
+        if barMinimized { return MiniBrowserChromeMetrics.minimizedBottomPadding(safeBottom: safeBottom) }
         guard addressEditing else { return chromeBottomPadding }
         let aboveDock = chromeBottomPadding + MiniBrowserChromeMetrics.dockHeight
             + MiniBrowserChromeMetrics.rowSpacing
@@ -237,10 +238,19 @@ struct MiniBrowserView: View {
         return true
     }
 
+    /// Scrolled away with both rows on screen: the dock leaves, but the
+    /// address bar does not. It shrinks into a small pill with the domain at
+    /// the screen bottom, the way Safari's bar does, and a tap brings both
+    /// rows back. Minimal mode keeps its dock-only bar leaving outright.
+    private var barMinimized: Bool {
+        barCollapsed && !minimalMode && pages.active != nil && !model.findBarShown
+    }
+
     /// Out of sight: scrolled away, or the find bar stands in for it, which
-    /// would otherwise stack on top of the browser's own bar.
+    /// would otherwise stack on top of the browser's own bar. A minimized bar
+    /// stays on screen.
     private var chromeHidden: Bool {
-        barCollapsed || (model.findBarShown && !showOverview)
+        (barCollapsed && !barMinimized) || (model.findBarShown && !showOverview)
     }
 
     private var privateChrome: Bool { model.isPrivate && !overviewControls }
@@ -363,6 +373,7 @@ struct MiniBrowserView: View {
                 onCloseAll: { confirmCloseAll = true },
                 onToggleMenu: { model.toggleMenu() },
                 hidesTopBar: hidesTopBar,
+                minimized: barMinimized,
                 onBeginAddressEdit: beginAddressEditing,
                 onReturnToOpener: returnToOpener,
                 onSwipeStart: beginSwipe,
@@ -376,6 +387,8 @@ struct MiniBrowserView: View {
                         addressEditing: addressEditing,
                         menuOpen: model.menuExpanded,
                         revealsNewPage: revealingNewPage,
+                        minimized: barMinimized,
+                        onExpand: { model.setScrollHidesBar(false) },
                         onToggleMenu: { model.toggleMenu() },
                         isAddressFocused: $isAddressFocused,
                         swipeOffset: $pageSwipe,
@@ -562,7 +575,7 @@ struct MiniBrowserView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     // Back before the card has finished growing, so the page
                     // does not change at the bottom when the card goes.
-                    .opacity(chromeHidden || (showOverview && expandingCardID == nil) ? 0 : 1)
+                    .opacity(chromeHidden || barMinimized || (showOverview && expandingCardID == nil) ? 0 : 1)
                     .animation(barMotion, value: barCollapsed)
                     .animation(.easeOut(duration: 0.12), value: showOverview)
                     .animation(.easeOut(duration: 0.3), value: expandingCardID)
@@ -920,6 +933,7 @@ struct MiniBrowserView: View {
         // Nothing to keep clear of while the chrome is away, the find bar's
         // turn included.
         guard !chromeHidden else { return 0 }
+        if barMinimized { return chromeBottomInset + MiniBrowserChromeMetrics.minimizedBarHeight }
         return MiniBrowserChromeMetrics.height(minimal: hidesTopBar, above: chromeBottomInset)
     }
 

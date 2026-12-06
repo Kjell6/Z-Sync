@@ -29,6 +29,18 @@ enum MiniBrowserChromeMetrics {
     static let overviewDockHeight: CGFloat = 48
     /// How much further up the dock sits over the overview.
     static let overviewDockLift: CGFloat = 16
+    /// The pill the address bar shrinks into while the page scrolls down
+    /// (two-row layout only): just the domain, small, as in Safari.
+    static let minimizedBarHeight: CGFloat = 30
+    /// Air on each side of the domain inside that pill.
+    static let minimizedBarPadding: CGFloat = 14
+
+    /// The minimized pill sits lower than the full chrome, just above the
+    /// home indicator.
+    static func minimizedBottomPadding(safeBottom: CGFloat) -> CGFloat {
+        max(10, safeBottom - 16)
+    }
+
     /// The widest the chrome gets. Wider than any iPhone, narrower than the
     /// open iPhone Duo held upright, so on iPad and the Duo it stays a bar
     /// rather than a strip across the screen.
@@ -206,6 +218,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// The top bar is away (minimal mode on a page): the dock alone stays,
     /// the menu ends with the navigation row and the dock swipes pages.
     var hidesTopBar = false
+    /// Scrolled away in the two-row layout: the dock leaves and the address
+    /// bar (drawn by `navBar`) shrinks into a small pill.
+    var minimized = false
     /// Starts editing the address, from the menu's navigation row.
     var onBeginAddressEdit: () -> Void = {}
     /// Back with nothing left to go back to, on a page a link opened.
@@ -385,8 +400,12 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 }
             }
 
-            if !addressEditing {
+            if !addressEditing, !minimized {
                 dockRow
+                    // Sinks and fades under the bar that shrinks into its place.
+                    .transition(
+                        .opacity.combined(with: .scale(scale: 0.85, anchor: .bottom))
+                    )
             }
         }
         // No `GlassEffectContainer` around the chrome on purpose. A container
@@ -1834,16 +1853,94 @@ struct BrowserNavigationBar: View {
     /// menu's last row in minimal mode, where the pill should read as its
     /// own row rather than a copy of the bar above.
     var height: CGFloat = MiniBrowserChromeMetrics.navBarHeight
+    /// Scrolled away: the same glass shrinks into a small pill that shows
+    /// the domain only, and a tap on it calls `onExpand`. The controls stay
+    /// laid out at full width under the pill and fade, so the glass morphs
+    /// between the two instead of one bar replacing the other.
+    var minimized = false
+    var onExpand: () -> Void = {}
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.browserInk) private var inkOverride
     /// The app's ink, or the system's white on a private page.
     private var ink: Color { inkOverride ?? Palette.ink(scheme) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The width the full bar has, measured outside the glass, so the pill
+    /// can morph between two numbers rather than from a flexible frame.
+    @State private var fullWidth: CGFloat = 0
+    /// The minimized domain's own width.
+    @State private var compactLabelWidth: CGFloat = 0
 
-    private var barHeight: CGFloat { height }
+    private var barHeight: CGFloat { minimized ? MiniBrowserChromeMetrics.minimizedBarHeight : height }
+
+    /// The glass's width now: the full bar, or the pill around the domain.
+    private var glassWidth: CGFloat? {
+        guard fullWidth > 0 else { return nil }
+        guard minimized else { return fullWidth }
+        let pill = compactLabelWidth + 2 * MiniBrowserChromeMetrics.minimizedBarPadding
+        return min(fullWidth, max(MiniBrowserChromeMetrics.minimizedBarHeight * 2, pill))
+    }
 
     var body: some View {
+        ZStack {
+            fullBar
+                .frame(width: fullWidth > 0 ? fullWidth : nil)
+                .opacity(minimized ? 0 : 1)
+                .allowsHitTesting(!minimized)
+                .accessibilityHidden(minimized)
+            compactLabel
+                .opacity(minimized ? 1 : 0)
+                .accessibilityHidden(!minimized)
+        }
+        .frame(width: glassWidth, height: barHeight)
+        .background {
+            LoadingFill(
+                isLoading: isLoading,
+                progress: progress,
+                tint: ink.opacity(0.1)
+            )
+            // A page brings its own load: nothing carries over a switch.
+            .id(pageID)
+        }
+        // Minimized, the pill is one glass button: the glass gives under
+        // the finger, and the tap brings the full bar straight back. On the
+        // glass itself, not an overlay, so the press reaches the effect.
+        .floatingGlassCapsule(interactive: minimized)
+        .contentShape(Capsule())
+        .simultaneousGesture(
+            TapGesture().onEnded { onExpand() },
+            including: minimized ? .all : .none
+        )
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+            fullWidth = $0
+            width = $0
+        }
+    }
+
+    /// The domain alone, small, for the minimized pill.
+    private var compactLabel: some View {
+        HStack(spacing: 4) {
+            if let addressSymbol {
+                Image(systemName: addressSymbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(ink.opacity(0.6))
+            }
+            Text(verbatim: addressText)
+                .zenFont(13, weight: .semibold, design: .rounded)
+                .foregroundStyle(ink.opacity(addressDimmed ? 0.55 : 0.9))
+                .lineLimit(1)
+        }
+        .fixedSize()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { compactLabelWidth = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: addressTitle))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onExpand() }
+    }
+
+    /// The bar at full size: controls, the domain over them.
+    private var fullBar: some View {
         BrowserNavigationControls(
             canGoBack: canGoBack,
             canGoForward: canGoForward,
@@ -1860,7 +1957,7 @@ struct BrowserNavigationBar: View {
             height: height
         )
         .padding(.horizontal, BrowserNavigationControls.barPadding)
-        .frame(height: barHeight)
+        .frame(height: height)
         // Drawn over the whole bar, not inside the address button: the
         // button's frame jumps when back or forward come and go, the label's
         // place on the bar does not.
@@ -1878,17 +1975,6 @@ struct BrowserNavigationBar: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoBack)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoForward)
         }
-        .background {
-            LoadingFill(
-                isLoading: isLoading,
-                progress: progress,
-                tint: ink.opacity(0.1)
-            )
-            // A page brings its own load: nothing carries over a switch.
-            .id(pageID)
-        }
-        .floatingGlassCapsule()
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }
 
@@ -1907,6 +1993,10 @@ struct MiniBrowserTopBar: View {
     /// A blank page is sliding in (the dock's plus): the bar beside this one is
     /// the new page's, even when a next page exists.
     var revealsNewPage = false
+    /// Scrolled away: the bar is a small pill with the domain only.
+    var minimized = false
+    /// A tap on the minimized pill brings the full bar back.
+    var onExpand: () -> Void = {}
     var onToggleMenu: () -> Void = {}
     @Binding var isAddressFocused: Bool
     /// How far the swipe between pages has moved the page.
@@ -1981,11 +2071,13 @@ struct MiniBrowserTopBar: View {
                 },
                 onHardReload: { model.hardReload() },
                 onReloadWithoutBlocking: { model.reloadWithoutBlocking() },
-                offersReloadWithoutBlocking: model.offersReloadWithoutBlocking
+                offersReloadWithoutBlocking: model.offersReloadWithoutBlocking,
+                minimized: minimized,
+                onExpand: onExpand
             )
             .offset(x: barOffset)
             .background { peekBars }
-            .simultaneousGesture(swipeGesture)
+            .simultaneousGesture(swipeGesture, including: minimized ? .none : .all)
             .onChange(of: fingerDown) { _, down in
                 guard !down else {
                     swipeLetGo = false

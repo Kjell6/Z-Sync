@@ -374,9 +374,11 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         completionHandler(
             UIContextMenuConfiguration(identifier: nil, previewProvider: nil, actionProvider: { _ in nil })
         )
-        AppServices.haptics.mediumImpact()
+        // No haptic of our own: the system's long press already gave one, and
+        // a second right after it reads as a double tap.
         MainActor.assumeIsolated {
-            host.peekLink(url, from: model)
+            let point = (webView as? MiniBrowserWebView)?.lastTouchPoint
+            host.peekLink(url, from: model, at: point)
         }
     }
 
@@ -766,6 +768,19 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// The clearance change may have clamped the offset. Take whatever the
     /// page sits at now as the baseline, so the clamp is not read as the
     /// user scrolling up (which would bring the bar straight back).
+    /// The minimized bar was tapped open. A page still rolling on from the
+    /// swipe that folded the bar would fold it straight back, since its
+    /// deceleration counts as the reader's scroll. The page stops where it
+    /// is, as it does when a finger touches it, and its offset becomes the
+    /// new baseline.
+    func stopScrollForBar() {
+        guard let scrollView = webView?.scrollView else { return }
+        if scrollView.isDecelerating {
+            scrollView.setContentOffset(scrollView.contentOffset, animated: false)
+        }
+        rebaseScrollOrigin()
+    }
+
     private func rebaseScrollOrigin() {
         guard let scrollView = webView?.scrollView else { return }
         lastScrollY = scrollView.contentOffset.y

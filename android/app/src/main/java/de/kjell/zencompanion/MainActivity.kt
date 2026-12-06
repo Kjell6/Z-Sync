@@ -94,6 +94,7 @@ import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.ZenLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** A page that waits for the content-blocking answer, so it loads with the reader's choice. */
 private data class PendingPage(
@@ -293,9 +294,14 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     val peekFromSpace = pages.peekOrigin !is PeekOrigin.Link
     var peekShown by remember { mutableStateOf(false) }
     var peekCloseRequest by remember { mutableIntStateOf(0) }
+    // A link's card grown over the screen, fading off the page that now
+    // shows its link.
+    var peekCoverFading by remember { mutableStateOf(false) }
+    val peekScope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(peek) {
         if (peek == null) {
             peekShown = false
+            peekCoverFading = false
             peekCloseRequest = 0
         }
     }
@@ -649,6 +655,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         if (peek != null) {
             SpacePeekScrim(
                 shown = peekShown,
+                depth = if (peekFromSpace) 0.35f else 0.6f,
                 onTap = { peekCloseRequest += 1 },
             )
         }
@@ -669,6 +676,11 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 } else {
                     R.string.browser_open_here
                 },
+                anchor = if (peekFromSpace) null else pages.peekAnchor,
+                growsOnOpen = !peekFromSpace,
+                coverFading = peekCoverFading,
+                placeholderColor = (pages.peekOrigin as? PeekOrigin.Link)
+                    ?.session?.viewModel?.state?.value?.siteThemeColor,
                 onPeekLink = { url -> pages.peekLink(url, peek) },
                 onShown = { peekShown = true },
                 onDismissing = { peekShown = false },
@@ -682,7 +694,27 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                         // A link opens in the page it was pressed on. If that
                         // page went while the card was up, the link becomes a
                         // page of its own, and the browser follows it by itself.
-                        pages.openPeekInPlace()
+                        // The card, grown over the screen, covers the page
+                        // while it loads the link, and lets go once it shows,
+                        // so nothing seems to reload.
+                        val opener = pages.beginOpeningPeekInPlace()
+                        if (opener != null) {
+                            val cover = peek
+                            peekScope.launch {
+                                // The card's growth first, then the page, for a while.
+                                delay(380)
+                                val start = android.os.SystemClock.elapsedRealtime()
+                                while (android.os.SystemClock.elapsedRealtime() - start < 1500) {
+                                    val state = opener.viewModel.state.value
+                                    if (state.pageError != null || (!state.isLoading && state.progress > 0.7f)) break
+                                    delay(16)
+                                }
+                                if (pages.peek !== cover) return@launch
+                                peekCoverFading = true
+                                delay(220)
+                                if (pages.peek === cover) pages.endPeek()
+                            }
+                        }
                     }
                 },
             )

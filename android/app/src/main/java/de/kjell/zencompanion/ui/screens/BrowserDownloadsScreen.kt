@@ -22,14 +22,12 @@ import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -79,7 +77,6 @@ internal fun BrowserDownloadsScreen(
     val active = remember(tasks) {
         tasks.filter { it.state == DownloadState.Downloading || it.state == DownloadState.ChoosingLocation }
     }
-    var confirmingClear by remember { mutableStateOf(false) }
     /** Whether the system can still open a saved file; null until it is asked. */
     var openable by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
 
@@ -93,21 +90,13 @@ internal fun BrowserDownloadsScreen(
     }
 
     val deleteLabel = stringResource(R.string.downloads_delete)
-    ZenSheet(onDismiss = onClose, skipPartiallyExpanded = true, containerColor = zen.grouped) {
+    // Opens half-open like iOS's Downloads sheet and is dragged up for a
+    // long list.
+    ZenSheet(onDismiss = onClose, containerColor = zen.grouped) {
         Column(modifier = Modifier.fillMaxSize()) {
             ZenSheetTopBar(
                 title = stringResource(R.string.downloads_title),
                 onClose = onClose,
-                actions = {
-                    if (records.isNotEmpty()) {
-                        TextButton(
-                            onClick = { confirmingClear = true },
-                            shapes = ButtonDefaults.shapes(),
-                        ) {
-                            Text(stringResource(R.string.downloads_clear))
-                        }
-                    }
-                },
             )
 
             if (active.isEmpty() && records.isEmpty()) {
@@ -156,30 +145,6 @@ internal fun BrowserDownloadsScreen(
                 }
             }
         }
-    }
-
-    if (confirmingClear) {
-        AlertDialog(
-            onDismissRequest = { confirmingClear = false },
-            title = { Text(stringResource(R.string.downloads_clear_title)) },
-            text = { Text(stringResource(R.string.downloads_clear_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmingClear = false
-                        BrowserDownloadHistory.clear(context)
-                    },
-                    shapes = ButtonDefaults.shapes(),
-                ) {
-                    Text(stringResource(R.string.downloads_clear_confirm), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmingClear = false }, shapes = ButtonDefaults.shapes()) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-        )
     }
 }
 

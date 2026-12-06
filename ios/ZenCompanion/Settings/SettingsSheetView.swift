@@ -104,11 +104,9 @@ struct SettingsSheet: View {
 
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
-        // Same inset as every settings row, so the demo caption does not sit
+        // Same inset as every list row, so the demo caption does not sit
         // tighter than a single-line row's text.
-        .padding(.vertical, 18)
-        .frame(minHeight: 54)
+        .listRowFrame()
         .groupedCard(scheme)
     }
 
@@ -138,8 +136,7 @@ struct SettingsSheet: View {
 
                 SettingsChevron(scheme: scheme)
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 54)
+            .listRowFrame()
             .contentShape(Rectangle())
         }
         .buttonStyle(PressedButtonStyle())
@@ -158,7 +155,7 @@ struct SettingsSheet: View {
                 .frame(width: 54)
                 // As tall as the account card beside it, however many lines
                 // the card shows.
-                .frame(minHeight: 54, maxHeight: .infinity)
+                .frame(minHeight: ListRowMetrics.minHeight, maxHeight: .infinity)
                 // Same flat squircle as the account card beside it; only the red tint
                 // sets it apart.
                 .groupedCard(scheme, fill: Color.red.opacity(scheme == .dark ? 0.15 : 0.08))
@@ -660,7 +657,8 @@ private struct SearchSettingsPage: View {
                         .foregroundStyle(Palette.ink(scheme))
                     Spacer(minLength: 8)
                 }
-                .frame(minHeight: 54)
+                .padding(.vertical, ListRowMetrics.verticalInset)
+                .frame(minHeight: ListRowMetrics.minHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressedButtonStyle())
@@ -680,8 +678,8 @@ private struct SearchSettingsPage: View {
                 .accessibilityLabel(Text("Delete"))
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, isCustom ? 6 : 16)
+        .padding(.leading, ListRowMetrics.horizontalInset)
+        .padding(.trailing, isCustom ? 6 : ListRowMetrics.horizontalInset)
     }
 }
 
@@ -1111,12 +1109,11 @@ private struct SettingsHairline: View {
         Rectangle()
             .fill(Palette.separator(scheme))
             .frame(height: 0.5)
-            .padding(.leading, 44)
+            .padding(.leading, ListRowMetrics.hairlineLeading)
     }
 }
 
-/// Icon, title and an optional subtitle on the left; the caller supplies what
-/// goes on the right. Sized like every other row in the app.
+/// The settings flavour of `ListRow`: the app's ink, a muted subtitle.
 private struct SettingsRow<Trailing: View>: View {
     let title: LocalizedStringKey
     let systemImage: String
@@ -1125,54 +1122,15 @@ private struct SettingsRow<Trailing: View>: View {
     var color: Color? = nil
     @ViewBuilder var trailing: () -> Trailing
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
     var body: some View {
-        let tint = color ?? Palette.ink(scheme)
-        // Accessibility sizes stack the label over its control; every other
-        // size keeps the design's single row, wrapping the label if needed.
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 10) {
-                    label(tint: tint)
-                    trailing()
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-            } else {
-                HStack(spacing: 12) {
-                    label(tint: tint)
-                    Spacer(minLength: 8)
-                    trailing()
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        // One inset for every row, with or without a subtitle: a two-line row
-        // is taller, its text does not hug the card's edges. 18 pt clears the
-        // 54 pt minimum's own centring on a single line.
-        .padding(.vertical, 18)
-        .frame(minHeight: 54)
-        .contentShape(Rectangle())
-    }
-
-    private func label(tint: Color) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(tint.opacity(0.6))
-                .frame(width: 20, alignment: .center)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .zenFont(16, weight: .medium, design: .rounded)
-                    .foregroundStyle(tint)
-                if let subtitle {
-                    Text(subtitle)
-                        .zenFont(12, design: .rounded)
-                        .foregroundStyle(Palette.ink(scheme).opacity(0.5))
-                }
-            }
-        }
+        ListRow(
+            title: Text(title),
+            systemImage: systemImage,
+            subtitle: subtitle.map { Text($0) },
+            tint: color ?? Palette.ink(scheme),
+            secondary: Palette.ink(scheme).opacity(0.5),
+            trailing: trailing
+        )
     }
 }
 
@@ -1185,31 +1143,15 @@ private struct SettingsToggleRow: View {
     @Binding var isOn: Bool
 
     var body: some View {
-        Toggle(isOn: $isOn) {
-            HStack(spacing: 12) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.6))
-                    .frame(width: 20, alignment: .center)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .zenFont(16, weight: .medium, design: .rounded)
-                        .foregroundStyle(Palette.ink(scheme))
-                    if let subtitle {
-                        Text(subtitle)
-                            .zenFont(12, design: .rounded)
-                            .foregroundStyle(Palette.ink(scheme).opacity(0.5))
-                    }
-                }
-            }
-        }
-        .tint(Palette.accent(scheme))
-        .padding(.horizontal, 16)
-        // Same inset as `SettingsRow`: a subtitle makes the row taller, never
-        // tighter against the card.
-        .padding(.vertical, 18)
-        .frame(minHeight: 54)
+        ListToggleRow(
+            title: Text(title),
+            systemImage: systemImage,
+            subtitle: subtitle.map { Text($0) },
+            tint: Palette.ink(scheme),
+            secondary: Palette.ink(scheme).opacity(0.5),
+            switchTint: Palette.accent(scheme),
+            isOn: $isOn
+        )
     }
 }
 

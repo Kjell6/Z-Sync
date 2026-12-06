@@ -204,6 +204,7 @@ struct MiniBrowserView: View {
     /// place until the keyboard reaches it: it goes up in one move, never
     /// down first.
     private var chromeBottomInset: CGFloat {
+        if barMinimized { return MiniBrowserChromeMetrics.minimizedBottomPadding(safeBottom: safeBottom) }
         guard addressEditing else { return chromeBottomPadding }
         let aboveDock = chromeBottomPadding + MiniBrowserChromeMetrics.dockHeight
             + MiniBrowserChromeMetrics.rowSpacing
@@ -223,7 +224,10 @@ struct MiniBrowserView: View {
     /// the same overlays (it has no in-page keyboard case: the chrome waits
     /// behind the keys there).
     private var barCollapsed: Bool {
-        guard model.scrollHidesBar,
+        // A long-pressed link's card takes the screen: the bar folds away
+        // with the card's growth, as if the page had scrolled, and comes
+        // back in the same move when the card goes.
+        guard model.scrollHidesBar || (linkPeekShowing && !pages.peekOpening),
               !showOverview,
               !addressEditing,
               !model.menuExpanded,
@@ -237,10 +241,25 @@ struct MiniBrowserView: View {
         return true
     }
 
+    /// A long-pressed link's preview is up over this browser.
+    private var linkPeekShowing: Bool {
+        guard pages.peek != nil, case .link = pages.peekOrigin else { return false }
+        return true
+    }
+
+    /// Scrolled away with both rows on screen: the dock leaves, but the
+    /// address bar does not. It shrinks into a small pill with the domain at
+    /// the screen bottom, the way Safari's bar does, and a tap brings both
+    /// rows back. Minimal mode keeps its dock-only bar leaving outright.
+    private var barMinimized: Bool {
+        barCollapsed && !minimalMode && pages.active != nil && !model.findBarShown
+    }
+
     /// Out of sight: scrolled away, or the find bar stands in for it, which
-    /// would otherwise stack on top of the browser's own bar.
+    /// would otherwise stack on top of the browser's own bar. A minimized bar
+    /// stays on screen.
     private var chromeHidden: Bool {
-        barCollapsed || (model.findBarShown && !showOverview)
+        (barCollapsed && !barMinimized) || (model.findBarShown && !showOverview)
     }
 
     private var privateChrome: Bool { model.isPrivate && !overviewControls }
@@ -257,6 +276,24 @@ struct MiniBrowserView: View {
         let title = model.pageTitle
         withAnimation(barMotion) { model.collapseMenu() }
         sendTabTarget = SendTabTarget(url: url, title: title)
+    }
+
+    /// The pill was tapped: the bar opens out of it with the scroll's own
+    /// spring (no overshoot, so the domain never swings sideways), but the
+    /// controls and the dock wait for the glass instead of rising with it.
+    @State private var expandingFromTap = false
+    /// A link's preview was up a moment ago: the bar it folded comes back the
+    /// way a tapped pill opens, the bar growing first and the dock fading in
+    /// under it.
+    @State private var expandingAfterPeek = false
+    /// The bar coming back over a link preview that is being opened: it
+    /// fades in above the growing card instead of rising after it.
+    @State private var peekOpeningFade: Double = 1
+
+    private func expandFromPill() {
+        expandingFromTap = true
+        model.expandBarFromTap()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { expandingFromTap = false }
     }
 
     private var barMotion: Animation {
@@ -363,6 +400,8 @@ struct MiniBrowserView: View {
                 onCloseAll: { confirmCloseAll = true },
                 onToggleMenu: { model.toggleMenu() },
                 hidesTopBar: hidesTopBar,
+                minimized: barMinimized,
+                expandsFromTap: expandingFromTap || expandingAfterPeek,
                 onBeginAddressEdit: beginAddressEditing,
                 onReturnToOpener: returnToOpener,
                 onSwipeStart: beginSwipe,
@@ -376,6 +415,9 @@ struct MiniBrowserView: View {
                         addressEditing: addressEditing,
                         menuOpen: model.menuExpanded,
                         revealsNewPage: revealingNewPage,
+                        minimized: barMinimized,
+                        onExpand: expandFromPill,
+                        expandsFromTap: expandingFromTap || expandingAfterPeek,
                         onToggleMenu: { model.toggleMenu() },
                         isAddressFocused: $isAddressFocused,
                         swipeOffset: $pageSwipe,
@@ -511,7 +553,8 @@ struct MiniBrowserView: View {
             .scaleEffect(pageRecedes ? recededScale : 1, anchor: .top)
             .offset(y: pageRecedes ? 6 : 0)
 
-            if model.menuExpanded {
+            // On iPhone the menu is a sheet with its own dimming and dismissal.
+            if model.menuExpanded, !MiniBrowserChromeMetrics.menuInSheet {
                 // UIKit scrim, not a SwiftUI tap gesture. A SwiftUI
                 // gesture left on top of the web view kept eating
                 // touches after the menu closed.
@@ -561,7 +604,7 @@ struct MiniBrowserView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     // Back before the card has finished growing, so the page
                     // does not change at the bottom when the card goes.
-                    .opacity(chromeHidden || (showOverview && expandingCardID == nil) ? 0 : 1)
+                    .opacity(chromeHidden || barMinimized || (showOverview && expandingCardID == nil) ? 0 : 1)
                     .animation(barMotion, value: barCollapsed)
                     .animation(.easeOut(duration: 0.12), value: showOverview)
                     .animation(.easeOut(duration: 0.3), value: expandingCardID)
@@ -619,7 +662,17 @@ struct MiniBrowserView: View {
                     // own white for its glyphs; the overview keeps the app's look.
                     .environment(\.colorScheme, privateChrome ? .dark : scheme)
                     .environment(\.browserInk, privateChrome ? .white : nil)
+                    .opacity(peekOpeningFade)
                     .zIndex(6)
+
+                // A long-pressed link previews over the browser, chrome
+                // included. Once it is being opened, the bar is back on top
+                // of it, so the page grows in under the bar it will have.
+                LinkPeekPresenter(pages: pages, scheme: scheme)
+                    // This stack runs past the bottom safe area; the card is
+                    // laid out against the screen's real one.
+                    .safeAreaPadding(.bottom, safeBottom)
+                    .zIndex(pages.peekOpening ? 5.5 : 7)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .background {
@@ -635,6 +688,24 @@ struct MiniBrowserView: View {
                 }
                 .ignoresSafeArea()
             }
+            .onChange(of: pages.peekOpening) { _, opening in
+                guard opening else { return }
+                // Unfolded at once, unseen, then faded in: the bar does not
+                // rise from below, it appears where it will stay.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { peekOpeningFade = 0 }
+                withAnimation(.easeOut(duration: 0.3)) { peekOpeningFade = 1 }
+            }
+            .onChange(of: linkPeekShowing) { _, showing in
+                if showing {
+                    expandingAfterPeek = true
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        if !linkPeekShowing { expandingAfterPeek = false }
+                    }
+                }
+            }
             .onChange(of: pageFloats) { _, floats in
                 guard !floats, !privateCoverHolds else { return }
                 var transaction = Transaction()
@@ -645,8 +716,6 @@ struct MiniBrowserView: View {
             .ignoresSafeArea(.keyboard)
             .modifier(DrawerAccessibility(drawer: spacesDrawer, shownWhenOpen: false))
             .presentationBackground(pages.active == nil ? Palette.background(scheme) : barBackground)
-            // A long-pressed link previews over the browser, chrome included.
-            .overlay { LinkPeekPresenter(pages: pages, scheme: scheme) }
             .modifier(BrowserDialogPresenter(model: model))
             .modifier(BrowserArchivePresenter(
                 isPresented: $historyShown,
@@ -919,6 +988,7 @@ struct MiniBrowserView: View {
         // Nothing to keep clear of while the chrome is away, the find bar's
         // turn included.
         guard !chromeHidden else { return 0 }
+        if barMinimized { return chromeBottomInset + MiniBrowserChromeMetrics.minimizedBarHeight }
         return MiniBrowserChromeMetrics.height(minimal: hidesTopBar, above: chromeBottomInset)
     }
 
@@ -2223,7 +2293,6 @@ private struct BrowserDownloadsPresenter: ViewModifier {
     func body(content: Content) -> some View {
         content.sheet(isPresented: $isPresented) {
             BrowserDownloadsView(onOpen: onOpen)
-                .presentationDragIndicator(.visible)
         }
     }
 }

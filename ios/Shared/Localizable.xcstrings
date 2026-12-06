@@ -589,36 +589,6 @@
         }
       }
     },
-    "browser.downloads.clear": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear List"
-          }
-        }
-      }
-    },
-    "browser.downloads.clear_message": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your files stay in Files."
-          }
-        }
-      }
-    },
-    "browser.downloads.clear_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear Downloads?"
-          }
-        }
-      }
-    },
     "browser.downloads.delete": {
       "localizations": {
         "en": {

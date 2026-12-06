@@ -4,6 +4,9 @@ extension EnvironmentValues {
     /// Overrides the chrome's ink: a private page's dark chrome uses the
     /// system's white, not the app's warm paper tone.
     @Entry var browserInk: Color?
+    /// The corner of the page menu's cards and tiles. The menu's own sheet
+    /// sets it to sit concentric with the sheet's corner.
+    @Entry var menuCardRadius: CGFloat = 20
 }
 
 /// How tall the floating chrome is. One source of truth: the rows draw with
@@ -26,10 +29,43 @@ enum MiniBrowserChromeMetrics {
     static let overviewDockHeight: CGFloat = 48
     /// How much further up the dock sits over the overview.
     static let overviewDockLift: CGFloat = 16
+    /// The pill the address bar shrinks into while the page scrolls down
+    /// (two-row layout only): just the domain, small, as in Safari.
+    static let minimizedBarHeight: CGFloat = 30
+    /// Air on each side of the domain inside that pill.
+    static let minimizedBarPadding: CGFloat = 14
+    /// How far the pill's touch area reaches past its glass on each side
+    /// (three quarters of it above and below): 30pt of pill becomes a 54pt
+    /// target.
+    static let minimizedHitOutset: CGFloat = 16
+
+    /// The minimized pill sits lower than the full chrome, just above the
+    /// home indicator.
+    static func minimizedBottomPadding(safeBottom: CGFloat) -> CGFloat {
+        max(10, safeBottom - 16)
+    }
+
     /// The widest the chrome gets. Wider than any iPhone, narrower than the
     /// open iPhone Duo held upright, so on iPad and the Duo it stays a bar
     /// rather than a strip across the screen.
     static let maxWidth: CGFloat = 560
+    /// The page menu as a sheet on iPhone: the inset of its content from the
+    /// sheet's sides, from its top edge, and above the navigation row.
+    static let menuSheetSideInset: CGFloat = 16
+    static let menuSheetTopInset: CGFloat = 20
+    static let menuSheetNavSpacing: CGFloat = 16
+    /// Every row of the page menu and Site Settings: the air above and below
+    /// its text, and the height of a one-line row. A row with a second line
+    /// grows by that line and keeps the same air.
+    static let menuRowTextInset: CGFloat = 12
+    static let menuRowMinHeight: CGFloat = 44
+    /// The sheet's cards: its top corner less the inset, so the first card
+    /// is concentric with it, and every other card takes the same corner.
+    static let menuSheetCardRadius: CGFloat = 26
+    /// On iPhone the page menu is a system sheet: it opens, drags and closes
+    /// the way every sheet does. iPad keeps the panel over the bar, where a
+    /// sheet would be a form in the middle of the screen.
+    @MainActor static var menuInSheet: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
     /// How far the address sheet runs past the bar on each side to reach the
     /// window's edges: the bar's own margin upright, and the sensor housing's
@@ -186,6 +222,12 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// The top bar is away (minimal mode on a page): the dock alone stays,
     /// the menu ends with the navigation row and the dock swipes pages.
     var hidesTopBar = false
+    /// Scrolled away in the two-row layout: the dock leaves and the address
+    /// bar (drawn by `navBar`) shrinks into a small pill.
+    var minimized = false
+    /// The pill was tapped open: the dock fades in under the bar once it has
+    /// grown, instead of rising with it as on a scroll up.
+    var expandsFromTap = false
     /// Starts editing the address, from the menu's navigation row.
     var onBeginAddressEdit: () -> Void = {}
     /// Back with nothing left to go back to, on a page a link opened.
@@ -207,6 +249,19 @@ struct MiniBrowserChrome<NavBar: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.spacesDrawer) private var spacesDrawer
     @State private var copied = false
+    /// What the menu leaves to do once its sheet is gone: a sheet or the
+    /// find bar cannot come up while the menu's sheet still is.
+    @State private var afterMenuSheet: (() -> Void)?
+    /// The sheet's two pages, measured, so the sheet is exactly the height
+    /// of the one on screen. Keyed by whether it is Site Settings.
+    @State private var menuSheetPageHeights: [Bool: CGFloat] = [:]
+    /// The sheet's detent, and the heights it may sit at. Normally that is
+    /// one; while the sheet moves from one page's height to the other it
+    /// holds both, because the system only animates a sheet between detents
+    /// it already has.
+    @State private var menuSheetDetent: PresentationDetent = .medium
+    @State private var menuSheetDetents: Set<PresentationDetent> = [.medium]
+    @State private var menuSheetResize = 0
     /// The spaces are open over the browser. An explicit `accessibilityHidden`
     /// overrides one from further out, so each one here folds this in.
     private var coveredByDrawer: Bool { spacesDrawer?.isOpen == true }
@@ -289,7 +344,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
 
     var body: some View {
         VStack(spacing: MiniBrowserChromeMetrics.rowSpacing) {
-            if menuOpen {
+            if menuOpen, !MiniBrowserChromeMetrics.menuInSheet {
                 // The menu opens from the bar under the thumb, so when it has
                 // to scroll (an iPhone held sideways) it starts at the bottom.
                 ScrollsWhenTall(anchor: .bottom) {
@@ -352,8 +407,10 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 }
             }
 
-            if !addressEditing {
+            if !addressEditing, !minimized {
                 dockRow
+                    // Sinks and fades under the bar that shrinks into its place.
+                    .transition(dockTransition)
             }
         }
         // No `GlassEffectContainer` around the chrome on purpose. A container
@@ -366,6 +423,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
         .onChange(of: addressEditing) { _, editing in
             model.refreshSuggestions(isEditing: editing)
+        }
+        .sheet(isPresented: menuSheetShown, onDismiss: runAfterMenuSheet) {
+            menuSheet
         }
         .animation(motion, value: overviewShown)
         .animation(motion, value: model.menuExpanded)
@@ -385,6 +445,15 @@ struct MiniBrowserChrome<NavBar: View>: View {
     }
 
     // MARK: - Dock
+
+    private var dockTransition: AnyTransition {
+        let slide = AnyTransition.opacity.combined(with: .scale(scale: 0.85, anchor: .bottom))
+        guard expandsFromTap, !reduceMotion else { return slide }
+        return .asymmetric(
+            insertion: .opacity.animation(.easeOut(duration: 0.22).delay(0.1)),
+            removal: slide
+        )
+    }
 
     /// The dock: the open pages, a new page and the page menu. In minimal mode
     /// it is the whole chrome, so it carries the loading line and the sideways
@@ -749,17 +818,136 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// of the menu; only the panel's content and height change.
     private var menuPanel: some View {
         VStack(spacing: 0) {
-            if model.menuSiteSettings, let host = model.blockingHost {
-                siteSettingsPage(host: host)
-            } else {
-                expandedContent
-            }
+            menuPage
             if hidesTopBar {
                 menuNavigationRow
                     .padding(.top, 14)
             }
         }
         .padding(14)
+    }
+
+    /// The menu's page on screen: its own, or Site Settings.
+    @ViewBuilder
+    private var menuPage: some View {
+        if model.menuSiteSettings, let host = model.blockingHost {
+            siteSettingsPage(host: host)
+        } else {
+            expandedContent
+        }
+    }
+
+    // MARK: - Menu sheet (iPhone)
+
+    private var menuSheetShown: Binding<Bool> {
+        Binding(
+            get: { MiniBrowserChromeMetrics.menuInSheet && model.menuExpanded },
+            set: { shown in
+                if !shown, model.menuExpanded { model.collapseMenu() }
+            }
+        )
+    }
+
+    /// The menu's page over its navigation row. The row is there in both
+    /// modes: the sheet covers the bar it would otherwise stand in for. The
+    /// page scrolls only when it is taller than the screen (an iPhone held
+    /// sideways); the row stays at the bottom.
+    private var menuSheet: some View {
+        ScrollView(.vertical) {
+            // Site Settings pushes in from the side like a navigation page,
+            // and the sheet follows to the new page's height in the same
+            // move. The pages overlap while they pass, so the column is never
+            // both of them stacked.
+            ZStack(alignment: .top) {
+                if model.menuSiteSettings, let host = model.blockingHost {
+                    menuSheetPage(siteSettings: true) { siteSettingsPage(host: host) }
+                        .transition(.move(edge: .trailing))
+                } else {
+                    menuSheetPage(siteSettings: false) { expandedContent }
+                        .transition(.move(edge: .leading))
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: MiniBrowserChromeMetrics.menuSheetNavSpacing) {
+            menuNavigationRow
+                .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
+        }
+        .environment(\.menuCardRadius, MiniBrowserChromeMetrics.menuSheetCardRadius)
+        // The chrome is light or dark with the page under it, not with the
+        // system. The sheet's glass is drawn by the system, so it is told the
+        // same appearance; otherwise a dark page's white ink and switches sat
+        // on light glass.
+        .preferredColorScheme(scheme)
+        .onChange(of: menuSheetHeight, initial: true) { old, new in
+            resizeMenuSheet(from: old, to: new)
+        }
+        .presentationDetents(menuSheetDetents, selection: $menuSheetDetent)
+        .presentationDragIndicator(.hidden)
+    }
+
+    /// One of the sheet's pages in its inset, measured. A new height moves
+    /// the sheet with the menu's motion instead of snapping it there.
+    private func menuSheetPage<Page: View>(
+        siteSettings: Bool,
+        @ViewBuilder page: () -> Page
+    ) -> some View {
+        page()
+            .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
+            .padding(.top, MiniBrowserChromeMetrics.menuSheetTopInset)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                menuSheetPageHeights[siteSettings] = height
+            }
+    }
+
+    /// The page, the air above the row and the row. Below it the sheet keeps
+    /// its own safe area.
+    private var menuSheetHeight: CGFloat {
+        let onSiteSettings = model.menuSiteSettings && model.blockingHost != nil
+        let page = menuSheetPageHeights[onSiteSettings] ?? menuSheetPageHeights[!onSiteSettings] ?? 0
+        return page
+            + MiniBrowserChromeMetrics.menuSheetNavSpacing
+            + MiniBrowserChromeMetrics.menuNavBarHeight
+    }
+
+    /// Moves the sheet to a page's height. The first height is simply set;
+    /// a later one is added next to the current, selected with animation so
+    /// the system moves the sheet there, and the old one is dropped once it
+    /// has.
+    private func resizeMenuSheet(from old: CGFloat, to new: CGFloat) {
+        guard new > 0 else { return }
+        let target = PresentationDetent.height(new)
+        guard old > 0, menuSheetDetents != [target] else {
+            menuSheetDetents = [target]
+            menuSheetDetent = target
+            return
+        }
+        menuSheetResize += 1
+        let resize = menuSheetResize
+        menuSheetDetents = [menuSheetDetent, target]
+        withAnimation(motion) { menuSheetDetent = target }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            guard resize == menuSheetResize else { return }
+            menuSheetDetents = [target]
+        }
+    }
+
+    /// Closes the menu, then does what the row asked for. With the menu in a
+    /// sheet that waits for the sheet to be gone; the panel goes at once.
+    private func closeMenu(then action: @escaping () -> Void) {
+        guard MiniBrowserChromeMetrics.menuInSheet, model.menuExpanded else {
+            withAnimation(motion) { model.collapseMenu() }
+            action()
+            return
+        }
+        afterMenuSheet = action
+        model.collapseMenu()
+    }
+
+    private func runAfterMenuSheet() {
+        let action = afterMenuSheet
+        afterMenuSheet = nil
+        action?()
     }
 
     /// The page menu's last row in minimal mode: the same navigation row the
@@ -793,8 +981,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 withAnimation(motion) { model.collapseMenu() }
             },
             onAddress: {
-                withAnimation(motion) { model.collapseMenu() }
-                onBeginAddressEdit()
+                closeMenu(then: onBeginAddressEdit)
             },
             onReload: {
                 if model.isLoading { model.stopLoading() } else { model.reload() }
@@ -936,9 +1123,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 title: "browser.find_short",
                 accessibility: "browser.find_on_page"
             ) {
-                withAnimation(motion) {
-                    model.presentFindOnPage()
-                }
+                closeMenu(then: model.presentFindOnPage)
             }
             shareTile
             if canSave {
@@ -1065,6 +1250,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 .frame(width: 24)
             Text("browser.desktop_site")
                 .zenFont(16, weight: .medium, design: .rounded)
+                .menuRowText()
                 .lineLimit(2)
             Spacer(minLength: 8)
             Toggle(
@@ -1075,7 +1261,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 )
             )
             .labelsHidden()
-            .tint(ink)
+            // The app's accent, as on Site Settings' switch. The ink is white
+            // on a dark page, and a white track vanished under the white knob.
+            .tint(Palette.accent(scheme))
         }
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
@@ -1090,6 +1278,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 .frame(width: 24)
             Text("browser.page_zoom")
                 .zenFont(16, weight: .medium, design: .rounded)
+                .menuRowText()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Spacer(minLength: 8)
@@ -1163,6 +1352,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(copied ? ink : Color.primary)
                 Text(copied ? "browser.copied" : "browser.copy_link")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(copied ? ink : Color.primary)
                 Spacer(minLength: 0)
             }
@@ -1188,6 +1378,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text("browser.reader")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 if model.readerLoading {
@@ -1224,6 +1415,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text(translateLabel)
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 if model.translation.isWorking {
@@ -1262,6 +1454,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text("browser.site_settings")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
@@ -1280,8 +1473,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// Site Settings: one destination, and the device list opens over the page.
     private var sendToDeviceRow: some View {
         Button {
-            withAnimation(motion) { model.collapseMenu() }
-            onSendToDevice()
+            closeMenu(then: onSendToDevice)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "laptopcomputer.and.iphone")
@@ -1290,6 +1482,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text("send_tab.title")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
@@ -1314,8 +1507,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// first keeps the sheet off a panel that is collapsing under it.
     private var downloadsRow: some View {
         Button {
-            withAnimation(motion) { model.collapseMenu() }
-            onOpenDownloads()
+            closeMenu(then: onOpenDownloads)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "arrow.down.circle")
@@ -1324,6 +1516,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text("browser.downloads.title")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
@@ -1388,11 +1581,12 @@ private struct GlyphPressStyle: ButtonStyle {
 /// tile, and the card brightens as one piece under the finger.
 private struct TilePressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.menuCardRadius) private var radius
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(Color.primary.opacity(configuration.isPressed ? 0.07 : 0))
                     .allowsHitTesting(false)
             }
@@ -1673,16 +1867,129 @@ struct BrowserNavigationBar: View {
     /// menu's last row in minimal mode, where the pill should read as its
     /// own row rather than a copy of the bar above.
     var height: CGFloat = MiniBrowserChromeMetrics.navBarHeight
+    /// Scrolled away: the same glass shrinks into a small pill that shows
+    /// the domain only, and a tap on it calls `onExpand`. The controls stay
+    /// laid out at full width under the pill and fade, so the glass morphs
+    /// between the two instead of one bar replacing the other.
+    var minimized = false
+    var onExpand: () -> Void = {}
+    /// The pill was tapped open: the controls wait for the glass to grow
+    /// before they show. A scroll keeps the bar's own motion for them.
+    var expandsFromTap = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.browserInk) private var inkOverride
     /// The app's ink, or the system's white on a private page.
     private var ink: Color { inkOverride ?? Palette.ink(scheme) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The width the full bar has, measured outside the glass, so the pill
+    /// can morph between two numbers rather than from a flexible frame.
+    @State private var fullWidth: CGFloat = 0
+    /// The minimized domain's own width.
+    @State private var compactLabelWidth: CGFloat = 0
+    /// A finger is on the minimized pill: it swells a little under it, the
+    /// way the system's glass buttons do.
+    @State private var pillPressed = false
 
-    private var barHeight: CGFloat { height }
+    private var barHeight: CGFloat { minimized ? MiniBrowserChromeMetrics.minimizedBarHeight : height }
+
+    /// The domain in the pill is the bar's own label, scaled down from 16pt
+    /// to about 13pt: one piece of text that shrinks with the glass, never
+    /// a second one swapped in.
+    static let minimizedTextScale: CGFloat = 13.0 / 16.0
+
+    /// The glass's width now: the full bar, or the pill around the domain.
+    private var glassWidth: CGFloat? {
+        guard fullWidth > 0 else { return nil }
+        guard minimized else { return fullWidth }
+        let pill = compactLabelWidth * Self.minimizedTextScale
+            + 2 * MiniBrowserChromeMetrics.minimizedBarPadding
+        return min(fullWidth, max(MiniBrowserChromeMetrics.minimizedBarHeight * 2, pill))
+    }
 
     var body: some View {
+        ZStack {
+            fullBar
+                .frame(width: fullWidth > 0 ? fullWidth : nil)
+                .allowsHitTesting(!minimized)
+                .accessibilityHidden(minimized)
+            // Only measures the pill and speaks for it; the visible domain
+            // is the bar's label.
+            compactLabel
+                .opacity(0)
+                .accessibilityHidden(!minimized)
+        }
+        // The pill and the full bar are one piece of geometry: without this
+        // the controls, laid out at full width, jump to the pill's edge and
+        // slide back in sideways while the glass grows (seen when a link
+        // preview hands the folded bar back).
+        .geometryGroup()
+        .frame(width: glassWidth, height: barHeight)
+        .background {
+            LoadingFill(
+                isLoading: isLoading,
+                progress: progress,
+                tint: ink.opacity(0.1)
+            )
+            // A page brings its own load: nothing carries over a switch.
+            .id(pageID)
+        }
+        .floatingGlassCapsule()
+        // Minimized, the pill is a glass button: it swells under the finger
+        // and a short tap brings the full bar back. A long press does
+        // nothing, and never reaches the page behind.
+        .scaleEffect(minimized && pillPressed ? 1.12 : 1)
+        // Springy going in; calm coming out, since letting go of a tap is
+        // when the bar opens, and a rebound there reads as a wobble.
+        .animation(
+            reduceMotion ? nil : pillPressed
+                ? .spring(response: 0.28, dampingFraction: 0.6)
+                : .spring(response: 0.3, dampingFraction: 1),
+            value: pillPressed
+        )
+        .overlay {
+            if minimized {
+                // Larger than the pill, invisibly: the pill is small and sits
+                // low, and a finger landing just beside it should still hit.
+                PillPressTarget(
+                    onPressChange: { pillPressed = $0 },
+                    onTap: onExpand
+                )
+                .padding(.horizontal, -MiniBrowserChromeMetrics.minimizedHitOutset)
+                .padding(.vertical, -MiniBrowserChromeMetrics.minimizedHitOutset * 0.75)
+                .accessibilityHidden(true)
+            }
+        }
+        .onChange(of: minimized) { _, _ in pillPressed = false }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+            fullWidth = $0
+            width = $0
+        }
+    }
+
+    /// The domain alone, small, for the minimized pill.
+    private var compactLabel: some View {
+        // Laid out exactly like `AddressLabel`, so its width is the label's.
+        HStack(spacing: 5) {
+            if let addressSymbol {
+                Image(systemName: addressSymbol)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            Text(verbatim: addressText)
+                .zenFont(16, weight: .semibold, design: .rounded)
+                .lineLimit(1)
+        }
+        .fixedSize()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { compactLabelWidth = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: addressTitle))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onExpand() }
+    }
+
+    /// The bar at full size: controls, the domain over them.
+    private var fullBar: some View {
         BrowserNavigationControls(
             canGoBack: canGoBack,
             canGoForward: canGoForward,
@@ -1699,35 +2006,36 @@ struct BrowserNavigationBar: View {
             height: height
         )
         .padding(.horizontal, BrowserNavigationControls.barPadding)
-        .frame(height: barHeight)
+        .frame(height: height)
+        // Coming back, the controls wait until the glass has grown most of
+        // the way, so they appear in the bar rather than being uncovered by
+        // it. Going, they leave at once.
+        .opacity(minimized ? 0 : 1)
+        .transaction(value: minimized) { transaction in
+            guard expandsFromTap, !minimized else { return }
+            transaction.animation = reduceMotion
+                ? .easeOut(duration: 0.15)
+                : .easeOut(duration: 0.2).delay(0.12)
+        }
         // Drawn over the whole bar, not inside the address button: the
         // button's frame jumps when back or forward come and go, the label's
-        // place on the bar does not.
+        // place on the bar does not. Minimized, the same label centres and
+        // shrinks into the pill with the glass.
         .overlay(alignment: .leading) {
             AddressLabel(
                 text: addressText,
                 symbol: addressSymbol,
                 barWidth: width,
-                leadingInset: BrowserNavigationControls.leadingInset(
+                leadingInset: minimized ? 0 : BrowserNavigationControls.leadingInset(
                     back: canGoBack, forward: canGoForward
                 ),
-                trailingInset: BrowserNavigationControls.trailingInset,
+                trailingInset: minimized ? 0 : BrowserNavigationControls.trailingInset,
                 dimmed: addressDimmed
             )
+            .scaleEffect(minimized ? Self.minimizedTextScale : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoBack)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoForward)
         }
-        .background {
-            LoadingFill(
-                isLoading: isLoading,
-                progress: progress,
-                tint: ink.opacity(0.1)
-            )
-            // A page brings its own load: nothing carries over a switch.
-            .id(pageID)
-        }
-        .floatingGlassCapsule()
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }
 
@@ -1746,6 +2054,12 @@ struct MiniBrowserTopBar: View {
     /// A blank page is sliding in (the dock's plus): the bar beside this one is
     /// the new page's, even when a next page exists.
     var revealsNewPage = false
+    /// Scrolled away: the bar is a small pill with the domain only.
+    var minimized = false
+    /// A tap on the minimized pill brings the full bar back.
+    var onExpand: () -> Void = {}
+    /// The bar is opening from a tap on the pill, not from a scroll.
+    var expandsFromTap = false
     var onToggleMenu: () -> Void = {}
     @Binding var isAddressFocused: Bool
     /// How far the swipe between pages has moved the page.
@@ -1820,11 +2134,14 @@ struct MiniBrowserTopBar: View {
                 },
                 onHardReload: { model.hardReload() },
                 onReloadWithoutBlocking: { model.reloadWithoutBlocking() },
-                offersReloadWithoutBlocking: model.offersReloadWithoutBlocking
+                offersReloadWithoutBlocking: model.offersReloadWithoutBlocking,
+                minimized: minimized,
+                onExpand: onExpand,
+                expandsFromTap: expandsFromTap
             )
             .offset(x: barOffset)
             .background { peekBars }
-            .simultaneousGesture(swipeGesture)
+            .simultaneousGesture(swipeGesture, including: minimized ? .none : .all)
             .onChange(of: fingerDown) { _, down in
                 guard !down else {
                     swipeLetGo = false
@@ -2273,11 +2590,30 @@ private struct ScrollsWhenTall<Content: View>: View {
 /// squaring them off.
 extension View {
     func menuCard(_ scheme: ColorScheme) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        return background(
-            scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
-            in: shape
-        )
-        .clipShape(shape)
+        modifier(MenuCard(scheme: scheme))
+    }
+}
+
+extension View {
+    /// A menu row's text, with the air every row keeps above and below it.
+    /// On the text, not the row: a switch or a stepper beside it is taller
+    /// than one line and would add its own height to the air.
+    func menuRowText() -> some View {
+        padding(.vertical, MiniBrowserChromeMetrics.menuRowTextInset)
+    }
+}
+
+private struct MenuCard: ViewModifier {
+    var scheme: ColorScheme
+    @Environment(\.menuCardRadius) private var radius
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return content
+            .background(
+                scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
+                in: shape
+            )
+            .clipShape(shape)
     }
 }

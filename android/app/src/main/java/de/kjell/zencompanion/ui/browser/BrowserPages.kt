@@ -395,6 +395,13 @@ class BrowserPages(
     var peekOrigin by mutableStateOf<PeekOrigin?>(null)
         private set
 
+    /**
+     * Where the finger held the link that raised the preview, in window
+     * pixels: the card grows out of it and shrinks back into it.
+     */
+    var peekAnchor by mutableStateOf<androidx.compose.ui.geometry.Offset?>(null)
+        private set
+
     private var spaces: List<ZenSpaces.ZenSpace> = emptyList()
     private var currentSpaceId: String = ""
 
@@ -593,7 +600,12 @@ class BrowserPages(
      * Shows [url] as a preview. A preview already up goes. It loads right
      * away, so opening it needs no second request.
      */
-    fun startPeek(url: String, title: String? = null, origin: PeekOrigin = PeekOrigin.Space) {
+    fun startPeek(
+        url: String,
+        title: String? = null,
+        origin: PeekOrigin = PeekOrigin.Space,
+        anchor: androidx.compose.ui.geometry.Offset? = null,
+    ) {
         endPeek()
         val id = "peek-${System.nanoTime()}"
         val viewModel = MiniBrowserViewModel(
@@ -613,6 +625,7 @@ class BrowserPages(
         (origin as? PeekOrigin.Link)?.let { session.makePrivate(it.session.privateProfile) }
         peek = session
         peekOrigin = origin
+        peekAnchor = anchor
     }
 
     /**
@@ -623,6 +636,7 @@ class BrowserPages(
         val session = peek ?: return
         peek = null
         peekOrigin = null
+        peekAnchor = null
         session.viewModel.commitPendingPinSave()
         session.webView?.pausePage()
         // A private preview kept its page's profile alive; with both gone, the
@@ -650,6 +664,7 @@ class BrowserPages(
         val title = session.viewModel.state.value.currentTitle
         peek = null
         peekOrigin = null
+        peekAnchor = null
         session.webView?.pausePage()
         // A private preview keeps its own profile, so the page it becomes still
         // has the sign-ins it browsed with. A public one stays public.
@@ -669,7 +684,33 @@ class BrowserPages(
      * @return true when the preview became a page of its own, which the browser
      * then has to show.
      */
-    fun openPeekInPlace(): Boolean {
+    fun openPeekInPlace(): Boolean = openPeekInPlaceNow()
+
+    /**
+     * The first half of taking a link's preview into its page: the page starts
+     * loading the link while the card, grown over the whole screen, still
+     * covers it. The caller ends the preview once the page shows it, so the
+     * reader never sees the page reload. Null when there was no such page and
+     * the preview was opened the plain way.
+     */
+    fun beginOpeningPeekInPlace(): PageSession? {
+        val origin = peekOrigin as? PeekOrigin.Link
+        val preview = peek
+        val url = preview?.webView?.url
+            ?: preview?.viewModel?.state?.value?.currentUrl?.ifEmpty { null }
+            ?: preview?.startUrl
+        if (origin == null || store.page(origin.session.id) == null || url.isNullOrEmpty()) {
+            openPeekInPlaceNow()
+            return null
+        }
+        val opener = origin.session
+        if (active?.id != opener.id) activate(opener.id)
+        val view = opener.webView
+        if (view != null) view.loadUrl(url) else opener.wakeLoad = url
+        return opener
+    }
+
+    private fun openPeekInPlaceNow(): Boolean {
         val origin = peekOrigin as? PeekOrigin.Link
         val preview = peek
         val url = preview?.webView?.url
@@ -697,12 +738,12 @@ class BrowserPages(
      * A long press on a link. From a page it peeks the link over the browser;
      * inside the preview it loads there, so the reader can go on browsing it.
      */
-    fun peekLink(url: String, from: PageSession) {
+    fun peekLink(url: String, from: PageSession, at: androidx.compose.ui.geometry.Offset? = null) {
         if (peek === from) {
             from.webView?.loadUrl(url)
             return
         }
-        startPeek(url, title = null, origin = PeekOrigin.Link(from))
+        startPeek(url, title = null, origin = PeekOrigin.Link(from), anchor = at)
     }
 
     fun activate(id: String) {

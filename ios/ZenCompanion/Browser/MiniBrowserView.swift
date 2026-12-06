@@ -97,6 +97,10 @@ struct MiniBrowserView: View {
     /// The card growing back into its page, and how far it has got.
     @State private var expandingCardID: String?
     @State private var cardExpansion: CGFloat = 0
+    /// The grid card whose page is opening. The grid has no growth to carry
+    /// the eye, so its tapped card stays whole while the rest of the overview
+    /// fades and the page comes up under it (see `OpenPagesOverview`).
+    @State private var openingCardID: String?
     /// The browser's own history is up. It belongs to the browser, not to a
     /// page: the overview has no page behind it when it is opened from home.
     @State private var historyShown = false
@@ -804,6 +808,7 @@ struct MiniBrowserView: View {
             hiddenCardID: hiddenCardID,
             expandingCardID: expandingCardID,
             expansion: cardExpansion,
+            openingCardID: openingCardID,
             excludedCardID: overviewHoldsCards ? pages.activeID : nil,
             reveal: overviewReveal,
             aheadReveal: aheadReveal,
@@ -1100,6 +1105,7 @@ private extension MiniBrowserView {
         if !pageFloats { deckGeneration += 1 }
         expandingCardID = nil
         cardExpansion = 0
+        openingCardID = nil
         overviewHoldsCards = false
         withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { model.collapseMenu() }
         hiddenCardID = page.id
@@ -1260,6 +1266,7 @@ private extension MiniBrowserView {
             overviewHoldsCards = false
             expandingCardID = nil
             cardExpansion = 0
+            openingCardID = nil
             pageFloats = false
             pagePose = .identity
             hiddenCardID = nil
@@ -1311,7 +1318,7 @@ private extension MiniBrowserView {
     /// cards lying on it run off over it instead of it jumping in front of them.
     /// The live page takes over under the finished card.
     private func closeOverview(to page: OpenPage) {
-        guard expandingCardID == nil else { return }
+        guard expandingCardID == nil, openingCardID == nil else { return }
         if pageFloats {
             // Tapped while the page was still landing.
             if page.id == pages.activeID {
@@ -1327,6 +1334,15 @@ private extension MiniBrowserView {
         pages.beginSwitching()
         pages.activate(page.id)
         pages.finishSwitching(after: .seconds(1.5))
+        // The grid's cards never grow: a card in place that swelled to the
+        // whole screen would read as the deck's move, and the page under it has
+        // nothing to take over from. Its tapped card stays whole while the rest
+        // goes, until the page itself is there. Reduced motion keeps the card
+        // still too, only without the fade.
+        if TabLayout.stored(in: AppServices.preferences) == .grid {
+            openGridCard(page, wasAsleep: wasAsleep)
+            return
+        }
         guard !reduceMotion else {
             fadeOverviewOut()
             return
@@ -1361,6 +1377,44 @@ private extension MiniBrowserView {
                     cardExpansion = 0
                 }
                 // The card's cover is the page's now, and fades into the site.
+                if privateCoverHolds { releasePrivateCover() }
+            }
+        }
+    }
+
+    /// A page tapped in the grid. Nothing grows: the tapped card holds its
+    /// place at full size while the other cards and the fog fade away, and the
+    /// grid is cut away once the page underneath has painted. The page is at
+    /// once the one on screen, so what shows through as the fog goes is the
+    /// page the card was showing.
+    private func openGridCard(_ page: OpenPage, wasAsleep: Bool) {
+        transitionEpoch += 1
+        let epoch = transitionEpoch
+        overviewControls = false
+        if page.model.isPrivate {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                privateCoverHolds = true
+                privateCoverFade = 1
+            }
+        }
+        withAnimation(reduceMotion ? nil : Animation.easeOut(duration: 0.2)) {
+            openingCardID = page.id
+            overviewReveal = 0
+        } completion: {
+            guard epoch == transitionEpoch else { return }
+            Task { @MainActor in
+                // A sleeping page has an empty web view at first: the card
+                // stays over it until the page has painted.
+                if wasAsleep { await waitForFirstPaint(of: page) }
+                guard epoch == transitionEpoch else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    showOverview = false
+                    openingCardID = nil
+                }
                 if privateCoverHolds { releasePrivateCover() }
             }
         }

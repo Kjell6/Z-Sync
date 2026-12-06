@@ -273,6 +273,11 @@ struct OpenPagesOverview: View {
     /// The card growing back into its page, and how far it has got.
     var expandingCardID: String?
     var expansion: CGFloat
+    /// The grid card whose page is opening. The grid never grows a card, so
+    /// the page underneath has nothing to take over from: the tapped card
+    /// stays whole in its place while the other cards and the fog go, and the
+    /// whole grid is removed once the page has painted.
+    var openingCardID: String?
     /// A page that is not part of the deck yet.
     var excludedCardID: String?
     /// 0 with only the page on screen, 1 with the deck fully there.
@@ -328,6 +333,7 @@ struct OpenPagesOverview: View {
         hiddenCardID: String?,
         expandingCardID: String?,
         expansion: CGFloat,
+        openingCardID: String?,
         excludedCardID: String?,
         reveal: CGFloat,
         aheadReveal: CGFloat,
@@ -342,6 +348,7 @@ struct OpenPagesOverview: View {
         self.hiddenCardID = hiddenCardID
         self.expandingCardID = expandingCardID
         self.expansion = expansion
+        self.openingCardID = openingCardID
         self.excludedCardID = excludedCardID
         self.reveal = reveal
         self.aheadReveal = aheadReveal
@@ -543,6 +550,12 @@ struct OpenPagesOverview: View {
                 ) {
                     ForEach(visiblePages) { page in
                         gridCard(page)
+                            // The card being opened keeps its place and its
+                            // whole picture while the rest of the grid goes:
+                            // there is no growth into the page to carry the
+                            // eye, so the card must not dissolve into the fog
+                            // before the page under it is there.
+                            .opacity(page.id == openingCardID ? 1 : Double(reveal))
                             .id(page.id)
                     }
                 }
@@ -555,7 +568,6 @@ struct OpenPagesOverview: View {
                 .padding(.bottom, bottomClearance + 32)
             }
             .scrollIndicators(.hidden)
-            .opacity(Double(reveal))
             .allowsHitTesting(reveal > 0.99)
             // Like Safari's tab grid, it opens on the tab the reader came
             // from, even when that is not one of the first cells.

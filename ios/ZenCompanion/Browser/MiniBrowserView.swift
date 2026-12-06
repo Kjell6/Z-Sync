@@ -524,7 +524,8 @@ struct MiniBrowserView: View {
             .scaleEffect(pageRecedes ? recededScale : 1, anchor: .top)
             .offset(y: pageRecedes ? 6 : 0)
 
-            if model.menuExpanded {
+            // On iPhone the menu is a sheet with its own dimming and dismissal.
+            if model.menuExpanded, !MiniBrowserChromeMetrics.menuInSheet {
                 // UIKit scrim, not a SwiftUI tap gesture. A SwiftUI
                 // gesture left on top of the web view kept eating
                 // touches after the menu closed.
@@ -2237,7 +2238,6 @@ private struct BrowserDownloadsPresenter: ViewModifier {
     func body(content: Content) -> some View {
         content.sheet(isPresented: $isPresented) {
             BrowserDownloadsView(onOpen: onOpen)
-                .presentationDragIndicator(.visible)
         }
     }
 }

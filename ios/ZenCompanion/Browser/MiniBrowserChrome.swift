@@ -4,6 +4,9 @@ extension EnvironmentValues {
     /// Overrides the chrome's ink: a private page's dark chrome uses the
     /// system's white, not the app's warm paper tone.
     @Entry var browserInk: Color?
+    /// The corner of the page menu's cards and tiles. The menu's own sheet
+    /// sets it to sit concentric with the sheet's corner.
+    @Entry var menuCardRadius: CGFloat = 20
 }
 
 /// How tall the floating chrome is. One source of truth: the rows draw with
@@ -42,6 +45,23 @@ enum MiniBrowserChromeMetrics {
     /// open iPhone Duo held upright, so on iPad and the Duo it stays a bar
     /// rather than a strip across the screen.
     static let maxWidth: CGFloat = 560
+    /// The page menu as a sheet on iPhone: the inset of its content from the
+    /// sheet's sides, from its top edge, and above the navigation row.
+    static let menuSheetSideInset: CGFloat = 16
+    static let menuSheetTopInset: CGFloat = 20
+    static let menuSheetNavSpacing: CGFloat = 16
+    /// Every row of the page menu and Site Settings: the air above and below
+    /// its text, and the height of a one-line row. A row with a second line
+    /// grows by that line and keeps the same air.
+    static let menuRowTextInset: CGFloat = 12
+    static let menuRowMinHeight: CGFloat = 44
+    /// The sheet's cards: its top corner less the inset, so the first card
+    /// is concentric with it, and every other card takes the same corner.
+    static let menuSheetCardRadius: CGFloat = 26
+    /// On iPhone the page menu is a system sheet: it opens, drags and closes
+    /// the way every sheet does. iPad keeps the panel over the bar, where a
+    /// sheet would be a form in the middle of the screen.
+    @MainActor static var menuInSheet: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
     /// How far the address sheet runs past the bar on each side to reach the
     /// window's edges: the bar's own margin upright, and the sensor housing's
@@ -222,6 +242,19 @@ struct MiniBrowserChrome<NavBar: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.spacesDrawer) private var spacesDrawer
     @State private var copied = false
+    /// What the menu leaves to do once its sheet is gone: a sheet or the
+    /// find bar cannot come up while the menu's sheet still is.
+    @State private var afterMenuSheet: (() -> Void)?
+    /// The sheet's two pages, measured, so the sheet is exactly the height
+    /// of the one on screen. Keyed by whether it is Site Settings.
+    @State private var menuSheetPageHeights: [Bool: CGFloat] = [:]
+    /// The sheet's detent, and the heights it may sit at. Normally that is
+    /// one; while the sheet moves from one page's height to the other it
+    /// holds both, because the system only animates a sheet between detents
+    /// it already has.
+    @State private var menuSheetDetent: PresentationDetent = .medium
+    @State private var menuSheetDetents: Set<PresentationDetent> = [.medium]
+    @State private var menuSheetResize = 0
     /// The spaces are open over the browser. An explicit `accessibilityHidden`
     /// overrides one from further out, so each one here folds this in.
     private var coveredByDrawer: Bool { spacesDrawer?.isOpen == true }
@@ -304,7 +337,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
 
     var body: some View {
         VStack(spacing: MiniBrowserChromeMetrics.rowSpacing) {
-            if menuOpen {
+            if menuOpen, !MiniBrowserChromeMetrics.menuInSheet {
                 // The menu opens from the bar under the thumb, so when it has
                 // to scroll (an iPhone held sideways) it starts at the bottom.
                 ScrollsWhenTall(anchor: .bottom) {
@@ -385,6 +418,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
         .onChange(of: addressEditing) { _, editing in
             model.refreshSuggestions(isEditing: editing)
+        }
+        .sheet(isPresented: menuSheetShown, onDismiss: runAfterMenuSheet) {
+            menuSheet
         }
         .animation(motion, value: overviewShown)
         .animation(motion, value: model.menuExpanded)
@@ -768,17 +804,136 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// of the menu; only the panel's content and height change.
     private var menuPanel: some View {
         VStack(spacing: 0) {
-            if model.menuSiteSettings, let host = model.blockingHost {
-                siteSettingsPage(host: host)
-            } else {
-                expandedContent
-            }
+            menuPage
             if hidesTopBar {
                 menuNavigationRow
                     .padding(.top, 14)
             }
         }
         .padding(14)
+    }
+
+    /// The menu's page on screen: its own, or Site Settings.
+    @ViewBuilder
+    private var menuPage: some View {
+        if model.menuSiteSettings, let host = model.blockingHost {
+            siteSettingsPage(host: host)
+        } else {
+            expandedContent
+        }
+    }
+
+    // MARK: - Menu sheet (iPhone)
+
+    private var menuSheetShown: Binding<Bool> {
+        Binding(
+            get: { MiniBrowserChromeMetrics.menuInSheet && model.menuExpanded },
+            set: { shown in
+                if !shown, model.menuExpanded { model.collapseMenu() }
+            }
+        )
+    }
+
+    /// The menu's page over its navigation row. The row is there in both
+    /// modes: the sheet covers the bar it would otherwise stand in for. The
+    /// page scrolls only when it is taller than the screen (an iPhone held
+    /// sideways); the row stays at the bottom.
+    private var menuSheet: some View {
+        ScrollView(.vertical) {
+            // Site Settings pushes in from the side like a navigation page,
+            // and the sheet follows to the new page's height in the same
+            // move. The pages overlap while they pass, so the column is never
+            // both of them stacked.
+            ZStack(alignment: .top) {
+                if model.menuSiteSettings, let host = model.blockingHost {
+                    menuSheetPage(siteSettings: true) { siteSettingsPage(host: host) }
+                        .transition(.move(edge: .trailing))
+                } else {
+                    menuSheetPage(siteSettings: false) { expandedContent }
+                        .transition(.move(edge: .leading))
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: MiniBrowserChromeMetrics.menuSheetNavSpacing) {
+            menuNavigationRow
+                .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
+        }
+        .environment(\.menuCardRadius, MiniBrowserChromeMetrics.menuSheetCardRadius)
+        // The chrome is light or dark with the page under it, not with the
+        // system. The sheet's glass is drawn by the system, so it is told the
+        // same appearance; otherwise a dark page's white ink and switches sat
+        // on light glass.
+        .preferredColorScheme(scheme)
+        .onChange(of: menuSheetHeight, initial: true) { old, new in
+            resizeMenuSheet(from: old, to: new)
+        }
+        .presentationDetents(menuSheetDetents, selection: $menuSheetDetent)
+        .presentationDragIndicator(.hidden)
+    }
+
+    /// One of the sheet's pages in its inset, measured. A new height moves
+    /// the sheet with the menu's motion instead of snapping it there.
+    private func menuSheetPage<Page: View>(
+        siteSettings: Bool,
+        @ViewBuilder page: () -> Page
+    ) -> some View {
+        page()
+            .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
+            .padding(.top, MiniBrowserChromeMetrics.menuSheetTopInset)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                menuSheetPageHeights[siteSettings] = height
+            }
+    }
+
+    /// The page, the air above the row and the row. Below it the sheet keeps
+    /// its own safe area.
+    private var menuSheetHeight: CGFloat {
+        let onSiteSettings = model.menuSiteSettings && model.blockingHost != nil
+        let page = menuSheetPageHeights[onSiteSettings] ?? menuSheetPageHeights[!onSiteSettings] ?? 0
+        return page
+            + MiniBrowserChromeMetrics.menuSheetNavSpacing
+            + MiniBrowserChromeMetrics.menuNavBarHeight
+    }
+
+    /// Moves the sheet to a page's height. The first height is simply set;
+    /// a later one is added next to the current, selected with animation so
+    /// the system moves the sheet there, and the old one is dropped once it
+    /// has.
+    private func resizeMenuSheet(from old: CGFloat, to new: CGFloat) {
+        guard new > 0 else { return }
+        let target = PresentationDetent.height(new)
+        guard old > 0, menuSheetDetents != [target] else {
+            menuSheetDetents = [target]
+            menuSheetDetent = target
+            return
+        }
+        menuSheetResize += 1
+        let resize = menuSheetResize
+        menuSheetDetents = [menuSheetDetent, target]
+        withAnimation(motion) { menuSheetDetent = target }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            guard resize == menuSheetResize else { return }
+            menuSheetDetents = [target]
+        }
+    }
+
+    /// Closes the menu, then does what the row asked for. With the menu in a
+    /// sheet that waits for the sheet to be gone; the panel goes at once.
+    private func closeMenu(then action: @escaping () -> Void) {
+        guard MiniBrowserChromeMetrics.menuInSheet, model.menuExpanded else {
+            withAnimation(motion) { model.collapseMenu() }
+            action()
+            return
+        }
+        afterMenuSheet = action
+        model.collapseMenu()
+    }
+
+    private func runAfterMenuSheet() {
+        let action = afterMenuSheet
+        afterMenuSheet = nil
+        action?()
     }
 
     /// The page menu's last row in minimal mode: the same navigation row the
@@ -812,8 +967,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 withAnimation(motion) { model.collapseMenu() }
             },
             onAddress: {
-                withAnimation(motion) { model.collapseMenu() }
-                onBeginAddressEdit()
+                closeMenu(then: onBeginAddressEdit)
             },
             onReload: {
                 if model.isLoading { model.stopLoading() } else { model.reload() }
@@ -955,9 +1109,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 title: "browser.find_short",
                 accessibility: "browser.find_on_page"
             ) {
-                withAnimation(motion) {
-                    model.presentFindOnPage()
-                }
+                closeMenu(then: model.presentFindOnPage)
             }
             shareTile
             if canSave {
@@ -1084,6 +1236,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 .frame(width: 24)
             Text("browser.desktop_site")
                 .zenFont(16, weight: .medium, design: .rounded)
+                .menuRowText()
                 .lineLimit(2)
             Spacer(minLength: 8)
             Toggle(
@@ -1094,7 +1247,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 )
             )
             .labelsHidden()
-            .tint(ink)
+            // The app's accent, as on Site Settings' switch. The ink is white
+            // on a dark page, and a white track vanished under the white knob.
+            .tint(Palette.coral(scheme))
         }
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
@@ -1109,6 +1264,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 .frame(width: 24)
             Text("browser.page_zoom")
                 .zenFont(16, weight: .medium, design: .rounded)
+                .menuRowText()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Spacer(minLength: 8)
@@ -1182,6 +1338,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(copied ? ink : Color.primary)
                 Text(copied ? "browser.copied" : "browser.copy_link")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(copied ? ink : Color.primary)
                 Spacer(minLength: 0)
             }
@@ -1207,6 +1364,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text("browser.reader")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 if model.readerLoading {
@@ -1243,6 +1401,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text(translateLabel)
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 if model.translation.isWorking {
@@ -1281,6 +1440,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text("browser.site_settings")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
@@ -1299,8 +1459,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// Site Settings: one destination, and the device list opens over the page.
     private var sendToDeviceRow: some View {
         Button {
-            withAnimation(motion) { model.collapseMenu() }
-            onSendToDevice()
+            closeMenu(then: onSendToDevice)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "laptopcomputer.and.iphone")
@@ -1309,6 +1468,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text("send_tab.title")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
@@ -1333,8 +1493,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// first keeps the sheet off a panel that is collapsing under it.
     private var downloadsRow: some View {
         Button {
-            withAnimation(motion) { model.collapseMenu() }
-            onOpenDownloads()
+            closeMenu(then: onOpenDownloads)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "arrow.down.circle")
@@ -1343,6 +1502,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     .foregroundStyle(Color.primary)
                 Text("browser.downloads.title")
                     .zenFont(16, weight: .medium, design: .rounded)
+                    .menuRowText()
                     .foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
@@ -1407,11 +1567,12 @@ private struct GlyphPressStyle: ButtonStyle {
 /// tile, and the card brightens as one piece under the finger.
 private struct TilePressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.menuCardRadius) private var radius
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(Color.primary.opacity(configuration.isPressed ? 0.07 : 0))
                     .allowsHitTesting(false)
             }
@@ -2365,11 +2526,30 @@ private struct ScrollsWhenTall<Content: View>: View {
 /// squaring them off.
 extension View {
     func menuCard(_ scheme: ColorScheme) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        return background(
-            scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
-            in: shape
-        )
-        .clipShape(shape)
+        modifier(MenuCard(scheme: scheme))
+    }
+}
+
+extension View {
+    /// A menu row's text, with the air every row keeps above and below it.
+    /// On the text, not the row: a switch or a stepper beside it is taller
+    /// than one line and would add its own height to the air.
+    func menuRowText() -> some View {
+        padding(.vertical, MiniBrowserChromeMetrics.menuRowTextInset)
+    }
+}
+
+private struct MenuCard: ViewModifier {
+    var scheme: ColorScheme
+    @Environment(\.menuCardRadius) private var radius
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return content
+            .background(
+                scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
+                in: shape
+            )
+            .clipShape(shape)
     }
 }

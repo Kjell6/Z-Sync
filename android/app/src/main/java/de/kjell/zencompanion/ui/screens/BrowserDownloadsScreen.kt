@@ -28,7 +28,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -94,7 +93,6 @@ internal fun BrowserDownloadsScreen(
     val active = remember(tasks) {
         tasks.filter { it.state == DownloadState.Downloading || it.state == DownloadState.ChoosingLocation }
     }
-    var confirmingClear by remember { mutableStateOf(false) }
     /** Whether the system can still open a saved file; null until it is asked. */
     var openable by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
 
@@ -107,7 +105,9 @@ internal fun BrowserDownloadsScreen(
         }
     }
 
-    ZenSheet(onDismiss = onClose, skipPartiallyExpanded = true) {
+    // Opens half-open like iOS's Downloads sheet and is dragged up for a
+    // long list.
+    ZenSheet(onDismiss = onClose) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -125,18 +125,6 @@ internal fun BrowserDownloadsScreen(
                     color = zen.ink,
                     modifier = Modifier.weight(1f),
                 )
-                if (records.isNotEmpty()) {
-                    TextButton(
-                        onClick = { confirmingClear = true },
-                        shapes = ButtonDefaults.shapes(),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.downloads_clear),
-                            style = ZenType.rounded(14, FontWeight.Medium),
-                            color = zen.ink.copy(alpha = 0.7f),
-                        )
-                    }
-                }
                 IconButton(
                     onClick = onClose,
                     shapes = IconButtonDefaults.shapes(),
@@ -150,7 +138,17 @@ internal fun BrowserDownloadsScreen(
             }
 
             if (active.isEmpty() && records.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                // Near the top, not centred: the sheet opens half-open, and the
+                // middle of its full height is below the fold. A short window
+                // (a phone held sideways) has little of the half left under
+                // the title, so the note moves up close to it there.
+                val shortWindow = LocalConfiguration.current.screenHeightDp < 500
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = if (shortWindow) 16.dp else 72.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = stringResource(R.string.downloads_empty),
@@ -202,30 +200,6 @@ internal fun BrowserDownloadsScreen(
                 }
             }
         }
-    }
-
-    if (confirmingClear) {
-        AlertDialog(
-            onDismissRequest = { confirmingClear = false },
-            title = { Text(stringResource(R.string.downloads_clear_title)) },
-            text = { Text(stringResource(R.string.downloads_clear_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmingClear = false
-                        BrowserDownloadHistory.clear(context)
-                    },
-                    shapes = ButtonDefaults.shapes(),
-                ) {
-                    Text(stringResource(R.string.downloads_clear_confirm), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmingClear = false }, shapes = ButtonDefaults.shapes()) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-        )
     }
 }
 

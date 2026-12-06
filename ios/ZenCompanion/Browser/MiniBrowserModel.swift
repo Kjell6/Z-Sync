@@ -155,21 +155,116 @@ enum LinkPreviewsSetting {
 ///
 /// A browser's page zoom reflows the page: the layout narrows, text wraps
 /// earlier, and images scale with it, so nothing runs off the screen.
-/// `WKWebView.pageZoom` does exactly that on iOS 14 and later, the way Safari's
-/// own page zoom does: WebKit lays the document out again at the zoomed width.
-/// Setting CSS `zoom` on the root element looks like the native answer but is
-/// not: WebKit paints the unzoomed layout scaled up, so at 150% the page's
-/// right edge is cut and the page pans sideways.
+/// `WKWebView.pageZoom` alone does not: WebKit scales the rendered page and
+/// keeps the layout width, so at 150% the right edge is cut and the page pans
+/// sideways instead (Safari's own zoom avoids this with the private
+/// `_viewScale`). The public way to the same result is the page's viewport:
+/// laid out at `width / zoom` and zoomed back to the screen, the page wraps at
+/// the zoomed size and still fits. At 100% the page keeps its own viewport.
+/// Desktop mode ignores the viewport, so it keeps `pageZoom` for its scaling.
 ///
 /// Android port: `PageZoomScript` in `ui/screens/MiniBrowserWebView.kt` still
 /// applies a CSS root zoom, since Android's WebView has no reflowing page zoom.
 enum PageZoomScript {
+    /// A page's viewport for one zoom level: the width the page lays out at,
+    /// and the scale that fills the screen back up.
+    struct Viewport: Equatable {
+        let layoutWidth: Int
+        let scale: Double
+
+        var content: String { "width=\(layoutWidth), initial-scale=\(scale)" }
+    }
+
     /// Applies [zoom] (1.0 = 100%) to [webView]. Idempotent, so it is safe to
     /// ask again after every navigation.
-    static func apply(_ zoom: Double, to webView: WKWebView) {
+    static func apply(_ zoom: Double, to webView: WKWebView, desktop: Bool) {
         let value = MiniBrowserTools.plainZoom(zoom)
-        guard abs(webView.pageZoom - value) > 0.001 else { return }
-        webView.pageZoom = value
+        let screenWidth = Int(webView.bounds.width.rounded())
+        if desktop {
+            if abs(webView.pageZoom - value) > 0.001 { webView.pageZoom = value }
+            webView.evaluateJavaScript(source(viewport: nil))
+            return
+        }
+        if abs(webView.pageZoom - 1) > 0.001 { webView.pageZoom = 1 }
+        let requested = viewport(zoom: value, screenWidth: screenWidth)
+        // The page lays out at the zoomed width, then reports the width it
+        // cannot go below: most mobile sites stop at 320 points. A page that
+        // cannot fit the zoom is laid out at its own width and scaled to the
+        // screen instead, so nothing runs off the right edge.
+        webView.evaluateJavaScript(source(viewport: requested, reportWidth: true)) { width, _ in
+            guard let asked = requested,
+                  let pageWidth = (width as? NSNumber)?.intValue,
+                  let fitted = fitted(requested: asked, pageWidth: pageWidth, screenWidth: screenWidth) else { return }
+            webView.evaluateJavaScript(source(viewport: fitted))
+        }
+    }
+
+    /// The viewport a page lays out at for [zoom] on a screen of [screenWidth]
+    /// points, or nil at 100%, where its own stands.
+    static func viewport(zoom: Double, screenWidth: Int) -> Viewport? {
+        guard abs(zoom - MiniBrowserTools.defaultZoom) > 0.001, screenWidth > 0 else { return nil }
+        return viewport(layoutWidth: Int((Double(screenWidth) / zoom).rounded()), screenWidth: screenWidth)
+    }
+
+    /// The viewport for a page laid out [layoutWidth] points wide, scaled to
+    /// fill [screenWidth].
+    static func viewport(layoutWidth: Int, screenWidth: Int) -> Viewport? {
+        guard layoutWidth > 0, screenWidth > 0 else { return nil }
+        let scale = (Double(screenWidth) / Double(layoutWidth) * 1000).rounded() / 1000
+        return Viewport(layoutWidth: layoutWidth, scale: scale)
+    }
+
+    /// The viewport a page that laid out [pageWidth] wide really needs, when
+    /// that is wider than [requested] asked for: its own width, so nothing
+    /// runs off the right edge. Never past the screen itself, so a single
+    /// fixed-wide table cannot shrink the page below full size. Nil when the
+    /// asked width already holds.
+    static func fitted(requested: Viewport, pageWidth: Int, screenWidth: Int) -> Viewport? {
+        guard pageWidth > requested.layoutWidth + 1 else { return nil }
+        guard let fitted = viewport(layoutWidth: min(pageWidth, screenWidth), screenWidth: screenWidth),
+              fitted != requested else { return nil }
+        return fitted
+    }
+
+    /// The script that gives the document [viewport], remembering the page's
+    /// own so 100% puts it back exactly. With [reportWidth] it answers the
+    /// document's own width, laid out at that viewport.
+    static func source(viewport: Viewport?, reportWidth: Bool = false) -> String {
+        let content = viewport.map { "'\($0.content)'" } ?? "null"
+        // ES5 only: the script runs in whatever WebKit the phone has.
+        return """
+        (function () {
+          // Only the top document: a frame is laid out with its parent.
+          try {
+            if (window.self !== window.top) return null;
+          } catch (e) {
+            return null;
+          }
+          var content = \(content);
+          var meta = document.querySelector('meta[name="viewport"]');
+          if (content === null) {
+            if (!meta || !meta.hasAttribute('data-zs-zoom')) return null;
+            var original = meta.getAttribute('data-zs-original');
+            if (original) meta.setAttribute('content', original);
+            else meta.parentNode.removeChild(meta);
+            meta.removeAttribute('data-zs-original');
+            meta.removeAttribute('data-zs-zoom');
+            return null;
+          }
+          if (!meta) {
+            meta = document.createElement('meta');
+            meta.setAttribute('name', 'viewport');
+            (document.head || document.documentElement).appendChild(meta);
+          } else if (!meta.hasAttribute('data-zs-zoom')) {
+            meta.setAttribute('data-zs-original', meta.getAttribute('content') || '');
+          }
+          meta.setAttribute('data-zs-zoom', '1');
+          meta.setAttribute('content', content);
+          // Reading the width here lays the document out, so the answer is
+          // the width it settles on rather than the one before the change.
+          return \(reportWidth ? "document.documentElement.scrollWidth" : "null");
+        })()
+        """
     }
 }
 
@@ -1586,7 +1681,7 @@ final class MiniBrowserModel {
         guard force || zoomedWebView !== webView || appliedPageZoom != pageZoom else { return }
         zoomedWebView = webView
         appliedPageZoom = pageZoom
-        PageZoomScript.apply(pageZoom, to: webView)
+        PageZoomScript.apply(pageZoom, to: webView, desktop: requestsDesktopSite)
     }
 
     // MARK: - Address field intents

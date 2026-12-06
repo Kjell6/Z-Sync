@@ -475,23 +475,82 @@ final class MiniBrowserModelTests: XCTestCase {
         XCTAssertEqual(model.pageZoom, 1, accuracy: 0.001)
     }
 
-    /// A page's zoom is applied to the web view itself, so WebKit reflows the
-    /// document at the zoomed width instead of painting it scaled.
-    func testPageZoomGoesOnTheWebView() {
+    /// A page's zoom narrows its viewport by the same factor, so the document
+    /// lays out at the zoomed size and text wraps to the screen instead of
+    /// running off the right edge.
+    func testPageZoomNarrowsTheViewport() {
+        // A 402 pt phone at 150%: the page lays out 268 pt wide and fills the
+        // screen back up.
+        XCTAssertEqual(
+            PageZoomScript.viewport(zoom: 1.5, screenWidth: 402),
+            PageZoomScript.Viewport(layoutWidth: 268, scale: 1.5)
+        )
+        XCTAssertEqual(
+            PageZoomScript.viewport(zoom: 0.5, screenWidth: 402),
+            PageZoomScript.Viewport(layoutWidth: 804, scale: 0.5)
+        )
+        XCTAssertEqual(
+            PageZoomScript.viewport(zoom: 2, screenWidth: 402),
+            PageZoomScript.Viewport(layoutWidth: 201, scale: 2)
+        )
+
+        // At 100% the page keeps its own viewport.
+        XCTAssertNil(PageZoomScript.viewport(zoom: 1, screenWidth: 402))
+        // A page with no size yet has nothing to divide.
+        XCTAssertNil(PageZoomScript.viewport(zoom: 1.5, screenWidth: 0))
+    }
+
+    /// Most mobile sites lay out no narrower than 320 points. A page that
+    /// cannot fit the zoom is laid out at its own width instead, so it fills
+    /// the screen without running off it, and the zoom shows what fits.
+    func testAPageTooWideForTheZoomIsLaidOutAtItsOwnWidth() {
+        let asked = PageZoomScript.viewport(zoom: 1.5, screenWidth: 402)!
+        XCTAssertEqual(
+            PageZoomScript.fitted(requested: asked, pageWidth: 320, screenWidth: 402),
+            PageZoomScript.Viewport(layoutWidth: 320, scale: 1.256)
+        )
+        // A page that lays out at the asked width keeps it.
+        XCTAssertNil(PageZoomScript.fitted(requested: asked, pageWidth: 268, screenWidth: 402))
+        // A fixed-wide table never shrinks the page below full size.
+        XCTAssertEqual(
+            PageZoomScript.fitted(requested: asked, pageWidth: 980, screenWidth: 402),
+            PageZoomScript.Viewport(layoutWidth: 402, scale: 1)
+        )
+    }
+
+    /// The script puts the viewport on the page and remembers the page's own,
+    /// so back at 100% the site's viewport is restored rather than lost.
+    func testTheViewportScriptRestoresThePagesOwn() {
+        let zoomed = PageZoomScript.source(viewport: .init(layoutWidth: 268, scale: 1.5))
+        XCTAssertTrue(zoomed.contains("data-zs-original"))
+        XCTAssertTrue(zoomed.contains("width=268, initial-scale=1.5"))
+
+        let restored = PageZoomScript.source(viewport: nil)
+        XCTAssertTrue(restored.contains("var content = null"))
+        XCTAssertTrue(restored.contains("removeChild"))
+    }
+
+    /// Desktop mode ignores the viewport, so it keeps WebKit's own page zoom.
+    func testDesktopModeZoomsWithPageZoom() {
         let (model, _) = makeModel(initialURL: nil)
+        model.toggleDesktopSite()
         let webView = WKWebView(frame: .zero)
         model.webView = webView
 
-        model.applyPageZoomSetting(1.2)
-        XCTAssertEqual(webView.pageZoom, 1.2, accuracy: 0.001)
+        model.applyPageZoomSetting(1.5)
+        XCTAssertEqual(webView.pageZoom, 1.5, accuracy: 0.001)
+    }
 
-        // A woken page gets a new web view; it needs the page's zoom again.
+    /// A woken page gets a new web view, and gets the page's zoom again.
+    func testAWokenPageGetsItsZoomAgain() {
+        let (model, _) = makeModel(initialURL: nil)
+        model.applyPageZoomSetting(1.2)
+
         let woken = WKWebView(frame: .zero)
         model.webView = woken
         model.applyPageZoom()
-        XCTAssertEqual(woken.pageZoom, 1.2, accuracy: 0.001)
 
-        model.resetPageZoom()
+        XCTAssertEqual(model.pageZoom, 1.2, accuracy: 0.001)
         XCTAssertEqual(woken.pageZoom, 1, accuracy: 0.001)
     }
 

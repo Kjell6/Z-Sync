@@ -269,6 +269,17 @@ struct MiniBrowserView: View {
         sendTabTarget = SendTabTarget(url: url, title: title)
     }
 
+    /// The pill was tapped: the bar opens out of it with the scroll's own
+    /// spring (no overshoot, so the domain never swings sideways), but the
+    /// controls and the dock wait for the glass instead of rising with it.
+    @State private var expandingFromTap = false
+
+    private func expandFromPill() {
+        expandingFromTap = true
+        model.expandBarFromTap()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { expandingFromTap = false }
+    }
+
     private var barMotion: Animation {
         reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.86)
     }
@@ -374,6 +385,7 @@ struct MiniBrowserView: View {
                 onToggleMenu: { model.toggleMenu() },
                 hidesTopBar: hidesTopBar,
                 minimized: barMinimized,
+                expandsFromTap: expandingFromTap,
                 onBeginAddressEdit: beginAddressEditing,
                 onReturnToOpener: returnToOpener,
                 onSwipeStart: beginSwipe,
@@ -388,7 +400,8 @@ struct MiniBrowserView: View {
                         menuOpen: model.menuExpanded,
                         revealsNewPage: revealingNewPage,
                         minimized: barMinimized,
-                        onExpand: { model.setScrollHidesBar(false) },
+                        onExpand: expandFromPill,
+                        expandsFromTap: expandingFromTap,
                         onToggleMenu: { model.toggleMenu() },
                         isAddressFocused: $isAddressFocused,
                         swipeOffset: $pageSwipe,

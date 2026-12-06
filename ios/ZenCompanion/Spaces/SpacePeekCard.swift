@@ -56,6 +56,10 @@ struct SpacePeekOverlay: View {
     /// Opens the preview as a real page.
     var onOpen: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 0 where the card sat, 1 over the whole screen, while it opens.
+    @State private var growth: CGFloat = 0
+
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
@@ -80,6 +84,9 @@ struct SpacePeekOverlay: View {
 
             // Grown open, the page fills the screen edge to edge, past the
             // safe area, and the controls row hangs below the bottom edge.
+            // The page is laid out at that full size once, the moment opening
+            // starts; the growth itself only scales it up from the card and
+            // uncovers it downwards, so the page never re-lays out mid-move.
             let grown = growsOnOpen && exit == .open
             let insets = proxy.safeAreaInsets
             let fullWidth = width + insets.leading + insets.trailing
@@ -88,6 +95,17 @@ struct SpacePeekOverlay: View {
             let frameHeight = grown ? fullHeight + 58 : groupHeight
             let centerX = grown ? fullWidth / 2 - insets.leading : 12 + cardWidth / 2
             let centerY = grown ? frameHeight / 2 - insets.top : height / 2
+            // Where the card sat, as a scale and offset of the full page.
+            let startScale = fullWidth > 0 ? cardWidth / fullWidth : 1
+            let cardTop = height / 2 - groupHeight / 2
+            let t = grown ? growth : 1
+            let scale = grown ? startScale + (1 - startScale) * t : 1
+            let shiftX = grown ? (12 + insets.leading) * (1 - t) : 0
+            let shiftY = grown ? (cardTop + insets.top) * (1 - t) : 0
+            let revealHeight = grown
+                ? cardHeight / startScale + (fullHeight + 58 - cardHeight / startScale) * t
+                : frameHeight
+            let revealCorner = grown ? 32 / startScale * (1 - t) : 0
 
             SpacePeekCard(
                 peek: peek,
@@ -102,7 +120,25 @@ struct SpacePeekOverlay: View {
                 onOpen: onOpen
             )
             .frame(width: frameWidth, height: frameHeight)
+            .mask(alignment: .top) {
+                RoundedRectangle(cornerRadius: revealCorner, style: .continuous)
+                    .frame(height: revealHeight)
+            }
+            .scaleEffect(scale, anchor: .topLeading)
+            .offset(x: shiftX, y: shiftY)
             .position(x: centerX, y: centerY)
+            // The switch to the full-size layout is not animated: it lands
+            // exactly where the card was. Only `growth` moves it after.
+            .animation(nil, value: grown)
+            .onChange(of: grown) { _, isGrown in
+                guard isGrown else {
+                    growth = 0
+                    return
+                }
+                withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.9)) {
+                    growth = 1
+                }
+            }
         }
     }
 }
@@ -362,15 +398,14 @@ private struct SpacePeekCard: View {
         // glass card first, after `Self.revealWait`, and paints into it.
         .task {
             guard !shown else { return }
-            // A long-pressed link answers the press at once: the card grows
-            // out of the finger right away and the page paints into its glass,
-            // so the press and the preview read as one movement.
-            if anchor != nil {
-                reveal()
-                return
-            }
+            // The page has been loading since the press. A long-pressed link's
+            // card waits only a short moment for its first paint, so it grows
+            // out of the finger with the page already on it, but never leaves
+            // the press unanswered on a slow line: then it comes in anyway and
+            // the page (or its offline panel) paints into it.
+            let wait = anchor != nil ? Self.linkRevealWait : Self.revealWait
             let start = ContinuousClock.now
-            while !painted, ContinuousClock.now - start < Self.revealWait {
+            while !painted, ContinuousClock.now - start < wait {
                 do {
                     try await Task.sleep(for: .milliseconds(16))
                 } catch {
@@ -385,6 +420,8 @@ private struct SpacePeekCard: View {
 
     /// How long a peek may stay unseen while its page loads.
     private static let revealWait: Duration = .milliseconds(450)
+    /// A long-pressed link's shorter wait: the finger is still down on it.
+    private static let linkRevealWait: Duration = .milliseconds(350)
 
     private func reveal() {
         if reduceMotion {

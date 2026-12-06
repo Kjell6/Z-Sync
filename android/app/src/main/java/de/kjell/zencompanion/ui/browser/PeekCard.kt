@@ -271,12 +271,15 @@ fun SpacePeekOverlay(
     // first, after the reveal wait, and paints into it.
     LaunchedEffect(peek.id) {
         val start = SystemClock.elapsedRealtime()
-        // A long-pressed link answers the press at once: its glass card grows
-        // out of the finger and the page paints into it.
-        while (!fromLink) {
+        // The page has been loading since the press. A long-pressed link's
+        // card waits only a short moment for its first paint, so it grows out
+        // of the finger with the page on it, but never leaves the press
+        // unanswered on a slow line.
+        val wait = if (fromLink) LinkRevealWaitMs else RevealWaitMs
+        while (true) {
             val current = peek.viewModel.state.value
             if (peek.paintCount > 0 || current.progress > 0.5f || current.pageError != null) break
-            if (SystemClock.elapsedRealtime() - start >= RevealWaitMs) break
+            if (SystemClock.elapsedRealtime() - start >= wait) break
             delay(16)
         }
         if (exit != null) return@LaunchedEffect
@@ -378,14 +381,27 @@ fun SpacePeekOverlay(
         val cardWidth = (safeWidth - stripWidth - PeekInset * 2).coerceAtLeast(0.dp)
         val cardHeight = (safeHeight * 0.82f - PeekGroupRoom).coerceAtLeast(0.dp)
         // Grown open, the page takes the browser page's own place: under the
-        // status bar, down to the screen's bottom edge, side to side. The
-        // controls hang below the bottom edge.
-        val g = grow.value
-        val pageWidth = androidx.compose.ui.unit.lerp(cardWidth, safeWidth + insetLeft + insetRight, g)
-        val pageHeight = androidx.compose.ui.unit.lerp(cardHeight, safeHeight + insetBottom, g)
-        val pageX = androidx.compose.ui.unit.lerp(stripWidth + PeekInset, -insetLeft, g)
-        val pageY = androidx.compose.ui.unit.lerp((safeHeight - cardHeight - PeekGroupRoom) / 2, 0.dp, g)
-        val pageShape = if (g > 0f) RoundedCornerShape(PeekCorner * (1f - g)) else shape
+        // status bar, down to the screen's bottom edge, side to side, with the
+        // controls hanging below the bottom edge. It is laid out at that size
+        // once, as opening starts; the growth only scales it up from where the
+        // card sat and uncovers it downwards, so the page never re-lays out
+        // on the way.
+        val growing = growsOnOpen && exit == PeekExit.OPEN
+        val fullWidth = safeWidth + insetLeft + insetRight
+        val fullHeight = safeHeight + insetBottom
+        val cardX = stripWidth + PeekInset
+        val cardY = (safeHeight - cardHeight - PeekGroupRoom) / 2
+        val pageWidth = if (growing) fullWidth else cardWidth
+        val pageHeight = if (growing) fullHeight else cardHeight
+        val pageX = if (growing) -insetLeft else cardX
+        val pageY = if (growing) 0.dp else cardY
+        val startScale = if (fullWidth > 0.dp) cardWidth / fullWidth else 1f
+        val shiftXPx = with(density) { (cardX + insetLeft).toPx() }
+        val shiftYPx = with(density) { cardY.toPx() }
+        val revealStartPx = with(density) { (cardHeight / startScale).toPx() }
+        val revealEndPx = with(density) { (fullHeight + PeekGroupRoom).toPx() }
+        val cornerStartPx = with(density) { (PeekCorner / startScale).toPx() }
+        val pageShape = if (growing) androidx.compose.ui.graphics.RectangleShape else shape
 
         Column(
             modifier = Modifier
@@ -402,6 +418,21 @@ fun SpacePeekOverlay(
                 .onGloballyPositioned { cardBounds = it.boundsInWindow() }
                 .graphicsLayer {
                     this.alpha = fade.value * coverAlpha
+                    if (growing) {
+                        val t = grow.value
+                        val s = startScale + (1f - startScale) * t
+                        scaleX = s
+                        scaleY = s
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        translationX = shiftXPx * (1f - t)
+                        translationY = shiftYPx * (1f - t)
+                        clip = true
+                        this.shape = RevealShape(
+                            height = revealStartPx + (revealEndPx - revealStartPx) * t,
+                            corner = cornerStartPx * (1f - t),
+                        )
+                        return@graphicsLayer
+                    }
                     scaleX = scale.value
                     scaleY = scale.value
                     translationY = dragY
@@ -438,7 +469,7 @@ fun SpacePeekOverlay(
                     .fillMaxWidth()
                     .height(pageHeight)
                     .shadow(
-                        elevation = 24.dp * (1f - g),
+                        elevation = if (growing) 0.dp else 24.dp,
                         shape = pageShape,
                         clip = false,
                         ambientColor = Color.Black.copy(alpha = 0.35f),
@@ -823,6 +854,27 @@ private fun PeekMoreButton(url: String?, title: String, context: Context, backdr
 
 /** How long a preview may stay unseen while its page loads. */
 private const val RevealWaitMs = 450L
+
+/** The top [height] pixels of a layer, with rounded corners: a growing card's page. */
+private class RevealShape(private val height: Float, private val corner: Float) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        density: androidx.compose.ui.unit.Density,
+    ): androidx.compose.ui.graphics.Outline = androidx.compose.ui.graphics.Outline.Rounded(
+        androidx.compose.ui.geometry.RoundRect(
+            left = 0f,
+            top = 0f,
+            right = size.width,
+            bottom = height.coerceAtMost(size.height),
+            radiusX = corner,
+            radiusY = corner,
+        ),
+    )
+}
+
+/** A long-pressed link's shorter wait: the finger is still down on it. */
+private const val LinkRevealWaitMs = 350L
 
 /** How small a long-pressed link's card is as it leaves the finger. */
 private const val LinkStartScale = 0.08f

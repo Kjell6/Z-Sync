@@ -1,0 +1,392 @@
+package de.kjell.zencompanion
+
+import de.kjell.zencompanion.sync.BookmarkDropReason
+import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.sync.BookmarkSaveResult
+import de.kjell.zencompanion.sync.BookmarkWritePlan
+import de.kjell.zencompanion.sync.BookmarksSyncService
+import de.kjell.zencompanion.sync.SyncClient
+import de.kjell.zencompanion.sync.SyncCrypto
+import de.kjell.zencompanion.sync.SyncHttpRequest
+import de.kjell.zencompanion.sync.SyncHttpResponse
+import de.kjell.zencompanion.sync.SyncHttpTransport
+import de.kjell.zencompanion.sync.TokenServerCreds
+import de.kjell.zencompanion.sync.ZenBookmarkDecode
+import de.kjell.zencompanion.sync.ZenBookmarksDecoder
+import de.kjell.zencompanion.sync.ZenBookmarksTree
+import de.kjell.zencompanion.sync.ZenBookmarksWriter
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Contract conformance for the Firefox Sync `bookmarks` collection
+ * (SPEC §7.6): every golden vector in `shared/contract/fixtures/bookmarks/`,
+ * plus the one-retry rule for a 412 on the collection POST (SPEC §7.2).
+ */
+class ZenBookmarksContractTests {
+    private fun fail(message: String): Nothing = throw AssertionError(message)
+
+    private fun objects(array: JSONArray): List<JSONObject> =
+        (0 until array.length()).map { array.getJSONObject(it) }
+
+    private fun strings(array: JSONArray): List<String> =
+        (0 until array.length()).map { array.getString(it) }
+
+    /** Deep, key-order-independent JSON form with every number as a double. */
+    private fun normalize(value: Any?): Any? = when {
+        value == null || value === JSONObject.NULL -> null
+        value is JSONObject -> value.keys().asSequence().sorted().associateWith { normalize(value.opt(it)) }
+        value is JSONArray -> (0 until value.length()).map { normalize(value.opt(it)) }
+        value is Number -> value.toDouble()
+        else -> value
+    }
+
+    private fun nodeJson(node: BookmarkNode): JSONObject = JSONObject()
+        .put("id", node.id)
+        .put("title", node.title)
+        .put("kind", node.kind.storageValue)
+        .put("children", JSONArray(node.children.map(::nodeJson)))
+
+    // MARK: Decode table
+
+    private fun dropReason(raw: String): BookmarkDropReason = when (raw) {
+        "tombstone" -> BookmarkDropReason.TOMBSTONE
+        "missingId" -> BookmarkDropReason.MISSING_ID
+        "missingParentid" -> BookmarkDropReason.MISSING_PARENT_ID
+        "missingBmkUri" -> BookmarkDropReason.MISSING_BMK_URI
+        "unsupportedType" -> BookmarkDropReason.UNSUPPORTED_TYPE
+        else -> fail("unknown reason '$raw'")
+    }
+
+    @Test
+    fun decodeTableMatchesEveryCase() {
+        val cases = FixtureLoader.cases("bookmarks-decode-table")
+        for (index in 0 until cases.length()) {
+            val case = cases.getJSONObject(index)
+            val label = "bookmarks-decode-table/${case.getString("id")}"
+            val expect = case.getJSONObject("expect")
+            val decoded = ZenBookmarksDecoder.decode(case.getJSONObject("input"))
+
+            if (expect.getBoolean("dropped")) {
+                val dropped = decoded as? ZenBookmarkDecode.Dropped ?: fail("$label must be dropped")
+                assertEquals(label, dropReason(expect.getString("reason")), dropped.reason)
+                continue
+            }
+            val record = (decoded as? ZenBookmarkDecode.Kept)?.record ?: fail("$label must decode")
+            assertEquals(label, expect.getString("kind"), record.kind.storageValue)
+            assertEquals(label, expect.getString("id"), record.id)
+            val expectedParent = if (expect.isNull("parentid")) null else expect.getString("parentid")
+            if (expectedParent == null) assertNull(label, record.parentId) else assertEquals(label, expectedParent, record.parentId)
+            assertEquals(label, expect.optString("title", ""), record.title)
+            val expectedUrl = if (expect.has("bmkUri")) expect.getString("bmkUri") else null
+            if (expectedUrl == null) assertNull(label, record.url) else assertEquals(label, expectedUrl, record.url)
+            if (expect.has("children")) {
+                assertEquals(label, strings(expect.getJSONArray("children")), record.children)
+            }
+            assertEquals(label, expect.getLong("dateAdded"), record.dateAdded)
+
+            if (expect.has("preserved")) {
+                val preserved = expect.getJSONObject("preserved")
+                for (key in preserved.keys()) {
+                    assertEquals(
+                        "$label preserved '$key'",
+                        normalize(preserved.opt(key)),
+                        normalize(record.cleartext.opt(key)),
+                    )
+                }
+            }
+        }
+    }
+
+    // MARK: Tree
+
+    @Test
+    fun treeMatchesFixture() {
+        val fixture = FixtureLoader.json("bookmarks-tree")
+        val records = objects(fixture.getJSONObject("input").getJSONArray("records"))
+        val tree = ZenBookmarksTree.build(records)
+        val expected = fixture.getJSONObject("expect").getJSONArray("top")
+        assertEquals(normalize(expected), normalize(JSONArray(tree.map(::nodeJson))))
+    }
+
+    // MARK: Writes
+
+    private fun planOf(input: JSONObject): BookmarkWritePlan {
+        val collection = objects(input.getJSONArray("collection"))
+        val meta = if (input.isNull("metaGlobal")) null else input.getJSONObject("metaGlobal").toString()
+        val action = input.getJSONObject("action")
+        return when (action.getString("type")) {
+            "add" -> ZenBookmarksWriter.planAdd(
+                collection = collection,
+                metaGlobal = meta,
+                bmkUri = action.getString("bmkUri"),
+                title = action.getString("title"),
+                id = action.getString("id"),
+                now = action.getLong("dateAdded"),
+            )
+            "rename" -> ZenBookmarksWriter.planRename(
+                collection = collection,
+                metaGlobal = meta,
+                id = action.getString("id"),
+                title = action.getString("title"),
+            )
+            "delete" -> ZenBookmarksWriter.planDelete(
+                collection = collection,
+                metaGlobal = meta,
+                id = action.getString("id"),
+            )
+            else -> fail("unknown action '${action.getString("type")}'")
+        }
+    }
+
+    /** Asserts one case: nothing sent, or exactly the ordered POST records. */
+    private fun assertWrite(name: String, input: JSONObject, expect: JSONObject) {
+        val plan = planOf(input)
+        when (expect.getString("outcome")) {
+            "readOnly" -> assertSame("$name: read-only", BookmarkWritePlan.ReadOnly, plan)
+            "alreadySaved" -> assertSame("$name: already saved", BookmarkWritePlan.AlreadySaved, plan)
+            else -> {
+                val post = plan as? BookmarkWritePlan.Post ?: fail("$name: expected a POST, got $plan")
+                val expected = if (expect.isNull("post")) null else expect.getJSONArray("post")
+                assertNotNull("$name: outcome '${expect.getString("outcome")}' needs a post", expected)
+                assertEquals(normalize(expected), normalize(JSONArray(post.records)))
+            }
+        }
+    }
+
+    private fun assertWrite(name: String) {
+        val fixture = FixtureLoader.json(name)
+        assertWrite(name, fixture.getJSONObject("input"), fixture.getJSONObject("expect"))
+    }
+
+    @Test
+    fun writeAddPostsBookmarkThenMobile() {
+        assertWrite("bookmarks-write-add")
+    }
+
+    @Test
+    fun writeAddCreatesMobileWhenMissing() {
+        assertWrite("bookmarks-write-add-no-mobile")
+    }
+
+    @Test
+    fun writeAddWithExistingUriSendsNothing() {
+        assertWrite("bookmarks-write-add-duplicate")
+    }
+
+    @Test
+    fun writeRenameKeepsTagsAndUnknownFields() {
+        assertWrite("bookmarks-write-rename")
+    }
+
+    @Test
+    fun writeDeletePostsTombstoneThenParent() {
+        assertWrite("bookmarks-write-delete")
+    }
+
+    @Test
+    fun writeReadOnlyWithoutABookmarksEngineVersion2() {
+        val cases = FixtureLoader.cases("bookmarks-write-readonly")
+        for (index in 0 until cases.length()) {
+            val case = cases.getJSONObject(index)
+            assertWrite(
+                "bookmarks-write-readonly/${case.getString("id")}",
+                case.getJSONObject("input"),
+                case.getJSONObject("expect"),
+            )
+        }
+    }
+
+    // MARK: Conflict-safe write (SPEC §7.2)
+
+    private val keys = SyncCrypto.KeyBundle(ByteArray(32) { 0x07 }, ByteArray(32) { 0x09 })
+
+    private val creds = TokenServerCreds(
+        uid = "uid-1",
+        apiEndpoint = "https://sync.example.com",
+        hawkID = "hawk-id",
+        hawkKey = "hawk-key".toByteArray(Charsets.UTF_8),
+        expiresAtMillis = Long.MAX_VALUE,
+    )
+
+    @Test
+    fun addRetriesOnceAfter412KeepingTheSameId() {
+        val server = BookmarksServer(keys)
+        server.metaGlobal = """{"storageVersion":5,"engines":{"bookmarks":{"version":2}}}"""
+        server.seed("places", folder("places", parentId = null, children = listOf("mobile")))
+        server.seed("mobile", folder("mobile", parentId = "places", children = emptyList()))
+
+        var desktopWrote = false
+        server.onBeforeRequest = { request ->
+            if (!desktopWrote && request.method == "POST") {
+                desktopWrote = true
+                // A desktop client appends its own bookmark between read and POST.
+                server.seed("desktop-1", bookmark("desktop-1", "Desktop", "https://desktop.example/"))
+                server.appendChild("mobile", "desktop-1")
+            }
+        }
+
+        val client = SyncClient(creds, keys, emptyMap(), server)
+        val result = runBlocking {
+            BookmarksSyncService.add(
+                client = client,
+                url = "https://new.example/",
+                title = "New",
+                id = "newbookmark1",
+                now = 1_700_000_000_000L,
+            )
+        }
+
+        assertEquals(BookmarkSaveResult.SAVED, result)
+        val posts = server.requests.filter { it.method == "POST" }
+        assertEquals(2, posts.size)
+        assertEquals("100.00", posts[0].header("X-If-Unmodified-Since"))
+        assertEquals("101.00", posts[1].header("X-If-Unmodified-Since"))
+
+        val first = server.batch(posts[0])
+        assertEquals(listOf("newbookmark1", "mobile"), first.map { it.getString("id") })
+        assertEquals(
+            listOf("newbookmark1"),
+            first.first { it.getString("id") == "mobile" }.getJSONArray("children").let(::strings),
+        )
+
+        // The retry re-reads, keeps the same new id and unions the desktop child.
+        val retry = server.batch(posts[1])
+        assertEquals(listOf("newbookmark1", "mobile"), retry.map { it.getString("id") })
+        assertEquals(listOf("desktop-1", "newbookmark1"), server.children("mobile"))
+        assertEquals("https://new.example/", server.cleartext("newbookmark1")!!.getString("bmkUri"))
+        assertEquals("New", server.cleartext("newbookmark1")!!.getString("title"))
+    }
+
+    private fun folder(id: String, parentId: String?, children: List<String>) = JSONObject()
+        .put("id", id)
+        .put("type", "folder")
+        .also { if (parentId != null) it.put("parentid", parentId) }
+        .put("title", id)
+        .put("children", JSONArray(children))
+        .put("dateAdded", 0)
+
+    private fun bookmark(id: String, title: String, url: String) = JSONObject()
+        .put("id", id)
+        .put("type", "bookmark")
+        .put("parentid", "mobile")
+        .put("parentName", "mobile")
+        .put("title", title)
+        .put("bmkUri", url)
+        .put("dateAdded", 1)
+        .put("tags", JSONArray())
+}
+
+private fun SyncHttpRequest.header(name: String): String? =
+    headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+/**
+ * In-memory Sync storage for the `bookmarks` collection only: encrypts pages,
+ * decrypts POST bodies, and lets a test mutate a record between read and POST.
+ */
+private class BookmarksServer(
+    private val keys: SyncCrypto.KeyBundle,
+) : SyncHttpTransport {
+    val requests = mutableListOf<SyncHttpRequest>()
+    private val records = linkedMapOf<String, JSONObject>()
+
+    var metaGlobal: String? = null
+    var lastModified: String = "100.00"
+        private set
+    var onBeforeRequest: ((SyncHttpRequest) -> Unit)? = null
+    private var clock = 100
+
+    fun seed(id: String, cleartext: JSONObject) {
+        records[id] = cleartext
+    }
+
+    fun cleartext(id: String): JSONObject? = records[id]?.let { JSONObject(it.toString()) }
+
+    fun appendChild(parentId: String, childId: String) {
+        records.getValue(parentId).getJSONArray("children").put(childId)
+        bump()
+    }
+
+    fun children(id: String): List<String> {
+        val array = records.getValue(id).optJSONArray("children") ?: return emptyList()
+        return (0 until array.length()).map { array.getString(it) }
+    }
+
+    fun batch(request: SyncHttpRequest): List<JSONObject> {
+        val array = JSONArray(String(request.body!!, Charsets.UTF_8))
+        return (0 until array.length()).map { index ->
+            val bso = array.getJSONObject(index)
+            JSONObject(String(SyncCrypto.decryptBSO(bso.getString("payload"), keys), Charsets.UTF_8))
+        }
+    }
+
+    override fun execute(request: SyncHttpRequest): SyncHttpResponse {
+        requests += request
+        onBeforeRequest?.invoke(request)
+        val path = request.url.file
+        return when {
+            request.method == "GET" && path == "/storage/meta/global" -> {
+                val payload = metaGlobal ?: return SyncHttpResponse(404, emptyMap(), ByteArray(0))
+                SyncHttpResponse(
+                    200,
+                    emptyMap(),
+                    JSONObject().put("id", "global").put("payload", payload).toString().toByteArray(Charsets.UTF_8),
+                )
+            }
+            request.method == "GET" && path.startsWith("/storage/bookmarks") -> collectionPage()
+            request.method == "POST" && path == "/storage/bookmarks" -> collectionPost(request)
+            else -> error("unexpected ${request.method} $path")
+        }
+    }
+
+    private fun collectionPage(): SyncHttpResponse {
+        val page = JSONArray()
+        for ((id, cleartext) in records) {
+            page.put(
+                JSONObject()
+                    .put("id", id)
+                    .put("payload", SyncCrypto.encryptBSO(cleartext.toString().toByteArray(Charsets.UTF_8), keys)),
+            )
+        }
+        return SyncHttpResponse(
+            200,
+            mapOf("x-last-modified" to lastModified),
+            page.toString().toByteArray(Charsets.UTF_8),
+        )
+    }
+
+    private fun collectionPost(request: SyncHttpRequest): SyncHttpResponse {
+        val condition = request.header("X-If-Unmodified-Since")
+        if (condition != null && condition != lastModified) {
+            return SyncHttpResponse(412, mapOf("x-last-modified" to lastModified), ByteArray(0))
+        }
+        val array = JSONArray(String(request.body!!, Charsets.UTF_8))
+        val success = JSONArray()
+        for (index in 0 until array.length()) {
+            val bso = array.getJSONObject(index)
+            val id = bso.getString("id")
+            records[id] = JSONObject(
+                String(SyncCrypto.decryptBSO(bso.getString("payload"), keys), Charsets.UTF_8),
+            )
+            success.put(id)
+        }
+        bump()
+        val body = JSONObject()
+            .put("modified", lastModified)
+            .put("success", success)
+            .put("failed", JSONObject())
+        return SyncHttpResponse(200, emptyMap(), body.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    private fun bump() {
+        clock++
+        lastModified = "$clock.00"
+    }
+}

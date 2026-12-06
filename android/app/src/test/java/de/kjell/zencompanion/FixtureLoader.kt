@@ -13,6 +13,14 @@ internal object FixtureLoader {
     /** All fixture basenames; kept static so drift detection can enumerate them. */
     val allFixtureNames = listOf(
         "auth-errno-103",
+        "bookmarks-decode-table",
+        "bookmarks-tree",
+        "bookmarks-write-add",
+        "bookmarks-write-add-duplicate",
+        "bookmarks-write-add-no-mobile",
+        "bookmarks-write-delete",
+        "bookmarks-write-readonly",
+        "bookmarks-write-rename",
         "bso-ids-percent-encoding",
         "crypto-bso-envelope-tampered-hmac",
         "crypto-bso-envelope-valid",

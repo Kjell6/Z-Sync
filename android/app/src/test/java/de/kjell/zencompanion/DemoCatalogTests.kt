@@ -1,11 +1,16 @@
 package de.kjell.zencompanion
 
 import de.kjell.zencompanion.data.AccountStore
+import de.kjell.zencompanion.data.DemoBookmarks
 import de.kjell.zencompanion.data.DemoCatalog
+import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.sync.BookmarkNodeKind
+import de.kjell.zencompanion.sync.BookmarkSaveResult
 import de.kjell.zencompanion.sync.ZenSpaces
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -71,4 +76,47 @@ class DemoCatalogTests {
         assertTrue(nested.any { it.id == "demo-folder-specs" })
         assertEquals(3, decoded.essentials.size)
     }
+
+    @Test
+    fun demoBookmarksMirrorTheZenSource() {
+        val tree = DemoBookmarks().tree()
+        assertEquals(listOf("toolbar", "mobile"), tree.map { it.id })
+        assertTrue(tree.all { it.isRoot })
+        assertEquals("Bookmarks Toolbar", tree[0].title)
+        assertEquals("Mobile Bookmarks", tree[1].title)
+
+        val toolbar = flattenBookmarks(listOf(tree[0]))
+        assertEquals(
+            listOf(
+                "https://zen-browser.app",
+                "https://www.mozilla.org",
+                "https://developer.mozilla.org",
+                "https://news.ycombinator.com",
+            ),
+            toolbar.mapNotNull { it.url },
+        )
+        val reading = toolbar.first { it.id == "demo-folder-reading" }
+        assertEquals("Reading", reading.title)
+        assertEquals(BookmarkNodeKind.FOLDER, reading.kind)
+        assertEquals(listOf("https://www.wikipedia.org", "https://www.weather.gov"), tree[1].children.map { it.url })
+    }
+
+    @Test
+    fun demoBookmarksMutateInMemoryOnly() {
+        val demo = DemoBookmarks()
+        assertEquals(BookmarkSaveResult.ALREADY_SAVED, demo.add("https://www.mozilla.org", "Duplicate"))
+        assertEquals(BookmarkSaveResult.SAVED, demo.add("https://example.com/", "Example"))
+        assertTrue(demo.bookmark("https://example.com/") != null)
+
+        assertTrue(demo.rename("demo-bm-hn", "HN"))
+        assertEquals("HN", demo.bookmark("https://news.ycombinator.com")!!.title)
+
+        // A folder is not deletable; its bookmarks are.
+        assertFalse(demo.delete("demo-folder-reading"))
+        assertTrue(demo.delete("demo-bm-weather"))
+        assertNull(demo.bookmark("https://www.weather.gov"))
+    }
+
+    private fun flattenBookmarks(nodes: List<BookmarkNode>): List<BookmarkNode> =
+        nodes + nodes.flatMap { flattenBookmarks(it.children) }
 }

@@ -16,6 +16,14 @@ enum ContractFixtures {
     /// Adding a fixture means adding its name here, in exactly one place.
     static let all: [String] = [
         "auth-errno-103",
+        "bookmarks-decode-table",
+        "bookmarks-tree",
+        "bookmarks-write-add",
+        "bookmarks-write-add-duplicate",
+        "bookmarks-write-add-no-mobile",
+        "bookmarks-write-delete",
+        "bookmarks-write-readonly",
+        "bookmarks-write-rename",
         "bso-ids-percent-encoding",
         "crypto-bso-envelope-tampered-hmac",
         "crypto-bso-envelope-valid",

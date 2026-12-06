@@ -267,6 +267,7 @@
         <item quantity="other">%d open pages</item>
     </plurals>
     <string name="browser_open_in_new_page">Open in New Page</string>
+    <string name="browser_open_in_app">Open in App</string>
     <string name="browser_image_save">Save Image</string>
     <string name="browser_image_open">Open Image in New Page</string>
     <string name="browser_image_copy">Copy Image Address</string>

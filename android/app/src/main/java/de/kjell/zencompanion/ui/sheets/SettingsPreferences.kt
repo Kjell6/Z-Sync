@@ -75,6 +75,7 @@ import de.kjell.zencompanion.data.SearchEngines
 import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.data.TranslationSettings
 import de.kjell.zencompanion.ui.PreferencesState
+import de.kjell.zencompanion.ui.browser.BrowserDefaults
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageEnglishName
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.ui.components.DefaultBrowser
@@ -541,7 +542,7 @@ private fun SettingsPageZoomRow(
     onSetPageZoom: (Int) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val options = listOf(50, 75, 85, 100, 115, 125, 150, 175, 200)
+    val options = BrowserDefaults.zoomLevels
     // Its nine steps make it taller than the space under the row: it needs a
     // provider that keeps it at the row instead of centring it on the screen.
     val positionProvider = rememberAnchoredMenuPositionProvider()

@@ -27,9 +27,6 @@ internal enum class BrowserLinkAction {
  */
 private val DIRECT_APP_SCHEMES = setOf("mailto", "tel", "sms", "smsto", "mms")
 
-/** The long-press menu item for a link another app claims. */
-internal const val OPEN_IN_APP_LABEL = "Open in App"
-
 /** The notice's button for a link that opens another app. */
 internal const val OPEN_IN_APP_ACTION = "Open"
 

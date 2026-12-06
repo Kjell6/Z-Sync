@@ -50,6 +50,13 @@ class SettingsStorageTests {
     }
 
     @Test
+    fun aStoredZoomLevelThePickerNoLongerOffersReadsAsHundred() {
+        context.prefs.edit().putInt("page_zoom", 110).apply()
+
+        assertEquals(100, repository().load().pageZoom)
+    }
+
+    @Test
     fun oldGlobalExternalSwitchBecomesTheSpacesOption() {
         context.prefs.edit().putBoolean("always_open_links_externally", true).apply()
 

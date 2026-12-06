@@ -6,7 +6,6 @@ import de.kjell.zencompanion.ui.components.externalLinkRoute
 import de.kjell.zencompanion.ui.screens.BrowserHitMenu
 import de.kjell.zencompanion.ui.screens.BrowserLinkAction
 import de.kjell.zencompanion.ui.screens.OPEN_IN_APP_ACTION
-import de.kjell.zencompanion.ui.screens.OPEN_IN_APP_LABEL
 import de.kjell.zencompanion.ui.screens.browserLinkAction
 import de.kjell.zencompanion.ui.screens.incomingWebLink
 import de.kjell.zencompanion.ui.screens.isWebScheme
@@ -199,7 +198,6 @@ class BrowserLinkPolicyTests {
         assertEquals("Open in app?", openInAppMessage(""))
         assertEquals("Open in app?", openInAppMessage("   "))
         assertEquals("Open", OPEN_IN_APP_ACTION)
-        assertEquals("Open in App", OPEN_IN_APP_LABEL)
     }
 
     @Test

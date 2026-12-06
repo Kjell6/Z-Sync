@@ -1,5 +1,6 @@
 package de.kjell.zencompanion
 
+import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.ui.browser.BrowserDefaults
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,6 +41,12 @@ class BrowserDefaultsTests {
         val plain = BrowserDefaults.pageDefaults(desktopSite = false, storedZoomPercent = 100)
         assertFalse(plain.requestsDesktopSite)
         assertEquals(1f, plain.pageZoom, 0.0001f)
+    }
+
+    @Test
+    fun theZoomPickerOffersOneListOfLevels() {
+        assertEquals(BrowserSettings.PAGE_ZOOM_LEVELS, BrowserDefaults.zoomLevels)
+        assertEquals(9, BrowserDefaults.zoomLevels.size)
     }
 
     @Test

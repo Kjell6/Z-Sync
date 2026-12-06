@@ -1,5 +1,6 @@
 package de.kjell.zencompanion.ui.browser
 
+import de.kjell.zencompanion.data.BrowserSettings
 import kotlin.math.abs
 
 /**
@@ -11,6 +12,12 @@ object BrowserDefaults {
     /** The zoom picker offers whole percents from 50 to 200. */
     const val minZoomPercent = 50
     const val maxZoomPercent = 200
+
+    /**
+     * The levels the zoom picker offers, in percent: one list for Settings and
+     * the pages, so a level added there is a level the browser reads.
+     */
+    val zoomLevels: List<Int> get() = BrowserSettings.PAGE_ZOOM_LEVELS
 
     /**
      * A page's zoom as a fraction of 1.0: 115% is 1.15 and stays 1.15, not

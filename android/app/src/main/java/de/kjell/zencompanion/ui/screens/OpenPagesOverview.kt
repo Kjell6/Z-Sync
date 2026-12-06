@@ -1578,7 +1578,7 @@ internal fun LinkMenu(
                     // own page: the reader picked this menu on purpose.
                     if (canOpenInApp) {
                         ZenMenuItem(
-                            text = { Text(OPEN_IN_APP_LABEL) },
+                            text = { Text(stringResource(R.string.browser_open_in_app)) },
                             onClick = onOpenInApp,
                             index = linkActionIndex++,
                             count = linkActionCount,

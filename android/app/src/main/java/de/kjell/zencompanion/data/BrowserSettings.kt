@@ -125,6 +125,12 @@ enum class TabLayout(val storageValue: String) {
 object BrowserSettings {
     const val PREFS_NAME = "zen_prefs"
 
+    /** The page zoom levels the picker offers, in percent: the one list of them. */
+    val PAGE_ZOOM_LEVELS = listOf(50, 75, 85, 100, 115, 125, 150, 175, 200)
+
+    /** 100%: the zoom before anything was chosen, and of a stray stored level. */
+    const val DEFAULT_PAGE_ZOOM = 100
+
     /** Where the earlier global "open tabs in default browser" left its answer; read, never written. */
     private const val KEY_LEGACY_ALWAYS_OPEN_EXTERNALLY = "always_open_links_externally"
     const val KEY_OPEN_SPACE_LINKS_EXTERNALLY = "open_space_links_externally"
@@ -203,8 +209,17 @@ object BrowserSettings {
 
     /** Global page zoom in percent; 100 when never chosen. */
     fun getPageZoom(context: Context): Int =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_PAGE_ZOOM, 100)
+        pageZoomFromStorage(
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_PAGE_ZOOM, DEFAULT_PAGE_ZOOM),
+        )
+
+    /**
+     * The zoom a stored percent means: one of the picker's [PAGE_ZOOM_LEVELS],
+     * or 100% when the stored value is no level the picker still offers.
+     */
+    fun pageZoomFromStorage(stored: Int?): Int =
+        stored?.takeIf { it in PAGE_ZOOM_LEVELS } ?: DEFAULT_PAGE_ZOOM
 
     fun setPageZoom(context: Context, zoom: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

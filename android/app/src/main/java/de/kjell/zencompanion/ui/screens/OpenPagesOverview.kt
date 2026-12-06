@@ -1082,6 +1082,14 @@ private fun GridPageCard(
                 if (isCurrent) {
                     Box(Modifier.fillMaxSize().border(2.dp, zen.ink.copy(alpha = 0.7f), shape))
                 }
+                // A hairline on the card's edge, as the deck's cards carry: a
+                // white page on the pale fog would otherwise read as running
+                // past the rounded shape it is clipped to.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .border(0.5.dp, zen.ink.copy(alpha = 0.08f), shape),
+                )
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)

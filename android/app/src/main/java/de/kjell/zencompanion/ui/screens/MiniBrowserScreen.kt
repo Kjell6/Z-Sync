@@ -1,6 +1,7 @@
 package de.kjell.zencompanion.ui.screens
 
 import de.kjell.zencompanion.ui.browser.PictureInPicture
+import de.kjell.zencompanion.ui.browser.PeekOrigin
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.BrowserActionNotice
@@ -1680,15 +1681,20 @@ private fun BrowserPageScreen(
         !state.isAddressFocused
 
     // The bar stays put while a sheet, a reader, the find bar or a banner is up.
-    val barVisible = !barHidden ||
-        state.isAddressFocused ||
-        state.menuExpanded ||
-        state.showPinBanner ||
-        state.notice != null ||
-        downloadTasks.isNotEmpty() ||
-        state.findVisible ||
-        state.readerArticle != null ||
-        state.pageError != null
+    // A long-pressed link's card takes the screen: the bar folds away while
+    // the card grows, and comes back when it goes.
+    val linkPeekShowing = pages.peek != null && pages.peekOrigin is PeekOrigin.Link
+    val barVisible = !linkPeekShowing && (
+        !barHidden ||
+            state.isAddressFocused ||
+            state.menuExpanded ||
+            state.showPinBanner ||
+            state.notice != null ||
+            downloadTasks.isNotEmpty() ||
+            state.findVisible ||
+            state.readerArticle != null ||
+            state.pageError != null
+        )
 
     // The glass never refreshes while the bar is away, and takes a fresh
     // capture whenever the bar comes back.
@@ -2043,8 +2049,9 @@ private fun BrowserPageScreen(
                             val link = menu.link
                             // With previews off the press is the plain link
                             // menu, not the peek card.
+                            // One buzz for the press: the WebView's own is off.
+                            Haptics.perform(context, Haptics.Kind.LONG_PRESS)
                             if (link != null && linkPreviews) {
-                                Haptics.perform(context, Haptics.Kind.LONG_PRESS)
                                 pages.peekLink(link, session, at)
                             } else {
                                 hitMenu = menu

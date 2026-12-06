@@ -1474,6 +1474,7 @@ private final class FakeHaptics: HapticsPlaying {
     func pinSucceeded() { pinSuccesses += 1 }
     func selectionChanged() { selectionChanges += 1 }
     func mediumImpact() { mediumImpacts += 1 }
+    func heavyImpact() {}
 }
 
 private final class FakeWebView: WKWebView {

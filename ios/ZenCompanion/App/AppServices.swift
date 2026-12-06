@@ -211,6 +211,8 @@ protocol HapticsPlaying {
     func pinSucceeded()
     func selectionChanged()
     func mediumImpact()
+    /// One firm knock: a long-pressed link lifting out into its preview.
+    func heavyImpact()
 }
 
 struct LiveHaptics: HapticsPlaying {
@@ -230,6 +232,10 @@ struct LiveHaptics: HapticsPlaying {
 
     func mediumImpact() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    func heavyImpact() {
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
     }
 }
 

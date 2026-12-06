@@ -369,7 +369,8 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         completionHandler(
             UIContextMenuConfiguration(identifier: nil, previewProvider: nil, actionProvider: { _ in nil })
         )
-        AppServices.haptics.mediumImpact()
+        // One firm knock as the card leaves the finger.
+        AppServices.haptics.heavyImpact()
         MainActor.assumeIsolated {
             let point = (webView as? MiniBrowserWebView)?.lastTouchPoint
             host.peekLink(url, from: model, at: point)

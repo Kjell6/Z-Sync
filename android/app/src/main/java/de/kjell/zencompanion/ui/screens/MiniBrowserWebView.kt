@@ -970,6 +970,9 @@ internal fun MiniBrowserWebView(
                     }
                 }
 
+                // The press answers with one buzz of its own (the caller's):
+                // a handled long click would add the view's on top.
+                isHapticFeedbackEnabled = false
                 setOnLongClickListener {
                     val hit = webView.hitTestResult
                     // An image link's link is not in the hit test: the page

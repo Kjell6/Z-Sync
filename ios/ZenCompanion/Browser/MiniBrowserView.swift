@@ -224,7 +224,10 @@ struct MiniBrowserView: View {
     /// the same overlays (it has no in-page keyboard case: the chrome waits
     /// behind the keys there).
     private var barCollapsed: Bool {
-        guard model.scrollHidesBar,
+        // A long-pressed link's card takes the screen: the bar folds away
+        // with the card's growth, as if the page had scrolled, and comes
+        // back in the same move when the card goes.
+        guard model.scrollHidesBar || linkPeekShowing,
               !showOverview,
               !addressEditing,
               !model.menuExpanded,
@@ -235,6 +238,12 @@ struct MiniBrowserView: View {
               model.readerArticle == nil,
               model.dialogs.isEmpty,
               keyboardOverlap == 0 else { return false }
+        return true
+    }
+
+    /// A long-pressed link's preview is up over this browser.
+    private var linkPeekShowing: Bool {
+        guard pages.peek != nil, case .link = pages.peekOrigin else { return false }
         return true
     }
 
@@ -273,6 +282,10 @@ struct MiniBrowserView: View {
     /// spring (no overshoot, so the domain never swings sideways), but the
     /// controls and the dock wait for the glass instead of rising with it.
     @State private var expandingFromTap = false
+    /// A link's preview was up a moment ago: the bar it folded comes back the
+    /// way a tapped pill opens, the bar growing first and the dock fading in
+    /// under it.
+    @State private var expandingAfterPeek = false
 
     private func expandFromPill() {
         expandingFromTap = true
@@ -385,7 +398,7 @@ struct MiniBrowserView: View {
                 onToggleMenu: { model.toggleMenu() },
                 hidesTopBar: hidesTopBar,
                 minimized: barMinimized,
-                expandsFromTap: expandingFromTap,
+                expandsFromTap: expandingFromTap || expandingAfterPeek,
                 onBeginAddressEdit: beginAddressEditing,
                 onReturnToOpener: returnToOpener,
                 onSwipeStart: beginSwipe,
@@ -401,7 +414,7 @@ struct MiniBrowserView: View {
                         revealsNewPage: revealingNewPage,
                         minimized: barMinimized,
                         onExpand: expandFromPill,
-                        expandsFromTap: expandingFromTap,
+                        expandsFromTap: expandingFromTap || expandingAfterPeek,
                         onToggleMenu: { model.toggleMenu() },
                         isAddressFocused: $isAddressFocused,
                         swipeOffset: $pageSwipe,
@@ -661,6 +674,15 @@ struct MiniBrowserView: View {
                     }
                 }
                 .ignoresSafeArea()
+            }
+            .onChange(of: linkPeekShowing) { _, showing in
+                if showing {
+                    expandingAfterPeek = true
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        if !linkPeekShowing { expandingAfterPeek = false }
+                    }
+                }
             }
             .onChange(of: pageFloats) { _, floats in
                 guard !floats, !privateCoverHolds else { return }

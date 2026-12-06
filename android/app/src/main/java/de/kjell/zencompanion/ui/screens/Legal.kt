@@ -9,4 +9,7 @@ object Legal {
     const val feedbackURL = "https://github.com/Kjell6/Z-Sync/issues"
     const val writeReviewURL =
         "https://play.google.com/store/apps/details?id=de.kjell.zencompanion&showAllReviews=true"
+    const val mplLicenseURL = "https://www.mozilla.org/MPL/2.0/"
+    const val easylistLicenseURL = "https://easylist.to/pages/licence.html"
+    const val autoconsentURL = "https://github.com/duckduckgo/autoconsent"
 }

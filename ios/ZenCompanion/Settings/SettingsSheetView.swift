@@ -3,12 +3,10 @@ import Translation
 
 // MARK: - Settings sheet
 
-/// The settings screen. Rows are grouped and change in place, except the
-/// Browser group: its three rows (Search, Pages & tabs, Privacy & blocking)
-/// each lead to a subpage, so the browser's many options stay one tap away
-/// without crowding the main screen. The account and the start choices (how a
-/// shared link is saved, what a cold start opens) sit on their own above the
-/// groups.
+/// The settings screen. Zen Sync sits above one group of browser controls;
+/// the browsing, feedback and about groups follow. Each group's rows either
+/// change in place or open a subpage, so the browser's many options stay one
+/// tap away without crowding the main screen.
 struct SettingsSheet: View {
     let account: AccountSnapshot?
     let loadError: String?
@@ -18,6 +16,9 @@ struct SettingsSheet: View {
     var onEssentialsColumnsChange: (EssentialsColumns) -> Void = { _ in }
     /// Starts the Mozilla sign-in from the signed-out account row.
     var onSignIn: () -> Void = {}
+    /// The About row asked for the onboarding. The caller brings it up once
+    /// this sheet is gone; it leaves every stored setting and flag alone.
+    var onReplayOnboarding: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -37,7 +38,7 @@ struct SettingsSheet: View {
     private var appVersionString: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return "Version \(version) (\(build))"
+        return String(format: String(localized: "settings.footer.version"), version, build)
     }
 
     /// The picker never shows a choice the capability forbids: a stored
@@ -47,20 +48,12 @@ struct SettingsSheet: View {
     }
 
     var body: some View {
-        @Bindable var model = model
-
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
-                    accountCard
-                    startCard
-                    if access.showsLaunchDestinationSpaces {
-                        spacesFullScreenCard
-                    }
-                    browserSection
-                    if access.showsEssentialsColumns {
-                        layoutSection(model: model)
-                    }
+                    zenSyncRow
+                    controlsCard
+                    browsingSection
                     feedbackSection
                     aboutSection
                     footer
@@ -78,17 +71,6 @@ struct SettingsSheet: View {
                         dismiss()
                     }
                 }
-            }
-            .confirmationDialog(
-                LocalizedStringKey(account?.isDemo == true ? "demo.exit" : "home.sign_out"),
-                isPresented: $isShowingSignOutConfirm,
-                titleVisibility: .visible
-            ) {
-                Button(LocalizedStringKey(account?.isDemo == true ? "demo.exit" : "home.sign_out"), role: .destructive) {
-                    dismiss()
-                    model.signOut()
-                }
-                Button("common.cancel", role: .cancel) {}
             }
             .sheet(isPresented: $isShowingWhatsNew) {
                 WhatsNewSheet(release: WhatsNewRelease.latest, scheme: scheme)
@@ -123,7 +105,9 @@ struct SettingsSheet: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        // Same inset as every settings row, so the demo caption does not sit
+        // tighter than a single-line row's text.
+        .padding(.vertical, 18)
         .frame(minHeight: 54)
         .groupedCard(scheme)
     }
@@ -227,28 +211,110 @@ struct SettingsSheet: View {
         }
     }
 
-    // MARK: Start choices
+    // MARK: Zen Sync
 
-    /// What a shared link is saved as, and what the app opens to on a cold
-    /// start: two choices, each on its own card.
-    private var startCard: some View {
-        VStack(spacing: 20) {
+    /// The account, its disclaimer and everything that syncs through it, one
+    /// tap away from the root.
+    private var zenSyncRow: some View {
+        NavigationLink {
+            zenSyncPage
+        } label: {
+            SettingsRow(
+                title: "settings.zen_sync",
+                systemImage: "person.crop.circle",
+                scheme: scheme,
+                subtitle: "settings.zen_sync.subtitle"
+            ) {
+                SettingsChevron(scheme: scheme)
+            }
+        }
+        .buttonStyle(PressedButtonStyle())
+        .groupedCard(scheme)
+    }
+
+    /// Signed out the page shows the existing sign-in entry where the account
+    /// card sits; the synced rows stay away, so the account is the only thing
+    /// to act on.
+    private var zenSyncPage: some View {
+        SettingsSubpage(title: "settings.zen_sync", scheme: scheme) {
+            VStack(alignment: .leading, spacing: 8) {
+                accountCard
+
+                Text("home.disclaimer")
+                    .zenFont(12, design: .rounded)
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.5))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+            }
+
             if access.showsSaveKind, normalTabsCapability != .absent {
-                VStack(alignment: .leading, spacing: 8) {
-                    saveKindRow
-                        .groupedCard(scheme)
+                SettingsSection(title: "settings.sync", scheme: scheme) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        saveKindRow
+                            .groupedCard(scheme)
 
-                    if normalTabsCapability == .disabled {
-                        Text("settings.save_kind.normal_disabled_caption")
-                            .zenFont(12, design: .rounded)
-                            .foregroundStyle(Palette.ink(scheme).opacity(0.45))
-                            .padding(.horizontal, 4)
+                        if normalTabsCapability == .disabled {
+                            Text("settings.save_kind.normal_disabled_caption")
+                                .zenFont(12, design: .rounded)
+                                .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+                                .padding(.horizontal, 4)
+                        }
                     }
                 }
             }
 
-            launchDestinationRow
-                .groupedCard(scheme)
+            if access.isSignedIn {
+                SettingsSection(title: "settings.spaces", scheme: scheme) {
+                    VStack(spacing: 0) {
+                        SettingsToggleRow(
+                            title: "settings.spaces_full_screen",
+                            systemImage: "rectangle.portrait.on.rectangle.portrait",
+                            scheme: scheme,
+                            isOn: $model.spacesFullScreen
+                        )
+
+                        SettingsHairline(scheme: scheme)
+
+                        SettingsToggleRow(
+                            title: "settings.peek_space_tabs",
+                            systemImage: "rectangle.portrait.on.rectangle.portrait",
+                            scheme: scheme,
+                            subtitle: "settings.peek_space_tabs.subtitle",
+                            isOn: $model.peekSpaceTabs
+                        )
+
+                        if access.showsEssentialsColumns {
+                            SettingsHairline(scheme: scheme)
+
+                            essentialsColumnsRow
+                        }
+
+                        SettingsHairline(scheme: scheme)
+
+                        SettingsToggleRow(
+                            title: "settings.open_space_links",
+                            systemImage: "safari",
+                            scheme: scheme,
+                            subtitle: "settings.open_space_links.subtitle",
+                            isOn: $model.openSpaceLinksExternally
+                        )
+                    }
+                    .groupedCard(scheme)
+                }
+            }
+        }
+        // On this page, not on the root behind it: the destructive card lives
+        // here, and a dialog raised from the root would show behind this page.
+        .confirmationDialog(
+            LocalizedStringKey(account?.isDemo == true ? "demo.exit" : "home.sign_out"),
+            isPresented: $isShowingSignOutConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(LocalizedStringKey(account?.isDemo == true ? "demo.exit" : "home.sign_out"), role: .destructive) {
+                dismiss()
+                model.signOut()
+            }
+            Button("common.cancel", role: .cancel) {}
         }
     }
 
@@ -307,58 +373,70 @@ struct SettingsSheet: View {
         }
     }
 
-    /// The spaces full screen, on its own card under "Open app to". Signed
-    /// out there are no spaces, so the row goes like that option.
-    private var spacesFullScreenCard: some View {
-        @Bindable var model = model
-        return VStack(spacing: 0) {
-            SettingsToggleRow(
-                title: "settings.spaces_full_screen",
-                systemImage: "rectangle.portrait.on.rectangle.portrait",
-                scheme: scheme,
-                isOn: $model.spacesFullScreen
-            )
+    // MARK: Controls
+
+    /// The one group under Zen Sync: how the browser is laid out, what it
+    /// opens to, and the Tabs page with its layout and archive choices.
+    private var controlsCard: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                SettingsTitleRow(title: "settings.controls", scheme: scheme)
+
+                ControlsModePicker(mode: $model.browserControlsMode, scheme: scheme)
+                    .padding(.horizontal, 16)
+            }
+            .padding(.bottom, 12)
+
+            SettingsHairline(scheme: scheme)
+
+            launchDestinationRow
+
+            SettingsHairline(scheme: scheme)
+
+            NavigationLink {
+                TabsSettingsPage(model: model, scheme: scheme)
+            } label: {
+                SettingsRow(
+                    title: "settings.tabs",
+                    systemImage: "rectangle.on.rectangle",
+                    scheme: scheme
+                ) {
+                    SettingsChevron(scheme: scheme)
+                }
+            }
+            .buttonStyle(PressedButtonStyle())
         }
         .groupedCard(scheme)
     }
 
-    // MARK: Browser
+    private var essentialsColumnsRow: some View {
+        SettingsRow(title: "settings.essentials_columns", systemImage: "rectangle.grid.3x2", scheme: scheme) {
+            Menu {
+                ForEach(EssentialsColumns.allCases) { columns in
+                    Button {
+                        model.essentialsColumns = columns
+                        onEssentialsColumnsChange(columns)
+                    } label: {
+                        if model.essentialsColumns == columns {
+                            Label(columns.title, systemImage: "checkmark")
+                        } else {
+                            Text(columns.title)
+                        }
+                    }
+                }
+            } label: {
+                SettingsMenuValue(text: model.essentialsColumns.title, scheme: scheme)
+            }
+        }
+    }
+
+    // MARK: Browsing
 
     /// Three rows, each opening its own page. No values on the right: the
     /// choices are made on the page, not previewed here.
-    private var browserSection: some View {
-        SettingsSection(title: "Browser", scheme: scheme) {
+    private var browsingSection: some View {
+        SettingsSection(title: "settings.browsing", scheme: scheme) {
             VStack(spacing: 0) {
-                NavigationLink {
-                    SearchSettingsPage(model: model, scheme: scheme)
-                } label: {
-                    SettingsRow(
-                        title: "settings.search",
-                        systemImage: "magnifyingglass",
-                        scheme: scheme
-                    ) {
-                        SettingsChevron(scheme: scheme)
-                    }
-                }
-                .buttonStyle(PressedButtonStyle())
-
-                SettingsHairline(scheme: scheme)
-
-                NavigationLink {
-                    PagesSettingsPage(model: model, scheme: scheme)
-                } label: {
-                    SettingsRow(
-                        title: "settings.pages_tabs",
-                        systemImage: "bookmark",
-                        scheme: scheme
-                    ) {
-                        SettingsChevron(scheme: scheme)
-                    }
-                }
-                .buttonStyle(PressedButtonStyle())
-
-                SettingsHairline(scheme: scheme)
-
                 NavigationLink {
                     PrivacySettingsPage(scheme: scheme)
                 } label: {
@@ -372,54 +450,35 @@ struct SettingsSheet: View {
                 }
                 .buttonStyle(PressedButtonStyle())
 
-                // Nothing to choose where the engine cannot run: on iOS 17 the
-                // row is absent, as the browser's translate row is.
-                if PageTranslator.isAvailable {
-                    SettingsHairline(scheme: scheme)
+                SettingsHairline(scheme: scheme)
 
-                    NavigationLink {
-                        TranslationSettingsPage(model: model, scheme: scheme)
-                    } label: {
-                        SettingsRow(
-                            title: "settings.translation",
-                            systemImage: "translate",
-                            scheme: scheme
-                        ) {
-                            SettingsChevron(scheme: scheme)
-                        }
-                    }
-                    .buttonStyle(PressedButtonStyle())
-                }
-            }
-            .groupedCard(scheme)
-        }
-    }
-
-    // MARK: Layout
-
-    private func layoutSection(model: SettingsModel) -> some View {
-        SettingsSection(title: "Layout", scheme: scheme) {
-            VStack(spacing: 0) {
-                if access.showsEssentialsColumns {
-                    SettingsRow(title: "settings.essentials_columns", systemImage: "rectangle.grid.3x2", scheme: scheme) {
-                        Menu {
-                            ForEach(EssentialsColumns.allCases) { columns in
-                                Button {
-                                    model.essentialsColumns = columns
-                                    onEssentialsColumnsChange(columns)
-                                } label: {
-                                    if model.essentialsColumns == columns {
-                                        Label(columns.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(columns.title)
-                                    }
-                                }
-                            }
-                        } label: {
-                            SettingsMenuValue(text: model.essentialsColumns.title, scheme: scheme)
-                        }
+                NavigationLink {
+                    SearchSettingsPage(model: model, scheme: scheme)
+                } label: {
+                    SettingsRow(
+                        title: "settings.search_engine",
+                        systemImage: "magnifyingglass",
+                        scheme: scheme
+                    ) {
+                        SettingsChevron(scheme: scheme)
                     }
                 }
+                .buttonStyle(PressedButtonStyle())
+
+                SettingsHairline(scheme: scheme)
+
+                NavigationLink {
+                    GlobalSiteSettingsPage(model: model, scheme: scheme)
+                } label: {
+                    SettingsRow(
+                        title: "settings.global_site_settings",
+                        systemImage: "globe",
+                        scheme: scheme
+                    ) {
+                        SettingsChevron(scheme: scheme)
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
             }
             .groupedCard(scheme)
         }
@@ -428,7 +487,7 @@ struct SettingsSheet: View {
     // MARK: Feedback
 
     private var feedbackSection: some View {
-        SettingsSection(title: "Feedback", scheme: scheme) {
+        SettingsSection(title: "settings.feedback", scheme: scheme) {
             VStack(spacing: 0) {
                 Link(destination: Legal.feedbackURL) {
                     SettingsRow(title: "legal.feedback", systemImage: "bubble.left.and.text.bubble.right", scheme: scheme) {
@@ -452,7 +511,7 @@ struct SettingsSheet: View {
     // MARK: About
 
     private var aboutSection: some View {
-        SettingsSection(title: "About", scheme: scheme) {
+        SettingsSection(title: "settings.about", scheme: scheme) {
             VStack(spacing: 0) {
                 Button {
                     isShowingWhatsNew = true
@@ -465,18 +524,25 @@ struct SettingsSheet: View {
 
                 SettingsHairline(scheme: scheme)
 
+                // The onboarding again, exactly as the first launch showed it.
+                // The sheet goes first, so it is not up behind a sheet still
+                // sliding away; the parent brings it up on dismissal.
+                Button {
+                    onReplayOnboarding()
+                    dismiss()
+                } label: {
+                    SettingsRow(title: "settings.onboarding", systemImage: "map", scheme: scheme) {
+                        SettingsChevron(scheme: scheme)
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
+
+                SettingsHairline(scheme: scheme)
+
                 Link(destination: Legal.publicPolicyURL) {
                     SettingsRow(title: "legal.privacy", systemImage: "hand.raised", scheme: scheme) {
                         SettingsExternalMark(scheme: scheme)
                     }
-                }
-
-                SettingsHairline(scheme: scheme)
-
-                SettingsRow(title: "app.name", systemImage: "info.circle", scheme: scheme) {
-                    Text(appVersionString)
-                        .zenFont(14, design: .rounded)
-                        .foregroundStyle(Palette.ink(scheme).opacity(0.4))
                 }
 
                 SettingsHairline(scheme: scheme)
@@ -500,15 +566,18 @@ struct SettingsSheet: View {
 
     // MARK: Footer
 
-    /// The legal notice. The open-source attributions that used to sit under it
-    /// live on the Licenses page, the last row of Settings.
+    /// The version and the author, small and centred under the last group.
+    /// The open-source attributions live on the Licenses page.
     private var footer: some View {
-        Text("home.disclaimer")
-            .zenFont(13, weight: .regular, design: .rounded)
-            .foregroundStyle(Palette.ink(scheme).opacity(0.4))
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .padding(.top, 2)
+        VStack(spacing: 1) {
+            Text(appVersionString)
+            Text("settings.footer.credit")
+        }
+        .zenFont(12, design: .rounded)
+        .foregroundStyle(Palette.ink(scheme).opacity(0.4))
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 2)
     }
 }
 
@@ -536,36 +605,35 @@ private struct SettingsSubpage<Content: View>: View {
     }
 }
 
-/// Search: the engine list with the custom engines in it, and adding a new one.
+/// Search Engine: the engine list with the custom engines in it, and adding a
+/// new one.
 private struct SearchSettingsPage: View {
     @Bindable var model: SettingsModel
     let scheme: ColorScheme
 
     var body: some View {
-        SettingsSubpage(title: "settings.search", scheme: scheme) {
-            SettingsSection(title: "settings.search_engine", scheme: scheme) {
-                VStack(spacing: 0) {
-                    ForEach(model.availableSearchEngines) { engine in
-                        engineRow(engine)
-                        SettingsHairline(scheme: scheme)
-                    }
-
-                    NavigationLink {
-                        AddSearchEngineView(model: model, scheme: scheme)
-                    } label: {
-                        SettingsRow(
-                            title: "settings.search_engine.add",
-                            systemImage: "plus",
-                            scheme: scheme,
-                            color: Palette.coral(scheme)
-                        ) {
-                            EmptyView()
-                        }
-                    }
-                    .buttonStyle(PressedButtonStyle())
+        SettingsSubpage(title: "settings.search_engine", scheme: scheme) {
+            VStack(spacing: 0) {
+                ForEach(model.availableSearchEngines) { engine in
+                    engineRow(engine)
+                    SettingsHairline(scheme: scheme)
                 }
-                .groupedCard(scheme)
+
+                NavigationLink {
+                    AddSearchEngineView(model: model, scheme: scheme)
+                } label: {
+                    SettingsRow(
+                        title: "settings.search_engine.add",
+                        systemImage: "plus",
+                        scheme: scheme,
+                        color: Palette.coral(scheme)
+                    ) {
+                        EmptyView()
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
             }
+            .groupedCard(scheme)
         }
     }
 
@@ -613,27 +681,27 @@ private struct SearchSettingsPage: View {
     }
 }
 
-/// Pages & tabs: which pages survive, how long kept pages live, whether they
-/// are darkened, and whether tabs open in the default browser instead of the
-/// built-in one.
-private struct PagesSettingsPage: View {
+/// Tabs: how open tabs are arranged in the switcher, and how long they stay
+/// before they are closed.
+private struct TabsSettingsPage: View {
     @Bindable var model: SettingsModel
     let scheme: ColorScheme
 
     var body: some View {
-        SettingsSubpage(title: "settings.pages_tabs", scheme: scheme) {
-            VStack(spacing: 0) {
-                SettingsToggleRow(
-                    title: "settings.keep_only_chosen",
-                    systemImage: "bookmark",
-                    scheme: scheme,
-                    subtitle: "settings.keep_only_chosen.subtitle",
-                    isOn: $model.keepOnlyChosenPages
-                )
+        SettingsSubpage(title: "settings.tabs", scheme: scheme) {
+            SettingsSection(title: "settings.layout", scheme: scheme) {
+                VStack(spacing: 0) {
+                    SettingsTitleRow(title: "settings.tab_layout", scheme: scheme)
 
-                SettingsHairline(scheme: scheme)
+                    TabLayoutPicker(layout: $model.tabLayout, scheme: scheme)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                }
+                .groupedCard(scheme)
+            }
 
-                SettingsRow(title: "settings.kept_lifetime", systemImage: "clock", scheme: scheme) {
+            SettingsSection(title: "settings.archive", scheme: scheme) {
+                SettingsRow(title: "settings.archive_after", systemImage: "clock", scheme: scheme) {
                     Menu {
                         ForEach(KeptPageLifetime.allCases) { lifetime in
                             Button {
@@ -650,89 +718,160 @@ private struct PagesSettingsPage: View {
                         SettingsMenuValue(text: model.keptPageLifetime.title, scheme: scheme)
                     }
                 }
+                .groupedCard(scheme)
             }
-            .groupedCard(scheme)
-
-            VStack(spacing: 0) {
-                SettingsToggleRow(
-                    title: "Force dark mode",
-                    systemImage: "moon.stars",
-                    scheme: scheme,
-                    subtitle: "Darkens websites that have no dark mode of their own",
-                    isOn: $model.forceDark
-                )
-
-                if model.forceDark {
-                    SettingsHairline(scheme: scheme)
-
-                    SettingsRow(title: "When", systemImage: "clock", scheme: scheme) {
-                        Menu {
-                            ForEach(ForceDarkSchedule.allCases) { schedule in
-                                Button {
-                                    model.forceDarkSchedule = schedule
-                                } label: {
-                                    if model.forceDarkSchedule == schedule {
-                                        Label(schedule.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(schedule.title)
-                                    }
-                                }
-                            }
-                        } label: {
-                            SettingsMenuValue(text: model.forceDarkSchedule.title, scheme: scheme)
-                        }
-                    }
-                }
-            }
-            .groupedCard(scheme)
-
-            VStack(spacing: 0) {
-                SettingsToggleRow(
-                    title: "settings.ask_before_apps",
-                    systemImage: "square.grid.2x2",
-                    scheme: scheme,
-                    subtitle: "settings.ask_before_apps.subtitle",
-                    isOn: $model.askBeforeOpeningApps
-                )
-
-                SettingsHairline(scheme: scheme)
-
-                SettingsToggleRow(
-                    title: "settings.peek_space_tabs",
-                    systemImage: "rectangle.portrait.on.rectangle.portrait",
-                    scheme: scheme,
-                    subtitle: "settings.peek_space_tabs.subtitle",
-                    isOn: $model.peekSpaceTabs
-                )
-
-                SettingsHairline(scheme: scheme)
-
-                SettingsToggleRow(
-                    title: "settings.external_browser",
-                    systemImage: "safari",
-                    scheme: scheme,
-                    isOn: $model.alwaysOpenExternally
-                )
-            }
-            .groupedCard(scheme)
-
-            VStack(spacing: 0) {
-                SettingsToggleRow(
-                    title: "settings.minimal_mode",
-                    systemImage: "rectangle.bottomthird.inset.filled",
-                    scheme: scheme,
-                    subtitle: "settings.minimal_mode.subtitle",
-                    isOn: $model.browserMinimalMode
-                )
-            }
-            .groupedCard(scheme)
         }
     }
 }
 
+/// Global Site Settings: how every site is displayed, translated and opened,
+/// and clearing what websites stored.
+private struct GlobalSiteSettingsPage: View {
+    @Bindable var model: SettingsModel
+    let scheme: ColorScheme
+
+    @State private var isShowingClearWebsiteData = false
+
+    var body: some View {
+        SettingsSubpage(title: "settings.global_site_settings", scheme: scheme) {
+            SettingsSection(title: "settings.display", scheme: scheme) {
+                VStack(spacing: 0) {
+                    SettingsToggleRow(
+                        title: "settings.force_dark_mode",
+                        systemImage: "moon.stars",
+                        scheme: scheme,
+                        subtitle: "settings.force_dark_mode.subtitle",
+                        isOn: $model.forceDark
+                    )
+
+                    if model.forceDark {
+                        SettingsHairline(scheme: scheme)
+
+                        SettingsRow(title: "settings.when", systemImage: "clock", scheme: scheme) {
+                            Menu {
+                                ForEach(ForceDarkSchedule.allCases) { schedule in
+                                    Button {
+                                        model.forceDarkSchedule = schedule
+                                    } label: {
+                                        if model.forceDarkSchedule == schedule {
+                                            Label(schedule.title, systemImage: "checkmark")
+                                        } else {
+                                            Text(schedule.title)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                SettingsMenuValue(text: model.forceDarkSchedule.title, scheme: scheme)
+                            }
+                        }
+                    }
+
+                    SettingsHairline(scheme: scheme)
+
+                    SettingsToggleRow(
+                        title: "settings.request_desktop",
+                        systemImage: "desktopcomputer",
+                        scheme: scheme,
+                        subtitle: "settings.request_desktop.subtitle",
+                        isOn: $model.requestDesktopSite
+                    )
+
+                    SettingsHairline(scheme: scheme)
+
+                    SettingsRow(title: "settings.page_zoom", systemImage: "plus.magnifyingglass", scheme: scheme) {
+                        Menu {
+                            ForEach(SettingsModel.pageZoomLevels, id: \.self) { level in
+                                Button {
+                                    model.pageZoom = level
+                                } label: {
+                                    if model.pageZoom == level {
+                                        Label(zoomTitle(level), systemImage: "checkmark")
+                                    } else {
+                                        Text(zoomTitle(level))
+                                    }
+                                }
+                            }
+                        } label: {
+                            SettingsMenuValue(text: zoomTitle(model.pageZoom), scheme: scheme)
+                        }
+                    }
+                }
+                .groupedCard(scheme)
+            }
+
+            // Nothing to choose where the engine cannot run: on iOS 17 the
+            // section is absent, as the browser's translate row is.
+            if PageTranslator.isAvailable {
+                SettingsSection(title: "settings.translation", scheme: scheme) {
+                    TranslationSettingsBlock(model: model, scheme: scheme)
+                }
+            }
+
+            SettingsSection(title: "settings.links", scheme: scheme) {
+                VStack(spacing: 0) {
+                    SettingsToggleRow(
+                        title: "settings.ask_before_apps",
+                        systemImage: "square.grid.2x2",
+                        scheme: scheme,
+                        subtitle: "settings.ask_before_apps.subtitle",
+                        isOn: $model.askBeforeOpeningApps
+                    )
+
+                    SettingsHairline(scheme: scheme)
+
+                    SettingsToggleRow(
+                        title: "settings.link_previews",
+                        systemImage: "eye",
+                        scheme: scheme,
+                        subtitle: "settings.link_previews.subtitle",
+                        isOn: $model.linkPreviews
+                    )
+                }
+                .groupedCard(scheme)
+            }
+
+            SettingsSection(title: "settings.website_data", scheme: scheme) {
+                VStack(spacing: 0) {
+                    Button {
+                        isShowingClearWebsiteData = true
+                    } label: {
+                        SettingsRow(
+                            title: "settings.clear_website_data",
+                            systemImage: "trash",
+                            scheme: scheme,
+                            color: .red
+                        ) {
+                            EmptyView()
+                        }
+                    }
+                    .buttonStyle(PressedButtonStyle())
+                }
+                .groupedCard(scheme)
+            }
+        }
+        .confirmationDialog(
+            "settings.clear_website_data",
+            isPresented: $isShowingClearWebsiteData,
+            titleVisibility: .visible
+        ) {
+            Button("settings.clear_website_data", role: .destructive) {
+                BrowserWebsiteData.clearAll()
+            }
+            Button("common.cancel", role: .cancel) {}
+        } message: {
+            Text("settings.clear_website_data.message")
+        }
+    }
+
+    private func zoomTitle(_ level: Int) -> String {
+        String(format: String(localized: "settings.page_zoom.value"), level)
+    }
+}
+
 /// Translation: the language pages go into, and whether they are translated
-/// as they load. Both are the reader's own choices on this phone.
-private struct TranslationSettingsPage: View {
+/// as they load. Both are the reader's own choices on this phone. The block
+/// sits inside Global Site Settings' Translation section.
+private struct TranslationSettingsBlock: View {
     @Bindable var model: SettingsModel
     let scheme: ColorScheme
 
@@ -740,7 +879,7 @@ private struct TranslationSettingsPage: View {
     @State private var languages: [TranslationLanguageOption] = []
 
     var body: some View {
-        SettingsSubpage(title: "settings.translation", scheme: scheme) {
+        VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 0) {
                 SettingsRow(title: "settings.translation.target", systemImage: "character.bubble", scheme: scheme) {
                     Menu {
@@ -862,47 +1001,16 @@ private struct TranslationLanguageOption: Identifiable, Equatable {
     var id: String { code }
 }
 
-/// Privacy & blocking: the three blocking switches for every site, and
-/// clearing what websites stored.
+/// Privacy & Blocking: the blocking switches for every site. Clearing what
+/// websites stored lives on Global Site Settings.
 private struct PrivacySettingsPage: View {
     let scheme: ColorScheme
 
-    @State private var isShowingClearWebsiteData = false
-
     var body: some View {
         SettingsSubpage(title: "settings.privacy_blocking", scheme: scheme) {
-            ContentBlockingSettingsView(scheme: scheme)
-
-            SettingsSection(title: "settings.website_data", scheme: scheme) {
-                VStack(spacing: 0) {
-                    Button {
-                        isShowingClearWebsiteData = true
-                    } label: {
-                        SettingsRow(
-                            title: "settings.clear_website_data",
-                            systemImage: "trash",
-                            scheme: scheme,
-                            color: .red
-                        ) {
-                            EmptyView()
-                        }
-                    }
-                    .buttonStyle(PressedButtonStyle())
-                }
-                .groupedCard(scheme)
+            SettingsSection(title: "settings.blocking", scheme: scheme) {
+                ContentBlockingSettingsView(scheme: scheme)
             }
-        }
-        .confirmationDialog(
-            "settings.clear_website_data",
-            isPresented: $isShowingClearWebsiteData,
-            titleVisibility: .visible
-        ) {
-            Button("settings.clear_website_data", role: .destructive) {
-                BrowserWebsiteData.clearAll()
-            }
-            Button("common.cancel", role: .cancel) {}
-        } message: {
-            Text("settings.clear_website_data.message")
         }
     }
 }
@@ -1035,10 +1143,10 @@ private struct SettingsRow<Trailing: View>: View {
             }
         }
         .padding(.horizontal, 16)
-        // Breathing room above and below, so a row grows with its text: one
-        // line stays at the design height, a two-line subtitle gets taller
-        // instead of squeezed.
-        .padding(.vertical, 11)
+        // One inset for every row, with or without a subtitle: a two-line row
+        // is taller, its text does not hug the card's edges. 18 pt clears the
+        // 54 pt minimum's own centring on a single line.
+        .padding(.vertical, 18)
         .frame(minHeight: 54)
         .contentShape(Rectangle())
     }
@@ -1094,10 +1202,9 @@ private struct SettingsToggleRow: View {
         }
         .tint(Palette.coral(scheme))
         .padding(.horizontal, 16)
-        // Breathing room above and below, so a row grows with its text: one
-        // line stays at the design height, a two-line subtitle gets taller
-        // instead of squeezed.
-        .padding(.vertical, 11)
+        // Same inset as `SettingsRow`: a subtitle makes the row taller, never
+        // tighter against the card.
+        .padding(.vertical, 18)
         .frame(minHeight: 54)
     }
 }
@@ -1134,6 +1241,209 @@ private struct SettingsMenuValue: View {
                 .font(.system(size: 10, weight: .semibold))
         }
         .foregroundStyle(Palette.ink(scheme).opacity(0.65))
+    }
+}
+
+/// A row-style title inside a card: the same font and indent as a row label,
+/// with no icon, value or chevron. Used for Controls and Tab layout.
+private struct SettingsTitleRow: View {
+    let title: LocalizedStringKey
+    let scheme: ColorScheme
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Color.clear
+                .frame(width: 20, height: 1)
+            Text(title)
+                .zenFont(16, weight: .medium, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 11)
+        .padding(.bottom, 4)
+        .frame(minHeight: 44, alignment: .leading)
+    }
+}
+
+/// Filled coral with a check when the option is picked, an outlined dot
+/// otherwise.
+private struct SettingsSelectionDot: View {
+    let isSelected: Bool
+    let scheme: ColorScheme
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(isSelected ? Palette.coral(scheme) : Color.clear)
+            Circle()
+                .strokeBorder(
+                    isSelected ? Palette.coral(scheme) : Palette.ink(scheme).opacity(0.3),
+                    lineWidth: 1.4
+                )
+            if isSelected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Palette.cell(scheme))
+            }
+        }
+        .frame(width: 16, height: 16)
+    }
+}
+
+/// Two phone silhouettes, the picked controls mode checked below.
+private struct ControlsModePicker: View {
+    @Binding var mode: BrowserControlsMode
+    let scheme: ColorScheme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(BrowserControlsMode.allCases) { option in
+                Button {
+                    mode = option
+                } label: {
+                    VStack(spacing: 7) {
+                        PhoneControlsPreview(
+                            isMinimal: option == .minimal,
+                            isSelected: mode == option,
+                            scheme: scheme
+                        )
+                        Text(option.title)
+                            .zenFont(12, weight: .semibold, design: .rounded)
+                            .foregroundStyle(Palette.ink(scheme))
+                        SettingsSelectionDot(isSelected: mode == option, scheme: scheme)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressedButtonStyle())
+                .accessibilityAddTraits(mode == option ? .isSelected : [])
+            }
+        }
+        .padding(.top, 6)
+    }
+}
+
+/// A phone outline with the standard two bottom bars, or only the lower dock.
+/// Nothing at the top either way.
+private struct PhoneControlsPreview: View {
+    let isMinimal: Bool
+    let isSelected: Bool
+    let scheme: ColorScheme
+
+    var body: some View {
+        let tint = isSelected ? Palette.coral(scheme) : Palette.ink(scheme).opacity(0.6)
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(tint, lineWidth: 1.4)
+
+            VStack(spacing: 3) {
+                if !isMinimal {
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                        .fill(tint)
+                        .frame(height: 9)
+                }
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(tint)
+                    .frame(height: 10)
+            }
+            .padding(.horizontal, 6)
+            .padding(.bottom, 7)
+        }
+        .frame(width: 46, height: 72)
+        .accessibilityHidden(true)
+    }
+}
+
+/// App switcher and grid, drawn in the same selection style as Controls.
+private struct TabLayoutPicker: View {
+    @Binding var layout: TabLayout
+    let scheme: ColorScheme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(TabLayout.allCases) { option in
+                Button {
+                    layout = option
+                } label: {
+                    VStack(spacing: 7) {
+                        TabLayoutPreview(
+                            layout: option,
+                            isSelected: layout == option,
+                            scheme: scheme
+                        )
+                        Text(option.title)
+                            .zenFont(12, weight: .semibold, design: .rounded)
+                            .foregroundStyle(Palette.ink(scheme))
+                        SettingsSelectionDot(isSelected: layout == option, scheme: scheme)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressedButtonStyle())
+                .accessibilityAddTraits(layout == option ? .isSelected : [])
+            }
+        }
+        .padding(.top, 6)
+    }
+}
+
+/// Three staggered cards for the app switcher, four tiles for the grid.
+private struct TabLayoutPreview: View {
+    let layout: TabLayout
+    let isSelected: Bool
+    let scheme: ColorScheme
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Palette.groupedBackground(scheme))
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(
+                    isSelected ? Palette.coral(scheme) : Palette.separator(scheme),
+                    lineWidth: isSelected ? 1.2 : 0.5
+                )
+
+            switch layout {
+            case .appSwitcher:
+                ZStack {
+                    card(width: 38, height: 46)
+                        .scaleEffect(0.82)
+                        .opacity(0.55)
+                        .offset(x: -26)
+                    card(width: 38, height: 46)
+                        .scaleEffect(0.82)
+                        .opacity(0.55)
+                        .offset(x: 26)
+                    card(width: 38, height: 46)
+                }
+            case .grid:
+                VStack(spacing: 6) {
+                    HStack(spacing: 7) {
+                        card(width: 30, height: 17)
+                        card(width: 30, height: 17)
+                    }
+                    HStack(spacing: 7) {
+                        card(width: 30, height: 17)
+                        card(width: 30, height: 17)
+                    }
+                }
+            }
+        }
+        .frame(height: 62)
+        .frame(maxWidth: .infinity)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+
+    private func card(width: CGFloat, height: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(Palette.cell(scheme))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Palette.separator(scheme), lineWidth: 0.5)
+            )
+            .frame(width: width, height: height)
     }
 }
 

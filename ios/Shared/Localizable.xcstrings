@@ -67,16 +67,6 @@
     },
     "Add custom search engine": {},
     "Add Search Engine": {},
-    "app.name": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Z-Sync"
-          }
-        }
-      }
-    },
     "archive.closed_automatically": {
       "localizations": {
         "en": {
@@ -1993,16 +1983,6 @@
         }
       }
     },
-    "settings.pages_tabs": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pages & tabs"
-          }
-        }
-      }
-    },
     "settings.peek_space_tabs": {
       "localizations": {
         "en": {
@@ -2028,17 +2008,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Privacy & blocking"
-          }
-        }
-      }
-    },
-    "settings.search": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search"
+            "value": "Privacy & Blocking"
           }
         }
       }
@@ -2049,6 +2019,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Website data"
+          }
+        }
+      }
+    },
+    "settings.onboarding": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onboarding"
           }
         }
       }
@@ -2073,6 +2053,136 @@
         }
       }
     },
+    "settings.browsing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browsing"
+          }
+        }
+      }
+    },
+    "settings.feedback": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Feedback"
+          }
+        }
+      }
+    },
+    "settings.about": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About"
+          }
+        }
+      }
+    },
+    "settings.sync": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync"
+          }
+        }
+      }
+    },
+    "settings.spaces": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spaces"
+          }
+        }
+      }
+    },
+    "settings.layout": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Layout"
+          }
+        }
+      }
+    },
+    "settings.archive": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive"
+          }
+        }
+      }
+    },
+    "settings.display": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Display"
+          }
+        }
+      }
+    },
+    "settings.force_dark_mode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Force dark mode"
+          }
+        }
+      }
+    },
+    "settings.force_dark_mode.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Darkens websites that have no dark mode of their own"
+          }
+        }
+      }
+    },
+    "settings.when": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When"
+          }
+        }
+      }
+    },
+    "settings.links": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Links"
+          }
+        }
+      }
+    },
+    "settings.blocking": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocking"
+          }
+        }
+      }
+    },
     "settings.essentials_columns": {
       "localizations": {
         "en": {
@@ -2089,16 +2199,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Automatic"
-          }
-        }
-      }
-    },
-    "settings.external_browser": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open tabs in default browser"
           }
         }
       }
@@ -3104,7 +3204,6 @@
             "value": "Request Desktop Site"
           }
         }
-
       }
     },
     "browser.find_on_page": {
@@ -3318,26 +3417,6 @@
         }
       }
     },
-    "browser.keep_page": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep Page"
-          }
-        }
-      }
-    },
-    "browser.kept": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kept"
-          }
-        }
-      }
-    },
     "browser.open_in_new_page": {
       "localizations": {
         "en": {
@@ -3454,56 +3533,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pin to space"
-          }
-        }
-      }
-    },
-    "settings.keep_only_chosen": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep only chosen pages"
-          }
-        }
-      }
-    },
-    "settings.keep_only_chosen.subtitle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Other pages close with the browser"
-          }
-        }
-      }
-    },
-    "settings.minimal_mode": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Minimal mode"
-          }
-        }
-      }
-    },
-    "settings.minimal_mode.subtitle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shows only the lower bar. Back, forward, reload and the address move to the bottom of the ••• menu."
-          }
-        }
-      }
-    },
-    "settings.kept_lifetime": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto-close"
           }
         }
       }
@@ -3696,6 +3725,218 @@
           "stringUnit": {
             "state": "translated",
             "value": "Never translate"
+          }
+        }
+      }
+    },
+    "settings.controls": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controls"
+          }
+        }
+      }
+    },
+    "settings.controls.standard": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard"
+          }
+        }
+      }
+    },
+    "settings.controls.minimal": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimal"
+          }
+        }
+      }
+    },
+    "settings.tabs": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabs"
+          }
+        }
+      }
+    },
+    "settings.tab_layout": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tab layout"
+          }
+        }
+      }
+    },
+    "settings.tab_layout.app_switcher": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Switcher"
+          }
+        }
+      }
+    },
+    "settings.tab_layout.grid": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grid"
+          }
+        }
+      }
+    },
+    "settings.archive_after": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive inactive tabs after"
+          }
+        }
+      }
+    },
+    "settings.zen_sync": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zen Sync"
+          }
+        }
+      }
+    },
+    "settings.zen_sync.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync with Zen over Firefox Sync."
+          }
+        }
+      }
+    },
+    "settings.global_site_settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global Site Settings"
+          }
+        }
+      }
+    },
+    "settings.request_desktop": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request desktop site"
+          }
+        }
+      }
+    },
+    "settings.request_desktop.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loads the desktop version of a site when it has one."
+          }
+        }
+      }
+    },
+    "settings.page_zoom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page zoom"
+          }
+        }
+      }
+    },
+    "settings.page_zoom.value": {
+      "comment": "Page zoom level, as a percentage.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d%%"
+          }
+        }
+      }
+    },
+    "settings.link_previews": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link previews"
+          }
+        }
+      }
+    },
+    "settings.link_previews.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Long-press a link to preview the page."
+          }
+        }
+      }
+    },
+    "settings.open_space_links": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open space links in default browser"
+          }
+        }
+      }
+    },
+    "settings.open_space_links.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Links you open from the synced spaces drawer leave Z-Sync."
+          }
+        }
+      }
+    },
+    "settings.footer.version": {
+      "comment": "Short version and build number.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Z-Sync v%@ (%@)"
+          }
+        }
+      }
+    },
+    "settings.footer.credit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Made by Kjell Behrens"
           }
         }
       }

@@ -10,22 +10,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.BuildConfig
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.ui.screens.Legal
+import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
-import de.kjell.zencompanion.ui.theme.ZenListValue
+import de.kjell.zencompanion.ui.theme.ZenType
 
 /** "Feedback": the two links that leave the app. */
 @Composable
@@ -61,9 +63,16 @@ internal fun SettingsFeedbackSection() {
     }
 }
 
-/** "About": release notes and the privacy policy. */
+/**
+ * "About": release notes, the onboarding again, the privacy policy and the
+ * open-source licences.
+ */
 @Composable
-internal fun SettingsAboutSection(onOpenWhatsNew: () -> Unit) {
+internal fun SettingsAboutSection(
+    onOpenWhatsNew: () -> Unit,
+    onOpenOnboarding: () -> Unit,
+    onOpenLicenses: () -> Unit,
+) {
     val context = LocalContext.current
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -74,6 +83,27 @@ internal fun SettingsAboutSection(onOpenWhatsNew: () -> Unit) {
             ZenListItem(
                 headline = stringResource(R.string.settings_whats_new),
                 onClick = onOpenWhatsNew,
+                trailingContent = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+            )
+
+            // Onboarding — the first-run screens again, as a reminder. It
+            // changes nothing: no account, pages, spaces or seen flag.
+            ZenListItem(
+                headline = stringResource(R.string.settings_onboarding),
+                onClick = onOpenOnboarding,
+                leadingContent = {
+                    Icon(
+                        imageVector = Icons.Outlined.Map,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                    )
+                },
                 trailingContent = {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
@@ -94,44 +124,115 @@ internal fun SettingsAboutSection(onOpenWhatsNew: () -> Unit) {
                 },
             )
 
-            // App Version
             ZenListItem(
-                headline = stringResource(R.string.settings_version),
-                trailingContent = { ZenListValue(BuildConfig.VERSION_NAME) },
+                headline = stringResource(R.string.settings_licenses),
+                onClick = onOpenLicenses,
+                trailingContent = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
             )
         }
     }
 }
 
 /**
- * Disclaimer and attributions (icons, bundled block lists). The disclaimer leads: it is the legal
- * notice, so it sits above the attribution and reads one step larger.
+ * Licenses: the open-source components the app ships with, one card each. A
+ * row opens the licence or project page in the browser.
  */
+@Composable
+internal fun SettingsLicensesBody() {
+    val context = LocalContext.current
+
+    Text(
+        text = stringResource(R.string.licenses_intro),
+        style = ZenType.rounded(13, FontWeight.Normal),
+        color = LocalZenColors.current.ink.copy(alpha = 0.55f),
+        modifier = Modifier.padding(start = 4.dp),
+    )
+
+    LicenseCard(
+        label = stringResource(R.string.licenses_zen_icons),
+        detail = stringResource(R.string.licenses_zen_icons_detail),
+        onClick = {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(Legal.mplLicenseURL)),
+                )
+            }
+        },
+    )
+
+    LicenseCard(
+        label = stringResource(R.string.licenses_filter_lists),
+        detail = stringResource(R.string.licenses_filter_lists_detail),
+        onClick = {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(Legal.easylistLicenseURL)),
+                )
+            }
+        },
+    )
+
+    LicenseCard(
+        label = stringResource(R.string.licenses_autoconsent),
+        detail = stringResource(R.string.licenses_autoconsent_detail),
+        onClick = {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(Legal.autoconsentURL)),
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun LicenseCard(label: String, detail: String, onClick: () -> Unit) {
+    ZenListGroup {
+        ZenListItem(
+            headline = label,
+            supportingText = detail,
+            onClick = onClick,
+            trailingContent = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+        )
+    }
+}
+
+/** The quiet credit under the sheet: version and author, nothing else. */
 @Composable
 internal fun SettingsFooter() {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 4.dp),
     ) {
         Text(
-            text = stringResource(R.string.home_disclaimer),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            text = stringResource(
+                R.string.settings_version_footer,
+                BuildConfig.VERSION_NAME,
+                BuildConfig.VERSION_CODE,
+            ),
+            style = ZenType.rounded(11, FontWeight.Normal),
+            color = LocalZenColors.current.ink.copy(alpha = 0.4f),
             textAlign = TextAlign.Center,
         )
         Text(
-            text = stringResource(R.string.home_license_attribution),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            text = stringResource(R.string.home_blocking_attribution),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            text = stringResource(R.string.settings_made_by),
+            style = ZenType.rounded(11, FontWeight.Normal),
+            color = LocalZenColors.current.ink.copy(alpha = 0.4f),
             textAlign = TextAlign.Center,
         )
     }

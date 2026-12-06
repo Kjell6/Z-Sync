@@ -136,13 +136,11 @@ final class BrowserModel {
         snapshot.spaces.indices.contains(displayedIndex) ? snapshot.spaces[displayedIndex].theme : nil
     }
 
-    /// An App Group value wins, otherwise the standard defaults value applies.
-    var alwaysOpenExternally: Bool {
-        let key = PreferenceKeys.alwaysOpenExternally
-        if preferences.hasObject(key, scope: .appGroup) {
-            return preferences.bool(key, scope: .appGroup)
-        }
-        return preferences.bool(key, scope: .standard)
+    /// Links from the spaces drawer go to the default browser. App Group
+    /// first, standard fallback, with the old global switch read once so an
+    /// earlier choice carries over.
+    var openSpaceLinksExternally: Bool {
+        SettingsModel.storedOpenSpaceLinks(in: preferences)
     }
 
     /// How many essentials sit on one grid row. Stored rather than re-read

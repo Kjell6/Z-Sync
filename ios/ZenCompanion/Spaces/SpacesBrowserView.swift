@@ -23,6 +23,9 @@ struct SpacesBrowserView: View {
     var onPresentSignInHelp: () -> Void = {}
     /// The hidden demo unlock behind the card's app mark and title.
     var onDemoTap: () -> Void = {}
+    /// Settings › About asked for the onboarding again. It comes up after the
+    /// sheet is gone, in the same presentation the first launch uses.
+    var onReplayOnboarding: () -> Void = {}
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
@@ -50,6 +53,9 @@ struct SpacesBrowserView: View {
     }
 
     @State private var activeSheet: ActiveSheet?
+    /// Settings › About asked for the onboarding: it is shown once the sheet
+    /// has finished dismissing.
+    @State private var replayOnboardingAfterSettings = false
     /// Once-per-app-version release notes. Marked as presented as soon as the
     /// sheet opens, so a relaunch does not show it again.
     @State private var whatsNew: WhatsNewStore
@@ -98,7 +104,8 @@ struct SpacesBrowserView: View {
         onConsumeIncomingLink: @escaping () -> Void = {},
         onPresentSignIn: @escaping () -> Void = {},
         onPresentSignInHelp: @escaping () -> Void = {},
-        onDemoTap: @escaping () -> Void = {}
+        onDemoTap: @escaping () -> Void = {},
+        onReplayOnboarding: @escaping () -> Void = {}
     ) {
         self.account = account
         self.sessionNotice = sessionNotice
@@ -107,6 +114,7 @@ struct SpacesBrowserView: View {
         self.onPresentSignIn = onPresentSignIn
         self.onPresentSignInHelp = onPresentSignInHelp
         self.onDemoTap = onDemoTap
+        self.onReplayOnboarding = onReplayOnboarding
         _model = State(initialValue: BrowserModel(account: account))
         _whatsNew = State(initialValue: WhatsNewStore())
         // "Open app to: Spaces" is there on the first frame: the drawer must
@@ -490,7 +498,13 @@ struct SpacesBrowserView: View {
         }
         // Keyboard from the mini-browser sheet must not lift the space switcher.
         .ignoresSafeArea(.keyboard)
-        .sheet(item: $activeSheet) { sheet in
+        .sheet(item: $activeSheet, onDismiss: {
+            // About › Onboarding waits for the sheet to be gone, so it is not
+            // shown under one still sliding away.
+            guard replayOnboardingAfterSettings else { return }
+            replayOnboardingAfterSettings = false
+            onReplayOnboarding()
+        }) { sheet in
             switch sheet {
             case .account:
                 SettingsSheet(
@@ -498,7 +512,8 @@ struct SpacesBrowserView: View {
                     loadError: model.loadError,
                     normalTabsCapability: model.snapshot.normalTabsCapability,
                     onEssentialsColumnsChange: { model.setEssentialsColumns($0) },
-                    onSignIn: { onPresentSignIn() }
+                    onSignIn: { onPresentSignIn() },
+                    onReplayOnboarding: { replayOnboardingAfterSettings = true }
                 )
                 // Single detent on purpose: with `[.fraction(0.85), .large]`
                 // the sheet dropped back to the small detent when a page with
@@ -646,11 +661,7 @@ struct SpacesBrowserView: View {
 
     private func openTab(_ tab: ZenTab, in space: ZenSpace) {
         guard let url = URL(string: tab.url) else { return }
-        if model.alwaysOpenExternally {
-            ExternalBrowser.open(url)
-            return
-        }
-        if model.alwaysOpenExternally {
+        if model.openSpaceLinksExternally {
             ExternalBrowser.open(url)
             return
         }

@@ -179,7 +179,8 @@ data class PreferencesState(
     val searchEngine: SearchEngine = SearchEngine.DUCKDUCKGO,
     /** User-defined engines shown after the built-ins in the picker. */
     val customSearchEngines: List<SearchEngine> = emptyList(),
-    val alwaysOpenExternally: Boolean = false,
+    /** Links opened from the synced spaces drawer leave Z-Sync for the default browser. */
+    val openSpaceLinksExternally: Boolean = false,
     /** How many essentials share one grid row: adaptive (default) or a fixed 1-5. */
     val essentialsColumns: EssentialsColumns = EssentialsColumns.AUTOMATIC,
     /** Pinned (default) or normal tab for tabs saved from share/mini browser. */
@@ -216,17 +217,20 @@ interface PreferencesRepository {
     fun load(): PreferencesState
     fun setSearchEngine(engine: SearchEngine)
     fun setCustomSearchEngines(engines: List<SearchEngine>)
-    fun setAlwaysOpenExternally(enabled: Boolean)
+    fun setOpenSpaceLinksExternally(enabled: Boolean)
     fun setEssentialsColumns(columns: EssentialsColumns)
     fun setSaveKind(kind: SaveKind)
     fun setLaunchDestination(destination: LaunchDestination)
     fun setSpacesFullScreen(enabled: Boolean)
-    fun setKeepOnlyChosenPages(enabled: Boolean)
     fun setPeekSpaceTabs(enabled: Boolean)
     fun setKeptPageLifetime(lifetime: KeptPageLifetime)
     fun setForceDark(enabled: Boolean)
     fun setForceDarkSchedule(schedule: ForceDarkSchedule)
-    fun setBrowserMinimalMode(enabled: Boolean)
+    fun setControlsMode(mode: BrowserControlsMode)
+    fun setTabLayout(layout: TabLayout)
+    fun setPageZoom(zoom: Int)
+    fun setRequestDesktopSite(enabled: Boolean)
+    fun setLinkPreviews(enabled: Boolean)
     fun syncSetupHintDismissed(): Boolean
     fun setSyncSetupHintDismissed(dismissed: Boolean)
     fun didRequestReview(): Boolean
@@ -263,7 +267,8 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
     override fun setCustomSearchEngines(engines: List<SearchEngine>) =
         SearchEngines.setCustom(context, engines)
 
-    override fun setAlwaysOpenExternally(enabled: Boolean) = BrowserSettings.set(context, enabled)
+    override fun setOpenSpaceLinksExternally(enabled: Boolean) =
+        BrowserSettings.setOpenSpaceLinksExternally(context, enabled)
 
     override fun setEssentialsColumns(columns: EssentialsColumns) =
         BrowserSettings.setEssentialsColumns(context, columns)
@@ -946,9 +951,9 @@ class AppViewModel(
         _preferences.value = _preferences.value.copy(customSearchEngines = custom, searchEngine = engine)
     }
 
-    fun setAlwaysOpenExternally(enabled: Boolean) {
-        preferencesRepository.setAlwaysOpenExternally(enabled)
-        _preferences.value = _preferences.value.copy(alwaysOpenExternally = enabled)
+    fun setOpenSpaceLinksExternally(enabled: Boolean) {
+        preferencesRepository.setOpenSpaceLinksExternally(enabled)
+        _preferences.value = _preferences.value.copy(openSpaceLinksExternally = enabled)
     }
 
     fun setEssentialsColumns(columns: EssentialsColumns) {

@@ -103,11 +103,16 @@ struct WhatsNewStore {
         (PreferenceKeys.didArmReviewPrompt, .standard),
         (PreferenceKeys.didRequestReview, .standard),
         (PreferenceKeys.selectedSearchEngine, .standard),
-        (PreferenceKeys.alwaysOpenExternally, .standard),
+        // The global "Open tabs in default browser" key, replaced by
+        // `openSpaceLinksExternally`; kept as a footprint of an older store.
+        ("always_open_links_externally", .standard),
         (PreferenceKeys.saveKind, .standard),
         (PreferenceKeys.toolbarPlacement, .standard),
         (PreferenceKeys.openIntoSearch, .standard),
         (PreferenceKeys.launchDestination, .standard),
+        // "Keep only chosen pages" was removed; the key stays a sign an
+        // older store was in use before that choice went.
+        ("keep_only_chosen_pages", .standard),
         (PreferenceKeys.essentialsColumns, .standard),
         (PreferenceKeys.lastSpaceId, .appGroup),
         ("spacesCacheTime", .appGroup)

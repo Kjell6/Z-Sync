@@ -13,8 +13,6 @@
     <string name="demo_account_caption">Demonstration mode</string>
     <string name="demo_exit">Exit sample data</string>
     <string name="demo_logo_hint">App icon</string>
-    <string name="home_license_attribution">Icons from Zen Browser under MPL 2.0.</string>
-    <string name="home_blocking_attribution">Ad and tracker lists from EasyList under CC BY-SA 3.0. Cookie banner handling from DuckDuckGo autoconsent under MPL 2.0.</string>
 
     <string name="legal_privacy">Privacy Policy</string>
     <string name="legal_feedback">Ideas &amp; Bug Reports</string>
@@ -132,6 +130,13 @@
     <string name="send_tab_hint_many_other">%1$d pages opened from other devices</string>
 
     <string name="settings_title">Settings</string>
+    <string name="settings_zen_sync">Zen Sync</string>
+    <string name="settings_zen_sync_subtitle">Sync with Zen over Firefox Sync.</string>
+    <string name="settings_controls">Controls</string>
+    <string name="settings_controls_standard">Standard</string>
+    <string name="settings_controls_minimal">Minimal</string>
+    <string name="settings_tabs">Tabs</string>
+    <string name="settings_archive_section">Archive</string>
     <string name="settings_search_engine">Search Engine</string>
     <string name="settings_search_engine_add_action">Add custom search engine</string>
     <string name="settings_search_engine_add_title">Add Search Engine</string>
@@ -189,10 +194,15 @@
     <string name="settings_launch_destination_spaces">Spaces</string>
     <string name="settings_spaces_full_screen">Show spaces full screen</string>
     <string name="settings_about_section">About</string>
-    <string name="settings_browser_section">Browser</string>
-    <string name="settings_search">Search</string>
-    <string name="settings_pages_tabs">Pages &amp; tabs</string>
-    <string name="settings_privacy_blocking">Privacy &amp; blocking</string>
+    <string name="settings_browsing_section">Browsing</string>
+    <string name="settings_sync_section">Sync</string>
+    <string name="settings_spaces_section">Spaces</string>
+    <string name="settings_display_section">Display</string>
+    <string name="settings_links_section">Links</string>
+    <string name="settings_global_site_settings">Global Site Settings</string>
+    <string name="settings_licenses">Licenses</string>
+    <string name="settings_privacy_blocking">Privacy &amp; Blocking</string>
+    <string name="settings_onboarding">Onboarding</string>
     <string name="settings_translation">Translation</string>
     <string name="settings_translation_target">Translate into</string>
     <string name="settings_translation_phone_language">Phone language (%1$s)</string>
@@ -201,7 +211,15 @@
     <string name="settings_website_data_section">Website data</string>
     <string name="settings_layout_section">Layout</string>
     <string name="settings_feedback_section">Feedback</string>
-    <string name="settings_version">Version</string>
+    <string name="settings_version_footer">Z-Sync v%1$s (%2$d)</string>
+    <string name="settings_made_by">Made by Kjell Behrens</string>
+    <string name="licenses_intro">Open-source components this app is built with.</string>
+    <string name="licenses_zen_icons">Zen Browser icons</string>
+    <string name="licenses_zen_icons_detail">MPL 2.0 · Toolbar and interface icons.</string>
+    <string name="licenses_filter_lists">EasyList and EasyPrivacy</string>
+    <string name="licenses_filter_lists_detail">CC BY-SA 3.0 · Ad and tracker filter lists.</string>
+    <string name="licenses_autoconsent">DuckDuckGo autoconsent</string>
+    <string name="licenses_autoconsent_detail">MPL 2.0 · Cookie banner handling.</string>
     <string name="settings_whats_new">What\'s New</string>
     <string name="settings_sign_out_dialog_title">Sign out?</string>
     <string name="settings_sign_out_dialog_message">Are you sure you want to sign out of your Mozilla account?</string>

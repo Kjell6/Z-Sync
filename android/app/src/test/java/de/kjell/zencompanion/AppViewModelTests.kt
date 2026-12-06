@@ -1123,8 +1123,8 @@ private class FakePreferencesRepository : PreferencesRepository {
         state = state.copy(customSearchEngines = engines)
     }
 
-    override fun setAlwaysOpenExternally(enabled: Boolean) {
-        state = state.copy(alwaysOpenExternally = enabled)
+    override fun setOpenSpaceLinksExternally(enabled: Boolean) {
+        state = state.copy(openSpaceLinksExternally = enabled)
     }
 
     override fun setEssentialsColumns(columns: EssentialsColumns) {

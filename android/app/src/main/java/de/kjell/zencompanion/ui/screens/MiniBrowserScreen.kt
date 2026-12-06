@@ -1,5 +1,6 @@
 package de.kjell.zencompanion.ui.screens
 
+import androidx.compose.material3.FilledTonalIconButton
 import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.AppLoadClock
@@ -2253,6 +2254,20 @@ private fun BrowserPageScreen(
 
             // The open menu owns the screen, as on iOS: the page behind it takes
             // no touches, and a touch anywhere outside the bar closes the menu.
+            // The sheet's scrim dims the page only: the bars sit above it,
+            // untouched, as when the menu is closed.
+            val menuScrim by animateFloatAsState(
+                targetValue = if (state.menuExpanded) 1f else 0f,
+                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                label = "menuScrim",
+            )
+            if (menuScrim > 0f) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f * menuScrim)),
+                )
+            }
             if (state.menuExpanded) {
                 Box(
                     Modifier
@@ -2943,24 +2958,22 @@ private fun BoxScope.PageKeyboardDone(
     onClick: () -> Unit,
 ) {
     val zen = LocalZenColors.current
-    Surface(
+    FilledTonalIconButton(
         onClick = onClick,
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = zen.lift,
+            contentColor = zen.ink,
+        ),
         modifier = Modifier
             .align(Alignment.BottomEnd)
             .padding(end = 20.dp, bottom = bottomInset)
             .size(44.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = zen.lift,
-        border = liftBorder(),
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = Icons.Outlined.Check,
-                contentDescription = stringResource(R.string.common_done),
-                tint = zen.ink,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Icon(
+            imageVector = Icons.Outlined.Check,
+            contentDescription = stringResource(R.string.common_done),
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

@@ -1,5 +1,7 @@
 package de.kjell.zencompanion.share
 
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -433,23 +435,19 @@ private fun SendToDeviceButton(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalZenColors.current
-    Surface(
+    FilledTonalIconButton(
         onClick = onClick,
         enabled = enabled,
-        shape = CircleShape,
-        color = colors.lift,
-        border = liftBorder(),
-        modifier = modifier
-            .size(40.dp)
-            .alpha(if (enabled) 1f else 0.55f),
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = colors.lift,
+            contentColor = colors.ink,
+        ),
+        modifier = modifier.size(40.dp),
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = Icons.Outlined.Devices,
-                contentDescription = stringResource(R.string.send_tab_title),
-                tint = colors.ink,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Icon(
+            imageVector = Icons.Outlined.Devices,
+            contentDescription = stringResource(R.string.send_tab_title),
+            modifier = Modifier.size(20.dp),
+        )
     }
 }

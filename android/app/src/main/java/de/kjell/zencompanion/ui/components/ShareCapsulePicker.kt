@@ -1,5 +1,8 @@
 package de.kjell.zencompanion.ui.components
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -69,23 +72,20 @@ internal fun ShareCapsulePicker(
 ) {
     val colors = LocalZenColors.current
     Box(modifier) {
-        Surface(
+        FilledTonalButton(
             onClick = {
                 onMenuWillOpen()
                 onSpaceMenuOpenChange(true)
             },
             enabled = enabled,
-            shape = Capsule,
-            color = colors.lift,
-            border = liftBorder(),
-            modifier = Modifier
-                .padding(top = 28.dp)
-                .alpha(if (enabled) 1f else 0.55f),
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = colors.lift,
+                contentColor = colors.ink,
+            ),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
+            modifier = Modifier.padding(top = 28.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 // Changing destinations animates with spring (+ CLOCK_TICK haptic).
                 AnimatedContent(
                     targetState = selected,

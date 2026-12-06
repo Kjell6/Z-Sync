@@ -20,6 +20,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -412,9 +414,25 @@ internal fun MiniBrowserBar(
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // The open menu is a native Material modal sheet: it floats over the
-        // page with its own scrim, and Site Settings is its second page.
-        if (state.menuExpanded) {
+        // The open menu is a Material sheet that rests on the bars, as on
+        // iOS: the address bar and the dock stay below it and keep working.
+        // It grows up out of them; Site Settings is its second page.
+        AnimatedVisibility(
+            visible = state.menuExpanded,
+            modifier = Modifier.weight(1f, fill = false).padding(bottom = RowGap),
+            enter = fadeIn(animationSpec = motion.fastEffectsSpec()) +
+                scaleIn(
+                    initialScale = 0.9f,
+                    transformOrigin = TransformOrigin(0.5f, 1f),
+                    animationSpec = motion.fastSpatialSpec(),
+                ),
+            exit = fadeOut(animationSpec = motion.fastEffectsSpec()) +
+                scaleOut(
+                    targetScale = 0.95f,
+                    transformOrigin = TransformOrigin(0.5f, 1f),
+                    animationSpec = motion.fastEffectsSpec(),
+                ),
+        ) {
             BrowserPageMenu(
                 state = state,
                 viewModel = viewModel,

@@ -4,6 +4,17 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -98,7 +109,6 @@ import de.kjell.zencompanion.ui.components.LocalChromeGlass
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
-import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.ZenLayout
 
 /** How long the menu's two pages take to cross-fade. */
@@ -115,6 +125,7 @@ private val AdsAndTrackers = listOf(BlockCategory.ADS, BlockCategory.TRACKERS)
  * `ListItem`, every picker a `DropdownMenu`; the app's own theme colors and
  * shapes carry over, the custom glass menu chrome does not.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BrowserPageMenu(
     state: MiniBrowserViewModel.State,
@@ -146,17 +157,32 @@ internal fun BrowserPageMenu(
     /** Minimal mode: the upper row's navigation, last and nearest the bar. */
     minimalNav: (@Composable () -> Unit)? = null,
 ) {
-    ZenSheet(
-        onDismiss = onDismiss,
-        skipPartiallyExpanded = true,
-        // The grouped ground, so the list segments stand off the sheet the
-        // same way the Settings groups do.
-        containerColor = LocalZenColors.current.grouped,
-        // On Site Settings, Back is the page's own: it returns to the menu
-        // instead of dismissing the whole sheet. Drag-down and the scrim still
-        // dismiss, as on every sheet.
-        dismissOnBackPress = !(state.menuSiteSettings && host != null),
+    // A sheet that sits on the browser's own bars instead of covering them,
+    // as on iOS: the address bar and the dock stay below it, unchanged and
+    // usable. Drag the handle down, tap outside or press Back to close it.
+    val density = LocalDensity.current
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val dismissDistance = with(density) { 96.dp.toPx() }
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = LocalZenColors.current.grouped,
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .padding(horizontal = 8.dp)
+            .fillMaxWidth()
+            .graphicsLayer { translationY = dragOffset }
+            .draggable(
+                orientation = Orientation.Vertical,
+                state = rememberDraggableState { delta ->
+                    dragOffset = (dragOffset + delta).coerceAtLeast(0f)
+                },
+                onDragStopped = {
+                    if (dragOffset > dismissDistance) onDismiss() else dragOffset = 0f
+                },
+            ),
     ) {
+      Column {
+        BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
         BackHandler(enabled = state.menuSiteSettings && host != null) {
             onBackToMenu()
         }
@@ -171,7 +197,7 @@ internal fun BrowserPageMenu(
                     .widthIn(max = ZenLayout.MaxContentWidth + 32.dp)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+                    .padding(start = 8.dp, end = 8.dp, top = 0.dp, bottom = 8.dp),
             ) {
                 Crossfade(
                     targetState = state.menuSiteSettings && host != null,
@@ -217,6 +243,7 @@ internal fun BrowserPageMenu(
             }
         }
         }
+      }
     }
 }
 

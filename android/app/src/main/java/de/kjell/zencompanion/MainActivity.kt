@@ -655,6 +655,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         if (peek != null) {
             SpacePeekScrim(
                 shown = peekShown,
+                depth = if (peekFromSpace) 0.35f else 0.6f,
                 onTap = { peekCloseRequest += 1 },
             )
         }

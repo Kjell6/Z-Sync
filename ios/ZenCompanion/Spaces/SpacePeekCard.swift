@@ -13,10 +13,13 @@ enum SpacePeekExit {
 struct SpacePeekScrim: View {
     let shown: Bool
     let exit: SpacePeekExit?
+    /// How dark the dim gets. A long-pressed link's page sinks further back
+    /// than the spaces do, so the card reads as the one thing in front.
+    var depth: Double = 0.35
     var onTap: () -> Void
 
     var body: some View {
-        Color.black.opacity(0.35)
+        Color.black.opacity(depth)
             .opacity(shown && exit == nil ? 1 : 0)
             .ignoresSafeArea()
             .contentShape(Rectangle())
@@ -176,7 +179,7 @@ private struct LinkPeekLayer: View {
 
     var body: some View {
         ZStack {
-            SpacePeekScrim(shown: shown, exit: exit) {
+            SpacePeekScrim(shown: shown, exit: exit, depth: 0.6) {
                 closeRequests += 1
             }
 

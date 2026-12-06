@@ -131,11 +131,13 @@ private val PeekButtonGap = 12.dp
 /**
  * The dim behind a preview card, over the whole screen and under the browser
  * card, so the gaps beside the browser strip's rounded corners are dimmed too.
+ * [depth] is how dark it gets: a long-pressed link's page sinks further back
+ * than the spaces do, so the card reads as the one thing in front.
  */
 @Composable
-fun SpacePeekScrim(shown: Boolean, onTap: () -> Unit) {
+fun SpacePeekScrim(shown: Boolean, depth: Float = 0.35f, onTap: () -> Unit) {
     val alpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (shown) 0.35f else 0f,
+        targetValue = if (shown) depth else 0f,
         animationSpec = tween(200),
         label = "peekScrim",
     )

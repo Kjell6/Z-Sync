@@ -393,6 +393,38 @@ final class MiniBrowserModelTests: XCTestCase {
         XCTAssertEqual(MiniBrowserTools.zoomPercentLabel(model.pageZoom), "50%")
     }
 
+    func testPageZoomStepsToTheNextTenPercentLevel() {
+        // A settings level between two rungs steps onto the next one, in
+        // either direction, so both buttons move by the same ten percent.
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(0.85, up: true), 0.9, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(0.85, up: false), 0.8, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(0.75, up: true), 0.8, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(0.75, up: false), 0.7, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(1.15, up: true), 1.2, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(1.15, up: false), 1.1, accuracy: 0.001)
+
+        // A level already on the ladder moves one whole rung.
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(1.0, up: true), 1.1, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(1.0, up: false), 0.9, accuracy: 0.001)
+
+        // The ends stay inside the browser's limits.
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(2.0, up: true), 2.0, accuracy: 0.001)
+        XCTAssertEqual(MiniBrowserTools.steppedZoom(0.5, up: false), 0.5, accuracy: 0.001)
+    }
+
+    /// The page menu's buttons step from whatever level the settings gave the
+    /// page, not only from 100 %.
+    func testZoomButtonsStepFromASettingsLevel() {
+        let (model, _) = makeModel(initialURL: nil)
+        model.applyPageZoomSetting(0.85)
+
+        model.zoomIn()
+        XCTAssertEqual(model.pageZoom, 0.9, accuracy: 0.001)
+
+        model.zoomOut()
+        XCTAssertEqual(model.pageZoom, 0.8, accuracy: 0.001)
+    }
+
     func testZoomReadoutResetsToOneHundredPercent() {
         let (model, _) = makeModel(initialURL: nil)
         XCTAssertFalse(model.canResetZoom)

@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URI
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /// Page zoom steps for the mini browser, mirrored from `MiniBrowserTools` on
@@ -48,11 +50,24 @@ object MiniBrowserZoom {
         return (min.coerceAtLeast(max.coerceAtMost(stepped)) * 100f).roundToInt() / 100f
     }
 
-    fun percentLabel(value: Float): String = "${(clamped(value) * 100).roundToInt()}%"
+    // The label reads the zoom that is really on the page: a global setting
+    // such as 115% is not rounded to this menu's own 10% steps.
+    fun percentLabel(value: Float): String = "${(value * 100).roundToInt()}%"
 
     fun canZoomIn(value: Float): Boolean = clamped(value) < max - 0.001f
     fun canZoomOut(value: Float): Boolean = clamped(value) > min + 0.001f
-    fun canReset(value: Float): Boolean = kotlin.math.abs(clamped(value) - default) > 0.001f
+    fun canReset(value: Float): Boolean = kotlin.math.abs(value - default) > 0.001f
+
+    /**
+     * The next 10% step from [value], up or down. A page can sit off this
+     * ladder, at a Settings level such as 115%: zooming in from there goes to
+     * the next ladder value up (120%), not 10 points along (125%).
+     */
+    fun stepped(value: Float, up: Boolean): Float {
+        val units = value / step
+        val target = if (up) floor(units + 0.001f) + 1f else ceil(units - 0.001f) - 1f
+        return (min.coerceAtLeast(max.coerceAtMost(target * step)) * 100f).roundToInt() / 100f
+    }
 }
 
 /**
@@ -99,6 +114,10 @@ class MiniBrowserViewModel(
     private val readerParseDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** Whether an account can take a save; asked each time, so a sign-out lands. */
     private val isSignedIn: () -> Boolean = { true },
+    /** The Settings default a new page starts with. */
+    private val initialDesktopSite: Boolean = false,
+    /** The Settings page zoom a new page starts at, 1.0 = 100%. */
+    private val initialPageZoom: Float = MiniBrowserZoom.default,
 ) : ViewModel() {
 
     private var initialUrl: String? = initialUrl
@@ -134,7 +153,7 @@ class MiniBrowserViewModel(
         /** Reading view of the current page, or null for the page itself. */
         val readerArticle: ReaderArticle? = null,
         val readerLoading: Boolean = false,
-        /** Session-only desktop request; applied to the WebView. */
+        /** Desktop request for this page; starts from the Settings default. */
         val requestsDesktopSite: Boolean = false,
         /** 1.0 = 100%. Always inside [MiniBrowserZoom] limits. */
         val pageZoom: Float = MiniBrowserZoom.default,
@@ -174,6 +193,8 @@ class MiniBrowserViewModel(
             addressText = TextFieldValue(displayHost(initialUrl)),
             pinnedDestination = PinDestination(spaceId = currentSpaceId),
             saveKind = repository.saveKind(),
+            requestsDesktopSite = initialDesktopSite,
+            pageZoom = initialPageZoom,
         ),
     )
     val state: StateFlow<State> = _state
@@ -793,14 +814,37 @@ class MiniBrowserViewModel(
         _state.update { it.copy(requestsDesktopSite = next) }
     }
 
+    /**
+     * The Settings default changed from [previous] to [next]: a page still on
+     * the previous value was following it and moves along; a page the reader
+     * toggled on its own keeps that choice.
+     */
+    fun applyGlobalDesktopSite(previous: Boolean, next: Boolean) {
+        _state.update { state ->
+            BrowserDefaults.desktopSiteFollowing(previous, next, state.requestsDesktopSite)
+                ?.let { state.copy(requestsDesktopSite = it) } ?: state
+        }
+    }
+
+    /**
+     * The Settings page zoom changed from [previous] to [next]: same rule as
+     * [applyGlobalDesktopSite], so a page zoomed from its own menu keeps its
+     * zoom.
+     */
+    fun applyGlobalPageZoom(previous: Float, next: Float) {
+        val zoom = MiniBrowserZoom.min.coerceAtLeast(MiniBrowserZoom.max.coerceAtMost(next))
+        _state.update { state ->
+            BrowserDefaults.pageZoomFollowing(previous, zoom, state.pageZoom)
+                ?.let { state.copy(pageZoom = it) } ?: state
+        }
+    }
+
     fun zoomIn() {
-        val next = MiniBrowserZoom.clamped(_state.value.pageZoom + MiniBrowserZoom.step)
-        _state.update { it.copy(pageZoom = next) }
+        _state.update { it.copy(pageZoom = MiniBrowserZoom.stepped(it.pageZoom, up = true)) }
     }
 
     fun zoomOut() {
-        val next = MiniBrowserZoom.clamped(_state.value.pageZoom - MiniBrowserZoom.step)
-        _state.update { it.copy(pageZoom = next) }
+        _state.update { it.copy(pageZoom = MiniBrowserZoom.stepped(it.pageZoom, up = false)) }
     }
 
     /** Back to 100%, the way a browser resets its zoom. */

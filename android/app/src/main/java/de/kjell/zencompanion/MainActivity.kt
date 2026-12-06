@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import de.kjell.zencompanion.review.PlayInAppReview
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.AppViewModel
+import de.kjell.zencompanion.ui.browser.BrowserDefaults
 import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
 import de.kjell.zencompanion.ui.browser.PeekOrigin
@@ -78,6 +79,7 @@ import de.kjell.zencompanion.ui.sheets.SignInHelpSheet
 import de.kjell.zencompanion.ui.sheets.SyncedActivityContent
 import de.kjell.zencompanion.ui.sheets.WhatsNewSheet
 import de.kjell.zencompanion.ui.sheets.ContentBlockingSetupScreen
+import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.OnboardingStore
@@ -235,7 +237,21 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 (BuildConfig.DEBUG && (context as? Activity)?.intent?.getBooleanExtra("showOnboarding", false) == true),
         )
     }
+    // The Settings row shows the same screens again: it must not count as the
+    // first run, so finishing it leaves the "seen" flag untouched.
+    var onboardingFromSettings by rememberSaveable { mutableStateOf(false) }
     val pages = remember { BrowserPages.shared(context, viewModel.browserRepository) }
+    // The Settings zoom and desktop default for every page opened from now on.
+    // Keyed, so they are written only when they change, and in a LaunchedEffect
+    // rather than in composition: the first page of a launch opens from an
+    // effect too, after this one.
+    val defaultPageZoom = BrowserDefaults.pageZoom(preferences.pageZoom)
+    LaunchedEffect(preferences.requestDesktopSite, defaultPageZoom) {
+        pages.updateDisplayDefaults(
+            desktopSite = preferences.requestDesktopSite,
+            pageZoom = defaultPageZoom,
+        )
+    }
     /** The short line after tabs arrived from another device. */
     var sendHint by remember { mutableStateOf<de.kjell.zencompanion.ui.sendtab.SendTabHint?>(null) }
     // The open pages, observed rather than read off the flow: the cold start
@@ -284,6 +300,28 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // The browser's pin path follows the account, including a sign-out that
     // happened while a page stayed open.
     SideEffect { pages.setSignedIn(signedIn) }
+
+    // A display setting changed: the pages already open follow it, but only
+    // the ones still on the old value — a page the reader zoomed or toggled
+    // from its own menu keeps that choice. The values the pages were last
+    // told about start at today's, so a fresh composition (an activity
+    // recreated by dark mode or a font change) moves nothing.
+    val appliedDesktopSite = remember { mutableStateOf(preferences.requestDesktopSite) }
+    val appliedPageZoom = remember { mutableStateOf(defaultPageZoom) }
+    LaunchedEffect(preferences.requestDesktopSite) {
+        val previous = appliedDesktopSite.value
+        appliedDesktopSite.value = preferences.requestDesktopSite
+        if (previous != preferences.requestDesktopSite) {
+            pages.applyDesktopSiteToOpenPages(previous, preferences.requestDesktopSite)
+        }
+    }
+    LaunchedEffect(defaultPageZoom) {
+        val previous = appliedPageZoom.value
+        appliedPageZoom.value = defaultPageZoom
+        if (kotlin.math.abs(previous - defaultPageZoom) > 0.001f) {
+            pages.applyPageZoomToOpenPages(previous, defaultPageZoom)
+        }
+    }
 
     // Android 12 and later: a fullscreen video over the page makes leaving the
     // app enter Picture in Picture. On older versions `onUserLeaveHint` asks.
@@ -334,14 +372,18 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         openedFromSpace: Boolean = false,
         fromAnotherApp: Boolean = false,
     ) {
-        // A link another app handed over always opens here: sending it out
-        // again would hand it straight back once Z-Sync is the default browser.
-        // For the same reason the setting is ignored (and hidden in Settings)
-        // while Z-Sync holds the browser role; it applies again once it doesn't.
+        // "Open space links in default browser" is about the spaces drawer: only
+        // a tab opened there leaves. A link another app handed over opens here
+        // instead, since sending it out again would hand it straight back once
+        // Z-Sync is the default browser, and so does a tab sent from another
+        // device. While Z-Sync holds the browser role the option has no effect
+        // (the system would only return the link to Z-Sync), so it is ignored
+        // then; the Settings row stays as it is and applies again once it doesn't.
         if (
+            openedFromSpace &&
             !fromAnotherApp &&
             url != null &&
-            preferences.alwaysOpenExternally &&
+            preferences.openSpaceLinksExternally &&
             !DefaultBrowser.isDefault(context)
         ) {
             openURLExternally(context, url)
@@ -565,7 +607,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 browserRepository = viewModel.browserRepository,
                 forceDark = preferences.forceDark,
                 forceDarkSchedule = preferences.forceDarkSchedule,
-                minimalChrome = preferences.browserMinimalMode,
+                minimalChrome = preferences.controlsMode == BrowserControlsMode.MINIMAL,
+                tabLayout = preferences.tabLayout,
+                linkPreviews = preferences.linkPreviews,
                 sendTabProvider = viewModel.sendTabProvider,
                 onDismiss = {},
                 onOpenSettings = { showSettings = true },
@@ -612,7 +656,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         if (showOnboarding) {
             OnboardingScreen(
                 onFinish = {
-                    onboardingStore.markCompleted()
+                    if (!onboardingFromSettings) onboardingStore.markCompleted()
+                    onboardingFromSettings = false
                     showOnboarding = false
                 },
             )
@@ -636,6 +681,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 stripWidth = if (peekFromSpace) widthDp - travelDp else 0.dp,
                 forceDark = preferences.forceDark,
                 forceDarkSchedule = preferences.forceDarkSchedule,
+                linkPreviews = preferences.linkPreviews,
                 closeRequest = peekCloseRequest,
                 openLabelRes = if (peekFromSpace) {
                     R.string.browser_open_as_page
@@ -689,17 +735,20 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onSetSearchEngine = { viewModel.setSearchEngine(it) },
             onAddSearchEngine = { name, template -> viewModel.addSearchEngine(name, template) },
             onDeleteSearchEngine = { viewModel.deleteSearchEngine(it) },
-            onSetAlwaysOpenExternally = { viewModel.setAlwaysOpenExternally(it) },
+            onSetOpenSpaceLinksExternally = { viewModel.setOpenSpaceLinksExternally(it) },
             onSetEssentialsColumns = { viewModel.setEssentialsColumns(it) },
             onSetSaveKind = { viewModel.setSaveKind(it) },
             onSetLaunchDestination = { viewModel.setLaunchDestination(it) },
             onSetSpacesFullScreen = { viewModel.setSpacesFullScreen(it) },
-            onSetKeepOnlyChosenPages = { viewModel.setKeepOnlyChosenPages(it) },
             onSetPeekSpaceTabs = { viewModel.setPeekSpaceTabs(it) },
             onSetKeptPageLifetime = { viewModel.setKeptPageLifetime(it) },
             onSetForceDark = { viewModel.setForceDark(it) },
             onSetForceDarkSchedule = { viewModel.setForceDarkSchedule(it) },
-            onSetBrowserMinimalMode = { viewModel.setBrowserMinimalMode(it) },
+            onSetControlsMode = { viewModel.setControlsMode(it) },
+            onSetTabLayout = { viewModel.setTabLayout(it) },
+            onSetPageZoom = { viewModel.setPageZoom(it) },
+            onSetRequestDesktopSite = { viewModel.setRequestDesktopSite(it) },
+            onSetLinkPreviews = { viewModel.setLinkPreviews(it) },
             onClearWebsiteData = { de.kjell.zencompanion.ui.browser.clearBrowserWebsiteData(context) },
             onSignOut = {
                 showSettings = false
@@ -712,6 +761,13 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onOpenWhatsNew = {
                 showSettings = false
                 viewModel.openWhatsNew()
+            },
+            onOpenOnboarding = {
+                // The sheet goes first: the onboarding is the whole screen and
+                // the reader lands back on the browser once it is done.
+                showSettings = false
+                onboardingFromSettings = true
+                showOnboarding = true
             },
             onDone = { showSettings = false },
         )

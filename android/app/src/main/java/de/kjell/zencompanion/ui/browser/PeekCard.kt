@@ -166,6 +166,8 @@ fun SpacePeekOverlay(
     /** Darken the previewed page through Dark Reader, like the browser does. */
     forceDark: Boolean,
     forceDarkSchedule: ForceDarkSchedule,
+    /** A long press on a link previews it; off falls back to the plain menu. */
+    linkPreviews: Boolean = true,
     /** Bumped to ask for the close animation (a tap on the scrim or Back). */
     closeRequest: Int,
     /** "Open as page" for a space's tab, "Open here" for a link. */
@@ -383,8 +385,13 @@ fun SpacePeekOverlay(
                         initialUrl = state.currentUrl.ifEmpty { peek.startUrl },
                         privateProfile = peek.privateProfile,
                         isAddressFocused = false,
-                        desktopSite = false,
-                        pageZoom = MiniBrowserZoom.default,
+                        // A preview is a page too: the Settings default and
+                        // zoom apply to it as they do to every page.
+                        desktopSite = state.requestsDesktopSite,
+                        pageZoom = state.pageZoom,
+                        // "Link previews" off offers the plain link menu here
+                        // too: the card must not nest a second preview.
+                        linkPreviews = linkPreviews,
                         pageThemeColor = state.siteThemeColor,
                         savedHistory = { null },
                         takePopup = { null },

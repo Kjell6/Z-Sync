@@ -111,6 +111,11 @@ internal fun MiniBrowserWebView(
     desktopSite: Boolean,
     /** 1.0 = 100%. Page zoom for the page's document. */
     pageZoom: Float,
+    /**
+     * A long press on a link previews it in the browser. Off, the WebView's
+     * own link context menu answers instead.
+     */
+    linkPreviews: Boolean = true,
     /** The page's own colour: the pull indicator has to sit on it and contrast. */
     pageThemeColor: Color?,
     /** The back and forward list to come back to, if the page has one. */
@@ -216,6 +221,8 @@ internal fun MiniBrowserWebView(
     val blockedRedirect by rememberUpdatedState(onBlockedRedirect)
     val externalAppRequested by rememberUpdatedState(onExternalAppRequested)
     val hitLongPress by rememberUpdatedState(onHitLongPress)
+    // A switch flipped in Settings reaches a long press on a page already up.
+    val linkPreviewsLive by rememberUpdatedState(linkPreviews)
     val pullRefresh by rememberUpdatedState(onPullRefresh)
     val webViewReleased by rememberUpdatedState(onWebViewReleased)
     val translationMessage by rememberUpdatedState(onTranslationMessage)
@@ -962,6 +969,10 @@ internal fun MiniBrowserWebView(
                     val hit = hitTestResult
                     when (hit.type) {
                         WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
+                            // A link under the finger. The screen shows the peek
+                            // card when previews are on and the plain link menu
+                            // when they are off; the WebView's own text menu
+                            // never comes up for a press on a link.
                             val link = tappedLinkUrl(hit.type, hit.extra)
                                 ?: return@setOnLongClickListener false
                             hitLongPress(BrowserHitMenu(link = link))
@@ -979,8 +990,18 @@ internal fun MiniBrowserWebView(
                         }
                         WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
                             // The hit test reports the image; the link has to be asked for.
-                            // Both come back together, so one menu carries link and image.
                             val image = hit.extra?.trim()?.takeIf { it.isNotEmpty() }
+                            if (!linkPreviewsLive) {
+                                // With previews off the press offers the image's
+                                // own actions only. Without any, the WebView's
+                                // own link menu takes it rather than the press
+                                // being swallowed.
+                                val menu = BrowserHitMenu(image = image)
+                                if (!menu.hasImageActions) return@setOnLongClickListener false
+                                hitLongPress(menu)
+                                return@setOnLongClickListener true
+                            }
+                            // Both come back together, so one menu carries link and image.
                             val answer = Handler(Looper.getMainLooper()) { message ->
                                 val menu = BrowserHitMenu(
                                     link = sameTabUrl(message.data.getString("url")),
@@ -1024,9 +1045,17 @@ internal fun MiniBrowserWebView(
                     )
                 }
 
-                // Before the first load, which happens ahead of `update`.
+                // Before the first load, which happens ahead of `update`: the
+                // first document already has the zoom and, in desktop mode, the
+                // desktop user agent and viewport, so it never loads twice.
                 consent.sync(this, blocker, consentBundle, runNow = false)
                 forceDarkSlot.sync(this, forceDark, forceDarkActive)
+                pageZoomSlot.sync(this, pageZoom)
+                desktopViewport.sync(this, desktopSite)
+                val stockUserAgent = tag as? String
+                if (desktopSite && stockUserAgent != null) {
+                    settings.userAgentString = DesktopUserAgent
+                }
                 val loadTarget = formatBrowserInput(initialUrl ?: "")
                 if (!canLoad) {
                     // Nothing: see above.

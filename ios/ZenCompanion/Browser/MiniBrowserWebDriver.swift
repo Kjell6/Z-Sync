@@ -187,6 +187,8 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.uiDelegate = driver
         webView.allowsBackForwardNavigationGestures = true
         webView.isFindInteractionEnabled = true
+        // The reader's "Link previews" setting: off means no system peek.
+        webView.allowsLinkPreview = model.linkPreviewsEnabled
         webView.isOpaque = false
         // Sites with a dark look show it in private pages, like the chrome, and
         // while "Force dark mode" darkens regardless of the device.
@@ -282,8 +284,50 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
         completionHandler: @escaping (UIContextMenuConfiguration?) -> Void
     ) {
+        // Previews off: no card over the page, but the link still answers with
+        // its own actions. Anything but a web link keeps WebKit's behaviour.
+        guard let model else {
+            completionHandler(nil)
+            return
+        }
+        if !model.linkPreviewsEnabled {
+            guard let url = BrowserNavigationPolicy.sameTabURL(elementInfo.linkURL) else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(
+                UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+                    let open = UIAction(
+                        title: String(localized: "browser.open_in_new_page"),
+                        image: UIImage(systemName: "plus.square.on.square")
+                    ) { _ in
+                        MainActor.assumeIsolated {
+                            model.host?.openInNewPage(url, from: model)
+                        }
+                    }
+                    let copy = UIAction(
+                        title: String(localized: "browser.copy_link"),
+                        image: UIImage(systemName: "link")
+                    ) { _ in
+                        MainActor.assumeIsolated {
+                            model.copyLink(url)
+                        }
+                    }
+                    let share = UIAction(
+                        title: String(localized: "browser.share"),
+                        image: UIImage(systemName: "square.and.arrow.up")
+                    ) { _ in
+                        MainActor.assumeIsolated {
+                            model.presentShare(link: url)
+                        }
+                    }
+                    return UIMenu(children: [open, copy, share])
+                }
+            )
+            return
+        }
         guard let url = BrowserNavigationPolicy.sameTabURL(elementInfo.linkURL),
-              let model, let host = model.host else {
+              let host = model.host else {
             completionHandler(nil)
             return
         }

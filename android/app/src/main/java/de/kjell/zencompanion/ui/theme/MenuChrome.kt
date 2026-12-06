@@ -15,8 +15,10 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.DropdownMenuPopupPositionProvider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorPosition
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MenuItemColors
 import androidx.compose.material3.MenuItemShapes
@@ -34,8 +36,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 /**
@@ -55,6 +64,8 @@ internal fun ZenMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Where the popup opens; the row's own corner by default. */
+    positionProvider: DropdownMenuPopupPositionProvider? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // A menu is placed once, at the anchor it was opened from. A turn or a
@@ -73,6 +84,8 @@ internal fun ZenMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
+        popupPositionProvider = positionProvider
+            ?: MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below),
     ) {
         // Unlike DropdownMenu, the popup does not scroll by itself: a long
         // list (a space with many folders) must still reach its last row.
@@ -94,6 +107,49 @@ internal fun ZenMenu(
 
 /** Room the scrolling menu leaves for its groups' shadows. */
 private val MenuShadowRoom = 6.dp
+
+/**
+ * The menu's placement at its row: its top at the anchor's bottom end and its
+ * end edge at the anchor's, slid up just far enough to stay inside the window
+ * when there is not room below.
+ *
+ * The default provider centres a menu that fits on neither side of its anchor,
+ * so a long list (the page zoom steps) opened far from the top of the screen
+ * landed hundreds of points above the row it belongs to. A list that cannot
+ * fit anywhere keeps its row as its near edge instead, the way Android's own
+ * dropdowns do.
+ */
+@Composable
+internal fun rememberAnchoredMenuPositionProvider(): DropdownMenuPopupPositionProvider {
+    val density = LocalDensity.current
+    return remember(density) { AnchoredMenuPositionProvider(density) }
+}
+
+private class AnchoredMenuPositionProvider(
+    private val density: Density,
+) : DropdownMenuPopupPositionProvider {
+    /** The menu grows out of its top end, where the row's value sits. */
+    override val transformOrigin: TransformOrigin = TransformOrigin(1f, 0f)
+
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val margin = with(density) { MenuEdgeMargin.roundToPx() }
+        val furthestEnd = (windowSize.width - margin - popupContentSize.width)
+            .coerceAtLeast(margin)
+        val x = (anchorBounds.right - popupContentSize.width).coerceIn(margin, furthestEnd)
+        // Below the row when it fits, then as close to it as the window allows.
+        val lowestTop = windowSize.height - margin - popupContentSize.height
+        val y = if (anchorBounds.bottom <= lowestTop) anchorBounds.bottom else lowestTop
+        return IntOffset(x, y.coerceAtLeast(margin))
+    }
+}
+
+/** Air between an anchored menu and the window's edges. */
+private val MenuEdgeMargin = 16.dp
 
 /**
  * A menu group drawn as a flat card instead of the floating Expressive group:

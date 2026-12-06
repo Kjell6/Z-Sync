@@ -1202,6 +1202,67 @@ private fun PageCardMenu(
 }
 
 /**
+ * Long press on a link with link previews off: the link's own actions in a
+ * dialog, the plain menu the preview card stands in for. An image under the
+ * finger keeps its own menu ([ImageMenu]) as it does with previews on.
+ */
+@Composable
+internal fun LinkMenu(
+    menu: BrowserHitMenu,
+    /** Another app claims the link, so the menu offers it. */
+    canOpenInApp: Boolean,
+    onOpenInApp: () -> Unit,
+    onOpenInNewPage: () -> Unit,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(menu.title, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                val linkActionCount = if (canOpenInApp) 4 else 3
+                var linkActionIndex = 0
+                ZenMenuGroup(index = 0, count = 1) {
+                    ZenMenuItem(
+                        text = { Text(stringResource(R.string.browser_open_in_new_page)) },
+                        onClick = onOpenInNewPage,
+                        index = linkActionIndex++,
+                        count = linkActionCount,
+                    )
+                    // The app that claims the link, right below the browser's
+                    // own page: the reader picked this menu on purpose.
+                    if (canOpenInApp) {
+                        ZenMenuItem(
+                            text = { Text(OPEN_IN_APP_LABEL) },
+                            onClick = onOpenInApp,
+                            index = linkActionIndex++,
+                            count = linkActionCount,
+                        )
+                    }
+                    ZenMenuItem(
+                        text = { Text(stringResource(R.string.kept_copy_link)) },
+                        onClick = onCopy,
+                        index = linkActionIndex++,
+                        count = linkActionCount,
+                    )
+                    ZenMenuItem(
+                        text = { Text(stringResource(R.string.browser_share)) },
+                        onClick = onShare,
+                        index = linkActionIndex++,
+                        count = linkActionCount,
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+    )
+}
+
+/**
  * Long press on an image in a page, with no link around it: its own actions in
  * a dialog. A link peeks in the floating card instead.
  */

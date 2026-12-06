@@ -18,21 +18,39 @@ enum MiniBrowserTools {
 
     static func clampedZoom(_ value: Double) -> Double {
         let steps = (value / zoomStep).rounded()
-        let stepped = steps * zoomStep
-        let clamped = min(zoomMax, max(zoomMin, stepped))
+        return plainZoom(steps * zoomStep)
+    }
+
+    /// A zoom inside the browser's limits, without snapping it to the menu's
+    /// 10 % steps. The settings offer levels (85 %, 115 %, 175 %, ...) that
+    /// are not on that grid and must render as themselves.
+    static func plainZoom(_ value: Double) -> Double {
+        let clamped = min(zoomMax, max(zoomMin, value))
         return (clamped * 100).rounded() / 100
     }
 
     static func zoomPercentLabel(_ value: Double) -> String {
-        "\(Int((clampedZoom(value) * 100).rounded()))%"
+        "\(Int((plainZoom(value) * 100).rounded()))%"
+    }
+
+    /// The next level on the menu's 10 % ladder in [direction], whatever the
+    /// page sits on now. A settings level between two rungs (85 %, 115 %, ...)
+    /// steps onto the next one (90 % / 80 %, 120 % / 110 %), so both buttons
+    /// always move by the same rung. The ends clamp to the browser's limits.
+    static func steppedZoom(_ value: Double, up: Bool) -> Double {
+        let percent = Int((plainZoom(value) * 100).rounded())
+        // Integer division floors, which is the rung below; the ones above and
+        // below the value are the neighbouring multiples of ten.
+        let rung = up ? (percent / 10 + 1) * 10 : ((percent - 1) / 10) * 10
+        return plainZoom(Double(rung) / 100)
     }
 
     static func canZoomIn(_ value: Double) -> Bool {
-        clampedZoom(value) < zoomMax - 0.001
+        plainZoom(value) < zoomMax - 0.001
     }
 
     static func canZoomOut(_ value: Double) -> Bool {
-        clampedZoom(value) > zoomMin + 0.001
+        plainZoom(value) > zoomMin + 0.001
     }
 
 }
@@ -99,6 +117,53 @@ enum MiniBrowserRefresh {
         case .some(false): return UIColor(white: 0.22, alpha: 1)
         case .none: return UIColor(white: 0.55, alpha: 1)
         }
+    }
+}
+
+/// The reader's "Page zoom" setting: the zoom every page loads at, as a
+/// percentage of the page's own size. A page's menu still changes its zoom
+/// for that page alone.
+@MainActor
+enum PageZoomSetting {
+    /// The stored level as a zoom factor (1.0 = 100%). A missing or no longer
+    /// offered level reads as 100%, the same as the settings sheet does.
+    static func zoom(percent: Int) -> Double {
+        SettingsModel.pageZoomLevels.contains(percent)
+            ? Double(percent) / 100
+            : MiniBrowserTools.defaultZoom
+    }
+
+    /// The zoom the stored setting asks for.
+    static func stored(in preferences: PreferencesStoring) -> Double {
+        guard let raw = preferences.string(PreferenceKeys.pageZoom, scope: .standard),
+              let percent = Int(raw) else {
+            return MiniBrowserTools.defaultZoom
+        }
+        return zoom(percent: percent)
+    }
+
+    /// The zoom a page should move to when the global level changes from
+    /// [previousGlobal] to [newGlobal], or nil when the page keeps its own.
+    /// Only a page still sitting on the old global level was following it; a
+    /// page the reader zoomed from its own menu has an override to keep.
+    static func zoom(
+        following previousGlobal: Double,
+        to newGlobal: Double,
+        page: Double
+    ) -> Double? {
+        guard abs(page - previousGlobal) <= 0.001 else { return nil }
+        return newGlobal
+    }
+}
+
+/// The reader's "Link previews" setting. On when nothing is stored, so both
+/// a fresh install and an upgrade keep the long-press preview.
+@MainActor
+enum LinkPreviewsSetting {
+    static func enabled(in preferences: PreferencesStoring) -> Bool {
+        preferences.hasObject(PreferenceKeys.linkPreviews, scope: .standard)
+            ? preferences.bool(PreferenceKeys.linkPreviews, scope: .standard)
+            : true
     }
 }
 
@@ -696,6 +761,10 @@ final class MiniBrowserModel {
         self.translation.onFailure = { [weak self] failure, language in
             self?.showTranslationFailure(failure, language: language)
         }
+        // The settings decide where a new page starts. The page menu still
+        // changes either for this page alone.
+        pageZoom = PageZoomSetting.stored(in: preferences)
+        requestsDesktopSite = preferences.bool(PreferenceKeys.requestDesktopSite, scope: .standard)
     }
 
     /// The persisted "save shared tabs as" choice. AppGroup first, standard
@@ -1215,6 +1284,16 @@ final class MiniBrowserModel {
         applyPageZoom()
     }
 
+    /// The reader's Page zoom setting, applied to a page it still governs.
+    /// The level is taken as it is, never snapped to the menu's 10 % steps:
+    /// 85 % renders at 85 %, as the settings sheet shows it.
+    func applyPageZoomSetting(_ value: Double) {
+        let next = MiniBrowserTools.plainZoom(value)
+        guard abs(next - pageZoom) > 0.001 else { return }
+        pageZoom = next
+        applyPageZoom()
+    }
+
     // MARK: - Page translation
 
     /// Apple's translation runs on the device and needs iOS 18. It is offered
@@ -1391,13 +1470,13 @@ final class MiniBrowserModel {
 
     func zoomIn() {
         guard canZoomIn else { return }
-        setPageZoom(pageZoom + MiniBrowserTools.zoomStep)
+        applyPageZoomSetting(MiniBrowserTools.steppedZoom(pageZoom, up: true))
         haptics.selectionChanged()
     }
 
     func zoomOut() {
         guard canZoomOut else { return }
-        setPageZoom(pageZoom - MiniBrowserTools.zoomStep)
+        applyPageZoomSetting(MiniBrowserTools.steppedZoom(pageZoom, up: false))
         haptics.selectionChanged()
     }
 
@@ -1482,6 +1561,31 @@ final class MiniBrowserModel {
         return true
     }
 
+    /// Copies a link the page's context menu offers, not only this page's own
+    /// address.
+    func copyLink(_ url: URL) {
+        UIPasteboard.general.url = url
+        haptics.selectionChanged()
+    }
+
+    /// The system share sheet for one link, from a long press: the page's own
+    /// share also offers Print, which a link has no form of.
+    func presentShare(link url: URL) {
+        guard let presenter = BrowserDownloads.topViewController() else { return }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX,
+                y: presenter.view.bounds.maxY - 80,
+                width: 1,
+                height: 1
+            )
+            popover.permittedArrowDirections = .down
+        }
+        presenter.present(sheet, animated: true)
+    }
+
     /// Keeps WebKit's desktop mode aligned with the model. Called again when
     /// the web view is (re)attached.
     func applyWebpagePreferences() {
@@ -1493,6 +1597,18 @@ final class MiniBrowserModel {
         webView.customUserAgent = requestsDesktopSite
             ? BrowserNavigationPolicy.desktopUserAgent(systemVersion: UIDevice.current.systemVersion)
             : nil
+    }
+
+    /// The reader's "Link previews" setting, live: a long press on a link
+    /// previews the page only while it is on. Read each time, so a change in
+    /// Settings reaches a page that is already open.
+    var linkPreviewsEnabled: Bool { LinkPreviewsSetting.enabled(in: preferences) }
+
+    /// Keeps WebKit's own link preview in step with the setting. The browser's
+    /// peek is gated where the long press is answered (see
+    /// `MiniBrowserWebDriver`); this takes away the system's thumbnail too.
+    func applyLinkPreviewSetting() {
+        webView?.allowsLinkPreview = linkPreviewsEnabled
     }
 
     /// Puts the current zoom into the loaded document. A new document starts

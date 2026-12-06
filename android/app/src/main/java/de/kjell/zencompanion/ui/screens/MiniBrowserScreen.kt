@@ -18,6 +18,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.inputmethod.InputMethodManager
@@ -193,7 +194,9 @@ import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.components.ChromeGlassLook
 import de.kjell.zencompanion.ui.components.GlassBackdrop
 import de.kjell.zencompanion.ui.components.LocalChromeGlass
+import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
+import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
@@ -271,8 +274,12 @@ fun MiniBrowserScreen(
     forceDark: Boolean,
     /** Always, or only while the device is dark. */
     forceDarkSchedule: ForceDarkSchedule,
-    /** Minimal mode: the page keeps only the dock, with the rest in the menu. */
+    /** Minimal controls: the page keeps only the dock, with the rest in the menu. */
     minimalChrome: Boolean = false,
+    /** How the open pages are arranged: the app switcher or a two-column grid. */
+    tabLayout: TabLayout = TabLayout.APP_SWITCHER,
+    /** A long press on a link previews it; off falls back to the plain menu. */
+    linkPreviews: Boolean = true,
     /** Sends the current page to another device of this account. */
     sendTabProvider: SendTabProvider,
     /** The browser goes with nothing left on screen. */
@@ -930,6 +937,7 @@ fun MiniBrowserScreen(
                     forceDark = forceDark,
                     forceDarkSchedule = forceDarkSchedule,
                     minimalChrome = minimalChrome,
+                    linkPreviews = linkPreviews,
                     sendTabProvider = sendTabProvider,
                     chromeAlpha = { chromeAlpha.value },
                     // A new page flies in on its own color, not on its way there.
@@ -1990,6 +1998,7 @@ private fun BrowserPageScreen(
                         consentBundle = consentBundle,
                         forceDark = forceDark,
                         forceDarkSchedule = forceDarkSchedule,
+                        linkPreviews = linkPreviews,
                         onActiveScroll = onPageScroll,
                         onActivePageStarted = {
                             barHidden = false
@@ -1998,7 +2007,9 @@ private fun BrowserPageScreen(
                         },
                         onHitLongPress = { menu ->
                             val link = menu.link
-                            if (link != null) {
+                            // With previews off the press is the plain link
+                            // menu, not the peek card.
+                            if (link != null && linkPreviews) {
                                 Haptics.perform(context, Haptics.Kind.LONG_PRESS)
                                 pages.peekLink(link, session)
                             } else {
@@ -2436,42 +2447,84 @@ private fun BrowserPageScreen(
     }
 
     hitMenu?.let { menu ->
-        // Only an image without a link reaches here: a long-pressed link peeks.
-        ImageMenu(
-            menu = menu,
-            onSaveImage = {
-                hitMenu = null
-                val image = menu.image
-                val view = webView
-                if (image != null && view != null) {
-                    // Chosen by the reader, so it goes straight to Downloads with
-                    // the same notices a page's own download gets.
-                    requests.forSession(session).download(
-                        view,
-                        BrowserDownload(
-                            url = image,
-                            userAgent = view.settings.userAgentString,
-                            contentDisposition = null,
-                            mimeType = null,
-                            referer = downloadReferrer(effectiveUrl, image),
-                            cookies = if (session.isPrivate) PrivateBrowsing.cookies(view) else null,
-                        ),
-                    )
-                }
-            },
-            onOpenImageInNewPage = {
-                hitMenu = null
-                menu.image?.let { image ->
+        // The image actions, shared by both menus: a link that wraps an image
+        // offers them below the link's own group.
+        val saveImage: () -> Unit = {
+            hitMenu = null
+            val image = menu.image
+            val view = webView
+            if (image != null && view != null) {
+                // Chosen by the reader, so it goes straight to Downloads with
+                // the same notices a page's own download gets.
+                requests.forSession(session).download(
+                    view,
+                    BrowserDownload(
+                        url = image,
+                        userAgent = view.settings.userAgentString,
+                        contentDisposition = null,
+                        mimeType = null,
+                        referer = downloadReferrer(effectiveUrl, image),
+                        cookies = if (session.isPrivate) PrivateBrowsing.cookies(view) else null,
+                    ),
+                )
+            }
+        }
+        val openImageInNewPage: () -> Unit = {
+            hitMenu = null
+            menu.image?.let { image ->
+                pages.capture(session)
+                pages.open(image, openerId = session.id)
+            }
+        }
+        val copyImage: () -> Unit = {
+            hitMenu = null
+            menu.image?.let { copyLink(context, it) }
+        }
+
+        if (menu.link != null) {
+            // Link previews are off: the plain link menu stands in for the
+            // peek card, with the link's own actions.
+            val link = menu.link
+            // A web link another app claims (an app link) offers that app, but
+            // only when the reader asks for it from this menu. From Android 11
+            // on the system finds the app when asked to open it, so every web
+            // link offers it; a link no app takes says so then.
+            val canOpenInApp = remember(link) {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ||
+                    nonBrowserApp(context, Uri.parse(link)) != null
+            }
+            LinkMenu(
+                menu = menu,
+                canOpenInApp = canOpenInApp,
+                onOpenInApp = {
+                    hitMenu = null
+                    if (!openURLInApp(context, Uri.parse(link))) viewModel.onLinkUnavailable()
+                },
+                onOpenInNewPage = {
+                    hitMenu = null
                     pages.capture(session)
-                    pages.open(image, openerId = session.id)
-                }
-            },
-            onCopyImage = {
-                hitMenu = null
-                menu.image?.let { copyLink(context, it) }
-            },
-            onDismiss = { hitMenu = null },
-        )
+                    pages.open(link, openerId = session.id)
+                },
+                onCopy = {
+                    hitMenu = null
+                    copyLink(context, link)
+                },
+                onShare = {
+                    hitMenu = null
+                    shareUrl(context, link, "")
+                },
+                onDismiss = { hitMenu = null },
+            )
+        } else {
+            // An image without a link: only its own actions.
+            ImageMenu(
+                menu = menu,
+                onSaveImage = saveImage,
+                onOpenImageInNewPage = openImageInNewPage,
+                onCopyImage = copyImage,
+                onDismiss = { hitMenu = null },
+            )
+        }
     }
 
     sendTarget?.let { target ->
@@ -2548,6 +2601,8 @@ private fun PageStack(
     consentBundle: String?,
     forceDark: Boolean,
     forceDarkSchedule: ForceDarkSchedule,
+    /** A long press on a link previews it; off falls back to the plain menu. */
+    linkPreviews: Boolean,
     onActiveScroll: (scrollY: Int, userDriven: Boolean) -> Unit,
     onActivePageStarted: () -> Unit,
     onHitLongPress: (BrowserHitMenu) -> Unit,
@@ -2649,6 +2704,7 @@ private fun PageStack(
                         isAddressFocused = state.isAddressFocused,
                         desktopSite = state.requestsDesktopSite,
                         pageZoom = state.pageZoom,
+                        linkPreviews = linkPreviews,
                         pageThemeColor = state.siteThemeColor,
                         savedHistory = { pages.takeHistory(session) },
                         takePopup = { session.pendingPopup.also { session.pendingPopup = null } },

@@ -401,6 +401,10 @@ class BrowserPages(
     /** Whether the app has an account right now: no pin path runs without one. */
     private var signedIn: Boolean = true
 
+    /** The Settings defaults a page made from now on starts with. */
+    private var desktopSiteDefault: Boolean = false
+    private var pageZoomDefault: Float = MiniBrowserZoom.default
+
     /** Told when a page's WebView goes, so the files it was reading end too. */
     var onPageLeft: ((String) -> Unit)? = null
 
@@ -431,6 +435,29 @@ class BrowserPages(
         this.signedIn = signedIn
     }
 
+    /**
+     * The Settings display defaults for pages opened from now on. A setting
+     * that changes while pages are open reaches them through
+     * [applyDesktopSiteToOpenPages] and [applyPageZoomToOpenPages], which move
+     * only the pages still following the old value.
+     */
+    fun updateDisplayDefaults(desktopSite: Boolean, pageZoom: Float) {
+        desktopSiteDefault = desktopSite
+        pageZoomDefault = pageZoom
+    }
+
+    /** "Request desktop site" changed: pages still on [previous] follow [next]. */
+    fun applyDesktopSiteToOpenPages(previous: Boolean, next: Boolean) {
+        sessions.values.forEach { it.viewModel.applyGlobalDesktopSite(previous, next) }
+        peek?.viewModel?.applyGlobalDesktopSite(previous, next)
+    }
+
+    /** The global page zoom changed: pages still on [previous] follow [next]. */
+    fun applyPageZoomToOpenPages(previous: Float, next: Float) {
+        sessions.values.forEach { it.viewModel.applyGlobalPageZoom(previous, next) }
+        peek?.viewModel?.applyGlobalPageZoom(previous, next)
+    }
+
     /** The spaces a pin can go to, as the browser opens. */
     fun updateSpaces(spaces: List<ZenSpaces.ZenSpace>, currentSpaceId: String) {
         this.spaces = spaces
@@ -453,6 +480,8 @@ class BrowserPages(
             spaces = spaces,
             currentSpaceId = currentSpaceId,
             isSignedIn = { signedIn },
+            initialDesktopSite = desktopSiteDefault,
+            initialPageZoom = pageZoomDefault,
         )
         val id = page.id
         viewModel.onPageChange = { url, title -> store.update(id, url, title) }
@@ -564,6 +593,8 @@ class BrowserPages(
             spaces = spaces,
             currentSpaceId = currentSpaceId,
             isSignedIn = { signedIn },
+            initialDesktopSite = desktopSiteDefault,
+            initialPageZoom = pageZoomDefault,
         )
         val session = PageSession(id, viewModel, url, translationFactory, translationScope)
         session.opensWithSearch = false

@@ -33,6 +33,21 @@ class MiniBrowserZoomTests {
     }
 
     @Test
+    fun aStepFromOffTheLadderGoesToTheNextLadderValue() {
+        // Settings offers 115% and 85%, which are not on this menu's ladder.
+        assertEquals(1.2f, MiniBrowserZoom.stepped(1.15f, up = true), 0.001f)
+        assertEquals(1.1f, MiniBrowserZoom.stepped(1.15f, up = false), 0.001f)
+        assertEquals(0.9f, MiniBrowserZoom.stepped(0.85f, up = true), 0.001f)
+        assertEquals(0.8f, MiniBrowserZoom.stepped(0.85f, up = false), 0.001f)
+        // On the ladder it moves one step.
+        assertEquals(1.3f, MiniBrowserZoom.stepped(1.2f, up = true), 0.001f)
+        assertEquals(1.1f, MiniBrowserZoom.stepped(1.2f, up = false), 0.001f)
+        // And it stays inside the menu's own range.
+        assertEquals(2f, MiniBrowserZoom.stepped(2f, up = true), 0.001f)
+        assertEquals(0.5f, MiniBrowserZoom.stepped(0.5f, up = false), 0.001f)
+    }
+
+    @Test
     fun scriptZoomsTheRootElement() {
         assertTrue(PageZoomScript.source(1.1f).contains("root.style.zoom = '1.10';"))
         assertTrue(PageZoomScript.source(0.5f).contains("root.style.zoom = '0.50';"))

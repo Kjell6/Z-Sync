@@ -20,6 +20,9 @@ enum PreferenceKeys {
     /// A tab tapped inside a space floats as a preview card over the spaces.
     static let peekSpaceTabs = "peek_space_tabs"
     static let saveKind = "save_kind"
+    /// Which bookmarks the page shows: this app's own or Zen's. Written to
+    /// both stores so the Share Extension sees the same choice.
+    static let bookmarksSource = "bookmarksSource"
     /// No longer a setting; kept so `WhatsNew` still recognises an older store.
     static let toolbarPlacement = "toolbar_placement"
     /// Older launch choice; read once to migrate into `launchDestination`.

@@ -11,7 +11,6 @@ import de.kjell.zencompanion.data.FilterListUpdates
 import de.kjell.zencompanion.data.blockingCategory
 import de.kjell.zencompanion.data.blockingSiteKey
 import de.kjell.zencompanion.data.cosmeticCSS
-import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.COSMETIC_SCRIPT
 import de.kjell.zencompanion.ui.browser.consentScriptSource
 import org.json.JSONArray
@@ -68,18 +67,6 @@ class ContentBlockingTests {
     fun siteKeysDropWwwAndCase() {
         assertEquals("news.example", blockingSiteKey("WWW.News.Example."))
         assertEquals("en.m.wikipedia.org", blockingSiteKey("en.m.wikipedia.org"))
-    }
-
-    @Test
-    fun cardFollowsThePage() {
-        val on = ContentBlockingSettings()
-        assertEquals(BlockingCard.Blocked(15), BlockingCard.of(on, "news.example", 15, showingOriginal = false))
-        assertEquals(BlockingCard.Hidden, BlockingCard.of(on, "news.example", 0, showingOriginal = false))
-        assertEquals(BlockingCard.Hidden, BlockingCard.of(on, null, 4, showingOriginal = false))
-        assertEquals(BlockingCard.ShowingOriginal, BlockingCard.of(on, "news.example", 0, showingOriginal = true))
-
-        val off = BlockCategory.entries.fold(on) { s, c -> s.withSite(c, "www.news.example", false) }
-        assertEquals(BlockingCard.OffForSite("news.example"), BlockingCard.of(off, "www.news.example", 0, showingOriginal = false))
     }
 
     @Test

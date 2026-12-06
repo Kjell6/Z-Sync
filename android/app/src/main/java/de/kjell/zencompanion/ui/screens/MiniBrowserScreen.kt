@@ -21,6 +21,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.inputmethod.InputMethodManager
+import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -1576,10 +1577,16 @@ private fun BrowserPageScreen(
      * Reload the page, remembering where the reader was: the reloaded document
      * may otherwise land somewhere else. The bar's button and a page pull share
      * this path, and a fresh load takes the error panel away with it.
+     *
+     * [bypassCache] is the long press' Hard Reload: this one load skips the
+     * cache, so the document and its files come from the network. The page's
+     * WebView goes back to its normal cache once the load finishes. Cookies and
+     * the page's storage are untouched.
      */
-    fun reloadPage() {
+    fun reloadPage(bypassCache: Boolean = false) {
         webView?.let { view ->
             session.reloadScroll = view.scrollY
+            if (bypassCache) view.settings.cacheMode = WebSettings.LOAD_NO_CACHE
             view.reload()
         }
     }
@@ -1992,7 +1999,7 @@ private fun BrowserPageScreen(
                                 hitMenu = menu
                             }
                         },
-                        onPullRefresh = ::reloadPage,
+                        onPullRefresh = { reloadPage() },
                     )
 
                     if (state.readerArticle != null) {
@@ -2304,8 +2311,20 @@ private fun BrowserPageScreen(
                         canPin = signedIn && allSpaces.isNotEmpty() && state.pageError == null,
                         onBack = { webView?.goBack() },
                         onForward = { webView?.goForward() },
-                        onReload = ::reloadPage,
+                        onReload = { reloadPage() },
                         onStop = { webView?.stopLoading() },
+                        onHardReload = { reloadPage(bypassCache = true) },
+                        onReloadWithoutBlocking = {
+                            if (effectiveUrl.isNotEmpty()) {
+                                // The page is loaded once as the site made it.
+                                // Blocking comes back on by itself when the
+                                // page is left: the blocker forgets the
+                                // original page at the next site's start.
+                                blocker.restoreOriginal(effectiveUrl)
+                                viewModel.onShowingOriginalChange(true)
+                                session.blockingReload++
+                            }
+                        },
                         onCopyLink = {
                             if (effectiveUrl.isNotEmpty()) {
                                 copyLink(context, effectiveUrl)

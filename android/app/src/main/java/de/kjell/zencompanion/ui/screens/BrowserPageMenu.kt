@@ -65,6 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -546,12 +547,15 @@ private fun SiteSettingsPage(
 /** One flat card of rows, in the app's Material shapes and colors. */
 @Composable
 private fun SheetGroup(content: @Composable ColumnScope.() -> Unit) {
+    val shape = MaterialTheme.shapes.extraLarge
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        Column(content = content)
+        // The rows' presses run edge to edge: the group clips them to its own
+        // corner, so the first and last row never square off its rounded ends.
+        Column(modifier = Modifier.clip(shape), content = content)
     }
 }
 
@@ -664,13 +668,16 @@ private fun RowScope.MenuTile(
     onClick: () -> Unit,
     enabled: Boolean = true,
 ) {
+    val shape = MaterialTheme.shapes.extraLarge
     Surface(
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier
             .weight(1f)
-            .heightIn(min = MenuTileMinHeight),
-        shape = MaterialTheme.shapes.extraLarge,
+            .heightIn(min = MenuTileMinHeight)
+            // The ripple follows the tile's own corner, not its rectangle.
+            .clip(shape),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Column(

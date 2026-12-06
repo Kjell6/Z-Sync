@@ -223,6 +223,8 @@
     <string name="browser_back">Back</string>
     <string name="browser_forward">Forward</string>
     <string name="browser_reload">Reload</string>
+    <string name="browser_reload_hard">Hard Reload</string>
+    <string name="browser_reload_without_blocking">Reload without Blocking</string>
     <string name="browser_stop">Stop</string>
     <string name="browser_clear_search">Clear search</string>
     <string name="browser_complete_suggestion">Use in address field</string>

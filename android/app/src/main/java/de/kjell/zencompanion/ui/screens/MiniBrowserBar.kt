@@ -72,6 +72,9 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.material3.IconButton
@@ -293,6 +296,10 @@ internal fun MiniBrowserBar(
     onForward: () -> Unit,
     onReload: () -> Unit,
     onStop: () -> Unit,
+    /** Long press Reload: bypass the cache for this one load. */
+    onHardReload: () -> Unit,
+    /** Long press Reload: show the page once with blocking off. */
+    onReloadWithoutBlocking: () -> Unit,
     onCopyLink: () -> Unit,
     onFind: () -> Unit,
     onShare: () -> Unit,
@@ -317,6 +324,11 @@ internal fun MiniBrowserBar(
     modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
+    // The temporary bypass only exists where blocking actually runs for the
+    // site: with both switches off for it, there is nothing to show original.
+    val canReloadWithoutBlocking = blockingHost != null &&
+        (blockingSettings.isOn(BlockCategory.ADS, blockingHost) ||
+            blockingSettings.isOn(BlockCategory.TRACKERS, blockingHost))
 
     val motion = MaterialTheme.motionScheme
     // The suggestions and the bar sit on one sheet that is up for as long as
@@ -457,6 +469,18 @@ internal fun MiniBrowserBar(
                                 viewModel.collapseMenu()
                                 onStop()
                             },
+                            onHardReload = {
+                                viewModel.collapseMenu()
+                                onHardReload()
+                            },
+                            onReloadWithoutBlocking = if (canReloadWithoutBlocking) {
+                                {
+                                    viewModel.collapseMenu()
+                                    onReloadWithoutBlocking()
+                                }
+                            } else {
+                                null
+                            },
                             onBeginAddressEdit = onBeginAddressEdit,
                             barColor = barColor,
                             modifier = Modifier.padding(top = RowGap),
@@ -563,6 +587,12 @@ internal fun MiniBrowserBar(
                                 onForward = onForward,
                                 onReload = onReload,
                                 onStop = onStop,
+                                onHardReload = onHardReload,
+                                onReloadWithoutBlocking = if (canReloadWithoutBlocking) {
+                                    onReloadWithoutBlocking
+                                } else {
+                                    null
+                                },
                                 onBeginAddressEdit = onBeginAddressEdit,
                                 barColor = barColor,
                             )
@@ -1095,6 +1125,10 @@ private fun NavBar(
     onForward: () -> Unit,
     onReload: () -> Unit,
     onStop: () -> Unit,
+    /** Long press on Reload: bypass the cache for this one load. */
+    onHardReload: (() -> Unit)? = null,
+    /** Long press on Reload: show the page once with blocking off, or null. */
+    onReloadWithoutBlocking: (() -> Unit)? = null,
     onBeginAddressEdit: () -> Unit,
     barColor: Color,
     modifier: Modifier = Modifier,
@@ -1142,6 +1176,8 @@ private fun NavBar(
             onForward = onForward,
             onReload = onReload,
             onStop = onStop,
+            onHardReload = onHardReload,
+            onReloadWithoutBlocking = onReloadWithoutBlocking,
             onBeginAddressEdit = onBeginAddressEdit,
         )
     }
@@ -1164,6 +1200,8 @@ private fun NavControls(
     onForward: () -> Unit,
     onReload: () -> Unit,
     onStop: () -> Unit,
+    onHardReload: (() -> Unit)? = null,
+    onReloadWithoutBlocking: (() -> Unit)? = null,
     onBeginAddressEdit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1232,6 +1270,8 @@ private fun NavControls(
                 ),
                 enabled = true,
                 onClick = if (isLoading) onStop else onReload,
+                onLongClick = if (isLoading) null else onHardReload,
+                onReloadWithoutBlocking = if (isLoading) null else onReloadWithoutBlocking,
             )
         }
 
@@ -1367,31 +1407,94 @@ private fun connectionDescription(effectiveUrl: String, pageFailed: Boolean): St
     else -> null
 }
 
-/** Icon-only glyph for the navigation bar: no chrome of its own. */
+/**
+ * Icon-only glyph for the navigation bar: no chrome of its own. The ripple is
+ * the platform's own, clipped to the glyph's circle, so no rounded square is
+ * drawn under the icon. A glyph with a long press also opens its menu under
+ * itself; the long press gets the platform's haptic feedback.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NavGlyph(
     icon: ImageVector,
     description: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    /** The glyph's long-press action; null for a glyph without a menu. */
+    onLongClick: (() -> Unit)? = null,
+    /** The menu's second item, only where blocking is on for the site. */
+    onReloadWithoutBlocking: (() -> Unit)? = null,
 ) {
     val zen = LocalZenColors.current
-    IconButton(
-        onClick = onClick,
-        shapes = IconButtonDefaults.shapes(shape = RoundedCornerShape(10.dp)),
-        modifier = Modifier.size(width = 34.dp, height = BarHeight - 12.dp),
-        enabled = enabled,
-        colors = IconButtonDefaults.iconButtonColors(
-            containerColor = Color.Transparent,
-            contentColor = zen.ink.copy(alpha = 0.8f),
-            disabledContentColor = zen.ink.copy(alpha = 0.3f),
-        ),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            modifier = Modifier.size(18.dp),
-        )
+    val contentColor = zen.ink.copy(alpha = 0.8f)
+    if (onLongClick == null) {
+        IconButton(
+            onClick = onClick,
+            shapes = IconButtonDefaults.shapes(shape = CircleShape),
+            modifier = Modifier.size(width = 34.dp, height = BarHeight - 12.dp),
+            enabled = enabled,
+            colors = IconButtonDefaults.iconButtonColors(
+                containerColor = Color.Transparent,
+                contentColor = contentColor,
+                disabledContentColor = zen.ink.copy(alpha = 0.3f),
+            ),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    } else {
+        // A long press needs `combinedClickable`, which a native icon button
+        // does not expose: the same look with the native ripple clipped round.
+        var menuOpen by remember { mutableStateOf(false) }
+        val longPressLabel = stringResource(R.string.browser_reload)
+        Box {
+            Box(
+                modifier = Modifier
+                    .size(width = 34.dp, height = BarHeight - 12.dp)
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = ripple(color = contentColor),
+                        onClick = onClick,
+                        onLongClick = { menuOpen = true },
+                        onLongClickLabel = longPressLabel,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = description,
+                    tint = if (enabled) contentColor else zen.ink.copy(alpha = 0.3f),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.browser_reload_hard)) },
+                    leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onLongClick()
+                    },
+                )
+                if (onReloadWithoutBlocking != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.browser_reload_without_blocking)) },
+                        leadingIcon = { Icon(Icons.Outlined.Shield, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onReloadWithoutBlocking()
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 

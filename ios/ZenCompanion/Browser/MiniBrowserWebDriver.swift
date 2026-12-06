@@ -369,8 +369,8 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         completionHandler(
             UIContextMenuConfiguration(identifier: nil, previewProvider: nil, actionProvider: { _ in nil })
         )
-        // One firm knock as the card leaves the finger.
-        AppServices.haptics.heavyImpact()
+        // No haptic of our own: the system's long press already gave one, and
+        // a second right after it reads as a double tap.
         MainActor.assumeIsolated {
             let point = (webView as? MiniBrowserWebView)?.lastTouchPoint
             host.peekLink(url, from: model, at: point)

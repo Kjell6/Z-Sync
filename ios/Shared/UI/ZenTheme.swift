@@ -4,11 +4,34 @@ import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
 enum Palette {
-    static func coral(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 163 / 255, green: 204 / 255, blue: 198 / 255)
-            : Color(red: 38 / 255, green: 69 / 255, blue: 64 / 255)
+    // MARK: - Accent (the one brand colour)
+    //
+    // Change the brand colour here and nowhere else. Every tinted control
+    // follows it: toggles, checkmarks, selected options, progress spinners,
+    // text-field cursors, the filled primary buttons and the onboarding wash.
+    // Android mirrors these values in `ui/theme/Palette.kt` (`AccentLight`,
+    // `AccentDark`, `OnAccentLight`, `OnAccentDark`); keep the two in step.
+
+    /// The accent in Light Mode: a deep green.
+    static let accentLight = Color(red: 38 / 255, green: 69 / 255, blue: 64 / 255)
+    /// The accent in Dark Mode: a pale green that holds contrast on near-black.
+    static let accentDark = Color(red: 163 / 255, green: 204 / 255, blue: 198 / 255)
+    /// Text and glyphs on a filled accent surface in Light Mode.
+    static let onAccentLight = Color.white
+    /// Text and glyphs on a filled accent surface in Dark Mode.
+    static let onAccentDark = Color.black
+
+    static func accent(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? accentDark : accentLight
     }
+
+    /// Foreground for content placed on a filled `accent` surface (the brand
+    /// capsule, a picked option's dot, a numbered step).
+    static func onAccent(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? onAccentDark : onAccentLight
+    }
+
+    // MARK: - Surfaces and ink
 
     /// The normal surface for chrome and pages: a very light cool white with
     /// the faintest green in it. Sheets use `sheet` below, grouped lists
@@ -76,15 +99,8 @@ enum Palette {
         scheme == .dark ? .white : .black
     }
 
-    /// Foreground for content placed on top of `coral` (the brand capsule):
-    /// white on the dark light-mode brand, black on the light dark-mode brand.
-    /// Both hold AA contrast regardless of what shows through the glass.
-    static func onCoral(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? .black : .white
-    }
-
     /// Labels on a filled `ink` pill. Its own token, not `paper`: the label
-    /// follows the foreground, not the surface. Its values match `onCoral` —
+    /// follows the foreground, not the surface. Its values match `onAccent` —
     /// both sit on a filled pill and use iOS's plain white/black pair.
     static func onInk(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? .black : .white
@@ -399,10 +415,10 @@ struct PrimaryCapsuleButton: View {
         Button(action: action) {
             Text(titleKey)
                 .zenFont(17, weight: .semibold, design: .rounded)
-                .foregroundStyle(Palette.onCoral(scheme))
+                .foregroundStyle(Palette.onAccent(scheme))
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 56)
-                .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: scheme, fill: Palette.coral(scheme)))
+                .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: scheme, fill: Palette.accent(scheme)))
                 .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(LiquidPressButtonStyle())

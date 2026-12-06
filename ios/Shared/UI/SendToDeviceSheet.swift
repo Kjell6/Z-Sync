@@ -128,6 +128,7 @@ final class SendToDeviceModel {
 /// and the sheet closes a moment later.
 struct SendToDeviceSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @State private var model: SendToDeviceModel
     private let onSent: () -> Void
 
@@ -259,7 +260,7 @@ struct SendToDeviceSheet: View {
                 } else if sent {
                     Image(systemName: "checkmark")
                         .fontWeight(.semibold)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(Palette.accent(scheme))
                 }
             }
         }
@@ -306,7 +307,7 @@ struct SendToDeviceContent: View {
             case .loading:
                 ProgressView()
                     .controlSize(.large)
-                    .tint(Palette.coral(scheme))
+                    .tint(Palette.accent(scheme))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 56)
             case .empty:
@@ -402,7 +403,7 @@ private struct SendToDeviceRow: View {
                 } else if sent {
                     Image(systemName: "checkmark")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Palette.coral(scheme))
+                        .foregroundStyle(Palette.accent(scheme))
                 }
             }
             .foregroundStyle(Palette.ink(scheme))
@@ -457,7 +458,7 @@ private struct SendToDeviceStatus: View {
                 Button(action: onAction) {
                     Text(actionLabel)
                         .zenFont(16, weight: .semibold, design: .rounded)
-                        .foregroundStyle(Palette.onCoral(scheme))
+                        .foregroundStyle(Palette.onAccent(scheme))
                         .padding(.horizontal, 24)
                         .padding(.vertical, 12)
                         .background(Palette.ink(scheme), in: Capsule(style: .continuous))

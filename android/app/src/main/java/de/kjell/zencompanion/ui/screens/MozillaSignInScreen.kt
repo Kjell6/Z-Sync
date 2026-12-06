@@ -644,7 +644,7 @@ fun MozillaSignInScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         ZenLoadingIndicator(
-                            color = colors.coral,
+                            color = colors.accent,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(

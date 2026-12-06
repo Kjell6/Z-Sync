@@ -21,16 +21,28 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * Port of `Shared/ZenTheme.swift` `Palette` — paper/ink/coral, never the
- * Material 3 default look. No dynamic color.
+ * Port of `Shared/ZenTheme.swift` `Palette` — surfaces, ink and the one
+ * accent, never the Material 3 default look. No dynamic color.
  */
 
-val Coral = Color(0xFF264540)
-val CoralDark = Color(0xFFA3CCC6)
-/** Ink on the brand green: pure white, the ordinary white-on-dark pairing. Never a surface. */
-val OnBrandLight = Color(0xFFFFFFFF)
-/** Ink on the brand green in dark mode: pure black on the pale green. */
-val OnBrandDark = Color(0xFF000000)
+// ---- Accent (the one brand colour) ----------------------------------------
+// Change the brand colour here and nowhere else. It feeds `ZenColors.accent`
+// and Material's `colorScheme.primary`, so switches, checkmarks, selected
+// options, loading indicators, text-field cursors, the filled primary buttons
+// and the onboarding wash all follow it. iOS mirrors these values in
+// `ios/Shared/UI/ZenTheme.swift` (`Palette.accentLight` …); keep the two in step.
+
+/** The accent in light mode: a deep green. */
+val AccentLight = Color(0xFF264540)
+/** The accent in dark mode: a pale green that holds contrast on near-black. */
+val AccentDark = Color(0xFFA3CCC6)
+/** Text and glyphs on a filled accent surface in light mode. Never a surface. */
+val OnAccentLight = Color(0xFFFFFFFF)
+/** Text and glyphs on a filled accent surface in dark mode. Never a surface. */
+val OnAccentDark = Color(0xFF000000)
+
+// ---- Surfaces and ink -------------------------------------------------------
+
 /** The private page's near-black plate. A surface only, never text or a glyph. */
 val PrivatePageDark = Color(0xFF1F1F1F)
 /** The ground under a space (iOS `Palette.paper`): the near-white a space
@@ -71,7 +83,8 @@ class ZenColors(
     val background: Color,
     val ink: Color,
     val lift: Color,
-    val coral: Color,
+    /** The brand accent; see `AccentLight` / `AccentDark` above. */
+    val accent: Color,
     val isDark: Boolean,
     /** Opaque fill of a plain sheet (What's New, sign-in help, sync setup). */
     val sheet: Color,
@@ -102,11 +115,11 @@ class ZenColors(
 
 fun zenColors(isDark: Boolean): ZenColors = if (isDark) {
     ZenColors(
-        paper = OnBrandDark,
+        paper = OnAccentDark,
         background = BackgroundDark,
         ink = InkDark,
         lift = Color.White.copy(alpha = 0.07f),
-        coral = CoralDark,
+        accent = AccentDark,
         isDark = true,
         sheet = SheetDark,
         grouped = GroupedDark,
@@ -116,11 +129,11 @@ fun zenColors(isDark: Boolean): ZenColors = if (isDark) {
     )
 } else {
     ZenColors(
-        paper = OnBrandLight,
+        paper = OnAccentLight,
         background = BackgroundLight,
         ink = InkLight,
         lift = Color.Black.copy(alpha = 0.06f),
-        coral = Coral,
+        accent = AccentLight,
         isDark = false,
         sheet = SheetLight,
         grouped = GroupedLight,
@@ -162,7 +175,7 @@ fun ZenTheme(
                 background = colors.background,
                 ink = darkInk,
                 lift = colors.lift,
-                coral = colors.coral,
+                accent = colors.accent,
                 isDark = true,
                 sheet = colors.sheet,
                 grouped = colors.grouped,
@@ -184,7 +197,7 @@ fun ZenTheme(
     val animatedBackground by animateColorAsState(targetZen.background, animSpec, label = "background")
     val animatedInk by animateColorAsState(targetZen.ink, animSpec, label = "inkColor")
     val animatedLift by animateColorAsState(targetZen.lift, animSpec, label = "liftColor")
-    val animatedCoral by animateColorAsState(targetZen.coral, animSpec, label = "coralColor")
+    val animatedAccent by animateColorAsState(targetZen.accent, animSpec, label = "accentColor")
     val animatedSheet by animateColorAsState(targetZen.sheet, animSpec, label = "sheetColor")
     val animatedGrouped by animateColorAsState(targetZen.grouped, animSpec, label = "groupedColor")
     val animatedCell by animateColorAsState(targetZen.cell, animSpec, label = "cellColor")
@@ -199,7 +212,7 @@ fun ZenTheme(
             background = animatedBackground,
             ink = animatedInk,
             lift = animatedLift,
-            coral = animatedCoral,
+            accent = animatedAccent,
             isDark = darkTheme,
             sheet = animatedSheet,
             grouped = animatedGrouped,
@@ -211,8 +224,8 @@ fun ZenTheme(
 
     val targetColorScheme = if (darkTheme) {
         darkColorScheme(
-            primary = CoralDark,
-            onPrimary = OnBrandDark,
+            primary = AccentDark,
+            onPrimary = OnAccentDark,
             background = BackgroundDark,
             onBackground = darkInk,
             surface = BackgroundDark,
@@ -226,9 +239,9 @@ fun ZenTheme(
         )
     } else {
         lightColorScheme(
-            primary = Coral,
-            // iOS `onCoral`: plain white, the standard white-on-dark pairing.
-            onPrimary = OnBrandLight,
+            primary = AccentLight,
+            // iOS `onAccent`.
+            onPrimary = OnAccentLight,
             background = BackgroundLight,
             onBackground = InkLight,
             surface = BackgroundLight,

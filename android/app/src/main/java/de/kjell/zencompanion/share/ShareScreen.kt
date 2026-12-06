@@ -127,7 +127,7 @@ fun ShareScreen(
             ) {
             when (phase) {
                 SharePhase.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    ZenLoadingIndicator(color = colors.coral)
+                    ZenLoadingIndicator(color = colors.accent)
                 }
 
                 SharePhase.signedOut -> StatusView(

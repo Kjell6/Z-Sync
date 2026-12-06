@@ -38,7 +38,7 @@ struct MozillaSignInView: View {
                     HStack(spacing: 10) {
                         ProgressView()
                             .controlSize(.small)
-                            .tint(Palette.coral(scheme))
+                            .tint(Palette.accent(scheme))
                         Text("signin.finishing")
                             .zenFont(14, weight: .medium, design: .rounded)
                             .foregroundStyle(Palette.ink(scheme).opacity(0.75))

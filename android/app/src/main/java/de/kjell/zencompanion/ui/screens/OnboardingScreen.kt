@@ -116,7 +116,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
     val sideways = configuration.screenWidthDp > configuration.screenHeightDp &&
         configuration.screenHeightDp < SidewaysMaxHeightDp
 
-    val wash = zen.coral.copy(alpha = if (zen.isDark) 0.16f else 0.09f).compositeOver(zen.background)
+    val wash = zen.accent.copy(alpha = if (zen.isDark) 0.16f else 0.09f).compositeOver(zen.background)
     Box(
         Modifier
             .fillMaxSize()
@@ -370,7 +370,7 @@ private fun SpacesCard(zen: ZenColors) {
             Image(
                 painterResource(R.drawable.zen_leaf),
                 contentDescription = null,
-                colorFilter = ColorFilter.tint(zen.coral),
+                colorFilter = ColorFilter.tint(zen.accent),
                 modifier = Modifier.size(20.dp),
             )
             Text("Personal", color = zen.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -425,7 +425,7 @@ private fun SpaceIcon(zen: ZenColors, icon: Int, active: Boolean) {
     Image(
         painterResource(icon),
         contentDescription = null,
-        colorFilter = ColorFilter.tint(if (active) zen.coral else zen.ink.copy(alpha = 0.3f)),
+        colorFilter = ColorFilter.tint(if (active) zen.accent else zen.ink.copy(alpha = 0.3f)),
         modifier = Modifier.size(18.dp),
     )
 }
@@ -544,7 +544,7 @@ private fun SaveScreen(zen: ZenColors) {
             Image(
                 painterResource(R.drawable.zen_briefcase),
                 contentDescription = null,
-                colorFilter = ColorFilter.tint(zen.coral),
+                colorFilter = ColorFilter.tint(zen.accent),
                 modifier = Modifier.size(18.dp),
             )
             Icon(Icons.Filled.UnfoldMore, null, tint = zen.ink50, modifier = Modifier.size(15.dp))

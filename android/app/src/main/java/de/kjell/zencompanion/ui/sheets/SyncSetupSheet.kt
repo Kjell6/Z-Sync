@@ -156,7 +156,7 @@ private fun SyncSetupStep(number: Int, title: String, body: String) {
             modifier = Modifier
                 .size(26.dp)
                 .clip(CircleShape)
-                .background(colors.coral),
+                .background(colors.accent),
             contentAlignment = Alignment.Center,
         ) {
             Text(

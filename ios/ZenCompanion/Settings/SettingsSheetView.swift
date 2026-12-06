@@ -630,7 +630,7 @@ private struct SearchSettingsPage: View {
                         title: "settings.search_engine.add",
                         systemImage: "plus",
                         scheme: scheme,
-                        color: Palette.coral(scheme)
+                        color: Palette.accent(scheme)
                     ) {
                         EmptyView()
                     }
@@ -652,7 +652,7 @@ private struct SearchSettingsPage: View {
                 HStack(spacing: 12) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Palette.coral(scheme))
+                        .foregroundStyle(Palette.accent(scheme))
                         .frame(width: 20)
                         .opacity(isSelected ? 1 : 0)
                     Text(engine.displayName)
@@ -1204,7 +1204,7 @@ private struct SettingsToggleRow: View {
                 }
             }
         }
-        .tint(Palette.coral(scheme))
+        .tint(Palette.accent(scheme))
         .padding(.horizontal, 16)
         // Same inset as `SettingsRow`: a subtitle makes the row taller, never
         // tighter against the card.
@@ -1270,7 +1270,7 @@ private struct SettingsTitleRow: View {
     }
 }
 
-/// Filled coral with a check when the option is picked, an outlined dot
+/// Filled accent with a check when the option is picked, an outlined dot
 /// otherwise.
 private struct SettingsSelectionDot: View {
     let isSelected: Bool
@@ -1279,10 +1279,10 @@ private struct SettingsSelectionDot: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(isSelected ? Palette.coral(scheme) : Color.clear)
+                .fill(isSelected ? Palette.accent(scheme) : Color.clear)
             Circle()
                 .strokeBorder(
-                    isSelected ? Palette.coral(scheme) : Palette.ink(scheme).opacity(0.3),
+                    isSelected ? Palette.accent(scheme) : Palette.ink(scheme).opacity(0.3),
                     lineWidth: 1.4
                 )
             if isSelected {
@@ -1336,7 +1336,7 @@ private struct PhoneControlsPreview: View {
     let scheme: ColorScheme
 
     var body: some View {
-        let tint = isSelected ? Palette.coral(scheme) : Palette.ink(scheme).opacity(0.6)
+        let tint = isSelected ? Palette.accent(scheme) : Palette.ink(scheme).opacity(0.6)
         ZStack(alignment: .bottom) {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(tint, lineWidth: 1.4)
@@ -1404,7 +1404,7 @@ private struct TabLayoutPreview: View {
                 .fill(Palette.groupedBackground(scheme))
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(
-                    isSelected ? Palette.coral(scheme) : Palette.separator(scheme),
+                    isSelected ? Palette.accent(scheme) : Palette.separator(scheme),
                     lineWidth: isSelected ? 1.2 : 0.5
                 )
 
@@ -1544,7 +1544,7 @@ private struct AddSearchEngineView: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 48)
-                .modifier(DomedFill(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), scheme: scheme, fill: Palette.coral(scheme)))
+                .modifier(DomedFill(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), scheme: scheme, fill: Palette.accent(scheme)))
         }
         .buttonStyle(LiquidPressButtonStyle())
     }

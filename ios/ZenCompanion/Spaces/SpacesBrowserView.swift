@@ -839,7 +839,7 @@ struct SpacesBrowserView: View {
             VStack(spacing: 14) {
                 ProgressView()
                     .controlSize(.large)
-                    .tint(Palette.coral(scheme))
+                    .tint(Palette.accent(scheme))
                 Text("spaces.connecting")
                     .zenFont(15, weight: .medium, design: .rounded)
                     .foregroundStyle(Palette.ink(scheme).opacity(0.6))

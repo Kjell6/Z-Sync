@@ -167,7 +167,7 @@ internal fun BrowserHistoryContent(
                 unfocusedContainerColor = zen.lift,
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
-                cursorColor = zen.coral,
+                cursorColor = zen.accent,
                 focusedTextColor = zen.ink,
                 unfocusedTextColor = zen.ink,
             ),

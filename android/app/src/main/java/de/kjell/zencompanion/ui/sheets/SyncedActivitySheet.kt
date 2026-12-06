@@ -91,7 +91,7 @@ internal fun SyncedActivityContent(
                 unfocusedContainerColor = colors.lift,
                 focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
                 unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                cursorColor = colors.coral,
+                cursorColor = colors.accent,
                 focusedTextColor = colors.ink,
                 unfocusedTextColor = colors.ink,
             ),
@@ -109,7 +109,7 @@ internal fun SyncedActivityContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                ZenLoadingIndicator(color = colors.coral)
+                ZenLoadingIndicator(color = colors.accent)
                 Text(
                     stringResource(R.string.activity_connecting),
                     style = MaterialTheme.typography.bodyMedium,

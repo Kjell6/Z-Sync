@@ -40,6 +40,7 @@ import de.kjell.zencompanion.ui.browser.translation.PageTranslator
 import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.screens.pageHost
 import de.kjell.zencompanion.util.PageTitle
+import de.kjell.zencompanion.util.moveOver
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -1069,7 +1070,7 @@ class BrowserPages(
                 target.parentFile?.mkdirs()
                 val temp = File(target.path + ".tmp")
                 val compressed = temp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 72, it) }
-                compressed && temp.renameTo(target)
+                compressed && temp.moveOver(target)
             }.getOrDefault(false)
         }.invokeOnCompletion {
             launchOnMain {
@@ -1271,7 +1272,7 @@ class BrowserPages(
                 file.parentFile?.mkdirs()
                 val temp = File(file.path + ".tmp")
                 temp.writeBytes(encodeHistory(bundle))
-                temp.renameTo(file)
+                temp.moveOver(file)
             }
         }
 

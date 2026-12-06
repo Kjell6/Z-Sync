@@ -1,6 +1,7 @@
 package de.kjell.zencompanion.data
 
 import android.content.Context
+import de.kjell.zencompanion.util.moveOver
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -209,7 +210,7 @@ object ClosedPages {
         val entries = _entries.value
         runCatching {
             temp.writeText(encode(entries))
-            temp.renameTo(target)
+            temp.moveOver(target)
         }
     }
 

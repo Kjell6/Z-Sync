@@ -2,6 +2,7 @@ package de.kjell.zencompanion.data
 
 import android.content.Context
 import android.net.Uri
+import de.kjell.zencompanion.util.moveOver
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -265,7 +266,7 @@ object BrowserHistory {
         val temp = temporaryFile() ?: return
         runCatching {
             temp.writeText(encode(_visits.value))
-            temp.renameTo(target)
+            temp.moveOver(target)
         }
     }
 

@@ -158,6 +158,7 @@ import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sheets.icon
 import de.kjell.zencompanion.ui.sheets.title
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.chrome
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -721,7 +722,7 @@ private val SuggestionSheetShadow = 18.dp
 @Composable
 private fun Modifier.pane(shape: Shape, pageColor: Color, onGlass: Boolean = false): Modifier =
     // Opaque, unlike the see-through lift: the bar sits right over page text.
-    clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
+    clip(shape).background(LocalZenColors.current.chrome, shape)
 
 /** Height of the chrome's rows, without the air below the dock. */
 internal fun pageBottomBand(navigationInset: Dp, minimal: Boolean = false): Dp =
@@ -1045,7 +1046,7 @@ private fun NewPagePill(width: () -> Float, start: () -> Float) {
             .graphicsLayer { translationX = start() }
             .drawBehind {
                 val radius = CornerRadius(20.dp.toPx())
-                drawRoundRect(zen.lift, size = Size(width(), size.height), cornerRadius = radius)
+                drawRoundRect(zen.chrome, size = Size(width(), size.height), cornerRadius = radius)
             },
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -1083,7 +1084,7 @@ private fun PeekNavBar(peek: PeekBar, modifier: Modifier) {
             onReload = {},
             onStop = {},
             onBeginAddressEdit = {},
-            barColor = zen.lift,
+            barColor = zen.chrome,
         )
     }
 }
@@ -1690,7 +1691,7 @@ internal fun DockButton(
         }
     } else {
         val scheme = MaterialTheme.colorScheme
-        val container = scheme.surfaceContainerHigh
+        val container = LocalZenColors.current.chrome
         val content = scheme.onSurface
         val source = remember { MutableInteractionSource() }
         val pressed by source.collectIsPressedAsState()
@@ -1737,10 +1738,10 @@ internal fun DockButton(
     }
 }
 
-/** The dock's neutral, opaque grey: it floats over the live page. */
+/** The dock's milky chrome fill, opaque: it floats over the live page. */
 @Composable
 private fun dockButtonColors() = IconButtonDefaults.filledTonalIconButtonColors(
-    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    containerColor = LocalZenColors.current.chrome,
     contentColor = MaterialTheme.colorScheme.onSurface,
 )
 

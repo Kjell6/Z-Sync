@@ -30,10 +30,11 @@ import androidx.compose.ui.graphics.Color
 // and the onboarding wash all follow it. iOS mirrors these values in
 // `ios/Shared/UI/ZenTheme.swift` (`Palette.accentLight` …); keep the two in step.
 
-/** The accent in light mode: a deep green. */
-val AccentLight = Color(0xFF264540)
-/** The accent in dark mode: a pale green that holds contrast on near-black. */
-val AccentDark = Color(0xFFA3CCC6)
+/** The accent in light mode: a near-black with the faintest green, so it sits
+ *  with the Nebelwald fog. Green comes from the background only. */
+val AccentLight = Color(0xFF111412)
+/** The accent in dark mode: a near-white, the same trace of green. */
+val AccentDark = Color(0xFFF3F5F4)
 /** Text and glyphs on a filled accent surface in light mode. Never a surface. */
 val OnAccentLight = Color(0xFFFFFFFF)
 /** Text and glyphs on a filled accent surface in dark mode. Never a surface. */
@@ -64,6 +65,12 @@ val InkDark = Color(0xFFFFFFFF)
 /** A tonal tile or button: ink at 6 % / 7 % over whatever is behind (iOS `lift`). */
 val LiftLight = Color.Black.copy(alpha = 0.06f)
 val LiftDark = Color.White.copy(alpha = 0.07f)
+/** The chrome's buttons and bar: dock, gear, address bar. A milky white over
+ *  the fog in light mode and a light veil in dark mode, the colour iOS's
+ *  Liquid Glass buttons come out at over the same fog. Opaque, because the
+ *  bar also sits right over page text (white 70 % / 10 % over the fog). */
+val ChromeLight = Color(0xFFF6F8F7)
+val ChromeDark = Color(0xFF323835)
 /** A hairline the app draws itself (iOS `separator`). */
 val SeparatorLight = Color.Black.copy(alpha = 0.07f)
 val SeparatorDark = Color.White.copy(alpha = 0.08f)
@@ -249,6 +256,9 @@ fun zenColors(isDark: Boolean): ZenColors = if (isDark) {
 }
 
 val LocalZenColors = compositionLocalOf { zenColors(false) }
+
+/** The chrome's button and bar fill; see `ChromeLight` / `ChromeDark`. */
+val ZenColors.chrome: Color get() = if (isDark) ChromeDark else ChromeLight
 
 @Composable
 fun ZenTheme(

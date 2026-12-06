@@ -902,11 +902,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
             // dividers inside it, so the card reads as a list rather than
             // three chips.
             VStack(spacing: 0) {
+                copyRow
+                rowDivider
                 desktopRow
                 rowDivider
                 zoomRow
-                rowDivider
-                copyRow
                 rowDivider
                 readerRow
                 if model.canTranslatePage {

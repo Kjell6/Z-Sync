@@ -268,6 +268,14 @@ private fun MenuPage(
 
         // The page's tools.
         SheetGroup {
+            MenuRow(
+                icon = if (state.copyConfirmed) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                title = stringResource(
+                    if (state.copyConfirmed) R.string.browser_copied else R.string.browser_copy_link,
+                ),
+                onClick = onCopyLink,
+            )
+            MenuDivider()
             ListItem(
                 colors = transparentRow(),
                 modifier = Modifier.toggleable(
@@ -294,14 +302,6 @@ private fun MenuPage(
                         onReset = viewModel::resetPageZoom,
                     )
                 },
-            )
-            MenuDivider()
-            MenuRow(
-                icon = if (state.copyConfirmed) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                title = stringResource(
-                    if (state.copyConfirmed) R.string.browser_copied else R.string.browser_copy_link,
-                ),
-                onClick = onCopyLink,
             )
             MenuDivider()
             val readerTrailing: (@Composable () -> Unit)? = when {

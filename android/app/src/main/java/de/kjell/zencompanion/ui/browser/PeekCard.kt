@@ -73,7 +73,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
-import de.kjell.zencompanion.ui.theme.NebelwaldBackground
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -192,6 +191,11 @@ fun SpacePeekOverlay(
     growsOnOpen: Boolean = false,
     /** The grown card fades off the page that now shows its link. */
     coverFading: Boolean = false,
+    /**
+     * What the card shows until its page has painted: the background of the
+     * page a link was pressed in. Null takes the app's own background.
+     */
+    placeholderColor: Color? = null,
     /** A link long-pressed inside the preview loads there. */
     onPeekLink: (String) -> Unit,
     /** The card and scrim have come in. */
@@ -479,10 +483,10 @@ fun SpacePeekOverlay(
                 // Until the page has painted, the card wears the chrome's own
                 // surface instead of a white sheet, so a dark site never
                 // flashes light on its way in.
-                // Until the page has painted the card shows the tab switcher's
-                // own fog, and the page then dissolves in over it.
+                // Until the page has painted the card wears the background of
+                // the page it came from, and the page then dissolves in over it.
                 if (pageAlpha < 1f) {
-                    NebelwaldBackground(Modifier.matchParentSize())
+                    Box(Modifier.matchParentSize().background(placeholderColor ?: zen.background))
                 }
                 key(peek.webViewGeneration) {
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageAlpha }) {

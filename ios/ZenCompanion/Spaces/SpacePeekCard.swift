@@ -46,6 +46,9 @@ struct SpacePeekOverlay: View {
     /// Opening grows the card over the whole screen instead of fading it:
     /// the page it shows is the page the browser then shows.
     var growsOnOpen = false
+    /// What the card shows until its page has painted: the background of the
+    /// page a link was pressed in, so the card starts as a piece of it.
+    var placeholder: Color = Color(uiColor: .systemBackground)
     /// Shared with the scrim, so the two fade in and out together.
     @Binding var shown: Bool
     @Binding var exit: SpacePeekExit?
@@ -113,6 +116,7 @@ struct SpacePeekOverlay: View {
                 openLabel: openLabel,
                 anchor: unitAnchor,
                 growsOnOpen: growsOnOpen,
+                placeholder: placeholder,
                 shown: $shown,
                 exit: $exit,
                 closeRequest: closeRequest,
@@ -180,6 +184,7 @@ private struct LinkPeekLayer: View {
                 openLabel: "Open here",
                 anchor: pages.peekAnchor,
                 growsOnOpen: true,
+                placeholder: openerBackground,
                 shown: $shown,
                 exit: $exit,
                 closeRequest: closeRequests,
@@ -188,6 +193,14 @@ private struct LinkPeekLayer: View {
             )
             .opacity(coverFading ? 0 : 1)
         }
+    }
+
+    /// The background of the page the link was pressed in.
+    private var openerBackground: Color {
+        if case .link(let opener) = pages.peekOrigin, let color = opener.themeColor {
+            return color
+        }
+        return Color(uiColor: .systemBackground)
     }
 
     /// Fading the grown card off the page that now shows its link.
@@ -244,6 +257,8 @@ private struct SpacePeekCard: View {
     let anchor: UnitPoint?
     /// Opening grows the card over the screen (see `SpacePeekOverlay`).
     let growsOnOpen: Bool
+    /// What the card shows until its page has painted.
+    let placeholder: Color
     @Binding var shown: Bool
     @Binding var exit: SpacePeekExit?
     var closeRequest: Int
@@ -302,9 +317,9 @@ private struct SpacePeekCard: View {
                     peek.themeColor ?? Color(uiColor: .systemBackground)
                 }
 
-                // Until the page has painted the card shows the tab
-                // switcher's own fog, and the page then dissolves in over it.
-                NebelwaldBackground()
+                // Until the page has painted the card wears the background of
+                // the page it came from, and the page then dissolves in over it.
+                placeholder
                     .opacity(painted ? 0 : 1)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: painted)
                     .allowsHitTesting(false)

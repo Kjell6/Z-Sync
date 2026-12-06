@@ -678,6 +678,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 anchor = if (peekFromSpace) null else pages.peekAnchor,
                 growsOnOpen = !peekFromSpace,
                 coverFading = peekCoverFading,
+                placeholderColor = (pages.peekOrigin as? PeekOrigin.Link)
+                    ?.session?.viewModel?.state?.value?.siteThemeColor,
                 onPeekLink = { url -> pages.peekLink(url, peek) },
                 onShown = { peekShown = true },
                 onDismissing = { peekShown = false },

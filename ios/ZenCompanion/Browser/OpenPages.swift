@@ -191,6 +191,10 @@ final class OpenPagesStore: MiniBrowserPageHost {
     /// Where the finger held the link that raised the preview, in window
     /// coordinates: the card grows out of it and shrinks back into it.
     private(set) var peekAnchor: CGPoint?
+    /// A link's preview is being taken into its page: the card grows over
+    /// the screen while the page loads the link, and the browser's bar is
+    /// already back above it.
+    private(set) var peekOpening = false
 
     /// Whether this account can write normal tabs. Follows the synced browser.
     @ObservationIgnored var allowsNormalTabs = false {
@@ -344,6 +348,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         peek = model
         peekOrigin = origin
         peekAnchor = anchor
+        peekOpening = false
         model.wake(history: nil)
     }
 
@@ -355,6 +360,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         peek = nil
         peekOrigin = nil
         peekAnchor = nil
+        peekOpening = false
         model.didLeaveScreen()
         // A press inside the preview is over with it.
         model.peekingLink = nil
@@ -386,6 +392,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         peek = nil
         peekOrigin = nil
         peekAnchor = nil
+        peekOpening = false
         let page = insert(
             OpenPage(model: model, openedFromSpace: false, lastUsedAt: now()),
             after: nil
@@ -414,6 +421,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
             activate(page.id)
         }
         page.model.load(url: url)
+        peekOpening = true
         return page.model
     }
 

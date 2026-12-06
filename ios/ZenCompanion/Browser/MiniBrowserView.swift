@@ -227,7 +227,7 @@ struct MiniBrowserView: View {
         // A long-pressed link's card takes the screen: the bar folds away
         // with the card's growth, as if the page had scrolled, and comes
         // back in the same move when the card goes.
-        guard model.scrollHidesBar || linkPeekShowing,
+        guard model.scrollHidesBar || (linkPeekShowing && !pages.peekOpening),
               !showOverview,
               !addressEditing,
               !model.menuExpanded,
@@ -286,6 +286,9 @@ struct MiniBrowserView: View {
     /// way a tapped pill opens, the bar growing first and the dock fading in
     /// under it.
     @State private var expandingAfterPeek = false
+    /// The bar coming back over a link preview that is being opened: it
+    /// fades in above the growing card instead of rising after it.
+    @State private var peekOpeningFade: Double = 1
 
     private func expandFromPill() {
         expandingFromTap = true
@@ -659,7 +662,17 @@ struct MiniBrowserView: View {
                     // own white for its glyphs; the overview keeps the app's look.
                     .environment(\.colorScheme, privateChrome ? .dark : scheme)
                     .environment(\.browserInk, privateChrome ? .white : nil)
+                    .opacity(peekOpeningFade)
                     .zIndex(6)
+
+                // A long-pressed link previews over the browser, chrome
+                // included. Once it is being opened, the bar is back on top
+                // of it, so the page grows in under the bar it will have.
+                LinkPeekPresenter(pages: pages, scheme: scheme)
+                    // This stack runs past the bottom safe area; the card is
+                    // laid out against the screen's real one.
+                    .safeAreaPadding(.bottom, safeBottom)
+                    .zIndex(pages.peekOpening ? 5.5 : 7)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .background {
@@ -674,6 +687,15 @@ struct MiniBrowserView: View {
                     }
                 }
                 .ignoresSafeArea()
+            }
+            .onChange(of: pages.peekOpening) { _, opening in
+                guard opening else { return }
+                // Unfolded at once, unseen, then faded in: the bar does not
+                // rise from below, it appears where it will stay.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { peekOpeningFade = 0 }
+                withAnimation(.easeOut(duration: 0.3)) { peekOpeningFade = 1 }
             }
             .onChange(of: linkPeekShowing) { _, showing in
                 if showing {
@@ -694,8 +716,6 @@ struct MiniBrowserView: View {
             .ignoresSafeArea(.keyboard)
             .modifier(DrawerAccessibility(drawer: spacesDrawer, shownWhenOpen: false))
             .presentationBackground(pages.active == nil ? Palette.background(scheme) : barBackground)
-            // A long-pressed link previews over the browser, chrome included.
-            .overlay { LinkPeekPresenter(pages: pages, scheme: scheme) }
             .modifier(BrowserDialogPresenter(model: model))
             .modifier(BrowserArchivePresenter(
                 isPresented: $historyShown,

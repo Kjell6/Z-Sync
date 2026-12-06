@@ -212,7 +212,12 @@ private struct LinkPeekLayer: View {
     /// card grows over the screen while that page loads the link underneath,
     /// and lets go once the page shows it, so nothing seems to reload.
     private func openPeek() {
-        guard let page = pages.beginOpeningPeekInPlace() else {
+        // The browser's bar unfolds at once under its own fade (see
+        // `MiniBrowserView`), not with the bar's spring.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        let opener = withTransaction(transaction) { pages.beginOpeningPeekInPlace() }
+        guard let page = opener else {
             reset()
             return
         }

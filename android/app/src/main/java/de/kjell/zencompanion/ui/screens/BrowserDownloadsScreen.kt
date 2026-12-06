@@ -104,7 +104,9 @@ internal fun BrowserDownloadsScreen(
         }
     }
 
-    ZenSheet(onDismiss = onClose, skipPartiallyExpanded = true) {
+    // Opens half-open like iOS's Downloads sheet and is dragged up for a
+    // long list.
+    ZenSheet(onDismiss = onClose) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -135,7 +137,14 @@ internal fun BrowserDownloadsScreen(
             }
 
             if (active.isEmpty() && records.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                // Near the top, not centred: the sheet opens half-open, and the
+                // middle of its full height is below the fold.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 72.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = stringResource(R.string.downloads_empty),

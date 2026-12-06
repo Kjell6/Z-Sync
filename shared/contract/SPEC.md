@@ -3,7 +3,7 @@
 **Contract-Version: 1**
 
 This document plus the golden JSON fixtures under `shared/contract/fixtures/`
-(`crypto/`, `wire/`, `auth/`) are the canonical, platform-neutral contract for
+(`crypto/`, `wire/`, `auth/`, `bookmarks/`) are the canonical, platform-neutral contract for
 Z-Sync's Firefox Sync interoperability: the desktop `spaces` collection wire
 format (the collection Zen Browser writes), its PICL cryptography, Hawk request
 signing, and the Sync storage API subset both apps use. `ios/` and `android/`
@@ -46,7 +46,8 @@ Scope: reading and writing Zen's `spaces` Sync collection, the `prefs` record th
 carries `zen.spaces-sync.normal-tabs`, the `meta/global` write gate (§7.5), the
 `crypto/keys` collection-key bootstrap, the
 PICL/FxA key derivations behind them, Hawk authentication for Sync storage requests,
-and BSO id/URL encoding.
+BSO id/URL encoding, and reading and writing the Firefox Sync `bookmarks` collection
+behind the Zen bookmark source (§7.6).
 
 Not in scope (see §8): the local snapshot cache file format, UI strings, demo content,
 favicon handling, threading and log wording.
@@ -659,6 +660,129 @@ path. A client that cannot meet one MUST refuse the whole write and change nothi
    base64 strings that decode to 32 bytes each; anything else is a crypto error, not
    a crash.
 
+### 7.6 Bookmarks collection
+
+The Firefox Sync `bookmarks` collection is a second synced collection with its own
+engine and its own schema. It backs the Zen bookmark source. Its records are
+cleartext JSON like every other record (§2), but they do not use the `kind`/`data`
+shape of §3: Firefox's flat bookmark fields sit directly on the record. The
+fixtures under `shared/contract/fixtures/bookmarks/` are cleartext; the test encrypts
+them like any other record.
+
+**Decoding one record.** The checks apply in this order:
+
+1. `deleted` is the JSON boolean `true` → **tombstone**. It is recognized so a delete
+   is not mistaken for corruption, but it is ignored: never shown, never applied
+   (`bookmarks-decode-table`: `tombstone`). Any other `deleted` value does not make a
+   tombstone.
+2. `id` MUST be a non-empty string, otherwise the record is dropped (`missing-id`).
+3. `parentid` MUST be a non-empty string. The one exception is the root `places`,
+   which has no parent (`missing-parentid`, `places-without-parentid`).
+4. `type` decides the node:
+   - `bookmark`: `bmkUri` MUST be a non-empty string; otherwise dropped
+     (`bookmark-missing-bmkUri`; an empty string counts as missing,
+     `bookmark-empty-bmkUri`).
+   - `folder`: `children` is an array of ids; a missing `children` decodes to `[]`
+     (`folder-no-children`).
+   - `separator`: kept as a separator node with no url and no children.
+   - `query`, `livemark`, `microsummary`, or any other value: dropped, never guessed
+     at (`query`, `livemark`, `unknown-type`).
+5. `title` and `dateAdded` are optional per §3.1: `title` defaults to `""` and a
+   non-string decodes as absent; `dateAdded` is a number of milliseconds and a
+   non-number decodes as absent.
+6. Every other field (`tags`, `keyword`, `loadInSidebar`, `parentName`, `charset`, …)
+   is preserved verbatim. Those fields are part of the record and MUST be written
+   back unchanged, exactly as §7.5 rule 5 requires for `spaces`.
+
+**Roots.** Root ids, display titles and positions are contract, not data. A synced
+root `title` is ignored, and a root is never renamed, moved or deleted:
+
+| id        | display title      | visible |
+|-----------|--------------------|---------|
+| `places`  | —                  | no      |
+| `toolbar` | Bookmarks Toolbar  | yes     |
+| `menu`    | Bookmarks Menu     | yes     |
+| `mobile`  | Mobile Bookmarks   | yes     |
+| `unfiled` | Other Bookmarks    | yes     |
+
+**Tree.** The visible tree is built from the kept records:
+
+1. A folder's children start with the ids in its `children` array, in that order,
+   skipping ids with no kept record (`bookmarks-tree`: `ghost`). Kept records whose
+   `parentid` is that folder but which are absent from `children` are appended after
+   them, ordered by `dateAdded` ascending, then `id` ascending; an absent `dateAdded`
+   sorts as `0`.
+2. A kept record whose `parentid` does not resolve to a kept folder is an **orphan**.
+   Orphans are appended to the end of `unfiled`, after all its other children, in the
+   same `dateAdded`/`id` order.
+3. Traverse depth-first from each visible root with a visited set: an id is placed at
+   most once, and an id that was already visited is skipped even when a folder lists
+   it again. This terminates folder cycles; the first encounter wins and the back
+   edge is dropped (`bookmarks-tree`).
+4. The top level is `toolbar`, `menu`, `mobile`, `unfiled`, in that order. A root with
+   no children is hidden; `places` is never shown.
+
+**Writes.** A write requires `engines.bookmarks.version == 2` in the `meta/global`
+payload, plus the §7.5 preconditions with this collection in place of `spaces`.
+Anything else — meta/global absent, payload unparseable, no `bookmarks` engine, or a
+version other than `2` — makes the collection read-only: no request is sent and the
+action reports read-only (`bookmarks-write-readonly`). This is deliberately stricter
+than §7.5 rule 1, which lets writes proceed when meta/global is absent: a bookmark
+write is never sent without a positive version-2 gate.
+
+1. **One conditional POST.** Plan from the conflict-safe collection read (§7.2, §7.5
+   rule 2) and send one atomic `POST /storage/bookmarks` with
+   `X-If-Unmodified-Since` equal to that read's collection timestamp. A 412 or a
+   partial per-record outcome re-reads, recomputes the same edit against the fresh
+   state and retries once with the same new id; a second failure is an error. Any id
+   in `failed` or missing from `success` is surfaced as a failed write.
+2. **Add.** The new id is 12 characters from the base64url alphabet. The POST carries,
+   in this order, the new bookmark and then the rewritten `mobile` folder:
+   - bookmark: `{id, type: "bookmark", parentid: "mobile", parentName: "mobile",
+     title, bmkUri, dateAdded: <now ms>, tags: []}`.
+   - `mobile`: the existing record with the new id appended to the end of its
+     `children`; every other field, including unknown ones, is unchanged
+     (`bookmarks-write-add`).
+
+   When `mobile` does not exist, the POST carries the bookmark and then a new
+   `{id: "mobile", type: "folder", parentid: "places", parentName: "", title:
+   "mobile", children: [<new id>], dateAdded: <now ms>}`
+   (`bookmarks-write-add-no-mobile`). When a kept `bookmark` anywhere in the
+   collection already has exactly the same `bmkUri` string, nothing is written and
+   the action reports "already saved" (`bookmarks-write-add-duplicate`).
+3. **Rename.** Re-upload the kept bookmark with only `title` changed; id, parentid,
+   bmkUri, dateAdded and every unknown field stay unchanged
+   (`bookmarks-write-rename`).
+4. **Delete.** Only a kept `bookmark` or `separator` may be deleted — never a folder
+   or root. The POST carries, in this order, the tombstone and then the rewritten
+   parent folder:
+   - tombstone: `{id, deleted: true}`.
+   - parent: the folder record with the id removed from `children`; every other
+     field is unchanged (`bookmarks-write-delete`).
+5. **Touch nothing else.** No other folder, root or bookmark is modified and no record
+   outside the edit is included in the POST.
+
+**Fixtures.** `shared/contract/fixtures/bookmarks/` holds cleartext wire-level
+vectors; they are not platform models.
+
+- `bookmarks-decode-table` is multi-case: `input` is one cleartext record, `expect`
+  is `{dropped, reason?, kind?, id?, parentid?, title?, bmkUri?, children?,
+  dateAdded?, preserved?}`. `reason` is one of `tombstone`, `missingId`,
+  `missingParentid`, `missingBmkUri`, `unsupportedType`; `preserved` is asserted only
+  by the case that pins field preservation; `parentid` is `null` for `places`.
+- `bookmarks-tree` is single-case: `input.records` is the whole collection and
+  `expect.top` is `[{id, title, kind, children: […]}]`, recursive, with
+  `children: []` on leaves.
+- `bookmarks-write-*` are `input.collection` (the records as read),
+  `input.metaGlobal` (the parsed meta/global payload, or `null`) and `input.action`
+  (`{type: "add", id, bmkUri, title, dateAdded}` for add, `{type: "rename", id,
+  title}` for rename, `{type: "delete", id}` for delete). `expect.post` is the
+  records of the single POST in order, or `null` when nothing is sent, and
+  `expect.outcome` is one of `saved`, `alreadySaved`, `renamed`, `deleted`,
+  `readOnly`. The action carries `id` and `dateAdded` explicitly in place of the
+  random id and clock, so tests are deterministic. `bookmarks-write-readonly` has
+  two cases: version `1`, and a `bookmarks` engine that is absent.
+
 ---
 
 ## 8. Explicitly non-contractual
@@ -725,6 +849,16 @@ fixtures, but fixtures do not pin them and future work SHOULD remove them:
 ---
 
 ## 11. Changelog
+
+- **2026-12-06 — Bookmarks collection.** Added §7.6: the Firefox Sync `bookmarks`
+  collection that backs the Zen bookmark source — record decoding (bookmark, folder,
+  separator; query/livemark/unknown dropped; unknown fields preserved), the fixed root
+  set and display names, tree building (listed order, unlisted children by
+  `dateAdded`/`id`, orphans at the end of `unfiled`, cycle guard, empty roots hidden),
+  and the version-2-gated writes (one conditional POST, add into `mobile`, rename,
+  delete by tombstone plus parent rewrite). Added 8 cleartext fixtures under
+  `shared/contract/fixtures/bookmarks/`. Contract-Version stays 1: a new collection
+  only, no change to the `spaces` wire format.
 
 - **2026-11-06 — Dead sessions.** §7.1 now defines when a client signs out by itself:
   only on HTTP `401` with `errno` `110` for the current sign-in. Added the matching

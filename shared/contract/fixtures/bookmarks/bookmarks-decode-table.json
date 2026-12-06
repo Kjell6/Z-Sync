@@ -1,0 +1,227 @@
+{
+  "contract": 1,
+  "id": "bookmarks-decode-table",
+  "purpose": "One cleartext bookmarks record per case: which types become nodes, which are dropped and why, tombstones, required id/parentid, the places exception, and verbatim preservation of unknown fields.",
+  "cases": [
+    {
+      "id": "bookmark-ok",
+      "input": {
+        "id": "b-ok",
+        "type": "bookmark",
+        "parentid": "menu",
+        "title": "Rust",
+        "bmkUri": "https://www.rust-lang.org/",
+        "dateAdded": 1700000000000
+      },
+      "expect": {
+        "dropped": false,
+        "kind": "bookmark",
+        "id": "b-ok",
+        "parentid": "menu",
+        "title": "Rust",
+        "bmkUri": "https://www.rust-lang.org/",
+        "dateAdded": 1700000000000
+      }
+    },
+    {
+      "id": "bookmark-missing-bmkUri",
+      "input": {
+        "id": "b-no-uri",
+        "type": "bookmark",
+        "parentid": "menu",
+        "title": "No URL",
+        "dateAdded": 1700000000001
+      },
+      "expect": {
+        "dropped": true,
+        "reason": "missingBmkUri"
+      }
+    },
+    {
+      "id": "bookmark-empty-bmkUri",
+      "input": {
+        "id": "b-empty-uri",
+        "type": "bookmark",
+        "parentid": "menu",
+        "title": "Empty URL",
+        "bmkUri": "",
+        "dateAdded": 1700000000002
+      },
+      "expect": {
+        "dropped": true,
+        "reason": "missingBmkUri"
+      }
+    },
+    {
+      "id": "folder-no-children",
+      "input": {
+        "id": "f-empty",
+        "type": "folder",
+        "parentid": "menu",
+        "title": "Empty Folder",
+        "dateAdded": 1700000000003
+      },
+      "expect": {
+        "dropped": false,
+        "kind": "folder",
+        "id": "f-empty",
+        "parentid": "menu",
+        "title": "Empty Folder",
+        "children": [],
+        "dateAdded": 1700000000003
+      }
+    },
+    {
+      "id": "separator",
+      "input": {
+        "id": "s-1",
+        "type": "separator",
+        "parentid": "toolbar",
+        "dateAdded": 1700000000004
+      },
+      "expect": {
+        "dropped": false,
+        "kind": "separator",
+        "id": "s-1",
+        "parentid": "toolbar",
+        "title": "",
+        "dateAdded": 1700000000004
+      }
+    },
+    {
+      "id": "query",
+      "input": {
+        "id": "q-1",
+        "type": "query",
+        "parentid": "menu",
+        "title": "Recent Tags",
+        "bmkUri": "place:type=6&sort=14&maxResults=10",
+        "dateAdded": 1700000000005
+      },
+      "expect": {
+        "dropped": true,
+        "reason": "unsupportedType"
+      }
+    },
+    {
+      "id": "livemark",
+      "input": {
+        "id": "l-1",
+        "type": "livemark",
+        "parentid": "menu",
+        "title": "Latest News",
+        "feedUri": "https://example.com/feed.xml",
+        "siteUri": "https://example.com/",
+        "dateAdded": 1700000000006
+      },
+      "expect": {
+        "dropped": true,
+        "reason": "unsupportedType"
+      }
+    },
+    {
+      "id": "unknown-type",
+      "input": {
+        "id": "x-1",
+        "type": "futuretype",
+        "parentid": "menu",
+        "title": "From The Future",
+        "dateAdded": 1700000000007
+      },
+      "expect": {
+        "dropped": true,
+        "reason": "unsupportedType"
+      }
+    },
+    {
+      "id": "tombstone",
+      "input": {
+        "id": "t-1",
+        "deleted": true
+      },
+      "expect": {
+        "dropped": true,
+        "reason": "tombstone"
+      }
+    },
+    {
+      "id": "missing-id",
+      "input": {
+        "type": "bookmark",
+        "parentid": "menu",
+        "title": "No Id",
+        "bmkUri": "https://no-id.example/",
+        "dateAdded": 1700000000008
+      },
+      "expect": {
+        "dropped": true,
+        "reason": "missingId"
+      }
+    },
+    {
+      "id": "missing-parentid",
+      "input": {
+        "id": "b-no-parent",
+        "type": "bookmark",
+        "title": "No Parent",
+        "bmkUri": "https://no-parent.example/",
+        "dateAdded": 1700000000009
+      },
+      "expect": {
+        "dropped": true,
+        "reason": "missingParentid"
+      }
+    },
+    {
+      "id": "places-without-parentid",
+      "input": {
+        "id": "places",
+        "type": "folder",
+        "title": "server root title",
+        "children": ["toolbar", "menu", "mobile", "unfiled"],
+        "dateAdded": 0
+      },
+      "expect": {
+        "dropped": false,
+        "kind": "folder",
+        "id": "places",
+        "parentid": null,
+        "title": "server root title",
+        "children": ["toolbar", "menu", "mobile", "unfiled"],
+        "dateAdded": 0
+      }
+    },
+    {
+      "id": "unknown-fields-preserved",
+      "input": {
+        "id": "b-extra",
+        "type": "bookmark",
+        "parentid": "menu",
+        "parentName": "menu",
+        "title": "Keyworded",
+        "bmkUri": "https://extra.example/",
+        "dateAdded": 1700000000010,
+        "tags": ["dev", "reading"],
+        "keyword": "extra",
+        "loadInSidebar": true,
+        "charset": "utf-8"
+      },
+      "expect": {
+        "dropped": false,
+        "kind": "bookmark",
+        "id": "b-extra",
+        "parentid": "menu",
+        "title": "Keyworded",
+        "bmkUri": "https://extra.example/",
+        "dateAdded": 1700000000010,
+        "preserved": {
+          "parentName": "menu",
+          "tags": ["dev", "reading"],
+          "keyword": "extra",
+          "loadInSidebar": true,
+          "charset": "utf-8"
+        }
+      }
+    }
+  ]
+}

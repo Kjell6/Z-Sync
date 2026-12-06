@@ -177,9 +177,13 @@ enum PageZoomScript {
 
     /// Applies [zoom] (1.0 = 100%) to [webView]. Idempotent, so it is safe to
     /// ask again after every navigation.
+    @MainActor
     static func apply(_ zoom: Double, to webView: WKWebView, desktop: Bool) {
         let value = MiniBrowserTools.plainZoom(zoom)
         let screenWidth = Int(webView.bounds.width.rounded())
+        // Any apply makes every earlier one stale, however this one ends: a
+        // reset, a new zoom, or a page woken with a fresh web view.
+        let generation = nextApply(for: webView)
         if desktop {
             if abs(webView.pageZoom - value) > 0.001 { webView.pageZoom = value }
             webView.evaluateJavaScript(source(viewport: nil))
@@ -192,11 +196,49 @@ enum PageZoomScript {
         // cannot fit the zoom is laid out at its own width and scaled to the
         // screen instead, so nothing runs off the right edge.
         webView.evaluateJavaScript(source(viewport: requested, reportWidth: true)) { width, _ in
-            guard let asked = requested,
-                  let pageWidth = (width as? NSNumber)?.intValue,
-                  let fitted = fitted(requested: asked, pageWidth: pageWidth, screenWidth: screenWidth) else { return }
-            webView.evaluateJavaScript(source(viewport: fitted))
+            MainActor.assumeIsolated {
+                // The reader may have zoomed or reset while the page laid
+                // out: that answer is about a zoom the page no longer has.
+                guard isCurrent(generation, of: webView) else { return }
+                guard let asked = requested,
+                      let pageWidth = (width as? NSNumber)?.intValue,
+                      let fitted = fitted(requested: asked, pageWidth: pageWidth, screenWidth: screenWidth) else { return }
+                webView.evaluateJavaScript(source(viewport: fitted))
+            }
         }
+    }
+
+    /// The count of applies per web view, kept with the view itself so a page
+    /// woken on a fresh view starts asking again from one.
+    private final class ApplyGeneration {
+        var count = 0
+    }
+
+    private static let generationKey = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+
+    @MainActor
+    private static func generation(of webView: WKWebView) -> ApplyGeneration {
+        if let held = objc_getAssociatedObject(webView, generationKey) as? ApplyGeneration {
+            return held
+        }
+        let fresh = ApplyGeneration()
+        objc_setAssociatedObject(webView, generationKey, fresh, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return fresh
+    }
+
+    /// Marks a new apply on [webView] and returns it: only the newest one's
+    /// width answer may change the page.
+    @MainActor
+    private static func nextApply(for webView: WKWebView) -> Int {
+        let held = generation(of: webView)
+        held.count += 1
+        return held.count
+    }
+
+    /// Whether [generation] is still the newest apply on [webView].
+    @MainActor
+    private static func isCurrent(_ generation: Int, of webView: WKWebView) -> Bool {
+        self.generation(of: webView).count == generation
     }
 
     /// The viewport a page lays out at for [zoom] on a screen of [screenWidth]

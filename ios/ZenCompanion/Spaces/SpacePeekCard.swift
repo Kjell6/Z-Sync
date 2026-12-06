@@ -229,10 +229,10 @@ private struct LinkPeekLayer: View {
                 }
                 try? await Task.sleep(for: .milliseconds(16))
             }
-            // A slow dissolve, so the grown card (the page as the card had
+            // A short dissolve, so the grown card (the page as the card had
             // it) melts into the page as the screen lays it out.
-            withAnimation(.easeInOut(duration: 0.35)) { coverFading = true }
-            try? await Task.sleep(for: .milliseconds(350))
+            withAnimation(.easeInOut(duration: 0.22)) { coverFading = true }
+            try? await Task.sleep(for: .milliseconds(220))
             pages.endPeek()
             reset()
         }

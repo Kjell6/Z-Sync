@@ -222,9 +222,9 @@ fun SpacePeekOverlay(
     val grow = remember { Animatable(0f) }
     val coverAlpha by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (coverFading) 0f else 1f,
-        // A slow dissolve, so the grown card (the page as the card had it)
+        // A short dissolve, so the grown card (the page as the card had it)
         // melts into the page as the screen lays it out.
-        animationSpec = tween(350, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        animationSpec = tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         label = "peekCover",
     )
     // The card's own frame in the window, to turn the press into its pivot.

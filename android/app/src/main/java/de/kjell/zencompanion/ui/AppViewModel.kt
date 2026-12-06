@@ -10,6 +10,7 @@ import de.kjell.zencompanion.data.AccountStore
 import de.kjell.zencompanion.data.AppEvents
 import de.kjell.zencompanion.data.AndroidWhatsNewRepository
 import de.kjell.zencompanion.data.BrowserSettings
+import de.kjell.zencompanion.data.BookmarksSaving
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.KeptPageLifetime
@@ -64,6 +65,13 @@ import kotlinx.coroutines.withContext
 data class BrowserState(
     val snapshot: ZenSpaces.ZenSnapshot = ZenSpaces.ZenSnapshot.empty,
     val selectedIndex: Int = 0,
+    /**
+     * The bookmarks page (page 0 of the pager, before the first space) is
+     * showing. [selectedIndex] keeps meaning "space" either way, so it is
+     * never touched while bookmarks are up. Never persisted: a launch restores
+     * the last space.
+     */
+    val showingBookmarks: Boolean = false,
     val loading: Boolean = false,
     val loadErrorRes: Int? = null,
     val zeroSpaces: Boolean = false,
@@ -647,8 +655,18 @@ class AppViewModel(
 
     fun selectSpace(index: Int) {
         val space = _browser.value.snapshot.spaces.getOrNull(index) ?: return
-        _browser.value = _browser.value.copy(selectedIndex = index)
+        _browser.value = _browser.value.copy(selectedIndex = index, showingBookmarks = false)
         browserRepository.setLastSpaceId(space.id)
+    }
+
+    /** Goes to the bookmarks page without changing (or persisting) the space. */
+    fun showBookmarks() {
+        _browser.value = _browser.value.copy(showingBookmarks = true)
+    }
+
+    /** Leaves the bookmarks page for the space that was selected before it. */
+    fun hideBookmarks() {
+        _browser.value = _browser.value.copy(showingBookmarks = false)
     }
 
     fun initialLoad() {
@@ -977,6 +995,8 @@ class AppViewModel(
     fun setBookmarksSource(source: BookmarksSource) {
         preferencesRepository.setBookmarksSource(source)
         _preferences.value = _preferences.value.copy(bookmarksSource = source)
+        // An open bookmarks page re-reads the source it should show now.
+        BookmarksSaving.notifyChanged()
     }
 
     fun setLaunchDestination(destination: LaunchDestination) {

@@ -62,6 +62,7 @@ import de.kjell.zencompanion.ui.browser.SpacePeekScrim
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.screens.DrawerMotion
+import de.kjell.zencompanion.ui.screens.BookmarksPage
 import de.kjell.zencompanion.ui.screens.DrawerBackHandle
 import de.kjell.zencompanion.ui.screens.DrawerReturnStrip
 import de.kjell.zencompanion.ui.screens.LocalSpacesDrawer
@@ -226,6 +227,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showSignIn by remember { mutableStateOf(false) }
     var showSignInHelp by remember { mutableStateOf(false) }
+    // The bookmarks page on its own, for when there is no pager to hold it
+    // (signed out, or an account without spaces).
+    var showBookmarksSheet by remember { mutableStateOf(false) }
     var pendingPage by rememberSaveable(stateSaver = PendingPageSaver) { mutableStateOf<PendingPage?>(null) }
     val sessionNotice by viewModel.sessionNotice.collectAsState()
     val context = LocalContext.current
@@ -555,6 +559,15 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onOpenSignInHelp = { showSignInHelp = true },
             onEnterDemo = { viewModel.enterDemo() },
             onSelectSpace = { viewModel.selectSpace(it) },
+            onShowBookmarks = {
+                // With a pager, the drawer's row animates to page 0. Without
+                // one (signed out, no spaces) the same page opens on its own.
+                if (signedIn && spaces.isNotEmpty()) {
+                    viewModel.showBookmarks()
+                } else {
+                    showBookmarksSheet = true
+                }
+            },
             onRefresh = { viewModel.refresh() },
             onDeleteTab = { id -> viewModel.deleteTab(id) },
             onRenameTab = { id, label -> viewModel.renameTab(id, label) },
@@ -570,9 +583,10 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                     rememberDrawerClosePan(
                         drawer = drawer,
                         // The pager takes a rightward swipe unless it is on
-                        // its first space; without one, nothing does.
+                        // its leftmost page (bookmarks, or the first space);
+                        // without one, nothing does.
                         pager = signedIn && spaces.isNotEmpty(),
-                        canStart = !signedIn || spaces.isEmpty() || browser.selectedIndex == 0,
+                        canStart = !signedIn || spaces.isEmpty() || browser.showingBookmarks,
                     ),
                 )
                 .then(behindPeek),
@@ -751,6 +765,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onSetOpenSpaceLinksExternally = { viewModel.setOpenSpaceLinksExternally(it) },
             onSetEssentialsColumns = { viewModel.setEssentialsColumns(it) },
             onSetSaveKind = { viewModel.setSaveKind(it) },
+            onSetBookmarksSource = { viewModel.setBookmarksSource(it) },
             onSetLaunchDestination = { viewModel.setLaunchDestination(it) },
             onSetSpacesFullScreen = { viewModel.setSpacesFullScreen(it) },
             onSetPeekSpaceTabs = { viewModel.setPeekSpaceTabs(it) },
@@ -813,6 +828,21 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             },
             onDone = { showSignInHelp = false },
         )
+    }
+
+    if (showBookmarksSheet) {
+        ZenSheet(
+            onDismiss = { showBookmarksSheet = false },
+            skipPartiallyExpanded = true,
+        ) {
+            BookmarksPage(
+                onOpenUrl = { url, title ->
+                    showBookmarksSheet = false
+                    openBrowser(url, title)
+                },
+                onClose = { showBookmarksSheet = false },
+            )
+        }
     }
 
     if (whatsNewVisible) {

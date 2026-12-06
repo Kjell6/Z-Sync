@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
@@ -66,6 +67,7 @@ import androidx.webkit.WebViewFeature
 import com.google.mlkit.nl.translate.TranslateLanguage
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BrowserSettings
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.ForceDarkSchedule
@@ -701,6 +703,58 @@ internal fun SettingsEssentialsColumnsRow(
             }
         }
     }
+}
+
+/**
+ * "Bookmarks": where the list comes from. The app's own bookmarks are always
+ * there; Zen needs an account, so that choice is disabled signed out.
+ */
+@Composable
+internal fun SettingsBookmarksSourceRow(
+    source: BookmarksSource,
+    signedIn: Boolean,
+    onSetBookmarksSource: (BookmarksSource) -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    // Signed out the stored choice is ignored: the list shown is this app's.
+    val displayed = BookmarksSource.effective(source, isSignedIn = signedIn, isDemo = false)
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        SettingsMenuRow(
+            title = stringResource(R.string.settings_bookmarks),
+            value = stringResource(displayed.labelRes()),
+            icon = Icons.Outlined.BookmarkBorder,
+            onClick = { menuExpanded = true },
+        )
+        Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+            ZenMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+            ) {
+                ZenMenuGroup(index = 0, count = 1) {
+                    BookmarksSource.entries.forEachIndexed { index, option ->
+                        ZenSelectableMenuItem(
+                            selected = option == displayed,
+                            onClick = {
+                                onSetBookmarksSource(option)
+                                menuExpanded = false
+                            },
+                            text = { Text(stringResource(option.labelRes())) },
+                            index = index,
+                            count = BookmarksSource.entries.size,
+                            enabled = option == BookmarksSource.LOCAL || signedIn,
+                            selectedLeadingIcon = { ZenMenuCheck() },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun BookmarksSource.labelRes(): Int = when (this) {
+    BookmarksSource.LOCAL -> R.string.settings_bookmarks_local
+    BookmarksSource.ZEN -> R.string.settings_bookmarks_zen
 }
 
 /**

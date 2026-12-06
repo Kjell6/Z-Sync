@@ -13,6 +13,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,10 +45,14 @@ import de.kjell.zencompanion.ui.motion.StiffnessSwitcherExtra
 fun SpaceSwitcher(
     spaces: List<ZenSpaces.ZenSpace>,
     selectedIndex: Int,
+    /** The bookmarks page is showing: the leading glyph is the selected item. */
+    showingBookmarks: Boolean = false,
     onSelect: (Int) -> Unit,
+    onShowBookmarks: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val fallbackName = stringResource(R.string.share_workspace)
+    val bookmarksLabel = stringResource(R.string.bookmarks_title)
 
     // Shrink touch targets slightly as the count grows so more spaces fit
     // without scrolling; beyond that the LazyRow scrolls.
@@ -71,16 +78,13 @@ fun SpaceSwitcher(
     // which matches the gap the iOS switcher shows next to the action bar.
     val itemHeight = 38.dp
 
-    // Keep a restored selection (e.g. index 7 of 8) visible on first composition.
-    LaunchedEffect(spaces.size) {
-        if (selectedIndex in spaces.indices) {
-            listState.scrollToItem(selectedIndex)
-        }
-    }
-    // Follow taps / swipes and keep the selected item centered-ish.
-    LaunchedEffect(selectedIndex) {
-        if (selectedIndex in spaces.indices) {
-            listState.animateScrollToItem(selectedIndex)
+    // Keep a restored selection (e.g. index 7 of 8) visible on first
+    // composition and follow taps and swipes: the bookmarks page is item 0,
+    // space `n` is item `n + 1`.
+    LaunchedEffect(spaces.size, selectedIndex, showingBookmarks) {
+        val item = if (showingBookmarks) 0 else selectedIndex + 1
+        if (item <= spaces.size) {
+            listState.animateScrollToItem(item.coerceAtLeast(0))
         }
     }
 
@@ -94,6 +98,25 @@ fun SpaceSwitcher(
         contentPadding = PaddingValues(horizontal = 20.dp),
         modifier = modifier.fillMaxWidth(),
     ) {
+        // The bookmarks page comes before the first space in the pager, so its
+        // glyph does too. It is the one item that is not a space.
+        item(key = "bookmarks") {
+            SwitcherGlyphItem(
+                isSelected = showingBookmarks,
+                label = bookmarksLabel,
+                itemWidth = itemWidth,
+                itemHeight = itemHeight,
+                iconSize = iconSize,
+                onClick = onShowBookmarks,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.BookmarkBorder,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
+        }
         items(
             count = spaces.size,
             key = { index -> spaces[index].id },
@@ -101,7 +124,7 @@ fun SpaceSwitcher(
             val space = spaces[index]
             SwitcherItem(
                 space = space,
-                isSelected = index == selectedIndex,
+                isSelected = !showingBookmarks && index == selectedIndex,
                 label = space.name.ifEmpty { fallbackName },
                 itemWidth = itemWidth,
                 itemHeight = itemHeight,
@@ -109,6 +132,44 @@ fun SpaceSwitcher(
                 onClick = { onSelect(index) },
             )
         }
+    }
+}
+
+/** One switcher item that is not a space (today: the bookmarks page). */
+@Composable
+private fun SwitcherGlyphItem(
+    isSelected: Boolean,
+    label: String,
+    itemWidth: Dp,
+    itemHeight: Dp,
+    iconSize: Dp,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val opacity by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0.35f,
+        animationSpec = spring(
+            dampingRatio = DampingSwitcherExtra,
+            stiffness = StiffnessSwitcherExtra,
+        ),
+        label = "switchOpacity",
+    )
+    Box(
+        Modifier
+            .size(width = itemWidth, height = itemHeight)
+            .alpha(opacity)
+            .clickable(
+                onClick = onClick,
+                interactionSource = null,
+                indication = androidx.compose.material3.ripple(bounded = false, radius = 20.dp),
+            )
+            .semantics {
+                this.selected = isSelected
+                contentDescription = label
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }
 

@@ -51,6 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.BrowserControlsMode
@@ -116,6 +117,7 @@ fun SettingsSheet(
     onClearWebsiteData: () -> Unit,
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
+    onSetBookmarksSource: (BookmarksSource) -> Unit,
     onSetLaunchDestination: (LaunchDestination) -> Unit,
     onSetSpacesFullScreen: (Boolean) -> Unit,
     onSetPeekSpaceTabs: (Boolean) -> Unit,
@@ -316,6 +318,22 @@ fun SettingsSheet(
             SettingsSheetHeader(onDone = onDone)
 
             SettingsZenSyncEntry(onOpen = { page = SettingsPage.ZEN_SYNC })
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ZenListGroup(modifier = Modifier.fillMaxWidth()) {
+                    SettingsBookmarksSourceRow(
+                        source = preferences.bookmarksSource,
+                        signedIn = signedIn,
+                        onSetBookmarksSource = onSetBookmarksSource,
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.settings_bookmarks_footer),
+                    style = ZenType.rounded(12, FontWeight.Normal),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
 
             ZenListGroup(modifier = Modifier.fillMaxWidth()) {
                 SettingsControlsPicker(

@@ -684,7 +684,33 @@ class BrowserPages(
      * @return true when the preview became a page of its own, which the browser
      * then has to show.
      */
-    fun openPeekInPlace(): Boolean {
+    fun openPeekInPlace(): Boolean = openPeekInPlaceNow()
+
+    /**
+     * The first half of taking a link's preview into its page: the page starts
+     * loading the link while the card, grown over the whole screen, still
+     * covers it. The caller ends the preview once the page shows it, so the
+     * reader never sees the page reload. Null when there was no such page and
+     * the preview was opened the plain way.
+     */
+    fun beginOpeningPeekInPlace(): PageSession? {
+        val origin = peekOrigin as? PeekOrigin.Link
+        val preview = peek
+        val url = preview?.webView?.url
+            ?: preview?.viewModel?.state?.value?.currentUrl?.ifEmpty { null }
+            ?: preview?.startUrl
+        if (origin == null || store.page(origin.session.id) == null || url.isNullOrEmpty()) {
+            openPeekInPlaceNow()
+            return null
+        }
+        val opener = origin.session
+        if (active?.id != opener.id) activate(opener.id)
+        val view = opener.webView
+        if (view != null) view.loadUrl(url) else opener.wakeLoad = url
+        return opener
+    }
+
+    private fun openPeekInPlaceNow(): Boolean {
         val origin = peekOrigin as? PeekOrigin.Link
         val preview = peek
         val url = preview?.webView?.url

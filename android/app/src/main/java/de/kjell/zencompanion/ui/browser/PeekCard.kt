@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -181,6 +183,14 @@ fun SpacePeekOverlay(
      * that point and shrinks back into it; null grows from the centre.
      */
     anchor: androidx.compose.ui.geometry.Offset? = null,
+    /**
+     * Opening grows the card over the whole screen instead of fading it: the
+     * page it shows is the page the browser then shows. The caller ends the
+     * preview, through [coverFading], once the browser shows that page.
+     */
+    growsOnOpen: Boolean = false,
+    /** The grown card fades off the page that now shows its link. */
+    coverFading: Boolean = false,
     /** A link long-pressed inside the preview loads there. */
     onPeekLink: (String) -> Unit,
     /** The card and scrim have come in. */
@@ -203,6 +213,13 @@ fun SpacePeekOverlay(
     val fromLink = anchor != null
     val fade = remember { Animatable(0f) }
     val scale = remember { Animatable(if (fromLink && !reduceMotion) LinkStartScale else 0.92f) }
+    // 0 as a card, 1 grown over the whole screen on its way to becoming the page.
+    val grow = remember { Animatable(0f) }
+    val coverAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (coverFading) 0f else 1f,
+        animationSpec = tween(200),
+        label = "peekCover",
+    )
     // The card's own frame in the window, to turn the press into its pivot.
     var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var shown by remember { mutableStateOf(false) }
@@ -298,6 +315,21 @@ fun SpacePeekOverlay(
         if (exit != null) return
         exit = PeekExit.OPEN
         onDismissing()
+        if (growsOnOpen) {
+            // The card becomes the page: it grows over the screen while the
+            // browser loads the same page underneath, and the caller lets it
+            // go once that page shows.
+            onOpen()
+            scope.launch {
+                launch { dragY = 0f }
+                if (reduceMotion) {
+                    grow.snapTo(1f)
+                } else {
+                    grow.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow))
+                }
+            }
+            return
+        }
         scope.launch {
             launch { fade.animateTo(0f, tween(120, easing = LinearOutSlowInEasing)) }
             launch { scale.animateTo(0.98f, tween(120)) }
@@ -330,6 +362,12 @@ fun SpacePeekOverlay(
     val flickPx = with(density) { 900.dp.toPx() }
     val densityContext = context
 
+    val safeInsets = WindowInsets.safeDrawing
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val insetLeft = with(density) { safeInsets.getLeft(this, layoutDirection).toDp() }
+    val insetRight = with(density) { safeInsets.getRight(this, layoutDirection).toDp() }
+    val insetBottom = with(density) { safeInsets.getBottom(this).toDp() }
+
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -339,13 +377,22 @@ fun SpacePeekOverlay(
         val safeHeight = maxHeight
         val cardWidth = (safeWidth - stripWidth - PeekInset * 2).coerceAtLeast(0.dp)
         val cardHeight = (safeHeight * 0.82f - PeekGroupRoom).coerceAtLeast(0.dp)
+        // Grown open, the page takes the browser page's own place: under the
+        // status bar, down to the screen's bottom edge, side to side. The
+        // controls hang below the bottom edge.
+        val g = grow.value
+        val pageWidth = androidx.compose.ui.unit.lerp(cardWidth, safeWidth + insetLeft + insetRight, g)
+        val pageHeight = androidx.compose.ui.unit.lerp(cardHeight, safeHeight + insetBottom, g)
+        val pageX = androidx.compose.ui.unit.lerp(stripWidth + PeekInset, -insetLeft, g)
+        val pageY = androidx.compose.ui.unit.lerp((safeHeight - cardHeight - PeekGroupRoom) / 2, 0.dp, g)
+        val pageShape = if (g > 0f) RoundedCornerShape(PeekCorner * (1f - g)) else shape
 
         Column(
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .offset(x = stripWidth + PeekInset)
-                .width(cardWidth)
-                .height(cardHeight + PeekGroupRoom)
+                .align(Alignment.TopStart)
+                .offset(x = pageX, y = pageY)
+                .requiredWidth(pageWidth)
+                .requiredHeight(pageHeight + PeekGroupRoom)
                 // The card is the only thing a screen reader reaches while it
                 // is up: one pane, read as a whole.
                 .semantics {
@@ -354,7 +401,7 @@ fun SpacePeekOverlay(
                 }
                 .onGloballyPositioned { cardBounds = it.boundsInWindow() }
                 .graphicsLayer {
-                    this.alpha = fade.value
+                    this.alpha = fade.value * coverAlpha
                     scaleX = scale.value
                     scaleY = scale.value
                     translationY = dragY
@@ -389,15 +436,15 @@ fun SpacePeekOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(cardHeight)
+                    .height(pageHeight)
                     .shadow(
-                        elevation = 24.dp,
-                        shape = shape,
+                        elevation = 24.dp * (1f - g),
+                        shape = pageShape,
                         clip = false,
                         ambientColor = Color.Black.copy(alpha = 0.35f),
                         spotColor = Color.Black.copy(alpha = 0.35f),
                     )
-                    .clip(shape)
+                    .clip(pageShape)
                     .background(cardColor),
             ) {
                 // Until the page has painted, the card wears the chrome's own
@@ -596,7 +643,10 @@ fun SpacePeekOverlay(
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        // Opening hands over to the browser's own bar: the
+                        // card's controls fade as the card grows.
+                        .graphicsLayer { alpha = 1f - grow.value },
                     horizontalArrangement = Arrangement.spacedBy(
                         PeekButtonGap,
                         Alignment.End,

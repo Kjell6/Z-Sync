@@ -397,6 +397,26 @@ final class OpenPagesStore: MiniBrowserPageHost {
         return page
     }
 
+    /// The first half of taking a link's preview into its page: the page
+    /// starts loading the link while the card, grown over the whole screen,
+    /// still covers it. The caller ends the preview once the page shows it,
+    /// so the reader never sees the page reload. Returns the page's model, or
+    /// nil when there was none and the preview was opened the plain way.
+    func beginOpeningPeekInPlace() -> MiniBrowserModel? {
+        guard case .link(let opener) = peekOrigin, let preview = peek, let url = preview.pageURL,
+              let page = pages.first(where: { $0.model === opener }) else {
+            openPeekInPlace()
+            return nil
+        }
+        // The press is over: the page may follow the link now.
+        released(peekOrigin)
+        if page.id != activeID {
+            activate(page.id)
+        }
+        page.model.load(url: url)
+        return page.model
+    }
+
     /// A link preview taken into the page it was pressed in: that page becomes
     /// the link instead of a new one opening.
     func openPeekInPlace() {

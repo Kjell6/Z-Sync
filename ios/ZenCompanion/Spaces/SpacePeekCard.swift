@@ -43,6 +43,9 @@ struct SpacePeekOverlay: View {
     /// Where the finger held the link, in global coordinates. The card grows
     /// out of that point and shrinks back into it; nil grows from the centre.
     var anchor: CGPoint? = nil
+    /// Opening grows the card over the whole screen instead of fading it:
+    /// the page it shows is the page the browser then shows.
+    var growsOnOpen = false
     /// Shared with the scrim, so the two fade in and out together.
     @Binding var shown: Bool
     @Binding var exit: SpacePeekExit?
@@ -75,19 +78,31 @@ struct SpacePeekOverlay: View {
                 )
             }
 
+            // Grown open, the page fills the screen edge to edge, past the
+            // safe area, and the controls row hangs below the bottom edge.
+            let grown = growsOnOpen && exit == .open
+            let insets = proxy.safeAreaInsets
+            let fullWidth = width + insets.leading + insets.trailing
+            let fullHeight = height + insets.top + insets.bottom
+            let frameWidth = grown ? fullWidth : cardWidth
+            let frameHeight = grown ? fullHeight + 58 : groupHeight
+            let centerX = grown ? fullWidth / 2 - insets.leading : 12 + cardWidth / 2
+            let centerY = grown ? frameHeight / 2 - insets.top : height / 2
+
             SpacePeekCard(
                 peek: peek,
                 scheme: scheme,
                 openLabel: openLabel,
                 anchor: unitAnchor,
+                growsOnOpen: growsOnOpen,
                 shown: $shown,
                 exit: $exit,
                 closeRequest: closeRequest,
                 onClose: onClose,
                 onOpen: onOpen
             )
-            .frame(width: cardWidth, height: groupHeight)
-            .position(x: 12 + cardWidth / 2, y: height / 2)
+            .frame(width: frameWidth, height: frameHeight)
+            .position(x: centerX, y: centerY)
         }
     }
 }
@@ -128,19 +143,46 @@ private struct LinkPeekLayer: View {
                 scheme: scheme,
                 openLabel: "Open here",
                 anchor: pages.peekAnchor,
+                growsOnOpen: true,
                 shown: $shown,
                 exit: $exit,
                 closeRequest: closeRequests,
                 onClose: { closePeek() },
                 onOpen: { openPeek() }
             )
+            .opacity(coverFading ? 0 : 1)
         }
     }
 
-    /// The link takes over the page it was pressed in; no new page opens.
+    /// Fading the grown card off the page that now shows its link.
+    @State private var coverFading = false
+
+    /// The link takes over the page it was pressed in; no new page opens. The
+    /// card grows over the screen while that page loads the link underneath,
+    /// and lets go once the page shows it, so nothing seems to reload.
     private func openPeek() {
-        pages.openPeekInPlace()
-        reset()
+        guard let page = pages.beginOpeningPeekInPlace() else {
+            reset()
+            return
+        }
+        let url = peek.pageURL
+        Task { @MainActor in
+            // The card's growth first, then the page underneath, for a while.
+            try? await Task.sleep(for: .milliseconds(380))
+            let start = ContinuousClock.now
+            while ContinuousClock.now - start < .milliseconds(1500) {
+                let showsLink = PageTitle.sameDocument(page.currentURL, url)
+                if page.pageError != nil
+                    || (showsLink && (!page.isLoading || page.estimatedProgress > 0.7)) {
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            withAnimation(.easeOut(duration: 0.2)) { coverFading = true }
+            try? await Task.sleep(for: .milliseconds(200))
+            pages.endPeek()
+            reset()
+        }
     }
 
     private func closePeek() {
@@ -151,6 +193,7 @@ private struct LinkPeekLayer: View {
     private func reset() {
         shown = false
         exit = nil
+        coverFading = false
     }
 }
 
@@ -163,6 +206,8 @@ private struct SpacePeekCard: View {
     let openLabel: LocalizedStringKey
     /// The press point in the card's unit space, for a long-pressed link.
     let anchor: UnitPoint?
+    /// Opening grows the card over the screen (see `SpacePeekOverlay`).
+    let growsOnOpen: Bool
     @Binding var shown: Bool
     @Binding var exit: SpacePeekExit?
     var closeRequest: Int
@@ -178,7 +223,7 @@ private struct SpacePeekCard: View {
     private static let cornerRadius: CGFloat = 32
 
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: grown ? 0 : Self.cornerRadius, style: .continuous)
     }
 
     /// How settled the card is: grown in, and then only moved by the finger.
@@ -187,14 +232,18 @@ private struct SpacePeekCard: View {
     private var scale: CGFloat {
         let fromLink = anchor != nil
         if exit == .close { return reduceMotion ? 1 : (fromLink ? 0.55 : 0.92) }
-        if exit == .open { return reduceMotion ? 1 : 0.98 }
+        if exit == .open { return reduceMotion || growsOnOpen ? 1 : 0.98 }
         guard shown else { return reduceMotion ? 1 : (fromLink ? 0.08 : 0.92) }
         return 1 - min(abs(dragY) / 2400, 0.04)
     }
 
     private var opacity: Double {
-        shown && exit == nil ? 1 : 0
+        if exit == .open, growsOnOpen { return 1 }
+        return shown && exit == nil ? 1 : 0
     }
+
+    /// Grown over the screen: the page is the screen, no corner or shadow.
+    private var grown: Bool { exit == .open && growsOnOpen }
 
     /// The page's first content is on screen. `estimatedProgress` is the model's
     /// own signal, read live from WebKit; a page that finished without passing
@@ -258,7 +307,7 @@ private struct SpacePeekCard: View {
             .animation(.spring(response: 0.38, dampingFraction: 0.86), value: peek.pinNotice)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(shape)
-            .shadow(color: .black.opacity(0.35), radius: 30, y: 12)
+            .shadow(color: .black.opacity(grown ? 0 : 0.35), radius: 30, y: 12)
 
             // The controls float under the card. Their band is the handle: a
             // drag down closes, a drag up opens. The buttons sit above it and
@@ -294,6 +343,9 @@ private struct SpacePeekCard: View {
             .frame(maxWidth: .infinity)
             .frame(height: 44)
             .padding(.top, 14)
+            // Opening hands over to the browser's own bar: the card's
+            // controls fade as the card grows.
+            .opacity(grown ? 0 : 1)
         }
         .scaleEffect(scale, anchor: anchor ?? .center)
         .opacity(opacity)
@@ -447,6 +499,16 @@ private struct SpacePeekCard: View {
 
     private func openAsPage() {
         guard exit == nil, shown else { return }
+        if growsOnOpen {
+            // The card becomes the page: it grows over the screen and the
+            // overlay lets it go once the browser shows the same page.
+            withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.9)) {
+                exit = .open
+                dragY = 0
+            }
+            onOpen()
+            return
+        }
         withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.15)) { exit = .open }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(reduceMotion ? 120 : 150))

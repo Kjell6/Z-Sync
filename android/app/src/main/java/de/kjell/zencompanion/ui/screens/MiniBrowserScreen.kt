@@ -2177,9 +2177,12 @@ private fun BrowserPageScreen(
                 label = "menuScrim",
             )
             if (menuScrim > 0f) {
+                // Over the page only: the bar's ground below stays as bright
+                // as its buttons, so the bars read untouched.
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .padding(bottom = reservedBottom)
                         .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f * menuScrim)),
                 )
             }

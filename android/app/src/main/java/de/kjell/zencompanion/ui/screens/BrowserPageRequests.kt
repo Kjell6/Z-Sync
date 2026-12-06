@@ -319,6 +319,9 @@ internal class BrowserPageRequests(
         }
 
         override fun askPermission(kinds: List<SitePermission>, host: String, done: (Boolean) -> Unit) {
+            // The site has now asked for these kinds, whatever the answer is:
+            // Site Settings offers a choice only for what was actually asked.
+            session.permissions.markAsked(kinds, host)
             when (session.permissions.decision(kinds, host)) {
                 SitePermissionDecision.GRANT -> requestSystem(kinds, host, done)
                 SitePermissionDecision.DENY -> done(false)

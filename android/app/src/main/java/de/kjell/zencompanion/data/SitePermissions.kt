@@ -80,6 +80,13 @@ open class SitePermissionStore {
     private val _choices = MutableStateFlow<Map<String, SitePermissionChoice>>(emptyMap())
     val choices: StateFlow<Map<String, SitePermissionChoice>> = _choices.asStateFlow()
 
+    /**
+     * The kinds each site has actually asked for, so Site Settings can hide
+     * the permissions this site never wanted. A stored answer counts as asked.
+     */
+    private val _asked = MutableStateFlow<Map<String, Set<SitePermission>>>(emptyMap())
+    val asked: StateFlow<Map<String, Set<SitePermission>>> = _asked.asStateFlow()
+
     /** Kinds whose question went unanswered this run: no until the app restarts. */
     private val unanswered = mutableSetOf<String>()
 
@@ -105,6 +112,31 @@ open class SitePermissionStore {
             editor.apply()
         }
         _choices.value = folded
+        // The saved asked kinds, plus every answer: a site that answered a
+        // question has asked it, even before this launch knew how to record it.
+        val storedAsked: MutableMap<String, Set<SitePermission>> = stored.all.entries.mapNotNull { (key, value) ->
+            if (value == true && key.startsWith(ASKED_PREFIX)) {
+                key.removePrefix(ASKED_PREFIX).toAskedEntry()
+            } else {
+                null
+            }
+        }.groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }.toMutableMap()
+        val migrated = mutableMapOf<String, Set<SitePermission>>()
+        folded.keys.forEach { key ->
+            val (host, kind) = key.toAskedEntry() ?: return@forEach
+            if (kind !in storedAsked[host].orEmpty()) {
+                storedAsked[host] = storedAsked[host].orEmpty() + kind
+                migrated[host] = migrated[host].orEmpty() + kind
+            }
+        }
+        if (migrated.isNotEmpty()) {
+            val editor = stored.edit()
+            migrated.forEach { (host, kinds) ->
+                kinds.forEach { editor.putBoolean(askedKey(it, host), true) }
+            }
+            editor.apply()
+        }
+        _asked.value = storedAsked
     }
 
     fun decision(kinds: List<SitePermission>, host: String): SitePermissionDecision =
@@ -115,6 +147,25 @@ open class SitePermissionStore {
         }
 
     fun choice(kind: SitePermission, host: String): SitePermissionChoice? = _choices.value[key(kind, host)]
+
+    /** The kinds this site has asked for: Site Settings lists only these. */
+    fun askedKinds(host: String): Set<SitePermission> = _asked.value[foldedSiteHost(host)].orEmpty()
+
+    /**
+     * The site asked for these kinds: remembered even when the question had no
+     * answer yet, so Site Settings can offer the choice. Private pages keep
+     * theirs in memory only, like their answers.
+     */
+    fun markAsked(kinds: List<SitePermission>, host: String) {
+        val site = foldedSiteHost(host)
+        val current = _asked.value[site].orEmpty()
+        val added = kinds.filterNot { it in current }
+        if (added.isEmpty()) return
+        _asked.value = _asked.value + (site to current + added)
+        val editor = prefs?.edit()
+        added.forEach { editor?.putBoolean(askedKey(it, host), true) }
+        editor?.apply()
+    }
 
     /**
      * Nobody answered the question: that is a no for the rest of this run, and
@@ -131,6 +182,8 @@ open class SitePermissionStore {
     fun shouldExplainSystemAccess(host: String): Boolean = explainedSystemAccess.add(foldedSiteHost(host))
 
     fun set(choice: SitePermissionChoice?, kinds: List<SitePermission>, host: String) {
+        // An answer is also proof the site asked.
+        markAsked(kinds, host)
         val updated = _choices.value.toMutableMap()
         val editor = prefs?.edit()
         kinds.forEach { kind ->
@@ -151,6 +204,7 @@ open class SitePermissionStore {
 
     fun clear() {
         _choices.value = emptyMap()
+        _asked.value = emptyMap()
         unanswered.clear()
         explainedSystemAccess.clear()
         // A new answer is already folded, so nothing to move over later.
@@ -159,11 +213,24 @@ open class SitePermissionStore {
 
     private fun key(kind: SitePermission, host: String) = "${foldedSiteHost(host)}|${kind.storageValue}"
 
+    private fun askedKey(kind: SitePermission, host: String) = "$ASKED_PREFIX${key(kind, host)}"
+
+    private fun String.toAskedEntry(): Pair<String, SitePermission>? {
+        val separator = lastIndexOf('|')
+        if (separator <= 0) return null
+        val kind = SitePermission.entries.firstOrNull { it.storageValue == substring(separator + 1) }
+            ?: return null
+        return foldedSiteHost(substring(0, separator)) to kind
+    }
+
     private companion object {
         const val PREFS = "site_permissions"
 
         /** Set once the old `www.` keys are folded, so a later launch leaves them alone. */
         const val FOLDED_KEYS = "keys_folded"
+
+        /** Prefix of the boolean keys that record a kind's question arriving. */
+        const val ASKED_PREFIX = "asked|"
     }
 }
 

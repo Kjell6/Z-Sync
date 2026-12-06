@@ -18,10 +18,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.print.PrintManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
@@ -44,7 +42,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
@@ -52,7 +49,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,7 +56,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
@@ -86,8 +81,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -96,8 +89,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -107,6 +98,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
@@ -119,7 +112,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -154,7 +146,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -176,7 +167,6 @@ import de.kjell.zencompanion.ui.browser.DownloadSummary
 import de.kjell.zencompanion.ui.browser.DownloadTask
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.PageSession
-import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.downloadPercent
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.downloadSummary
@@ -189,7 +179,7 @@ import de.kjell.zencompanion.ui.browser.translation.parsePageTranslationMessage
 import de.kjell.zencompanion.ui.browser.translation.showTranslationFailure
 import de.kjell.zencompanion.ui.browser.translation.siteRuleAction
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
-import de.kjell.zencompanion.data.BrowserVisit
+import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.ForceDarkSchedule
@@ -223,7 +213,6 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -2313,23 +2302,6 @@ private fun BrowserPageScreen(
                         },
                         // A page that failed to load has nothing worth pinning.
                         canPin = signedIn && allSpaces.isNotEmpty() && state.pageError == null,
-                        // A page that is not showing has nothing to print.
-                        canPrint = webView != null &&
-                            effectiveUrl.isNotEmpty() &&
-                            effectiveUrl != "about:blank" &&
-                            state.pageError == null &&
-                            state.readerArticle == null,
-                        onPrint = {
-                            val view = webView
-                            if (view != null) {
-                                // The menu goes for the system's own sheet.
-                                viewModel.collapseMenu()
-                                val jobName = state.currentTitle.takeIf { it.isNotBlank() }
-                                    ?: addressDisplay(effectiveUrl)
-                                context.activity()?.getSystemService(PrintManager::class.java)
-                                    ?.print(jobName, view.createPrintDocumentAdapter(jobName), null)
-                            }
-                        },
                         onBack = { webView?.goBack() },
                         onForward = { webView?.goForward() },
                         onReload = ::reloadPage,
@@ -2347,42 +2319,26 @@ private fun BrowserPageScreen(
                             session.translation.findInPageOpened()
                         },
                         onShare = { shareUrl(context, effectiveUrl, state.currentTitle) },
-                        onOpenExternal = { openURLExternally(context, effectiveUrl) },
                         onOpenDownloads = onOpenDownloads,
                         onPin = {
                             Haptics.perform(context, Haptics.Kind.CONFIRM)
                             viewModel.triggerPinBanner()
-                        },
-                        blockingCard = BlockingCard.of(
-                            settings = blockingSettings,
-                            host = pageHost(effectiveUrl),
-                            blockedCount = state.blockedCount,
-                            showingOriginal = state.showingOriginal,
-                        ),
-                        onBlockingCard = {
-                            when (
-                                BlockingCard.of(blockingSettings, pageHost(effectiveUrl), state.blockedCount, state.showingOriginal)
-                            ) {
-                                is BlockingCard.Blocked -> {
-                                    blocker.restoreOriginal(effectiveUrl)
-                                    viewModel.onShowingOriginalChange(true)
-                                    session.blockingReload++
-                                }
-                                BlockingCard.ShowingOriginal -> {
-                                    blocker.blockAgain()
-                                    viewModel.onShowingOriginalChange(false)
-                                    viewModel.collapseMenu()
-                                    session.blockingReload++
-                                }
-                                is BlockingCard.OffForSite -> viewModel.openSiteSettings()
-                                BlockingCard.Hidden -> Unit
-                            }
                         },
                         blockingSettings = blockingSettings,
                         blockingHost = pageHost(effectiveUrl),
                         onSiteBlockingChange = { category, on ->
                             pageHost(effectiveUrl)?.let { host ->
                                 ContentBlocking.update(blockingSettings.withSite(category, host, on))
+                                // The page reloads so the new switches apply.
+                                session.blockingReload++
+                            }
+                        },
+                        onAdsTrackersChange = { on ->
+                            pageHost(effectiveUrl)?.let { host ->
+                                val updated = blockingSettings
+                                    .withSite(BlockCategory.ADS, host, on)
+                                    .withSite(BlockCategory.TRACKERS, host, on)
+                                ContentBlocking.update(updated)
                                 // The page reloads so the new switches apply.
                                 session.blockingReload++
                             }

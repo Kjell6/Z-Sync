@@ -1,0 +1,760 @@
+package de.kjell.zencompanion.ui.screens
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Cookie
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import de.kjell.zencompanion.R
+import de.kjell.zencompanion.data.BlockCategory
+import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.SaveKind
+import de.kjell.zencompanion.data.SitePermission
+import de.kjell.zencompanion.data.SitePermissionChoice
+import de.kjell.zencompanion.data.SitePermissionStore
+import de.kjell.zencompanion.data.SiteTranslationRule
+import de.kjell.zencompanion.data.SiteTranslationRules
+import de.kjell.zencompanion.data.blockingSiteKey
+import de.kjell.zencompanion.ui.components.LocalChromeGlass
+import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
+import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
+import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
+import de.kjell.zencompanion.ui.sheets.ZenSheet
+import de.kjell.zencompanion.ui.theme.ZenLayout
+
+/** How long the menu's two pages take to cross-fade. */
+private const val MenuPageFadeMs = 160
+
+private val MenuTileMinHeight = 76.dp
+private val MenuGroupGap = 16.dp
+
+/**
+ * The page menu, as a native Material 3 modal sheet: one surface with the
+ * tools, and Site Settings as its second page. Every row is a Material
+ * `ListItem`, every picker a `DropdownMenu`; the app's own theme colors and
+ * shapes carry over, the custom glass menu chrome does not.
+ */
+@Composable
+internal fun BrowserPageMenu(
+    state: MiniBrowserViewModel.State,
+    viewModel: MiniBrowserViewModel,
+    /** The page's host: null without a page, when Site Settings cannot open. */
+    host: String?,
+    blockingSettings: ContentBlockingSettings,
+    /** Block ads and trackers together: one site switch, two overrides. */
+    onAdsTrackersChange: (Boolean) -> Unit,
+    onCookieBannersChange: (Boolean) -> Unit,
+    permissions: SitePermissionStore,
+    translationRules: SiteTranslationRules,
+    canTranslatePage: Boolean,
+    onTranslationRuleChange: (SiteTranslationRule) -> Unit,
+    signedIn: Boolean,
+    canSendToDevice: Boolean,
+    onSendToDevice: () -> Unit,
+    showsKeep: Boolean,
+    isKept: Boolean,
+    canKeep: Boolean,
+    onToggleKeep: () -> Unit,
+    canPin: Boolean,
+    onCopyLink: () -> Unit,
+    onFind: () -> Unit,
+    onShare: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onPin: () -> Unit,
+    translation: PageTranslationState,
+    onTranslateRow: () -> Unit,
+    onDismiss: () -> Unit,
+    onOpenSiteSettings: () -> Unit,
+    onBackToMenu: () -> Unit,
+    /** Minimal mode: the upper row's navigation, last and nearest the bar. */
+    minimalNav: (@Composable () -> Unit)? = null,
+) {
+    ZenSheet(
+        onDismiss = onDismiss,
+        skipPartiallyExpanded = true,
+    ) {
+        // Inside the sheet there is no page to sample: the minimal-mode row is
+        // lift on the sheet, never glass on glass.
+        CompositionLocalProvider(
+            LocalChromeGlass provides LocalChromeGlass.current?.copy(backdrop = null),
+        ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = ZenLayout.MaxContentWidth + 32.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+            ) {
+                Crossfade(
+                    targetState = state.menuSiteSettings && host != null,
+                    animationSpec = tween(MenuPageFadeMs),
+                    label = "menuPage",
+                ) { showSiteSettings ->
+                    if (showSiteSettings && host != null) {
+                        SiteSettingsPage(
+                            host = host,
+                            blockedCount = state.blockedCount,
+                            settings = blockingSettings,
+                            onAdsTrackersChange = onAdsTrackersChange,
+                            onCookieBannersChange = onCookieBannersChange,
+                            permissions = permissions,
+                            translationRules = translationRules,
+                            showsTranslation = canTranslatePage,
+                            onTranslationRuleChange = onTranslationRuleChange,
+                            requestsDesktopSite = state.requestsDesktopSite,
+                            onToggleDesktopSite = viewModel::toggleDesktopSite,
+                            pageZoom = state.pageZoom,
+                            onZoomIn = viewModel::zoomIn,
+                            onZoomOut = viewModel::zoomOut,
+                            onZoomReset = viewModel::resetPageZoom,
+                            onBack = onBackToMenu,
+                        )
+                    } else {
+                        MenuPage(
+                            state = state,
+                            viewModel = viewModel,
+                            signedIn = signedIn,
+                            canSendToDevice = canSendToDevice,
+                            onSendToDevice = onSendToDevice,
+                            showsKeep = showsKeep,
+                            isKept = isKept,
+                            canKeep = canKeep,
+                            onToggleKeep = onToggleKeep,
+                            canPin = canPin,
+                            onCopyLink = onCopyLink,
+                            onFind = onFind,
+                            onShare = onShare,
+                            onOpenDownloads = onOpenDownloads,
+                            onOpenSiteSettings = onOpenSiteSettings,
+                            canOpenSiteSettings = host != null,
+                            onPin = onPin,
+                            translation = translation,
+                            canTranslatePage = canTranslatePage,
+                            onTranslateRow = onTranslateRow,
+                            onDismiss = onDismiss,
+                            minimalNav = minimalNav,
+                        )
+                    }
+                }
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun MenuPage(
+    state: MiniBrowserViewModel.State,
+    viewModel: MiniBrowserViewModel,
+    signedIn: Boolean,
+    canSendToDevice: Boolean,
+    onSendToDevice: () -> Unit,
+    showsKeep: Boolean,
+    isKept: Boolean,
+    canKeep: Boolean,
+    onToggleKeep: () -> Unit,
+    canPin: Boolean,
+    onCopyLink: () -> Unit,
+    onFind: () -> Unit,
+    onShare: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenSiteSettings: () -> Unit,
+    canOpenSiteSettings: Boolean,
+    onPin: () -> Unit,
+    translation: PageTranslationState,
+    canTranslatePage: Boolean,
+    onTranslateRow: () -> Unit,
+    onDismiss: () -> Unit,
+    minimalNav: (@Composable () -> Unit)?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(MenuGroupGap)) {
+        // Destinations: the lists the sheet and its pages open.
+        SheetGroup {
+            MenuRow(
+                icon = Icons.Outlined.Download,
+                title = stringResource(R.string.downloads_title),
+                trailing = chevron(),
+                onClick = {
+                    onDismiss()
+                    onOpenDownloads()
+                },
+            )
+            MenuDivider()
+            MenuRow(
+                icon = Icons.Outlined.Tune,
+                title = stringResource(R.string.browser_site_settings),
+                trailing = chevron(),
+                enabled = canOpenSiteSettings,
+                onClick = onOpenSiteSettings,
+            )
+        }
+
+        if (canSendToDevice) {
+            SheetGroup {
+                MenuRow(
+                    icon = Icons.Outlined.Devices,
+                    title = stringResource(R.string.send_tab_title),
+                    trailing = chevron(),
+                    onClick = onSendToDevice,
+                )
+            }
+        }
+
+        // The page's tools.
+        SheetGroup {
+            if (showsKeep) {
+                MenuRow(
+                    icon = if (isKept) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                    title = stringResource(if (isKept) R.string.browser_kept else R.string.browser_keep_page),
+                    enabled = canKeep,
+                    onClick = onToggleKeep,
+                )
+                MenuDivider()
+            }
+            MenuRow(
+                icon = if (state.copyConfirmed) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                title = stringResource(
+                    if (state.copyConfirmed) R.string.browser_copied else R.string.browser_copy_link,
+                ),
+                onClick = onCopyLink,
+            )
+            MenuDivider()
+            val readerTrailing: (@Composable () -> Unit)? = when {
+                state.readerLoading -> { { Busy() } }
+                state.readerArticle != null -> { { Icon(Icons.Outlined.Check, contentDescription = null) } }
+                else -> null
+            }
+            MenuRow(
+                icon = Icons.Outlined.Description,
+                title = stringResource(R.string.browser_reader),
+                trailing = readerTrailing,
+                onClick = viewModel::toggleReader,
+            )
+            if (canTranslatePage) {
+                MenuDivider()
+                val translateTrailing: (@Composable () -> Unit)? = when {
+                    translation.isBusy -> { { Busy() } }
+                    translation is PageTranslationState.Translated -> {
+                        { Icon(Icons.Outlined.Check, contentDescription = null) }
+                    }
+                    else -> null
+                }
+                MenuRow(
+                    icon = Icons.Outlined.Translate,
+                    title = stringResource(
+                        when {
+                            translation is PageTranslationState.Translated -> R.string.browser_translate_original
+                            translation.isBusy -> R.string.browser_translate_cancel
+                            else -> R.string.browser_translate_page
+                        },
+                    ),
+                    trailing = translateTrailing,
+                    onClick = onTranslateRow,
+                )
+            }
+        }
+
+        // Three equal tiles, one width each.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MenuTile(
+                icon = Icons.Outlined.Search,
+                title = stringResource(R.string.browser_find_short),
+                onClick = onFind,
+            )
+            MenuTile(
+                icon = Icons.Outlined.Share,
+                title = stringResource(R.string.browser_share),
+                onClick = onShare,
+            )
+            if (signedIn) {
+                val effectiveKind = if (viewModel.allowsNormalTabs) state.saveKind else SaveKind.PINNED
+                MenuTile(
+                    icon = Icons.Outlined.PushPin,
+                    title = stringResource(
+                        if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_short else R.string.browser_pin_short,
+                    ),
+                    enabled = canPin,
+                    onClick = onPin,
+                )
+            }
+        }
+
+        minimalNav?.invoke()
+    }
+}
+
+@Composable
+private fun SiteSettingsPage(
+    host: String,
+    blockedCount: Int,
+    settings: ContentBlockingSettings,
+    onAdsTrackersChange: (Boolean) -> Unit,
+    onCookieBannersChange: (Boolean) -> Unit,
+    permissions: SitePermissionStore,
+    translationRules: SiteTranslationRules,
+    showsTranslation: Boolean,
+    onTranslationRuleChange: (SiteTranslationRule) -> Unit,
+    requestsDesktopSite: Boolean,
+    onToggleDesktopSite: () -> Unit,
+    pageZoom: Float,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    onZoomReset: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val site = blockingSiteKey(host)
+    val blockingOn = settings.isOn(BlockCategory.ADS, host) && settings.isOn(BlockCategory.TRACKERS, host)
+    val blockingEnabled = settings.isOn(BlockCategory.ADS) && settings.isOn(BlockCategory.TRACKERS)
+    val cookieBannersOn = settings.isOn(BlockCategory.COOKIE_BANNERS, host)
+    val cookieBannersEnabled = settings.isOn(BlockCategory.COOKIE_BANNERS)
+    val choices by permissions.choices.collectAsState()
+    // Collected so a newly asked kind shows up while the sheet is open.
+    val asked by permissions.asked.collectAsState()
+    val askedKinds = remember(asked, host) {
+        SitePermission.entries.filter { it in permissions.askedKinds(host) }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(MenuGroupGap)) {
+        // Header: back to the menu, the page's title, the site it is for.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = stringResource(R.string.browser_back),
+                )
+            }
+            Column(modifier = Modifier.padding(start = 4.dp)) {
+                Text(
+                    text = stringResource(R.string.browser_site_settings),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = site,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        SheetGroup {
+            ListItem(
+                modifier = Modifier.toggleable(
+                    value = blockingOn,
+                    enabled = blockingEnabled,
+                    role = Role.Switch,
+                    onValueChange = onAdsTrackersChange,
+                ),
+                leadingContent = { Icon(Icons.Outlined.Shield, contentDescription = null) },
+                headlineContent = { Text(stringResource(R.string.site_settings_block_ads_trackers)) },
+                supportingContent = when {
+                    !blockingEnabled -> {
+                        { Text(stringResource(R.string.blocking_off_in_settings)) }
+                    }
+                    blockedCount > 0 -> {
+                        { Text(stringResource(R.string.site_settings_blocked, blockedCount)) }
+                    }
+                    else -> null
+                },
+                trailingContent = {
+                    Switch(
+                        checked = blockingOn,
+                        onCheckedChange = null,
+                        enabled = blockingEnabled,
+                    )
+                },
+            )
+            MenuDivider()
+            ChoiceRow(
+                icon = Icons.Outlined.Cookie,
+                title = stringResource(R.string.browser_cookie_banners),
+                value = stringResource(
+                    when {
+                        !cookieBannersEnabled -> R.string.blocking_off_in_settings
+                        cookieBannersOn -> R.string.browser_cookie_mode_decline
+                        else -> R.string.browser_cookie_mode_off
+                    },
+                ),
+                enabled = cookieBannersEnabled,
+                options = listOf(true, false),
+                optionTitle = {
+                    stringResource(
+                        if (it) R.string.browser_cookie_mode_decline else R.string.browser_cookie_mode_off,
+                    )
+                },
+                selected = cookieBannersOn,
+                onSelect = onCookieBannersChange,
+            )
+        }
+
+        // This Site: the page's own rendering, kept out of the menu.
+        Column {
+            SectionLabel(stringResource(R.string.site_settings_this_site))
+            SheetGroup {
+                ListItem(
+                    modifier = Modifier.toggleable(
+                        value = requestsDesktopSite,
+                        role = Role.Switch,
+                        onValueChange = { onToggleDesktopSite() },
+                    ),
+                    leadingContent = { Icon(Icons.Outlined.DesktopWindows, contentDescription = null) },
+                    headlineContent = { Text(stringResource(R.string.browser_desktop_site)) },
+                    trailingContent = {
+                        Switch(checked = requestsDesktopSite, onCheckedChange = null)
+                    },
+                )
+                MenuDivider()
+                ListItem(
+                    leadingContent = { Icon(Icons.Outlined.FormatSize, contentDescription = null) },
+                    headlineContent = { Text(stringResource(R.string.browser_page_zoom)) },
+                    supportingContent = {
+                        ZoomStepper(
+                            zoom = pageZoom,
+                            onZoomIn = onZoomIn,
+                            onZoomOut = onZoomOut,
+                            onReset = onZoomReset,
+                        )
+                    },
+                )
+                if (showsTranslation) {
+                    MenuDivider()
+                    var rule by remember(host) { mutableStateOf(translationRules.rule(host)) }
+                    ChoiceRow(
+                        icon = Icons.Outlined.Translate,
+                        title = stringResource(R.string.browser_translate_site),
+                        value = stringResource(rule.title),
+                        options = SiteTranslationRule.entries,
+                        optionTitle = { stringResource(it.title) },
+                        selected = rule,
+                        onSelect = { option ->
+                            rule = option
+                            translationRules.set(host, option)
+                            onTranslationRuleChange(option)
+                        },
+                    )
+                }
+            }
+        }
+
+        // Only what this site actually asked for.
+        if (askedKinds.isNotEmpty()) {
+            Column {
+                SectionLabel(stringResource(R.string.site_settings_permissions))
+                SheetGroup {
+                    askedKinds.forEachIndexed { index, kind ->
+                        if (index > 0) MenuDivider()
+                        val current = choices.let { permissions.choice(kind, host) }
+                        ChoiceRow(
+                            icon = kind.icon,
+                            title = stringResource(kind.title),
+                            value = stringResource(choiceTitle(current)),
+                            options = listOf(null, SitePermissionChoice.ALLOW, SitePermissionChoice.BLOCK),
+                            optionTitle = { stringResource(choiceTitle(it)) },
+                            selected = current,
+                            onSelect = { choice -> permissions.set(choice, listOf(kind), host) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // What these switches cover, and where the global ones live.
+        Text(
+            text = stringResource(R.string.site_settings_footer, site),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp),
+        )
+    }
+}
+
+/** One flat card of rows, in the app's Material shapes and colors. */
+@Composable
+private fun SheetGroup(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+private fun MenuDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 56.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+    )
+}
+
+@Composable
+private fun MenuRow(
+    icon: ImageVector,
+    title: String,
+    onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+) {
+    ListItem(
+        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+        leadingContent = { Icon(imageVector = icon, contentDescription = null) },
+        headlineContent = { Text(title) },
+        trailingContent = trailing,
+    )
+}
+
+@Composable
+private fun chevron(): @Composable () -> Unit = {
+    Icon(
+        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+        contentDescription = null,
+        modifier = Modifier.size(20.dp),
+    )
+}
+
+@Composable
+private fun Busy() {
+    CircularProgressIndicator(
+        modifier = Modifier.size(16.dp),
+        strokeWidth = 2.dp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
+    )
+}
+
+/** A row whose value opens a native dropdown with the alternatives. */
+@Composable
+private fun <T> ChoiceRow(
+    icon: ImageVector,
+    title: String,
+    value: String,
+    options: List<T>,
+    optionTitle: @Composable (T) -> String,
+    selected: T?,
+    onSelect: (T) -> Unit,
+    enabled: Boolean = true,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        MenuRow(
+            icon = icon,
+            title = title,
+            enabled = enabled,
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(value)
+                    Icon(
+                        imageVector = Icons.Outlined.ArrowDropDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            },
+            onClick = { expanded = true },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(optionTitle(option)) },
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    },
+                    trailingIcon = if (option == selected) {
+                        { Icon(Icons.Outlined.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** One of the menu's quick actions: icon over label, an equal share of the row. */
+@Composable
+private fun RowScope.MenuTile(
+    icon: ImageVector,
+    title: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .weight(1f)
+            .heightIn(min = MenuTileMinHeight),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                // A tile that cannot act yet (no page to pin) reads dimmed.
+                .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
+                .padding(vertical = 12.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Minus, the readout that resets, plus: the site's own zoom. */
+@Composable
+private fun ZoomStepper(
+    zoom: Float,
+    onZoomOut: () -> Unit,
+    onZoomIn: () -> Unit,
+    onReset: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        IconButton(onClick = onZoomOut, enabled = MiniBrowserZoom.canZoomOut(zoom)) {
+            Icon(
+                imageVector = Icons.Outlined.Remove,
+                contentDescription = stringResource(R.string.browser_zoom_out),
+            )
+        }
+        TextButton(
+            onClick = onReset,
+            enabled = MiniBrowserZoom.canReset(zoom),
+        ) {
+            Text(
+                text = MiniBrowserZoom.percentLabel(zoom),
+                style = MaterialTheme.typography.labelLarge,
+                softWrap = false,
+            )
+        }
+        IconButton(onClick = onZoomIn, enabled = MiniBrowserZoom.canZoomIn(zoom)) {
+            Icon(
+                imageVector = Icons.Outlined.Add,
+                contentDescription = stringResource(R.string.browser_zoom_in),
+            )
+        }
+    }
+}
+
+private fun choiceTitle(choice: SitePermissionChoice?): Int = when (choice) {
+    SitePermissionChoice.ALLOW -> R.string.site_permission_allow
+    SitePermissionChoice.BLOCK -> R.string.site_permission_block
+    null -> R.string.site_permission_ask
+}
+
+private val SiteTranslationRule.title: Int
+    get() = when (this) {
+        SiteTranslationRule.DEFAULT -> R.string.browser_translate_site_default
+        SiteTranslationRule.ALWAYS -> R.string.browser_translate_site_always
+        SiteTranslationRule.NEVER -> R.string.browser_translate_site_never
+    }
+
+private val SitePermission.title: Int
+    get() = when (this) {
+        SitePermission.CAMERA -> R.string.site_permission_camera
+        SitePermission.MICROPHONE -> R.string.site_permission_microphone
+        SitePermission.LOCATION -> R.string.site_permission_location
+    }
+
+private val SitePermission.icon: ImageVector
+    get() = when (this) {
+        SitePermission.CAMERA -> Icons.Outlined.PhotoCamera
+        SitePermission.MICROPHONE -> Icons.Outlined.Mic
+        SitePermission.LOCATION -> Icons.Outlined.LocationOn
+    }

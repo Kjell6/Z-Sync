@@ -51,6 +51,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -65,6 +66,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import de.kjell.zencompanion.ui.theme.LocalZenColors
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -415,7 +419,8 @@ private fun SiteSettingsPage(
 
         SheetGroup {
             ListItem(
-                modifier = Modifier.toggleable(
+                colors = transparentRow(),
+modifier = Modifier.toggleable(
                     value = blockingOn,
                     enabled = blockingEnabled,
                     role = Role.Switch,
@@ -468,7 +473,8 @@ private fun SiteSettingsPage(
             SectionLabel(stringResource(R.string.site_settings_this_site))
             SheetGroup {
                 ListItem(
-                    modifier = Modifier.toggleable(
+                    colors = transparentRow(),
+modifier = Modifier.toggleable(
                         value = requestsDesktopSite,
                         role = Role.Switch,
                         onValueChange = { onToggleDesktopSite() },
@@ -481,9 +487,10 @@ private fun SiteSettingsPage(
                 )
                 MenuDivider()
                 ListItem(
-                    leadingContent = { Icon(Icons.Outlined.FormatSize, contentDescription = null) },
+                    colors = transparentRow(),
+leadingContent = { Icon(Icons.Outlined.FormatSize, contentDescription = null) },
                     headlineContent = { Text(stringResource(R.string.browser_page_zoom)) },
-                    supportingContent = {
+                    trailingContent = {
                         ZoomStepper(
                             zoom = pageZoom,
                             onZoomIn = onZoomIn,
@@ -545,13 +552,25 @@ private fun SiteSettingsPage(
 }
 
 /** One flat card of rows, in the app's Material shapes and colors. */
+/**
+ * A group's fill: the sheet's own color with a little ink over it, so the
+ * group stands off the sheet in dark mode as well as in light.
+ */
+@Composable
+private fun groupColor(): Color =
+    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f).compositeOver(LocalZenColors.current.sheet)
+
+/** Rows draw on their group's fill, not a surface of their own. */
+@Composable
+private fun transparentRow() = ListItemDefaults.colors(containerColor = Color.Transparent)
+
 @Composable
 private fun SheetGroup(content: @Composable ColumnScope.() -> Unit) {
     val shape = MaterialTheme.shapes.extraLarge
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = groupColor(),
     ) {
         // The rows' presses run edge to edge: the group clips them to its own
         // corner, so the first and last row never square off its rounded ends.
@@ -576,7 +595,8 @@ private fun MenuRow(
     enabled: Boolean = true,
 ) {
     ListItem(
-        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+        colors = transparentRow(),
+modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
         leadingContent = { Icon(imageVector = icon, contentDescription = null) },
         headlineContent = { Text(title) },
         trailingContent = trailing,
@@ -678,7 +698,7 @@ private fun RowScope.MenuTile(
             // The ripple follows the tile's own corner, not its rectangle.
             .clip(shape),
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = groupColor(),
     ) {
         Column(
             modifier = Modifier

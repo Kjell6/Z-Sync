@@ -225,8 +225,16 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// What the menu leaves to do once its sheet is gone: a sheet or the
     /// find bar cannot come up while the menu's sheet still is.
     @State private var afterMenuSheet: (() -> Void)?
-    /// The sheet's menu, measured, so the sheet is exactly its height.
-    @State private var menuSheetContentHeight: CGFloat = 0
+    /// The sheet's two pages, measured, so the sheet is exactly the height
+    /// of the one on screen. Keyed by whether it is Site Settings.
+    @State private var menuSheetPageHeights: [Bool: CGFloat] = [:]
+    /// The sheet's detent, and the heights it may sit at. Normally that is
+    /// one; while the sheet moves from one page's height to the other it
+    /// holds both, because the system only animates a sheet between detents
+    /// it already has.
+    @State private var menuSheetDetent: PresentationDetent = .medium
+    @State private var menuSheetDetents: Set<PresentationDetent> = [.medium]
+    @State private var menuSheetResize = 0
     /// The spaces are open over the browser. An explicit `accessibilityHidden`
     /// overrides one from further out, so each one here folds this in.
     private var coveredByDrawer: Bool { spacesDrawer?.isOpen == true }
@@ -808,12 +816,19 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// sideways); the row stays at the bottom.
     private var menuSheet: some View {
         ScrollView(.vertical) {
-            menuPage
-                .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
-                .padding(.top, MiniBrowserChromeMetrics.menuSheetTopInset)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                    menuSheetContentHeight = $0
+            // Site Settings pushes in from the side like a navigation page,
+            // and the sheet follows to the new page's height in the same
+            // move. The pages overlap while they pass, so the column is never
+            // both of them stacked.
+            ZStack(alignment: .top) {
+                if model.menuSiteSettings, let host = model.blockingHost {
+                    menuSheetPage(siteSettings: true) { siteSettingsPage(host: host) }
+                        .transition(.move(edge: .trailing))
+                } else {
+                    menuSheetPage(siteSettings: false) { expandedContent }
+                        .transition(.move(edge: .leading))
                 }
+            }
         }
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: MiniBrowserChromeMetrics.menuSheetNavSpacing) {
@@ -821,16 +836,57 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
         }
         .environment(\.menuCardRadius, MiniBrowserChromeMetrics.menuSheetCardRadius)
-        .presentationDetents([.height(menuSheetHeight)])
+        .onChange(of: menuSheetHeight, initial: true) { old, new in
+            resizeMenuSheet(from: old, to: new)
+        }
+        .presentationDetents(menuSheetDetents, selection: $menuSheetDetent)
         .presentationDragIndicator(.hidden)
+    }
+
+    /// One of the sheet's pages in its inset, measured. A new height moves
+    /// the sheet with the menu's motion instead of snapping it there.
+    private func menuSheetPage<Page: View>(
+        siteSettings: Bool,
+        @ViewBuilder page: () -> Page
+    ) -> some View {
+        page()
+            .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
+            .padding(.top, MiniBrowserChromeMetrics.menuSheetTopInset)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                menuSheetPageHeights[siteSettings] = height
+            }
     }
 
     /// The page, the air above the row and the row. Below it the sheet keeps
     /// its own safe area.
     private var menuSheetHeight: CGFloat {
-        menuSheetContentHeight
+        let onSiteSettings = model.menuSiteSettings && model.blockingHost != nil
+        let page = menuSheetPageHeights[onSiteSettings] ?? menuSheetPageHeights[!onSiteSettings] ?? 0
+        return page
             + MiniBrowserChromeMetrics.menuSheetNavSpacing
             + MiniBrowserChromeMetrics.menuNavBarHeight
+    }
+
+    /// Moves the sheet to a page's height. The first height is simply set;
+    /// a later one is added next to the current, selected with animation so
+    /// the system moves the sheet there, and the old one is dropped once it
+    /// has.
+    private func resizeMenuSheet(from old: CGFloat, to new: CGFloat) {
+        guard new > 0 else { return }
+        let target = PresentationDetent.height(new)
+        guard old > 0, menuSheetDetents != [target] else {
+            menuSheetDetents = [target]
+            menuSheetDetent = target
+            return
+        }
+        menuSheetResize += 1
+        let resize = menuSheetResize
+        menuSheetDetents = [menuSheetDetent, target]
+        withAnimation(motion) { menuSheetDetent = target }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            guard resize == menuSheetResize else { return }
+            menuSheetDetents = [target]
+        }
     }
 
     /// Closes the menu, then does what the row asked for. With the menu in a

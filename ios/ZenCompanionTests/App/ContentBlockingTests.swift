@@ -232,28 +232,9 @@ final class ContentBlockingTests: XCTestCase {
         XCTAssertFalse(settings.withSite(.ads, host: "news.example", on: true).isOn(.ads, host: "news.example"))
     }
 
-    func testAllOffForSiteOnlyCountsSwitchesThatAreOn() {
-        var settings = ContentBlockingSettings().with(.cookieBanners, on: false)
-        settings = settings.withSite(.ads, host: "news.example", on: false)
-        XCTAssertFalse(settings.allOff(for: "news.example"))
-        settings = settings.withSite(.trackers, host: "news.example", on: false)
-        XCTAssertTrue(settings.allOff(for: "news.example"))
-        XCTAssertFalse(ContentBlockingSettings(ads: false, trackers: false, cookieBannerMode: .off).allOff(for: "news.example"))
-    }
-
     func testSiteKeysDropWwwAndCase() {
         XCTAssertEqual(blockingSiteKey("WWW.News.Example."), "news.example")
         XCTAssertEqual(blockingSiteKey("en.m.wikipedia.org"), "en.m.wikipedia.org")
-    }
-
-    func testCardFollowsThePage() {
-        let on = ContentBlockingSettings()
-        XCTAssertEqual(BlockingCard.of(settings: on, host: "news.example", blockedCount: 15, showingOriginal: false), .blocked(15))
-        XCTAssertEqual(BlockingCard.of(settings: on, host: "news.example", blockedCount: 0, showingOriginal: false), .hidden)
-        XCTAssertEqual(BlockingCard.of(settings: on, host: nil, blockedCount: 4, showingOriginal: false), .hidden)
-        XCTAssertEqual(BlockingCard.of(settings: on, host: "news.example", blockedCount: 0, showingOriginal: true), .showingOriginal)
-        let off = BlockCategory.allCases.reduce(on) { $0.withSite($1, host: "www.news.example", on: false) }
-        XCTAssertEqual(BlockingCard.of(settings: off, host: "www.news.example", blockedCount: 0, showingOriginal: false), .offForSite("news.example"))
     }
 
     func testListsAreDueDailyAndAfterTheClockMovesBack() {

@@ -3,6 +3,7 @@ package de.kjell.zencompanion.ui.sheets
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -58,6 +59,12 @@ fun ZenSheet(
     dragHandle: @Composable (() -> Unit)? = { BottomSheetDefaults.DragHandle() },
     shape: Shape = BottomSheetDefaults.ExpandedShape,
     containerColor: Color = LocalZenColors.current.sheet,
+    /**
+     * Whether the system Back gesture dismisses the sheet. A sheet that holds
+     * pages of its own turns this off and handles Back itself, so Back goes
+     * one page back instead of throwing the whole sheet away.
+     */
+    dismissOnBackPress: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     // Sheets open to the expanded anchor and are shown by ModalBottomSheet;
@@ -76,6 +83,7 @@ fun ZenSheet(
         shape = shape,
         containerColor = containerColor,
         dragHandle = dragHandle,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissOnBackPress),
         content = { content() },
     )
 }

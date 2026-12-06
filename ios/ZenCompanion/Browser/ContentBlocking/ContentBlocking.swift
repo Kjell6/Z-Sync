@@ -100,32 +100,7 @@ struct ContentBlockingSettings: Equatable, Sendable {
         return copy
     }
 
-    /// Every switch that is on in Settings is off for this site.
-    func allOff(for host: String) -> Bool {
-        let active = BlockCategory.allCases.filter { isOn($0) }
-        return !active.isEmpty && !active.contains { isOn($0, host: host) }
-    }
-
     var cookieBannerSitesOff: Set<String> { offForSites[.cookieBanners] ?? [] }
-}
-
-/// What the card at the top of the browser menu says.
-enum BlockingCard: Equatable {
-    /// Something was blocked on this page.
-    case blocked(Int)
-    /// The page was reloaded once with blocking off.
-    case showingOriginal
-    /// Every switch that is on in Settings is off for this site.
-    case offForSite(String)
-    case hidden
-
-    static func of(settings: ContentBlockingSettings, host: String?, blockedCount: Int, showingOriginal: Bool) -> BlockingCard {
-        guard let host, !host.isEmpty else { return .hidden }
-        if showingOriginal { return .showingOriginal }
-        if settings.allOff(for: host) { return .offForSite(blockingSiteKey(host)) }
-        if blockedCount > 0 { return .blocked(blockedCount) }
-        return .hidden
-    }
 }
 
 /// One filter list, as shipped in the app and as downloaded. The table is a

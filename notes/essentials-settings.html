@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Z-Sync · Essentials</title>
+<style>
+  :root{
+    --ink: var(--foreground, #e9ecea);
+    --hair: var(--border, rgba(128,136,132,.26));
+    --quiet: color-mix(in oklab, var(--ink) 60%, transparent);
+    --faint: color-mix(in oklab, var(--ink) 40%, transparent);
+    --r: 16px;
+  }
+  *{box-sizing:border-box}
+  /* Standalone page: the screens are dark, so the page behind them is too. */
+  html{background:#111412}
+  body{margin:0;background:#111412;color:var(--ink);font-size:14px;line-height:1.5;font-family:var(--font-sans, ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif);-webkit-font-smoothing:antialiased}
+  .wrap{max-width:760px;margin:0 auto;padding:6px 0 24px}
+  h1{font-size:clamp(26px,3.6vw,34px);line-height:1.1;letter-spacing:-0.035em;font-weight:650;margin:4px 0 22px}
+  h2{font-size:18px;line-height:1.2;letter-spacing:-0.02em;margin:0 0 12px;font-weight:620}
+
+  .screens{display:flex;gap:22px;justify-content:center;flex-wrap:wrap;align-items:flex-start}
+  @media (max-width:700px){.screens{flex-direction:column;align-items:center;gap:26px}}
+
+  .set-phone{position:relative;width:320px;height:510px;flex:none;border-radius:44px;background:#0c100f;border:1px solid rgba(255,255,255,.13);overflow:hidden;box-shadow:0 26px 50px -28px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.05);font-family:ui-rounded,-apple-system,"SF Pro Rounded","Segoe UI",system-ui,sans-serif;color:rgba(255,255,255,.92)}
+  .set-screen{position:absolute;inset:0;background:#111412;overflow:hidden}
+  .set-screen::before{content:"";position:absolute;inset:0;background:radial-gradient(110% 50% at 90% 0%, rgba(163,204,198,.06), transparent 60%);pointer-events:none}
+  .statusbar{position:absolute;top:0;left:0;right:0;height:44px;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:0 24px 0 28px;color:#fff;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+  .icons{display:flex;align-items:center;gap:5px}
+  .bars{display:flex;align-items:flex-end;gap:2px;height:8px}
+  .bars i{width:2.5px;border-radius:1px;background:#fff}
+  .bars i:nth-child(1){height:3px}.bars i:nth-child(2){height:5px}.bars i:nth-child(3){height:6px}.bars i:nth-child(4){height:8px}
+  .wifi{width:12px;height:8px;border:1.5px solid #fff;border-radius:50%;clip-path:inset(0 0 52% 0)}
+  .batt{width:19px;height:9px;border:1.1px solid rgba(255,255,255,.75);border-radius:3px;padding:1px}
+  .batt i{display:block;height:100%;width:72%;border-radius:1.2px;background:#fff}
+  .island{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:92px;height:26px;border-radius:15px;background:#000;z-index:6}
+
+  .nav{position:relative;z-index:1;height:44px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 16px;margin-top:44px}
+  .nav .back{display:flex;align-items:center;gap:3px;color:rgba(255,255,255,.6);font-size:13px}
+  .nav .back svg{width:11px;height:11px}
+  .nav .title{font-size:17px;font-weight:600;letter-spacing:-0.01em;color:#fff}
+  .nav .right{justify-self:end;width:20px}
+
+  .content{position:relative;z-index:1;padding:12px 16px 16px}
+  .sec-head{font-size:13.5px;font-weight:600;color:rgba(255,255,255,.62);padding:0 4px;margin:0 0 8px}
+  .sec-head.second{margin-top:20px}
+
+  .card{background:#1b201e;border-radius:26px;overflow:hidden}
+  .row{display:flex;align-items:center;gap:12px;min-height:54px;padding:0 16px;position:relative}
+  .row + .row::before{content:"";position:absolute;top:0;left:48px;right:0;height:1px;background:rgba(255,255,255,.06)}
+  .ico{width:20px;flex:none;display:grid;place-items:center;color:rgba(255,255,255,.55)}
+  .ico svg{width:15px;height:15px}
+  .row .label{flex:1;min-width:0;display:flex;flex-direction:column;gap:0}
+  .row .name{font-size:16px;font-weight:500;letter-spacing:-0.01em}
+  .row .hint{font-size:12px;line-height:1.3;color:rgba(255,255,255,.4)}
+  .check{width:14px;height:14px;color:#a9d3c9;flex:none;opacity:0}
+  .row.sel .check{opacity:1}
+  .row.sub{min-height:50px;padding-left:48px;background:rgba(255,255,255,.025)}
+  .row.sub::before{left:48px}
+  .row.sub .name{font-size:15px;color:rgba(255,255,255,.82)}
+  .row.sub .value{font-size:14px;color:rgba(255,255,255,.45)}
+  .chev{width:10px;height:10px;color:rgba(255,255,255,.25);flex:none}
+
+  .preview{background:#171c1a;border-radius:26px;border:1px solid rgba(255,255,255,.06);padding:12px;display:flex;flex-direction:column;gap:8px}
+  .pgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+  .pess{height:44px;border-radius:16px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.04);display:grid;place-items:center}
+  .pess.add{background:transparent;border:1px dashed rgba(255,255,255,.18);color:rgba(255,255,255,.4);font-size:18px;font-family:-apple-system,system-ui,sans-serif}
+  .fav{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-size:10px;font-weight:800;color:#fff;font-family:-apple-system,system-ui,sans-serif}
+  .f-n{background:#f26522}.f-t{background:#2a7f6f}.f-a{background:#4a6cf7}
+  .f-g{background:#24292e;border:1px solid rgba(255,255,255,.2)}.f-r{background:#e04b3a}.f-m{background:#7b5cff}
+  .psearch{height:30px;border-radius:999px;display:flex;align-items:center;gap:6px;padding:0 10px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.05);font-size:9.5px;color:rgba(255,255,255,.32);font-family:-apple-system,system-ui,sans-serif}
+  .psearch svg{width:11px;height:11px;flex:none;opacity:.6}
+
+  .rules{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;max-width:760px}
+  @media (max-width:700px){.rules{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .rule{border:1px solid var(--hair);border-radius:12px;padding:9px;background:color-mix(in oklab, var(--ink) 2.4%, transparent);display:flex;flex-direction:column;gap:7px;align-items:center}
+  .rmini{display:grid;gap:3px;width:100%;height:52px;align-content:center}
+  .rmini i{height:14px;border-radius:3px;background:rgba(255,255,255,.13)}
+  .rlabel{font-size:10.5px;color:var(--quiet);text-align:center;display:flex;flex-direction:column;gap:1px}
+  .rlabel b{color:var(--ink);font-weight:600;font-size:11px}
+  .rnote{margin-top:10px;font-size:12px;color:var(--quiet);line-height:1.5;max-width:76ch}
+  .rnote b{color:var(--ink);font-weight:600}
+
+  @media (max-width:480px){
+    body{font-size:16px}
+    .wrap{padding:2px 14px 20px}
+    h1{font-size:26px;margin-bottom:18px}
+    .set-phone{width:min(320px, calc(100vw - 32px))}
+    .rules{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .rnote{font-size:13px}
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4L21 21"/></g></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 6.5"/></g></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></g></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5L8 12l6.5 7"/></g></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18h10a4 4 0 100-8 6 6 0 00-11.6 2A3.5 3.5 0 007 18z"/></g></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="3" width="10" height="18" rx="2.4"/><path d="M10.5 18h3"/></g></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></g></symbol>
+</defs></svg>
+
+<div class="wrap">
+  <h1>Essentials in den Einstellungen</h1>
+
+  <section class="screens">
+    <!-- Zen -->
+    <div class="set-phone">
+      <div class="set-screen">
+        <div class="statusbar"><span>9:41</span><span class="icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="wifi"></span><span class="batt"><i></i></span></span></div>
+        <div class="island"></div>
+        <div class="nav">
+          <span class="back"><svg><use href="#i-back"/></svg>Settings</span>
+          <span class="title">Essentials</span>
+          <span></span>
+        </div>
+        <div class="content">
+          <div class="sec-head">Preview</div>
+          <div class="preview">
+            <div class="pgrid">
+              <div class="pess"><span class="fav f-n">N</span></div>
+              <div class="pess"><span class="fav f-t">T</span></div>
+              <div class="pess"><span class="fav f-a">A</span></div>
+              <div class="pess"><span class="fav f-g">G</span></div>
+              <div class="pess"><span class="fav f-r">R</span></div>
+              <div class="pess"><span class="fav f-m">M</span></div>
+            </div>
+            <div class="psearch"><svg><use href="#i-search"/></svg>Search or enter address</div>
+          </div>
+
+          <div class="sec-head second">Source</div>
+          <div class="card">
+            <div class="row"><span class="ico"><svg><use href="#i-phone"/></svg></span><span class="label"><span class="name">Custom</span></span><svg class="check"><use href="#i-check"/></svg></div>
+            <div class="row sel"><span class="ico"><svg><use href="#i-cloud"/></svg></span><span class="label"><span class="name">Synced from Zen</span></span><svg class="check"><use href="#i-check"/></svg></div>
+            <div class="row sub"><span class="label"><span class="name">Container</span></span><span class="value">Default</span><svg class="chev"><use href="#i-chev"/></svg></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Local -->
+    <div class="set-phone">
+      <div class="set-screen">
+        <div class="statusbar"><span>9:41</span><span class="icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="wifi"></span><span class="batt"><i></i></span></span></div>
+        <div class="island"></div>
+        <div class="nav">
+          <span class="back"><svg><use href="#i-back"/></svg>Settings</span>
+          <span class="title">Essentials</span>
+          <span></span>
+        </div>
+        <div class="content">
+          <div class="sec-head">Edit</div>
+          <div class="preview">
+            <div class="pgrid">
+              <div class="pess"><span class="fav f-n">N</span></div>
+              <div class="pess"><span class="fav f-t">T</span></div>
+              <div class="pess"><span class="fav f-a">A</span></div>
+              <div class="pess"><span class="fav f-g">G</span></div>
+              <div class="pess"><span class="fav f-r">R</span></div>
+              <div class="pess add">+</div>
+            </div>
+            <div class="psearch"><svg><use href="#i-search"/></svg>Search or enter address</div>
+          </div>
+
+          <div class="sec-head second">Source</div>
+          <div class="card">
+            <div class="row sel"><span class="ico"><svg><use href="#i-phone"/></svg></span><span class="label"><span class="name">Custom</span></span><svg class="check"><use href="#i-check"/></svg></div>
+            <div class="row"><span class="ico"><svg><use href="#i-cloud"/></svg></span><span class="label"><span class="name">Synced from Zen</span></span><svg class="check"><use href="#i-check"/></svg></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section style="margin-top:32px">
+    <h2>Raster</h2>
+    <div class="rules">
+      <div class="rule"><div class="rmini" style="grid-template-columns:repeat(5,1fr)"><i></i><i></i><i></i><i></i><i></i></div><div class="rlabel"><b>5</b><span>eine Reihe</span></div></div>
+      <div class="rule"><div class="rmini" style="grid-template-columns:repeat(3,1fr)"><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="rlabel"><b>6</b><span>3+3</span></div></div>
+      <div class="rule"><div class="rmini" style="grid-template-columns:repeat(4,1fr)"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="rlabel"><b>7</b><span>4+3</span></div></div>
+      <div class="rule"><div class="rmini" style="grid-template-columns:repeat(4,1fr)"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="rlabel"><b>8</b><span>4+4</span></div></div>
+      <div class="rule"><div class="rmini" style="grid-template-columns:repeat(5,1fr)"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="rlabel"><b>9</b><span>5+4</span></div></div>
+    </div>
+    <p class="rnote">Bis 5 eine Reihe; 6 wird 3+3, 7 wird 4+3, 8 wird 4+4, 9 wird 5+4, 10 wird 5+5. Ab 11 bleiben vier oder fünf Spalten, je nachdem, was die letzte Reihe ausgleicht.</p>
+  </section>
+</div>
+
+</body>
+</html>

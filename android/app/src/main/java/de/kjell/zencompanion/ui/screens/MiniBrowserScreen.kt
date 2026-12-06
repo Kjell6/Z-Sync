@@ -18,11 +18,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.print.PrintManager
 import android.view.inputmethod.InputMethodManager
+import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -44,7 +43,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
@@ -52,7 +50,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,7 +57,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
@@ -86,8 +82,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -96,8 +90,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -107,6 +99,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
@@ -119,7 +113,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -154,7 +147,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -176,7 +168,6 @@ import de.kjell.zencompanion.ui.browser.DownloadSummary
 import de.kjell.zencompanion.ui.browser.DownloadTask
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.PageSession
-import de.kjell.zencompanion.ui.browser.BlockingCard
 import de.kjell.zencompanion.ui.browser.downloadPercent
 import de.kjell.zencompanion.ui.browser.downloadReferrer
 import de.kjell.zencompanion.ui.browser.downloadSummary
@@ -189,7 +180,7 @@ import de.kjell.zencompanion.ui.browser.translation.parsePageTranslationMessage
 import de.kjell.zencompanion.ui.browser.translation.showTranslationFailure
 import de.kjell.zencompanion.ui.browser.translation.siteRuleAction
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
-import de.kjell.zencompanion.data.BrowserVisit
+import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.ForceDarkSchedule
@@ -223,7 +214,6 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -1534,6 +1524,11 @@ private fun BrowserPageScreen(
         if (target.isEmpty()) return
         if (loadsInWebView(target)) {
             webView?.let { view ->
+                // A Hard Reload's no-cache mode is for that one load only: a
+                // typed address must not inherit it.
+                if (!view.settings.blockNetworkLoads) {
+                    view.settings.cacheMode = WebSettings.LOAD_DEFAULT
+                }
                 AppLoadClock.mark(view)
                 view.loadUrl(target)
             }
@@ -1587,10 +1582,16 @@ private fun BrowserPageScreen(
      * Reload the page, remembering where the reader was: the reloaded document
      * may otherwise land somewhere else. The bar's button and a page pull share
      * this path, and a fresh load takes the error panel away with it.
+     *
+     * [bypassCache] is the long press' Hard Reload: this one load skips the
+     * cache, so the document and its files come from the network. The page's
+     * WebView goes back to its normal cache once the load finishes. Cookies and
+     * the page's storage are untouched.
      */
-    fun reloadPage() {
+    fun reloadPage(bypassCache: Boolean = false) {
         webView?.let { view ->
             session.reloadScroll = view.scrollY
+            if (bypassCache) view.settings.cacheMode = WebSettings.LOAD_NO_CACHE
             view.reload()
         }
     }
@@ -1789,7 +1790,6 @@ private fun BrowserPageScreen(
     )
 
     val openPages by pages.store.pages.collectAsState()
-    val pageInfo = openPages.firstOrNull { it.id == session.id }
     // The same neighbours the deck shows this page between.
     val switchingOrder by pages.store.switchingOrder.collectAsState()
     val (previousPage, nextPage) = remember(openPages, switchingOrder, session.id) { pages.store.neighbours() }
@@ -2003,7 +2003,7 @@ private fun BrowserPageScreen(
                                 hitMenu = menu
                             }
                         },
-                        onPullRefresh = ::reloadPage,
+                        onPullRefresh = { reloadPage() },
                     )
 
                     if (state.readerArticle != null) {
@@ -2266,10 +2266,6 @@ private fun BrowserPageScreen(
                         onOpenPages = onOpenOverview,
                         canReturnToOpener = pages.canReturnToOpener(session.id),
                         onReturnToOpener = { pages.close(session.id) },
-                        showsKeep = pages.keepsOnlyChosenPages(),
-                        isKept = pageInfo?.isKept == true,
-                        canKeep = pageInfo?.let { pages.store.canKeep(it, state.pageError != null) } == true,
-                        onToggleKeep = { pages.toggleKeep(session.id) },
                         swipe = swipe,
                         effectiveUrl = effectiveUrl,
                         addressText = state.addressText,
@@ -2313,27 +2309,24 @@ private fun BrowserPageScreen(
                         },
                         // A page that failed to load has nothing worth pinning.
                         canPin = signedIn && allSpaces.isNotEmpty() && state.pageError == null,
-                        // A page that is not showing has nothing to print.
-                        canPrint = webView != null &&
-                            effectiveUrl.isNotEmpty() &&
-                            effectiveUrl != "about:blank" &&
-                            state.pageError == null &&
-                            state.readerArticle == null,
-                        onPrint = {
-                            val view = webView
-                            if (view != null) {
-                                // The menu goes for the system's own sheet.
-                                viewModel.collapseMenu()
-                                val jobName = state.currentTitle.takeIf { it.isNotBlank() }
-                                    ?: addressDisplay(effectiveUrl)
-                                context.activity()?.getSystemService(PrintManager::class.java)
-                                    ?.print(jobName, view.createPrintDocumentAdapter(jobName), null)
-                            }
-                        },
                         onBack = { webView?.goBack() },
                         onForward = { webView?.goForward() },
-                        onReload = ::reloadPage,
+                        onReload = { reloadPage() },
                         onStop = { webView?.stopLoading() },
+                        onHardReload = { reloadPage(bypassCache = true) },
+                        onReloadWithoutBlocking = {
+                            // A failed load has no page to show unblocked, and
+                            // an empty page has nothing loaded yet.
+                            if (state.pageError == null && state.currentUrl.isNotEmpty() && effectiveUrl.isNotEmpty()) {
+                                // The page is loaded once as the site made it.
+                                // Blocking comes back on by itself when the
+                                // page is left: the blocker forgets the
+                                // original page at the next site's start.
+                                blocker.restoreOriginal(effectiveUrl)
+                                viewModel.onShowingOriginalChange(true)
+                                session.blockingReload++
+                            }
+                        },
                         onCopyLink = {
                             if (effectiveUrl.isNotEmpty()) {
                                 copyLink(context, effectiveUrl)
@@ -2347,42 +2340,38 @@ private fun BrowserPageScreen(
                             session.translation.findInPageOpened()
                         },
                         onShare = { shareUrl(context, effectiveUrl, state.currentTitle) },
-                        onOpenExternal = { openURLExternally(context, effectiveUrl) },
                         onOpenDownloads = onOpenDownloads,
                         onPin = {
                             Haptics.perform(context, Haptics.Kind.CONFIRM)
                             viewModel.triggerPinBanner()
-                        },
-                        blockingCard = BlockingCard.of(
-                            settings = blockingSettings,
-                            host = pageHost(effectiveUrl),
-                            blockedCount = state.blockedCount,
-                            showingOriginal = state.showingOriginal,
-                        ),
-                        onBlockingCard = {
-                            when (
-                                BlockingCard.of(blockingSettings, pageHost(effectiveUrl), state.blockedCount, state.showingOriginal)
-                            ) {
-                                is BlockingCard.Blocked -> {
-                                    blocker.restoreOriginal(effectiveUrl)
-                                    viewModel.onShowingOriginalChange(true)
-                                    session.blockingReload++
-                                }
-                                BlockingCard.ShowingOriginal -> {
-                                    blocker.blockAgain()
-                                    viewModel.onShowingOriginalChange(false)
-                                    viewModel.collapseMenu()
-                                    session.blockingReload++
-                                }
-                                is BlockingCard.OffForSite -> viewModel.openSiteSettings()
-                                BlockingCard.Hidden -> Unit
-                            }
                         },
                         blockingSettings = blockingSettings,
                         blockingHost = pageHost(effectiveUrl),
                         onSiteBlockingChange = { category, on ->
                             pageHost(effectiveUrl)?.let { host ->
                                 ContentBlocking.update(blockingSettings.withSite(category, host, on))
+                                // The page reloads so the new switches apply.
+                                session.blockingReload++
+                            }
+                        },
+                        onAdsTrackersChange = { on ->
+                            pageHost(effectiveUrl)?.let { host ->
+                                // Only the categories Settings has on are the
+                                // site's to turn off; a category off in
+                                // Settings is never turned on from here.
+                                var updated = blockingSettings
+                                if (blockingSettings.isOn(BlockCategory.ADS)) {
+                                    updated = updated.withSite(BlockCategory.ADS, host, on)
+                                }
+                                if (blockingSettings.isOn(BlockCategory.TRACKERS)) {
+                                    updated = updated.withSite(BlockCategory.TRACKERS, host, on)
+                                }
+                                ContentBlocking.update(updated)
+                                // Blocking is back on for this page before it
+                                // reloads: the switch must never read On while
+                                // the page is still the unblocked copy.
+                                blocker.blockAgain()
+                                viewModel.onShowingOriginalChange(false)
                                 // The page reloads so the new switches apply.
                                 session.blockingReload++
                             }

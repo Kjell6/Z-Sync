@@ -505,6 +505,15 @@ internal fun MiniBrowserWebView(
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
+                        // A Hard Reload skipped the cache for one load only; a
+                        // page shut off from the network keeps its own setting.
+                        view?.settings?.let { webSettings ->
+                            if (!webSettings.blockNetworkLoads &&
+                                webSettings.cacheMode == WebSettings.LOAD_NO_CACHE
+                            ) {
+                                webSettings.cacheMode = WebSettings.LOAD_DEFAULT
+                            }
+                        }
                         // A page just loaded may still finish its own redirect.
                         // A fragment change finishes without a start: it is no
                         // new document, so the settling time is not restarted.

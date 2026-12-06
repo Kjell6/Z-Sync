@@ -223,6 +223,8 @@
     <string name="browser_back">Back</string>
     <string name="browser_forward">Forward</string>
     <string name="browser_reload">Reload</string>
+    <string name="browser_reload_hard">Hard Reload</string>
+    <string name="browser_reload_without_blocking">Reload without Blocking</string>
     <string name="browser_stop">Stop</string>
     <string name="browser_clear_search">Clear search</string>
     <string name="browser_complete_suggestion">Use in address field</string>
@@ -274,7 +276,6 @@
     <string name="browser_incognito_note">You’re browsing Incognito</string>
     <string name="browser_find_next">Next</string>
     <string name="browser_find_previous">Previous</string>
-    <string name="browser_print">Print</string>
     <string name="browser_translate_page">Translate page</string>
     <string name="browser_translate_original">Show original</string>
     <string name="browser_translate_cancel">Cancel translation</string>
@@ -290,7 +291,6 @@
     <string name="browser_translate_site_always">Always translate</string>
     <string name="browser_translate_site_never">Never translate</string>
     <string name="browser_share">Share</string>
-    <string name="browser_open_short">Open</string>
     <string name="browser_pin_short">Pin</string>
     <string name="browser_save_short">Save</string>
 
@@ -314,16 +314,14 @@
     <string name="whats_new_item_more">and more</string>
 
     <!-- Content blocking -->
-    <plurals name="blocking_card_blocked">
-        <item quantity="one">Z-Sync blocked %d ad or tracker</item>
-        <item quantity="other">Z-Sync blocked %d ads and trackers</item>
-    </plurals>
-    <string name="blocking_card_restore">Problems? Tap to restore the original page</string>
-    <string name="blocking_card_original">Showing the original page</string>
-    <string name="blocking_card_block_again">Tap to block ads and trackers again</string>
-    <string name="blocking_card_off_for_site">Blocking is off for %s</string>
-    <string name="blocking_card_open_site_settings">Tap to open Site Settings</string>
     <string name="browser_site_settings">Site Settings</string>
+    <string name="site_settings_block_ads_trackers">Block ads and trackers</string>
+    <string name="site_settings_blocked">%1$d blocked on this page</string>
+    <string name="browser_cookie_banners">Cookie banners</string>
+    <string name="browser_cookie_mode_decline">Decline</string>
+    <string name="browser_cookie_mode_off">Off</string>
+    <string name="site_settings_this_site">This Site</string>
+    <string name="site_settings_permissions">Permissions</string>
     <string name="blocking_ads">Block ads</string>
     <string name="blocking_trackers">Block trackers</string>
     <string name="blocking_cookie_banners">Block cookie banners</string>

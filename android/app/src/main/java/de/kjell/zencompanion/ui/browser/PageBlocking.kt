@@ -27,35 +27,6 @@ private object UnreadableBody : InputStream() {
     override fun read(b: ByteArray, off: Int, len: Int): Int = throw IOException("blocked")
 }
 
-/** What the card at the top of the browser menu says. */
-sealed interface BlockingCard {
-    /** Something was blocked on this page. */
-    data class Blocked(val count: Int) : BlockingCard
-
-    /** The page was reloaded once with blocking off. */
-    data object ShowingOriginal : BlockingCard
-
-    /** Every switch that is on in Settings is off for this site. */
-    data class OffForSite(val site: String) : BlockingCard
-
-    data object Hidden : BlockingCard
-
-    companion object {
-        fun of(
-            settings: ContentBlockingSettings,
-            host: String?,
-            blockedCount: Int,
-            showingOriginal: Boolean,
-        ): BlockingCard = when {
-            host.isNullOrEmpty() -> Hidden
-            showingOriginal -> ShowingOriginal
-            settings.allOffFor(host) -> OffForSite(blockingSiteKey(host))
-            blockedCount > 0 -> Blocked(blockedCount)
-            else -> Hidden
-        }
-    }
-}
-
 /**
  * Blocking for one quick-browser WebView. The WebView asks it about every
  * request on a background thread, so the page it is on and the switches are

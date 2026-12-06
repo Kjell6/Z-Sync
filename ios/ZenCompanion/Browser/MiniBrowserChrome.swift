@@ -800,6 +800,15 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 if model.isLoading { model.stopLoading() } else { model.reload() }
                 withAnimation(motion) { model.collapseMenu() }
             },
+            onHardReload: {
+                model.hardReload()
+                withAnimation(motion) { model.collapseMenu() }
+            },
+            onReloadWithoutBlocking: {
+                model.reloadWithoutBlocking()
+                withAnimation(motion) { model.collapseMenu() }
+            },
+            offersReloadWithoutBlocking: model.offersReloadWithoutBlocking,
             height: MiniBrowserChromeMetrics.menuNavBarHeight
         )
         // Inside the panel's inset, so the pill sits a little narrower than
@@ -809,8 +818,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
 
     /// The menu's second page. Its header is a quiet inline nav bar: the
     /// chevron at the leading edge, title and site centred, both a touch
-    /// smaller so the row still belongs to the panel. The switches keep the
-    /// card they have in Settings.
+    /// smaller so the row still belongs to the panel. Its groups are the
+    /// menu's own flat cards.
     private func siteSettingsPage(host: String) -> some View {
         VStack(spacing: 8) {
             siteSettingsHeader(host: host)
@@ -819,11 +828,16 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 permissions: model.sitePermissions,
                 rules: model.siteTranslationRules,
                 canTranslate: model.canTranslatePage,
+                blockedCount: model.blockedCount,
                 scheme: scheme,
-                onTranslationRuleChange: { model.siteTranslationRuleChanged($0) }
-            ) {
-                model.blockingSettingsDidChange()
-            }
+                onTranslationRuleChange: { model.siteTranslationRuleChanged($0) },
+                onChange: {
+                    // A moved switch ends a page loaded without blocking, so
+                    // the switch never reads on over an unblocked page.
+                    model.endBlockingBypass()
+                    model.blockingSettingsDidChange()
+                }
+            )
         }
     }
 
@@ -865,47 +879,17 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .frame(minHeight: 44)
     }
 
-    /// The menu's first page: the blocking status, the page tools, the quick
+    /// The menu's first page: the page's destinations, its tools, the quick
     /// actions and the save row. Everything inside shares the panel's single
     /// outer inset, so rows, tiles and the pin row start on the same edge on
     /// every side.
     private var expandedContent: some View {
         VStack(spacing: 8) {
-            // At the top: the menu grows up from the bar, so this is the far
-            // end, where Arc keeps the same status at the bottom of its sheet.
-            if model.blockingCard != .hidden {
-                blockingCard
-            }
-
-            // The page tools, grouped into one card. The rows keep their
-            // dividers inside it, so the card reads as a list rather than
-            // four chips.
+            // Downloads and Site Settings: one destination each, in one card.
             VStack(spacing: 0) {
-                if pages.keepsOnlyChosenPages {
-                    keepRow
-                    rowDivider
-                }
-                copyRow
-                rowDivider
-                readerRow
-                rowDivider
-                if model.canTranslatePage {
-                    translateRow
-                    rowDivider
-                }
-                desktopRow
-                rowDivider
-                zoomRow
-            }
-            .padding(.horizontal, 14)
-            .menuCard(scheme)
-
-            // Site settings and downloads: one destination each, in one card,
-            // with the same divider the tools card uses between its rows.
-            VStack(spacing: 0) {
-                siteSettingsRow
-                rowDivider
                 downloadsRow
+                rowDivider
+                siteSettingsRow
             }
             .menuCard(scheme)
 
@@ -913,6 +897,25 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 sendToDeviceRow
                     .menuCard(scheme)
             }
+
+            // The page tools, grouped into one card. The rows keep their
+            // dividers inside it, so the card reads as a list rather than
+            // three chips.
+            VStack(spacing: 0) {
+                copyRow
+                rowDivider
+                desktopRow
+                rowDivider
+                zoomRow
+                rowDivider
+                readerRow
+                if model.canTranslatePage {
+                    rowDivider
+                    translateRow
+                }
+            }
+            .padding(.horizontal, 14)
+            .menuCard(scheme)
 
             actionRow
 
@@ -925,7 +928,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     }
 
     /// Bottom row, trailing edge first for the thumb: Pin sits on the right.
-    /// Left to right: Find, Share, Open, Pin.
+    /// Left to right: Find, Share, Pin.
     private var actionRow: some View {
         HStack(spacing: 8) {
             tile(
@@ -938,16 +941,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 }
             }
             shareTile
-            tile(
-                systemName: "safari",
-                title: "browser.open_short",
-                accessibility: "browser.open_in_browser"
-            ) {
-                model.openCurrentInExternalBrowser()
-                withAnimation(motion) {
-                    model.collapseMenu()
-                }
-            }
             if canSave {
                 tile(
                     systemName: "pin",
@@ -1024,7 +1017,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
             } label: {
                 tileLabel(systemName: "square.and.arrow.up", title: "browser.share")
             }
-            .buttonStyle(CardPressStyle())
+            .buttonStyle(TilePressStyle())
             .accessibilityLabel(Text("browser.share"))
         } else {
             tileLabel(systemName: "square.and.arrow.up", title: "browser.share")
@@ -1042,7 +1035,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
         Button(action: action) {
             tileLabel(systemName: systemName, title: title)
         }
-        .buttonStyle(CardPressStyle())
+        .buttonStyle(TilePressStyle())
         .disabled(!enabled || model.effectiveURL == nil)
         .accessibilityLabel(Text(accessibility))
     }
@@ -1063,33 +1056,92 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .menuCard(scheme)
     }
 
-    /// With "Keep only chosen pages" on: keeps this page. Tap Kept to let it go.
-    private var keepRow: some View {
-        let page = pages.active
-        let kept = page?.isKept ?? false
-        return Button {
-            guard let page else { return }
-            pages.toggleKeep(page.id)
-            Task { _ = await pages.capture(page) }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: kept ? "bookmark.fill" : "bookmark")
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 24)
-                Text(kept ? "browser.kept" : "browser.keep_page")
-                    .zenFont(16, weight: .medium, design: .rounded)
-                Spacer(minLength: 0)
-                if kept {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 14, weight: .semibold))
+    /// The page's own desktop request, first of the page tools. Per tab and
+    /// session-only, moved here from Site Settings.
+    private var desktopRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "laptopcomputer")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 24)
+            Text("browser.desktop_site")
+                .zenFont(16, weight: .medium, design: .rounded)
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            Toggle(
+                "",
+                isOn: Binding(
+                    get: { model.requestsDesktopSite },
+                    set: { _ in model.toggleDesktopSite() }
+                )
+            )
+            .labelsHidden()
+            .tint(ink)
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The page's own zoom, under its desktop request. Per tab and
+    /// session-only, moved here from Site Settings.
+    private var zoomRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "textformat.size")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 24)
+            Text("browser.page_zoom")
+                .zenFont(16, weight: .medium, design: .rounded)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Spacer(minLength: 8)
+            HStack(spacing: 0) {
+                zoomStepButton(systemName: "minus", label: "browser.zoom_out", enabled: model.canZoomOut) {
+                    model.zoomOut()
+                }
+                Button(action: { model.resetPageZoom() }) {
+                    Text(MiniBrowserTools.zoomPercentLabel(model.pageZoom))
+                        .zenFont(15, weight: .semibold, design: .rounded)
+                        .monospacedDigit()
+                        .fixedSize()
+                        .frame(minWidth: 52)
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(CardPressStyle())
+                .disabled(!model.canResetZoom)
+                .accessibilityLabel(
+                    model.canResetZoom
+                        ? Text("browser.zoom_reset")
+                        : Text(verbatim: MiniBrowserTools.zoomPercentLabel(model.pageZoom))
+                )
+                zoomStepButton(systemName: "plus", label: "browser.zoom_in", enabled: model.canZoomIn) {
+                    model.zoomIn()
                 }
             }
-            .foregroundStyle(kept ? ink : Color.primary)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .padding(2)
+            .background(
+                Color.primary.opacity(scheme == .dark ? 0.12 : 0.06),
+                in: Capsule()
+            )
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func zoomStepButton(
+        systemName: String,
+        label: LocalizedStringKey,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 14, weight: .bold))
+                .frame(width: 36, height: 32)
+                .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
+                .contentShape(Rectangle())
         }
         .buttonStyle(CardPressStyle())
-        .disabled(page.map(pages.canKeep) != true)
+        .disabled(!enabled)
+        .accessibilityLabel(Text(label))
     }
 
     private var copyRow: some View {
@@ -1197,125 +1249,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
         case .translated: "browser.translate.original"
         case .idle, .failed: "browser.translate.page"
         }
-    }
-
-    private var desktopRow: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "laptopcomputer")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 24)
-            Text("browser.desktop_site")
-                .zenFont(16, weight: .medium, design: .rounded)
-                .lineLimit(2)
-            Spacer(minLength: 8)
-            Toggle(
-                "",
-                isOn: Binding(
-                    get: { model.requestsDesktopSite },
-                    set: { _ in model.toggleDesktopSite() }
-                )
-            )
-            .labelsHidden()
-            .tint(ink)
-        }
-        .frame(minHeight: 44)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var zoomRow: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "textformat.size")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 24)
-            Text("browser.page_zoom")
-                .zenFont(16, weight: .medium, design: .rounded)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Spacer(minLength: 8)
-            HStack(spacing: 0) {
-                zoomStepButton(systemName: "minus", label: "browser.zoom_out", enabled: model.canZoomOut) {
-                    model.zoomOut()
-                }
-                Button {
-                    model.resetPageZoom()
-                } label: {
-                    Text(MiniBrowserTools.zoomPercentLabel(model.pageZoom))
-                        .zenFont(15, weight: .semibold, design: .rounded)
-                        .monospacedDigit()
-                        .fixedSize()
-                        .frame(minWidth: 52)
-                        .frame(height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(CardPressStyle())
-                .disabled(!model.canResetZoom)
-                .accessibilityLabel(
-                    model.canResetZoom
-                        ? Text("browser.zoom_reset")
-                        : Text(verbatim: MiniBrowserTools.zoomPercentLabel(model.pageZoom))
-                )
-                zoomStepButton(systemName: "plus", label: "browser.zoom_in", enabled: model.canZoomIn) {
-                    model.zoomIn()
-                }
-            }
-            .padding(2)
-            .background(
-                Color.primary.opacity(scheme == .dark ? 0.12 : 0.06),
-                in: Capsule()
-            )
-        }
-        .frame(minHeight: 44)
-    }
-
-    private func zoomStepButton(
-        systemName: String,
-        label: LocalizedStringKey,
-        enabled: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 14, weight: .bold))
-                .frame(width: 36, height: 32)
-                .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(CardPressStyle())
-        .disabled(!enabled)
-        .accessibilityLabel(Text(label))
-    }
-
-    /// The blocked count, or what blocking does on this page, with what a tap does.
-    /// Its own card above the page tools, so the status reads as one of the
-    /// menu's surfaces and the icon lines up with the rows below it.
-    @ViewBuilder
-    private var blockingCard: some View {
-        let card = model.blockingCard
-        Button {
-            withAnimation(motion) { model.tapBlockingCard() }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: card.symbol)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.primary)
-                    .frame(width: 24)
-                VStack(alignment: .leading, spacing: 1) {
-                    card.title
-                        .zenFont(16, weight: .medium, design: .rounded)
-                        .foregroundStyle(Color.primary)
-                    Text(card.detail)
-                        .zenFont(13, design: .rounded)
-                        .foregroundStyle(Color.primary.opacity(0.6))
-                }
-                .multilineTextAlignment(.leading)
-                Spacer(minLength: 8)
-            }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(CardPressStyle())
-        .menuCard(scheme)
     }
 
     private var siteSettingsRow: some View {
@@ -1435,27 +1368,44 @@ private struct GlassPressStyle: ButtonStyle {
     }
 }
 
-/// Press feedback for a control with no surface of its own: a soft fill behind
-/// the glyph, so the touch target is visible on the bar.
+/// Press feedback for a control with no surface of its own: the glyph dims and
+/// shrinks a touch, without a fill of its own. A small rounded-square fill in
+/// the middle of the bar's capsule read as a second, wrong shape; on a glass
+/// bar the glyph answering the finger is enough.
 private struct GlyphPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
+        configuration.label.pressedFeedback(
+            isPressed: configuration.isPressed,
+            reduceMotion: reduceMotion
+        )
+    }
+}
+
+/// Press feedback for a tile that is its own card. The fill sits inside the
+/// tile's 20-pt continuous corner, so no rectangle shows behind the rounded
+/// tile, and the card brightens as one piece under the finger.
+private struct TilePressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.10 : 0))
-            )
-            .pressedFeedback(
-                isPressed: configuration.isPressed,
-                reduceMotion: reduceMotion
-            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.07 : 0))
+                    .allowsHitTesting(false)
+            }
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.98 : 1)
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 
 /// Press feedback for rows inside the bar: a soft fill and a small dim, since
-/// the row already sits on the panel's own surface.
-private struct CardPressStyle: ButtonStyle {
+/// the row already sits on the panel's own surface. Shared with Site Settings,
+/// which the menu draws as rows of its own.
+struct CardPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
@@ -1570,6 +1520,13 @@ struct BrowserNavigationControls: View {
     var onForward: () -> Void
     var onAddress: () -> Void
     var onReload: () -> Void
+    /// A long press on the reload opens the two reloads a tap does not offer:
+    /// past the cache, and past this site's blocking.
+    var onHardReload: () -> Void = {}
+    var onReloadWithoutBlocking: () -> Void = {}
+    /// Whether this site has blocking on, so the second reload has something
+    /// to lift. Hidden when it does not.
+    var offersReloadWithoutBlocking = false
     /// The row's height: the bar's own, or taller in the menu, where the
     /// buttons fill the row instead of sitting in a fixed slot.
     var height: CGFloat = MiniBrowserChromeMetrics.navBarHeight
@@ -1620,14 +1577,44 @@ struct BrowserNavigationControls: View {
             // where the reader is, while the eye gets the domain.
             .accessibilityLabel(Text(addressTitle))
 
-            iconButton(
-                systemName: isLoading ? "xmark" : "arrow.clockwise",
-                label: isLoading ? "browser.stop" : "browser.reload",
-                action: onReload
-            )
+            // A long press on the reload opens its two alternatives; a tap,
+            // the system's primary action, reloads as it always did. While a
+            // load runs the slot is Stop, a plain button with no menu.
+            if isLoading {
+                iconButton(systemName: "xmark", label: "browser.stop", action: onReload)
+            } else {
+                reloadMenu
+            }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoBack)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoForward)
+    }
+
+    /// Tap reloads, long press offers Hard Reload and Reload without Blocking.
+    /// The native menu keeps the usual iOS behaviour, so nothing has to time
+    /// the press by hand.
+    private var reloadMenu: some View {
+        Menu {
+            Button {
+                onHardReload()
+            } label: {
+                Label("browser.reload.hard", systemImage: "arrow.clockwise.circle")
+            }
+            if offersReloadWithoutBlocking {
+                Button {
+                    onReloadWithoutBlocking()
+                } label: {
+                    Label("browser.reload.without_blocking", systemImage: "shield.slash")
+                }
+            }
+        } label: {
+            glyphLabel(systemName: "arrow.clockwise")
+        } primaryAction: {
+            onReload()
+        }
+        .menuStyle(.button)
+        .buttonStyle(GlyphPressStyle())
+        .accessibilityLabel(Text("browser.reload"))
     }
 
     private func iconButton(
@@ -1636,17 +1623,21 @@ struct BrowserNavigationControls: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(ink.opacity(0.85))
-                .frame(width: 32, height: barHeight - 8)
-                // The glyph keeps its slot; the button around it takes the
-                // platform's least touch target, filling the bar's height.
-                .frame(minWidth: 44, minHeight: barHeight)
-                .contentShape(Rectangle())
+            glyphLabel(systemName: systemName)
         }
         .buttonStyle(GlyphPressStyle())
         .accessibilityLabel(Text(label))
+    }
+
+    /// One glyph in the bar's own slot: the platform's least touch target,
+    /// filling the bar's height.
+    private func glyphLabel(systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(ink.opacity(0.85))
+            .frame(width: 32, height: barHeight - 8)
+            .frame(minWidth: 44, minHeight: barHeight)
+            .contentShape(Rectangle())
     }
 }
 
@@ -1675,6 +1666,9 @@ struct BrowserNavigationBar: View {
     var onForward: () -> Void
     var onAddress: () -> Void
     var onReload: () -> Void
+    var onHardReload: () -> Void = {}
+    var onReloadWithoutBlocking: () -> Void = {}
+    var offersReloadWithoutBlocking = false
     /// The pill's height: the bar's own 44, or a touch taller as the page
     /// menu's last row in minimal mode, where the pill should read as its
     /// own row rather than a copy of the bar above.
@@ -1699,6 +1693,9 @@ struct BrowserNavigationBar: View {
             onForward: onForward,
             onAddress: onAddress,
             onReload: onReload,
+            onHardReload: onHardReload,
+            onReloadWithoutBlocking: onReloadWithoutBlocking,
+            offersReloadWithoutBlocking: offersReloadWithoutBlocking,
             height: height
         )
         .padding(.horizontal, BrowserNavigationControls.barPadding)
@@ -1820,7 +1817,10 @@ struct MiniBrowserTopBar: View {
                 },
                 onReload: {
                     if model.isLoading { model.stopLoading() } else { model.reload() }
-                }
+                },
+                onHardReload: { model.hardReload() },
+                onReloadWithoutBlocking: { model.reloadWithoutBlocking() },
+                offersReloadWithoutBlocking: model.offersReloadWithoutBlocking
             )
             .offset(x: barOffset)
             .background { peekBars }
@@ -2172,41 +2172,6 @@ struct MiniBrowserTopBar: View {
     }
 }
 
-private extension BlockingCard {
-    var symbol: String {
-        switch self {
-        case .blocked, .hidden: return "checkmark.shield"
-        case .showingOriginal: return "arrow.counterclockwise"
-        case .offForSite: return "slider.horizontal.3"
-        }
-    }
-
-    /// The count in bold, the rest of the sentence regular.
-    var title: Text {
-        switch self {
-        case .blocked(let count):
-            let format = String(localized: count == 1 ? "blocking.card.blocked.one" : "blocking.card.blocked.other")
-            let parts = format.components(separatedBy: "%d")
-            guard parts.count == 2 else { return Text(String(format: format, count)) }
-            return Text(parts[0]) + Text("\(count)").bold() + Text(parts[1])
-        case .showingOriginal:
-            return Text("blocking.card.original")
-        case .offForSite(let site):
-            return Text(String(format: String(localized: "blocking.card.off_for_site"), site))
-        case .hidden:
-            return Text(verbatim: "")
-        }
-    }
-
-    var detail: LocalizedStringKey {
-        switch self {
-        case .blocked, .hidden: return "blocking.card.restore"
-        case .showingOriginal: return "blocking.card.block_again"
-        case .offForSite: return "blocking.card.open_site_settings"
-        }
-    }
-}
-
 /// The domain in the navigation bar, drawn over the whole bar. It sits in the
 /// middle of the bar, as in Safari, so back appearing beside it does not push
 /// it around; only when the buttons leave too little room does it slide
@@ -2301,13 +2266,18 @@ private struct ScrollsWhenTall<Content: View>: View {
 }
 
 
-private extension View {
-    /// A card or tile inside the page menu: a flat grey fill on a big
-    /// continuous corner, with no rim, over the menu's glass.
+/// A card or tile inside the page menu: a flat grey fill on a big continuous
+/// corner, with no rim, over the menu's glass. Site Settings is drawn by the
+/// same cards, so its groups use it too. The content is clipped to the card's
+/// shape, so a pressed row's fill follows the card's rounded ends instead of
+/// squaring them off.
+extension View {
     func menuCard(_ scheme: ColorScheme) -> some View {
-        background(
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return background(
             scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
-            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+            in: shape
         )
+        .clipShape(shape)
     }
 }

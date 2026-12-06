@@ -788,7 +788,9 @@ class MiniBrowserViewModel(
 
     fun toggleDesktopSite() {
         val next = !_state.value.requestsDesktopSite
-        _state.update { it.copy(requestsDesktopSite = next, menuExpanded = false) }
+        // The switch sits on Site Settings now: the sheet stays open while the
+        // page reloads with the other user agent.
+        _state.update { it.copy(requestsDesktopSite = next) }
     }
 
     fun zoomIn() {

@@ -751,9 +751,6 @@ struct MiniBrowserView: View {
             .onChange(of: scheme, initial: true) { _, appearance in
                 applyForceDark(deviceIsDark: appearance == .dark)
             }
-            // The settings sheet's own values, applied to the pages already
-            // open, not only to the ones opened after.
-            .modifier(BrowserPreferencesChanges(pages: pages))
             .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
                 applyForceDark(deviceIsDark: scheme == .dark)
             }
@@ -2228,20 +2225,3 @@ enum NewTabCloseTransition {
     }
 }
 
-/// The browser settings that steer pages already open: link previews follow
-/// the settings sheet live. Page zoom does not: it only starts a new page, and
-/// a page keeps its own zoom for its lifetime.
-private struct BrowserPreferencesChanges: ViewModifier {
-    let pages: OpenPagesStore
-
-    @AppStorage(PreferenceKeys.linkPreviews) private var linkPreviewsSetting = true
-
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: linkPreviewsSetting) { _, _ in
-                for page in pages.pages {
-                    page.model.applyLinkPreviewSetting()
-                }
-            }
-    }
-}

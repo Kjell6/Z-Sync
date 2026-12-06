@@ -1664,13 +1664,6 @@ final class MiniBrowserModel {
     /// Settings reaches a page that is already open.
     var linkPreviewsEnabled: Bool { LinkPreviewsSetting.enabled(in: preferences) }
 
-    /// Keeps WebKit's own link preview in step with the setting. The browser's
-    /// peek is gated where the long press is answered (see
-    /// `MiniBrowserWebDriver`); this takes away the system's thumbnail too.
-    func applyLinkPreviewSetting() {
-        webView?.allowsLinkPreview = linkPreviewsEnabled
-    }
-
     /// Puts the current zoom into the loaded document. A page keeps its zoom
     /// for its lifetime; the settings only start a new page. A woken page gets
     /// a new web view, so this runs again for it (see

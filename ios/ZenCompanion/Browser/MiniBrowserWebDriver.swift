@@ -215,8 +215,6 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.uiDelegate = driver
         webView.allowsBackForwardNavigationGestures = true
         webView.isFindInteractionEnabled = true
-        // The reader's "Link previews" setting: off means no system peek.
-        webView.allowsLinkPreview = model.linkPreviewsEnabled
         webView.isOpaque = false
         // Sites with a dark look show it in private pages, like the chrome, and
         // while "Force dark mode" darkens regardless of the device.

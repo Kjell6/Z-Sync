@@ -80,7 +80,6 @@ struct MiniBrowserRepresentable: UIViewRepresentable {
         webView.setPullToRefreshAllowed(pullToRefreshAllowed)
         model.applyWebpagePreferences()
         model.applyPageZoom()
-        model.applyLinkPreviewSetting()
     }
 
     static func dismantleUIView(_ host: PageHostView, coordinator: ()) {

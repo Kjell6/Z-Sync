@@ -314,6 +314,8 @@ private fun MenuPage(
                 icon = Icons.Outlined.Description,
                 title = stringResource(R.string.browser_reader),
                 trailing = readerTrailing,
+                // Same as iOS: off while the article is being read or no page shows.
+                enabled = !state.readerLoading && state.currentUrl.isNotEmpty(),
                 onClick = viewModel::toggleReader,
             )
             if (canTranslatePage) {

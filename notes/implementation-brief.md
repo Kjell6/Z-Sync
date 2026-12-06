@@ -20,7 +20,7 @@ Rules:
 - Remove the **blocking status card** from the menu.
 - Remove **Request Desktop Site** and **Page Zoom** from the menu.
 - No **History** entry in the menu.
-- **Find** stays a tile. **Reader** stays visible and tappable as today (no greyed state); the row stays enabled unless the page is loading or has no URL, and a page without an article shows the "no article" notice. **Keep Page** remains conditional (`Keep only chosen pages`); placement is still open, likely first row of the Copy/Reader/Translate group.
+- **Find** stays a tile. **Reader** stays visible and tappable as today (no greyed state); on both platforms the row is disabled only while the article is being extracted or no page URL exists, and a page without an article shows the "no article" notice. **Keep Page** remains conditional (`Keep only chosen pages`); placement is still open, likely first row of the Copy/Reader/Translate group.
 - Minimal mode keeps its navigation row at the bottom of the panel (unchanged).
 
 ### Site Settings

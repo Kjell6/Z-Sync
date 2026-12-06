@@ -25,7 +25,7 @@ Rules:
 - **No blocking banner** in the menu. Status and controls live in Site Settings.
 - **Remove Request Desktop Site and Page Zoom** from the menu; they move to Site Settings.
 - **Keep Page** row stays conditional (only when “Keep only chosen pages” is on). Its place in the new order is still open — probably the first row of the Copy/Reader/Translate group.
-- **Reader stays visible always.** Hiding it is off the table. It stays tappable as today (no greyed state): the row is enabled unless the page is loading or has no URL, and a page without an article shows the "no article" notice.
+- **Reader stays visible always.** Hiding it is off the table. It stays tappable as today (no greyed state): on both platforms the row is disabled only while the article is being extracted or no page URL exists, and a page without an article shows the "no article" notice.
 - **Three tiles**, equal width. Share stays a tile.
 - **Android:** the Print row was removed from the browser menu; whether it comes back is the user's call.
 

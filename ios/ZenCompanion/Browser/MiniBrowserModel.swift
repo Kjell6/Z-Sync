@@ -154,43 +154,25 @@ enum LinkPreviewsSetting {
     }
 }
 
-/// Page zoom inside a loaded document.
+/// Page zoom of a loaded page.
 ///
-/// A browser's page zoom reflows the page: the layout viewport narrows, text
-/// wraps earlier, and images scale with it, so nothing runs off the screen.
-/// Setting CSS `zoom` on the root element does exactly that in both web views.
-/// `WKWebView.pageZoom` looks like the native answer but does not: WebKit
-/// scales the rendered page and leaves the layout width alone, so a zoomed-in
-/// page just runs off the right edge. Android's `WebSettings.textZoom` is no
-/// better - it grows fonts only and leaves images and spacing at their size.
+/// A browser's page zoom reflows the page: the layout narrows, text wraps
+/// earlier, and images scale with it, so nothing runs off the screen.
+/// `WKWebView.pageZoom` does exactly that on iOS 14 and later, the way Safari's
+/// own page zoom does: WebKit lays the document out again at the zoomed width.
+/// Setting CSS `zoom` on the root element looks like the native answer but is
+/// not: WebKit paints the unzoomed layout scaled up, so at 150% the page's
+/// right edge is cut and the page pans sideways.
 ///
-/// Android port: `PageZoomScript.source` in
-/// `ui/screens/MiniBrowserWebView.kt` builds the same function.
+/// Android port: `PageZoomScript` in `ui/screens/MiniBrowserWebView.kt` still
+/// applies a CSS root zoom, since Android's WebView has no reflowing page zoom.
 enum PageZoomScript {
-    /// Applies [zoom] (1.0 = 100%) to the document that is already loaded.
-    /// Idempotent, so it is safe to run again after every navigation.
-    static func source(for zoom: Double) -> String {
-        let body = abs(zoom - MiniBrowserTools.defaultZoom) <= 0.001
-            ? "root.style.removeProperty('zoom');"
-            : "root.style.zoom = '\(String(format: "%.2f", zoom))';"
-        return """
-        (function () {
-          // Only the top document: an embedded frame is already scaled with
-          // its parent's layout, and zooming it again would double the size.
-          try {
-            if (window.self !== window.top) return;
-          } catch (e) {
-            return;
-          }
-          function apply() {
-            var root = document.documentElement;
-            if (!root) return;
-            \(body)
-          }
-          if (document.documentElement) apply();
-          else document.addEventListener('DOMContentLoaded', apply, false);
-        })()
-        """
+    /// Applies [zoom] (1.0 = 100%) to [webView]. Idempotent, so it is safe to
+    /// ask again after every navigation.
+    static func apply(_ zoom: Double, to webView: WKWebView) {
+        let value = MiniBrowserTools.plainZoom(zoom)
+        guard abs(webView.pageZoom - value) > 0.001 else { return }
+        webView.pageZoom = value
     }
 }
 
@@ -526,8 +508,8 @@ final class MiniBrowserModel {
     /// 1.0 is 100%. Always inside `MiniBrowserTools` limits.
     private(set) var pageZoom: Double = MiniBrowserTools.defaultZoom
 
-    /// The web view and zoom last written into a document, so repeated view
-    /// updates do not re-run the zoom script.
+    /// The web view and zoom last set on it, so repeated view updates do not
+    /// set the same zoom again.
     @ObservationIgnored private weak var zoomedWebView: WKWebView?
     @ObservationIgnored private var appliedPageZoom: Double?
 
@@ -1601,8 +1583,9 @@ final class MiniBrowserModel {
         webView?.allowsLinkPreview = linkPreviewsEnabled
     }
 
-    /// Puts the current zoom into the loaded document. A new document starts
-    /// at 100%, so this runs again after every navigation (see
+    /// Puts the current zoom into the loaded document. A page keeps its zoom
+    /// for its lifetime; the settings only start a new page. A woken page gets
+    /// a new web view, so this runs again for it (see
     /// `MiniBrowserRepresentable`). Skipped when the same web view already
     /// shows this zoom, so repeated SwiftUI updates cost nothing.
     func applyPageZoom(force: Bool = false) {
@@ -1610,7 +1593,7 @@ final class MiniBrowserModel {
         guard force || zoomedWebView !== webView || appliedPageZoom != pageZoom else { return }
         zoomedWebView = webView
         appliedPageZoom = pageZoom
-        webView.evaluateJavaScript(PageZoomScript.source(for: pageZoom))
+        PageZoomScript.apply(pageZoom, to: webView)
     }
 
     // MARK: - Address field intents

@@ -442,17 +442,24 @@ final class MiniBrowserModelTests: XCTestCase {
         XCTAssertEqual(model.pageZoom, 1, accuracy: 0.001)
     }
 
-    func testZoomScriptZoomsTheRootElement() {
-        let zoomed = PageZoomScript.source(for: 1.2)
-        XCTAssertTrue(zoomed.contains("root.style.zoom = '1.20'"))
-        XCTAssertTrue(zoomed.contains("document.documentElement"))
-        // Frames are already scaled with their parent's layout.
-        XCTAssertTrue(zoomed.contains("window.self !== window.top"))
+    /// A page's zoom is applied to the web view itself, so WebKit reflows the
+    /// document at the zoomed width instead of painting it scaled.
+    func testPageZoomGoesOnTheWebView() {
+        let (model, _) = makeModel(initialURL: nil)
+        let webView = WKWebView(frame: .zero)
+        model.webView = webView
 
-        // 100% takes the property off again instead of pinning it at 1.
-        let identity = PageZoomScript.source(for: 1)
-        XCTAssertTrue(identity.contains("root.style.removeProperty('zoom')"))
-        XCTAssertFalse(identity.contains("style.zoom ="))
+        model.setPageZoom(1.2)
+        XCTAssertEqual(webView.pageZoom, 1.2, accuracy: 0.001)
+
+        // A woken page gets a new web view; it needs the page's zoom again.
+        let woken = WKWebView(frame: .zero)
+        model.webView = woken
+        model.applyPageZoom()
+        XCTAssertEqual(woken.pageZoom, 1.2, accuracy: 0.001)
+
+        model.resetPageZoom()
+        XCTAssertEqual(woken.pageZoom, 1, accuracy: 0.001)
     }
 
     /// The global Page zoom setting starts a new page only: a page brought

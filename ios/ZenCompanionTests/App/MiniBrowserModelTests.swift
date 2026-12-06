@@ -340,6 +340,39 @@ final class MiniBrowserModelTests: XCTestCase {
 
     // MARK: - Page menu tools
 
+    /// Previews off, the long press builds its own menu over WebKit's. A link
+    /// that wraps an image keeps the image's actions (Save to Photos, Copy
+    /// Subject, ...) and drops the link ones, which our own menu replaces.
+    func testTheLinkMenuKeepsOnlyTheElementsImageActions() {
+        let action = { (identifier: String) in
+            UIAction(title: identifier, identifier: .init(identifier)) { _ in }
+        }
+        let suggested: [UIMenuElement] = [
+            action("WKElementActionTypeOpen"),
+            action("WKElementActionTypeCopy"),
+            action("WKElementActionTypeShare"),
+            action("WKElementActionTypeDownload"),
+            action("WKElementActionTypeOpenInNewTab"),
+            action("WKElementActionTypeSaveImage"),
+            action("WKElementActionTypeCopySubject"),
+            action("WKElementActionTypeRevealImage")
+        ]
+
+        let kept = BrowserImageMenuActions.kept(from: suggested)
+        XCTAssertEqual(
+            kept.compactMap { ($0 as? UIAction)?.identifier.rawValue },
+            ["WKElementActionTypeSaveImage", "WKElementActionTypeCopySubject", "WKElementActionTypeRevealImage"]
+        )
+    }
+
+    /// A plain link has no image actions to keep, so its menu is ours alone.
+    func testTheLinkMenuAddsNothingForAPlainLink() {
+        let open = UIAction(title: "Open", identifier: .init("WKElementActionTypeOpen")) { _ in }
+        let copy = UIAction(title: "Copy", identifier: .init("WKElementActionTypeCopy")) { _ in }
+
+        XCTAssertTrue(BrowserImageMenuActions.kept(from: [open, copy]).isEmpty)
+    }
+
     func testMenuOpensOnlyWhenAPageExists() {
         let (model, _) = makeModel(initialURL: nil)
         model.toggleMenu()

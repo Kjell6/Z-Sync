@@ -1400,3 +1400,30 @@ class PrivatePagesWithoutProfilesTests {
         }
     }
 }
+
+/** The Settings Page zoom starts a new page only: an open page keeps its own. */
+class PageZoomLifetimeTests {
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun theSettingsZoomDoesNotTouchAPageAlreadyOpen() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "zen-zoom-${System.nanoTime()}")
+        try {
+            val store = OpenPagesStore(dir)
+            val pages = BrowserPages(FakeAppContext(), store, FakeBrowserRepository())
+            val first = pages.open("https://a.example/")
+            assertEquals(1f, pages.session(first.id)!!.viewModel.state.value.pageZoom, 0.0001f)
+
+            pages.updateDisplayDefaults(desktopSite = false, pageZoom = 1.5f)
+
+            // Still at the level it was made at, not the one just chosen.
+            assertEquals(1f, pages.session(first.id)!!.viewModel.state.value.pageZoom, 0.0001f)
+            // The page opened after the change starts at the new level.
+            val second = pages.open("https://b.example/")
+            assertEquals(1.5f, pages.session(second.id)!!.viewModel.state.value.pageZoom, 0.0001f)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}

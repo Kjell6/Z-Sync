@@ -208,7 +208,6 @@ import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenTheme
-import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.nebelwaldBackground
 import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
@@ -1228,7 +1227,7 @@ private fun PrivatePageNote() {
         Spacer(Modifier.height(12.dp))
         Text(
             text = stringResource(R.string.browser_incognito_note),
-            style = ZenType.rounded(19, FontWeight.SemiBold),
+            style = MaterialTheme.typography.titleLarge,
             color = PrivateInk,
         )
     }
@@ -3309,7 +3308,7 @@ private fun MiniBrowserFindBar(
                 value = query,
                 onValueChange = onQueryChange,
                 singleLine = true,
-                textStyle = ZenType.rounded(15, FontWeight.Medium).copy(color = zen.ink),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = zen.ink),
                 cursorBrush = SolidColor(zen.ink),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onSearch = { onNext() }),
@@ -3319,7 +3318,7 @@ private fun MiniBrowserFindBar(
                         if (query.isEmpty()) {
                             Text(
                                 text = stringResource(R.string.browser_find_on_page),
-                                style = ZenType.rounded(15, FontWeight.Medium),
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = zen.ink.copy(alpha = 0.55f),
                             )
                         }
@@ -3330,7 +3329,7 @@ private fun MiniBrowserFindBar(
             if (progress != null) {
                 Text(
                     text = progress,
-                    style = ZenType.rounded(13, FontWeight.Medium),
+                    style = MaterialTheme.typography.labelMedium,
                     color = zen.ink.copy(alpha = 0.6f),
                 )
             }

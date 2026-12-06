@@ -159,13 +159,13 @@ import de.kjell.zencompanion.ui.sheets.icon
 import de.kjell.zencompanion.ui.sheets.title
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.chrome
+import de.kjell.zencompanion.ui.theme.ZenListItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animateDpAsState
-import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.rowPressFeedback
 import kotlinx.coroutines.flow.collectLatest
 
@@ -1345,7 +1345,7 @@ private fun DomainLabel(
                 }
                 Text(
                     text = text,
-                    style = ZenType.rounded(16, FontWeight.SemiBold),
+                    style = MaterialTheme.typography.titleMedium,
                     color = zen.ink.copy(alpha = if (dimmed) 0.55f else 1f),
                     maxLines = 1,
                     softWrap = false,
@@ -1802,84 +1802,42 @@ private fun SuggestionRowFade(motion: FiniteAnimationSpec<Float>, content: @Comp
 }
 
 /**
- * One line per row: a page prints only its name, a search its phrase. The
- * arrow on the right puts the row into the field without opening it, as in
- * most browsers. A row has no pressed look at all: what is tapped looks the
- * same until it acts.
+ * One Material list item per row: a page prints only its name, a search its
+ * phrase. The arrow on the right puts the row into the field without opening
+ * it, as in most browsers.
  */
 @Composable
 private fun SuggestionRow(
     row: AddressSuggestion,
-    last: Boolean,
+    @Suppress("UNUSED_PARAMETER") last: Boolean,
     onSelectVisit: (BrowserVisit) -> Unit,
     onSelect: (String) -> Unit,
     onComplete: (String) -> Unit,
 ) {
-    val zen = LocalZenColors.current
     val visit = row.visit
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { if (visit != null) onSelectVisit(visit) else onSelect(row.text) },
-                )
-                .heightIn(min = 44.dp)
-                .padding(start = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
-                if (visit != null) {
-                    Favicon(urlString = visit.url, size = 18.dp)
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        tint = zen.ink45,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
+    ZenListItem(
+        headline = row.text,
+        singleLine = true,
+        onClick = { if (visit != null) onSelectVisit(visit) else onSelect(row.text) },
+        leadingContent = {
+            if (visit != null) {
+                Favicon(urlString = visit.url, size = 22.dp)
+            } else {
+                Icon(imageVector = Icons.Outlined.Search, contentDescription = null)
             }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = row.text,
-                style = ZenType.rounded(16, FontWeight.Medium),
-                color = zen.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            // The arrow's slot, on top of the row, so its own tap wins.
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { onComplete(visit?.displayAddress ?: row.text) },
-                    ),
-                contentAlignment = Alignment.Center,
+        },
+        trailingContent = {
+            IconButton(
+                onClick = { onComplete(visit?.displayAddress ?: row.text) },
+                shapes = IconButtonDefaults.shapes(),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ArrowOutward,
                     contentDescription = stringResource(R.string.browser_complete_suggestion),
-                    tint = zen.ink50,
-                    modifier = Modifier.size(16.dp),
                 )
             }
-        }
-        if (!last) {
-            Box(
-                Modifier
-                    .padding(start = 48.dp, end = 16.dp)
-                    .fillMaxWidth()
-                    .height(0.5.dp)
-                    .background(zen.separator),
-            )
-        }
-    }
+        },
+    )
 }
 
 // MARK: - Composer
@@ -1932,7 +1890,7 @@ private fun ComposerBar(
             value = addressText,
             onValueChange = onAddressTextChange,
             singleLine = true,
-            textStyle = ZenType.rounded(16, FontWeight.Medium).copy(color = zen.ink),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = zen.ink),
             cursorBrush = SolidColor(zen.ink),
             keyboardOptions = KeyboardOptions(
                 imeAction = ImeAction.Go,
@@ -1962,7 +1920,7 @@ private fun ComposerBar(
                     if (addressText.text.isEmpty()) {
                         Text(
                             text = stringResource(R.string.browser_search_placeholder),
-                            style = ZenType.rounded(16, FontWeight.Medium),
+                            style = MaterialTheme.typography.bodyLarge,
                             color = zen.ink.copy(alpha = 0.5f),
                             maxLines = 1,
                         )

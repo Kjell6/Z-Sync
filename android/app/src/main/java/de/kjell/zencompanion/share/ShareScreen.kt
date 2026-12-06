@@ -21,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.Icons
@@ -56,7 +57,6 @@ import de.kjell.zencompanion.ui.components.ZenSpaceGradientBackground
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
-import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
 import de.kjell.zencompanion.util.Haptics
@@ -227,13 +227,13 @@ private fun StatusView(
         }
         Text(
             title,
-            style = ZenType.rounded(22, FontWeight.SemiBold),
+            style = MaterialTheme.typography.headlineSmall,
             color = colors.ink,
             textAlign = TextAlign.Center,
         )
         Text(
             detail,
-            style = ZenType.rounded(16, FontWeight.Normal),
+            style = MaterialTheme.typography.bodyLarge,
             color = colors.ink62,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 28.dp),
@@ -254,7 +254,7 @@ private fun StatusView(
             ) {
                 Text(
                     text = actionLabel,
-                    style = ZenType.rounded(17, FontWeight.SemiBold),
+                    style = MaterialTheme.typography.titleMedium,
                 )
             }
         }
@@ -309,7 +309,7 @@ private fun Picker(
 
         Text(
             text = headlineTitle(pageTitle, url),
-            style = ZenType.rounded(22, FontWeight.SemiBold),
+            style = MaterialTheme.typography.headlineSmall,
             color = colors.ink,
             textAlign = TextAlign.Center,
             maxLines = 3,
@@ -320,7 +320,7 @@ private fun Picker(
         url?.let { urlText ->
             Text(
                 text = urlText,
-                style = ZenType.rounded(14, FontWeight.Normal),
+                style = MaterialTheme.typography.bodyMedium,
                 color = colors.ink45,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
@@ -398,7 +398,7 @@ private fun Picker(
                         text = stringResource(
                             if (saveKind == SaveKind.NORMAL) R.string.share_save_normal else R.string.share_save,
                         ),
-                        style = ZenType.rounded(17, FontWeight.SemiBold),
+                        style = MaterialTheme.typography.titleMedium,
                     )
                 }
             }
@@ -411,7 +411,7 @@ private fun Picker(
             ) {
                 Text(
                     text = stringResource(R.string.common_cancel),
-                    style = ZenType.rounded(16, FontWeight.Medium),
+                    style = MaterialTheme.typography.bodyLarge,
                 )
             }
         }

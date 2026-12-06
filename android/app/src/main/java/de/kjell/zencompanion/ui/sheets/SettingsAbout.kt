@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,7 +28,6 @@ import de.kjell.zencompanion.ui.screens.Legal
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
-import de.kjell.zencompanion.ui.theme.ZenType
 
 /** "Feedback": the two links that leave the app. */
 @Composable
@@ -149,7 +149,7 @@ internal fun SettingsLicensesBody() {
 
     Text(
         text = stringResource(R.string.licenses_intro),
-        style = ZenType.rounded(13, FontWeight.Normal),
+        style = MaterialTheme.typography.bodySmall,
         color = LocalZenColors.current.ink.copy(alpha = 0.55f),
         modifier = Modifier.padding(start = 4.dp),
     )
@@ -225,13 +225,13 @@ internal fun SettingsFooter() {
                 BuildConfig.VERSION_NAME,
                 BuildConfig.VERSION_CODE,
             ),
-            style = ZenType.rounded(11, FontWeight.Normal),
+            style = MaterialTheme.typography.labelSmall,
             color = LocalZenColors.current.ink.copy(alpha = 0.4f),
             textAlign = TextAlign.Center,
         )
         Text(
             text = stringResource(R.string.settings_made_by),
-            style = ZenType.rounded(11, FontWeight.Normal),
+            style = MaterialTheme.typography.labelSmall,
             color = LocalZenColors.current.ink.copy(alpha = 0.4f),
             textAlign = TextAlign.Center,
         )

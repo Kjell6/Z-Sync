@@ -8,24 +8,18 @@ import android.provider.OpenableColumns
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.widget.Toast
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
@@ -34,11 +28,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,15 +37,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BrowserDownloadHistory
@@ -66,13 +51,13 @@ import de.kjell.zencompanion.ui.browser.DownloadState
 import de.kjell.zencompanion.ui.browser.DownloadTask
 import de.kjell.zencompanion.ui.browser.downloadPercent
 import de.kjell.zencompanion.ui.browser.typeForName
-import de.kjell.zencompanion.ui.sheets.SheetContentTopSpacing
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
-import de.kjell.zencompanion.ui.theme.ZenListCardCorner
-import de.kjell.zencompanion.ui.theme.ZenListGroup
+import de.kjell.zencompanion.ui.theme.ZenEmptyState
 import de.kjell.zencompanion.ui.theme.ZenListItem
-import de.kjell.zencompanion.ui.theme.ZenType
+import de.kjell.zencompanion.ui.theme.ZenSheetTopBar
+import de.kjell.zencompanion.ui.theme.ZenSwipeToDelete
+import de.kjell.zencompanion.ui.theme.zenLazySegment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -107,97 +92,66 @@ internal fun BrowserDownloadsScreen(
         }
     }
 
-    ZenSheet(onDismiss = onClose, skipPartiallyExpanded = true) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(zen.grouped),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 8.dp, top = SheetContentTopSpacing, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.downloads_title),
-                    style = ZenType.rounded(20, FontWeight.SemiBold),
-                    color = zen.ink,
-                    modifier = Modifier.weight(1f),
-                )
-                if (records.isNotEmpty()) {
-                    TextButton(
-                        onClick = { confirmingClear = true },
-                        shapes = ButtonDefaults.shapes(),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.downloads_clear),
-                            style = ZenType.rounded(14, FontWeight.Medium),
-                            color = zen.ink.copy(alpha = 0.7f),
-                        )
+    val deleteLabel = stringResource(R.string.downloads_delete)
+    ZenSheet(onDismiss = onClose, skipPartiallyExpanded = true, containerColor = zen.grouped) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            ZenSheetTopBar(
+                title = stringResource(R.string.downloads_title),
+                onClose = onClose,
+                actions = {
+                    if (records.isNotEmpty()) {
+                        TextButton(
+                            onClick = { confirmingClear = true },
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text(stringResource(R.string.downloads_clear))
+                        }
                     }
-                }
-                IconButton(
-                    onClick = onClose,
-                    shapes = IconButtonDefaults.shapes(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = stringResource(R.string.common_done),
-                        tint = zen.ink,
-                    )
-                }
-            }
+                },
+            )
 
             if (active.isEmpty() && records.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = stringResource(R.string.downloads_empty),
-                            style = ZenType.rounded(15, FontWeight.Medium),
-                            color = zen.ink.copy(alpha = 0.55f),
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(R.string.downloads_empty_message),
-                            style = ZenType.rounded(13, FontWeight.Normal),
-                            color = zen.ink.copy(alpha = 0.4f),
-                        )
-                    }
-                }
+                ZenEmptyState(
+                    title = stringResource(R.string.downloads_empty),
+                    message = stringResource(R.string.downloads_empty_message),
+                    icon = Icons.Outlined.Download,
+                )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 32.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
                 ) {
                     if (active.isNotEmpty()) {
-                        item(key = ACTIVE_KEY) {
-                            ZenListGroup {
-                                active.forEach { task -> ActiveDownloadRow(task) }
+                        itemsIndexed(active, key = { _, task -> ACTIVE_KEY + task.id }) { index, task ->
+                            Box(Modifier.zenLazySegment(index, active.size)) {
+                                ActiveDownloadRow(task)
                             }
                         }
                         item(key = ACTIVE_GAP_KEY) {
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(16.dp))
                         }
                     }
                     itemsIndexed(records, key = { _, record -> record.id }) { index, record ->
-                        RecordRow(
-                            record = record,
-                            openable = openable[record.id],
-                            first = index == 0,
-                            last = index == records.lastIndex,
-                            onOpen = {
-                                val hasFile = record.outcome == DownloadOutcome.SAVED &&
-                                    record.documentUri != null &&
-                                    openable[record.id] != false
-                                if (hasFile) {
-                                    context.openDownload(record)
-                                } else {
-                                    record.pageUrl?.let(onOpenPage)
-                                }
-                            },
+                        ZenSwipeToDelete(
+                            deleteLabel = deleteLabel,
                             onDelete = { BrowserDownloadHistory.remove(context, record.id) },
-                        )
+                            modifier = Modifier.zenLazySegment(index, records.size),
+                        ) {
+                            DownloadRow(
+                                record = record,
+                                openable = openable[record.id],
+                                onOpen = {
+                                    val hasFile = record.outcome == DownloadOutcome.SAVED &&
+                                        record.documentUri != null &&
+                                        openable[record.id] != false
+                                    if (hasFile) {
+                                        context.openDownload(record)
+                                    } else {
+                                        record.pageUrl?.let(onOpenPage)
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -262,57 +216,14 @@ private fun ActiveDownloadRow(task: DownloadTask) {
     )
 }
 
-/**
- * One finished download. The card's own round corners sit on the first and
- * last row, so separate items still read as one card.
- */
-@Composable
-private fun RecordRow(
-    record: BrowserDownloadRecord,
-    openable: Boolean?,
-    first: Boolean,
-    last: Boolean,
-    onOpen: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val zen = LocalZenColors.current
-    val shape = RoundedCornerShape(
-        topStart = if (first) ZenListCardCorner else 0.dp,
-        topEnd = if (first) ZenListCardCorner else 0.dp,
-        bottomStart = if (last) ZenListCardCorner else 0.dp,
-        bottomEnd = if (last) ZenListCardCorner else 0.dp,
-    )
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(zen.cell),
-    ) {
-        DownloadRow(record = record, openable = openable, onOpen = onOpen, onDelete = onDelete)
-    }
-}
-
-/** One download, swiped away to leave the list; the file itself stays. */
+/** One download; the list's swipe takes it off the list, the file itself stays. */
 @Composable
 private fun DownloadRow(
     record: BrowserDownloadRecord,
     openable: Boolean?,
     onOpen: () -> Unit,
-    onDelete: () -> Unit,
 ) {
-    val zen = LocalZenColors.current
     val context = LocalContext.current
-    val deleteLabel = stringResource(R.string.downloads_delete)
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                onDelete()
-                true
-            } else {
-                false
-            }
-        },
-    )
     val size = if (record.bytes >= 0) Formatter.formatShortFileSize(context, record.bytes) else null
     val date = DateUtils.getRelativeTimeSpanString(record.finishedAt).toString()
     val state = when {
@@ -325,57 +236,22 @@ private fun DownloadRow(
         else -> null
     }
     val supporting = listOfNotNull(record.host, size, date, state).joinToString(" · ")
-
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = false,
-        backgroundContent = {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.error),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Delete,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onError,
-                    modifier = Modifier.padding(end = 24.dp),
-                )
-            }
-        },
-    ) {
-        ZenListItem(
-            headline = record.fileName,
-            supportingText = supporting,
-            singleLine = true,
-            onClick = onOpen,
-            modifier = Modifier
-                // The card's own fill, opaque, so the swipe background never
-                // shows through the row at rest.
-                .background(zen.cell)
-                // A swipe alone would leave screen readers no way to delete.
-                .semantics {
-                    customActions = listOf(
-                        CustomAccessibilityAction(deleteLabel) {
-                            onDelete()
-                            true
-                        },
-                    )
+    ZenListItem(
+        headline = record.fileName,
+        supportingText = supporting,
+        singleLine = true,
+        onClick = onOpen,
+        leadingContent = {
+            Icon(
+                imageVector = when (record.outcome) {
+                    DownloadOutcome.SAVED -> Icons.Outlined.Download
+                    DownloadOutcome.FAILED -> Icons.Outlined.Warning
+                    DownloadOutcome.CANCELLED -> Icons.Outlined.Cancel
                 },
-            leadingContent = {
-                Icon(
-                    imageVector = when (record.outcome) {
-                        DownloadOutcome.SAVED -> Icons.Outlined.Download
-                        DownloadOutcome.FAILED -> Icons.Outlined.Warning
-                        DownloadOutcome.CANCELLED -> Icons.Outlined.Cancel
-                    },
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                )
-            },
-        )
-    }
+                contentDescription = null,
+            )
+        },
+    )
 }
 
 /** Whether the system still holds a readable document for this record. */

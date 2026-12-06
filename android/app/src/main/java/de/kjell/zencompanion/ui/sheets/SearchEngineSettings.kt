@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import de.kjell.zencompanion.ui.theme.ZenSheetTopBar
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.SearchEngineTemplate
 import de.kjell.zencompanion.data.SearchEngineValidation
@@ -50,54 +51,23 @@ internal fun SettingsAddSearchEngineScreen(
     var pastedLink by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<SearchEngineValidation?>(null) }
 
+    Column(Modifier.settingsSheetPage()) {
+    ZenSheetTopBar(
+        title = stringResource(R.string.settings_search_engine_add_title),
+        onClose = onDone,
+        onBack = onBack,
+    )
     Column(
         Modifier
-            .settingsSheetPage()
+            .weight(1f)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
+            .padding(horizontal = 16.dp)
             .padding(
                 top = SheetContentTopSpacing,
                 bottom = SheetContentBottomSpacing,
             ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 4.dp),
-        ) {
-            IconButton(
-                onClick = onBack,
-                shapes = IconButtonDefaults.shapes(),
-                modifier = Modifier.padding(end = 4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = stringResource(R.string.common_back),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                text = stringResource(R.string.settings_search_engine_add_title),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                onClick = onDone,
-                shapes = IconButtonDefaults.shapes(),
-                modifier = Modifier.padding(end = 4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = stringResource(R.string.common_done),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
         // Shortcut path: derive the template from a real search link.
         OutlinedTextField(
             value = pastedLink,
@@ -161,6 +131,7 @@ internal fun SettingsAddSearchEngineScreen(
         ) {
             Text(stringResource(R.string.settings_search_engine_add))
         }
+    }
     }
 }
 

@@ -52,7 +52,6 @@ import de.kjell.zencompanion.R
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
-import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.util.FriendlyError
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -649,7 +648,7 @@ fun MozillaSignInScreen(
                         )
                         Text(
                             text = stringResource(R.string.signin_finishing),
-                            style = ZenType.rounded(14, FontWeight.Medium),
+                            style = MaterialTheme.typography.titleSmall,
                             color = colors.ink.copy(alpha = 0.75f),
                         )
                     }
@@ -719,7 +718,7 @@ private fun NoticeBubble(
         ) {
             Text(
                 text = text,
-                style = ZenType.rounded(13, FontWeight.Normal),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )

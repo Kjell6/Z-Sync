@@ -69,6 +69,7 @@ import de.kjell.zencompanion.ui.PreferencesState
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListCardCorner
 import de.kjell.zencompanion.ui.theme.ZenListGroup
+import de.kjell.zencompanion.ui.theme.ZenSheetTopBar
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenListValue
 import de.kjell.zencompanion.ui.theme.ZenMenu
@@ -376,32 +377,7 @@ private fun SettingsTopBar(
     onBack: (() -> Unit)?,
     onDone: () -> Unit,
 ) {
-    TopAppBar(
-        title = { Text(title) },
-        navigationIcon = {
-            if (onBack != null) {
-                IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = stringResource(R.string.common_back),
-                    )
-                }
-            }
-        },
-        actions = {
-            IconButton(onClick = onDone, shapes = IconButtonDefaults.shapes()) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = stringResource(R.string.common_done),
-                )
-            }
-        },
-        windowInsets = WindowInsets(0, 0, 0, 0),
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = Color.Transparent,
-            scrolledContainerColor = Color.Transparent,
-        ),
-    )
+    ZenSheetTopBar(title = title, onClose = onDone, onBack = onBack)
 }
 
 /**

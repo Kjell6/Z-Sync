@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -38,7 +39,6 @@ import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuGroupGap
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
-import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 
@@ -131,7 +131,7 @@ internal fun ShareCapsulePicker(
                         Spacer(Modifier.width(9.dp))
                         Text(
                             text = label,
-                            style = ZenType.rounded(17, FontWeight.SemiBold),
+                            style = MaterialTheme.typography.titleMedium,
                             color = colors.ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -170,7 +170,7 @@ internal fun ShareCapsulePicker(
                         text = {
                             Text(
                                 text = space.name.ifEmpty { stringResource(R.string.share_workspace) },
-                                style = ZenType.rounded(15, FontWeight.Medium),
+                                style = MaterialTheme.typography.bodyLarge,
                             )
                         },
                         index = index,
@@ -190,7 +190,7 @@ internal fun ShareCapsulePicker(
                         text = {
                             Text(
                                 text = stringResource(R.string.pin_folder_menu),
-                                style = ZenType.rounded(15, FontWeight.Medium),
+                                style = MaterialTheme.typography.bodyLarge,
                             )
                         },
                         onClick = {
@@ -246,7 +246,7 @@ internal fun ShareCapsulePicker(
                         text = {
                             Text(
                                 text = space.name.ifEmpty { stringResource(R.string.share_workspace) },
-                                style = ZenType.rounded(15, FontWeight.Medium),
+                                style = MaterialTheme.typography.bodyLarge,
                             )
                         },
                         index = 0,
@@ -273,7 +273,7 @@ internal fun ShareCapsulePicker(
                             text = {
                                 Text(
                                     text = indent + entryName,
-                                    style = ZenType.rounded(15, FontWeight.Normal),
+                                    style = MaterialTheme.typography.bodyLarge,
                                 )
                             },
                             index = index + 1,

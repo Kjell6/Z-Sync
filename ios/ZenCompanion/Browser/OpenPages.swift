@@ -155,10 +155,10 @@ enum PeekOrigin {
 /// tabs outlast a browser window. Pages stay when the browser closes, unless
 /// there is nothing worth reopening, and they close by themselves once the
 /// chosen lifetime passes. Only the most recently used pages hold a web view;
-/// the others sleep with their history and wake when they are shown. Kept pages
-/// live in Application Support as one JSON file plus a picture and a history
-/// file per page. They belong to the phone and not to the account, so signing
-/// out keeps them.
+/// the others sleep with their history and wake when they are shown. Every page
+/// that stays is written to Application Support as one JSON file plus a picture
+/// and a history file per page. They belong to the phone and not to the account,
+/// so signing out keeps them.
 @MainActor
 @Observable
 final class OpenPagesStore: MiniBrowserPageHost {

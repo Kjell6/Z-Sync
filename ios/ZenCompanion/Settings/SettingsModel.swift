@@ -69,8 +69,8 @@ enum BrowserControlsMode: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-/// How the open tabs are arranged in the switcher. Stored only in this pass;
-/// the tab switcher starts reading it when the grid lands.
+/// How the open tabs are arranged in the switcher. App switcher or grid, and
+/// the overview reads it.
 enum TabLayout: String, CaseIterable, Identifiable, Equatable {
     case appSwitcher = "app_switcher"
     case grid
@@ -236,7 +236,7 @@ final class SettingsModel {
     }
 
     /// How open tabs are arranged in the switcher. App switcher by default;
-    /// stored for the tab switcher, which reads it once the grid ships.
+    /// the overview reads it when it opens.
     var tabLayout: TabLayout {
         didSet {
             guard tabLayout != oldValue else { return }
@@ -292,6 +292,7 @@ final class SettingsModel {
     private let preferences: PreferencesStoring
     private let signerOut: SessionSigningOut
 
+    @MainActor
     init(
         searchEngine: SearchEngineProviding = AppServices.searchEngine,
         preferences: PreferencesStoring = AppServices.preferences,
@@ -316,9 +317,7 @@ final class SettingsModel {
         self.tabLayout = TabLayout.stored(in: preferences)
         self.pageZoom = Self.loadPageZoom(preferences)
         self.requestDesktopSite = preferences.bool(PreferenceKeys.requestDesktopSite, scope: .standard)
-        self.linkPreviews = preferences.hasObject(PreferenceKeys.linkPreviews, scope: .standard)
-            ? preferences.bool(PreferenceKeys.linkPreviews, scope: .standard)
-            : true
+        self.linkPreviews = LinkPreviewsSetting.enabled(in: preferences)
         self.translationTargetLanguage =
             preferences.string(PreferenceKeys.translationTargetLanguage, scope: .standard) ?? ""
         self.translatePagesAutomatically =

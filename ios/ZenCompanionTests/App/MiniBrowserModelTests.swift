@@ -381,13 +381,13 @@ final class MiniBrowserModelTests: XCTestCase {
         model.zoomIn()
         XCTAssertEqual(model.pageZoom, 1.1, accuracy: 0.001)
 
-        model.setPageZoom(9)
+        model.applyPageZoomSetting(9)
         XCTAssertEqual(model.pageZoom, MiniBrowserTools.zoomMax, accuracy: 0.001)
         XCTAssertFalse(model.canZoomIn)
         model.zoomIn()
         XCTAssertEqual(model.pageZoom, MiniBrowserTools.zoomMax, accuracy: 0.001)
 
-        model.setPageZoom(0.01)
+        model.applyPageZoomSetting(0.01)
         XCTAssertEqual(model.pageZoom, MiniBrowserTools.zoomMin, accuracy: 0.001)
         XCTAssertFalse(model.canZoomOut)
         XCTAssertEqual(MiniBrowserTools.zoomPercentLabel(model.pageZoom), "50%")
@@ -449,7 +449,7 @@ final class MiniBrowserModelTests: XCTestCase {
         let webView = WKWebView(frame: .zero)
         model.webView = webView
 
-        model.setPageZoom(1.2)
+        model.applyPageZoomSetting(1.2)
         XCTAssertEqual(webView.pageZoom, 1.2, accuracy: 0.001)
 
         // A woken page gets a new web view; it needs the page's zoom again.

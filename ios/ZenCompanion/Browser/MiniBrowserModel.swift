@@ -8,18 +8,14 @@ import WebKit
 ///
 /// Android port: copy these constants into `MiniBrowserViewModel` rather than
 /// inventing new ones from the layout. Zoom is a fraction of 1.0 (1.0 = 100%),
-/// clamped to 0.5...2.0 in steps of 0.1. Forward is visible only when the page
-/// can go forward and the address field is not being edited.
+/// held between 0.5 and 2.0; the menu's buttons step it along a 10 % ladder,
+/// while a page always keeps the exact level it was given. Forward is visible
+/// only when the page can go forward and the address field is not being
+/// edited.
 enum MiniBrowserTools {
     static let zoomMin = 0.5
     static let zoomMax = 2.0
-    static let zoomStep = 0.1
     static let defaultZoom = 1.0
-
-    static func clampedZoom(_ value: Double) -> Double {
-        let steps = (value / zoomStep).rounded()
-        return plainZoom(steps * zoomStep)
-    }
 
     /// A zoom inside the browser's limits, without snapping it to the menu's
     /// 10 % steps. The settings offer levels (85 %, 115 %, 175 %, ...) that
@@ -144,7 +140,8 @@ enum PageZoomSetting {
 }
 
 /// The reader's "Link previews" setting. On when nothing is stored, so both
-/// a fresh install and an upgrade keep the long-press preview.
+/// a fresh install and an upgrade keep the long-press preview. The one reader
+/// of the default: the settings sheet and the browser both start from here.
 @MainActor
 enum LinkPreviewsSetting {
     static func enabled(in preferences: PreferencesStoring) -> Bool {
@@ -503,7 +500,8 @@ final class MiniBrowserModel {
     /// the web view; the view ANDs it with the states that must keep the bar
     /// (editing the address, an open menu, a live toast).
     private(set) var scrollHidesBar = false
-    /// Session-only. Navigations request the desktop version of the site.
+    /// The page's own request for the desktop site. A new page starts from the
+    /// setting; changing it here never reaches another page.
     var requestsDesktopSite = false
     /// 1.0 is 100%. Always inside `MiniBrowserTools` limits.
     private(set) var pageZoom: Double = MiniBrowserTools.defaultZoom
@@ -1249,16 +1247,11 @@ final class MiniBrowserModel {
         }
     }
 
-    func setPageZoom(_ value: Double) {
-        let next = MiniBrowserTools.clampedZoom(value)
-        guard abs(next - pageZoom) > 0.001 else { return }
-        pageZoom = next
-        applyPageZoom()
-    }
-
-    /// The reader's Page zoom setting, applied to a page it still governs.
-    /// The level is taken as it is, never snapped to the menu's 10 % steps:
-    /// 85 % renders at 85 %, as the settings sheet shows it.
+    /// The one place a page's zoom is set: the reader's Page zoom setting as
+    /// a page starts it, the menu's buttons, and the readout's reset. The
+    /// level is taken as it is, never snapped to the menu's 10 % steps: 85 %
+    /// renders at 85 %, as the settings sheet shows it, and any value is held
+    /// inside the browser's limits.
     func applyPageZoomSetting(_ value: Double) {
         let next = MiniBrowserTools.plainZoom(value)
         guard abs(next - pageZoom) > 0.001 else { return }
@@ -1437,7 +1430,7 @@ final class MiniBrowserModel {
     /// Back to 100%, the way a browser resets its zoom.
     func resetPageZoom() {
         guard abs(pageZoom - MiniBrowserTools.defaultZoom) > 0.001 else { return }
-        setPageZoom(MiniBrowserTools.defaultZoom)
+        applyPageZoomSetting(MiniBrowserTools.defaultZoom)
     }
 
     func zoomIn() {

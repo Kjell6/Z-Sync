@@ -561,7 +561,7 @@ final class OpenPagesTests: XCTestCase {
 
         XCTAssertEqual(pages.activeID, page.id, "The page on screen stays the current one")
         XCTAssertNotNil(page.model.webView, "It is not put to sleep like a closing browser would")
-        XCTAssertTrue(page.isKept, "With every page kept, a web page would stay")
+        XCTAssertTrue(page.isKept, "A web page stays and is saved")
         XCTAssertEqual(store(directory: directory).pages.map(\.url), [a], "And it is saved as such")
     }
 

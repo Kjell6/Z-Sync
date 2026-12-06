@@ -12,7 +12,6 @@ struct BrowserDownloadsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
-    @State private var confirmClear = false
     @State private var previewURL: URL?
     /// The saved files found when the list appeared, by record.
     @State private var availableFiles: [UUID: URL] = [:]
@@ -33,36 +32,12 @@ struct BrowserDownloadsView: View {
     var body: some View {
         NavigationStack {
             content
-                .background(Palette.groupedBackground(scheme).ignoresSafeArea())
                 .navigationTitle(Text("browser.downloads.title"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            confirmClear = true
-                        } label: {
-                            Text("browser.downloads.clear")
-                        }
-                        .disabled(store.records.isEmpty)
+                    ToolbarItem(placement: .cancellationAction) {
+                        closeButton
                     }
-                    ToolbarItem(placement: .confirmationAction) {
-                        ToolbarIconButton(systemName: "xmark", accessibilityKey: "common.done") {
-                            dismiss()
-                        }
-                    }
-                }
-                .confirmationDialog(
-                    Text("browser.downloads.clear_title"),
-                    isPresented: $confirmClear,
-                    titleVisibility: .visible
-                ) {
-                    Button(role: .destructive) {
-                        store.removeAll()
-                    } label: {
-                        Text("browser.downloads.clear")
-                    }
-                } message: {
-                    Text("browser.downloads.clear_message")
                 }
                 .quickLookPreview($previewURL)
                 .onAppear(perform: checkAvailability)
@@ -72,6 +47,22 @@ struct BrowserDownloadsView: View {
                     releaseAccess()
                 }
                 .onDisappear(perform: releaseAccess)
+        }
+        // The same sheet as Send to Device: half the screen, pulled up for a
+        // long list.
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    /// The system's close button where it exists; a plain word otherwise.
+    @ViewBuilder
+    private var closeButton: some View {
+        if #available(iOS 26.0, *) {
+            Button(role: .close) { dismiss() }
+        } else {
+            Button { dismiss() } label: {
+                Text("common.done")
+            }
         }
     }
 
@@ -99,7 +90,6 @@ struct BrowserDownloadsView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
         }
     }
 
@@ -134,8 +124,6 @@ struct BrowserDownloadsView: View {
             .accessibilityLabel(Text("browser.download.cancel"))
         }
         .padding(.vertical, 3)
-        .listRowBackground(Palette.cell(scheme))
-        .listRowSeparatorTint(Palette.separator(scheme))
     }
 
     private func activeDetail(_ task: BrowserDownloadTask) -> String {
@@ -178,8 +166,6 @@ struct BrowserDownloadsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressedButtonStyle())
-        .listRowBackground(Palette.cell(scheme))
-        .listRowSeparatorTint(Palette.separator(scheme))
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
                 store.remove(id: record.id)
@@ -297,21 +283,10 @@ struct BrowserDownloadsView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "arrow.down.circle")
-                .font(.system(size: 30, weight: .medium))
-                .foregroundStyle(Palette.ink(scheme).opacity(0.3))
-            VStack(spacing: 4) {
-                Text("browser.downloads.empty")
-                    .zenFont(15, weight: .medium, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.55))
-                Text("browser.downloads.empty_message")
-                    .zenFont(13, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.4))
-            }
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 32)
+        ContentUnavailableView {
+            Label("browser.downloads.empty", systemImage: "arrow.down.circle")
+        } description: {
+            Text("browser.downloads.empty_message")
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

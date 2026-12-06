@@ -2224,7 +2224,6 @@ private struct BrowserDownloadsPresenter: ViewModifier {
     func body(content: Content) -> some View {
         content.sheet(isPresented: $isPresented) {
             BrowserDownloadsView(onOpen: onOpen)
-                .presentationDragIndicator(.visible)
         }
     }
 }

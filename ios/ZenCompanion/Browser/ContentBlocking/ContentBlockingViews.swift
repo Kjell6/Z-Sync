@@ -235,9 +235,6 @@ struct SiteSettingsControls: View {
     /// What blocking kept off this page, said under the switch.
     let blockedCount: Int
     let scheme: ColorScheme
-    /// The page as the browser shows it now.
-    let requestsDesktopSite: Bool
-    var onDesktopSiteChange: (Bool) -> Void = { _ in }
     /// The site's new translation rule, for the page currently open.
     var onTranslationRuleChange: (SiteTranslationRule) -> Void = { _ in }
     /// The page reloads so a changed switch applies to it.
@@ -257,15 +254,15 @@ struct SiteSettingsControls: View {
                 scheme: scheme,
                 onChange: onChange
             )
-            SiteBehaviourCard(
-                host: host,
-                rules: rules,
-                canTranslate: canTranslate,
-                scheme: scheme,
-                requestsDesktopSite: requestsDesktopSite,
-                onDesktopSiteChange: onDesktopSiteChange,
-                onTranslationRuleChange: onTranslationRuleChange
-            )
+            // Only a page this app can translate has anything to say here.
+            if canTranslate {
+                SiteBehaviourCard(
+                    host: host,
+                    rules: rules,
+                    scheme: scheme,
+                    onTranslationRuleChange: onTranslationRuleChange
+                )
+            }
             if !askedKinds.isEmpty {
                 SitePermissionCard(host: host, kinds: askedKinds, scheme: scheme, store: permissions)
             }
@@ -417,48 +414,18 @@ private struct SiteCookieBannerRow: View {
     }
 }
 
-/// How this site's page is shown: its own desktop request and its translation
-/// rule.
+/// How this site's page is shown: its own translation rule.
 private struct SiteBehaviourCard: View {
     let host: String
     let rules: SiteTranslationRules
-    let canTranslate: Bool
     let scheme: ColorScheme
-    let requestsDesktopSite: Bool
-    let onDesktopSiteChange: (Bool) -> Void
     let onTranslationRuleChange: (SiteTranslationRule) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            desktopRow
-            if canTranslate {
-                SiteCardDivider()
-                SiteTranslationRow(host: host, rules: rules, onRuleChange: onTranslationRuleChange)
-            }
+            SiteTranslationRow(host: host, rules: rules, onRuleChange: onTranslationRuleChange)
         }
         .menuCard(scheme)
-    }
-
-    private var desktopRow: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "laptopcomputer")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 24)
-            Text("browser.desktop_site")
-                .zenFont(16, weight: .medium, design: .rounded)
-                .lineLimit(2)
-            Spacer(minLength: 8)
-            Toggle(
-                "",
-                isOn: Binding(get: { requestsDesktopSite }, set: onDesktopSiteChange)
-            )
-            .labelsHidden()
-            .tint(Palette.coral(scheme))
-        }
-        .foregroundStyle(Color.primary)
-        .padding(.horizontal, 16)
-        .frame(minHeight: 48)
-        .accessibilityElement(children: .combine)
     }
 }
 

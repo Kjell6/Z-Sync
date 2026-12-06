@@ -181,8 +181,6 @@ internal fun BrowserPageMenu(
                             translationRules = translationRules,
                             showsTranslation = canTranslatePage,
                             onTranslationRuleChange = onTranslationRuleChange,
-                            requestsDesktopSite = state.requestsDesktopSite,
-                            onToggleDesktopSite = viewModel::toggleDesktopSite,
                             onBack = onBackToMenu,
                         )
                     } else {
@@ -270,6 +268,20 @@ private fun MenuPage(
 
         // The page's tools.
         SheetGroup {
+            ListItem(
+                colors = transparentRow(),
+                modifier = Modifier.toggleable(
+                    value = state.requestsDesktopSite,
+                    role = Role.Switch,
+                    onValueChange = { viewModel.toggleDesktopSite() },
+                ),
+                leadingContent = { Icon(Icons.Outlined.DesktopWindows, contentDescription = null) },
+                headlineContent = { Text(stringResource(R.string.browser_desktop_site)) },
+                trailingContent = {
+                    Switch(checked = state.requestsDesktopSite, onCheckedChange = null)
+                },
+            )
+            MenuDivider()
             ListItem(
                 colors = transparentRow(),
                 leadingContent = { Icon(Icons.Outlined.FormatSize, contentDescription = null) },
@@ -372,8 +384,6 @@ private fun SiteSettingsPage(
     translationRules: SiteTranslationRules,
     showsTranslation: Boolean,
     onTranslationRuleChange: (SiteTranslationRule) -> Unit,
-    requestsDesktopSite: Boolean,
-    onToggleDesktopSite: () -> Unit,
     onBack: () -> Unit,
 ) {
     val site = blockingSiteKey(host)
@@ -470,25 +480,11 @@ modifier = Modifier.toggleable(
             )
         }
 
-        // This Site: the page's own rendering, kept out of the menu.
-        Column {
-            SectionLabel(stringResource(R.string.site_settings_this_site))
-            SheetGroup {
-                ListItem(
-                    colors = transparentRow(),
-modifier = Modifier.toggleable(
-                        value = requestsDesktopSite,
-                        role = Role.Switch,
-                        onValueChange = { onToggleDesktopSite() },
-                    ),
-                    leadingContent = { Icon(Icons.Outlined.DesktopWindows, contentDescription = null) },
-                    headlineContent = { Text(stringResource(R.string.browser_desktop_site)) },
-                    trailingContent = {
-                        Switch(checked = requestsDesktopSite, onCheckedChange = null)
-                    },
-                )
-                if (showsTranslation) {
-                    MenuDivider()
+        // This Site: the page's own translation rule, kept out of the menu.
+        if (showsTranslation) {
+            Column {
+                SectionLabel(stringResource(R.string.site_settings_this_site))
+                SheetGroup {
                     var rule by remember(host) { mutableStateOf(translationRules.rule(host)) }
                     ChoiceRow(
                         icon = Icons.Outlined.Translate,

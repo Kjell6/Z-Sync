@@ -830,8 +830,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 canTranslate: model.canTranslatePage,
                 blockedCount: model.blockedCount,
                 scheme: scheme,
-                requestsDesktopSite: model.requestsDesktopSite,
-                onDesktopSiteChange: { _ in model.toggleDesktopSite() },
                 onTranslationRuleChange: { model.siteTranslationRuleChanged($0) },
                 onChange: {
                     // A moved switch ends a page loaded without blocking, so
@@ -904,6 +902,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
             // dividers inside it, so the card reads as a list rather than
             // three chips.
             VStack(spacing: 0) {
+                desktopRow
+                rowDivider
                 zoomRow
                 rowDivider
                 copyRow
@@ -1056,8 +1056,33 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .menuCard(scheme)
     }
 
-    /// The page's own zoom, first of the page tools. Per tab and session-only,
-    /// moved here from Site Settings.
+    /// The page's own desktop request, first of the page tools. Per tab and
+    /// session-only, moved here from Site Settings.
+    private var desktopRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "laptopcomputer")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 24)
+            Text("browser.desktop_site")
+                .zenFont(16, weight: .medium, design: .rounded)
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            Toggle(
+                "",
+                isOn: Binding(
+                    get: { model.requestsDesktopSite },
+                    set: { _ in model.toggleDesktopSite() }
+                )
+            )
+            .labelsHidden()
+            .tint(ink)
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The page's own zoom, under its desktop request. Per tab and
+    /// session-only, moved here from Site Settings.
     private var zoomRow: some View {
         HStack(spacing: 12) {
             Image(systemName: "textformat.size")

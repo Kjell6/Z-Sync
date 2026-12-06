@@ -840,7 +840,12 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 onZoomOut: { model.zoomOut() },
                 onZoomReset: { model.resetPageZoom() },
                 onTranslationRuleChange: { model.siteTranslationRuleChanged($0) },
-                onChange: { model.blockingSettingsDidChange() }
+                onChange: {
+                    // A moved switch ends a page loaded without blocking, so
+                    // the switch never reads on over an unblocked page.
+                    model.endBlockingBypass()
+                    model.blockingSettingsDidChange()
+                }
             )
         }
     }

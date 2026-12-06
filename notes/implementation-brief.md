@@ -1,10 +1,10 @@
 # Implementation brief — browser menu, Site Settings, Essentials
 
-Status: decisions agreed. **Phase 1 is ready to build.** iOS and Android ship together.
+Status: Phase 1 (browser menu, Site Settings), long-press Reload and permissions-after-request are **implemented in PR #131** on iOS and Android. Essentials, bookmarks and onboarding are still pending. iOS and Android ship together.
 Visuals: [`browser-menu-redesign.html`](browser-menu-redesign.html) (menu, Site Settings, pressed states, long-press) and [`essentials-settings.html`](essentials-settings.html) (Essentials subpage, grid rules).
 Notes: [`browser-menu-redesign.md`](browser-menu-redesign.md).
 
-## Phase 1 — Browser menu and Site Settings (build now)
+## Phase 1 — Browser menu and Site Settings (built, PR #131)
 
 ### Page menu, top to bottom
 
@@ -20,7 +20,7 @@ Rules:
 - Remove the **blocking status card** from the menu.
 - Remove **Request Desktop Site** and **Page Zoom** from the menu.
 - No **History** entry in the menu.
-- **Find** stays a tile. **Reader** stays visible; when no article exists it stays in place (disabled/greyed) — do not hide it. **Keep Page** remains conditional (`Keep only chosen pages`); placement is still open, likely first row of the Copy/Reader/Translate group.
+- **Find** stays a tile. **Reader** stays visible and tappable as today (no greyed state); the row stays enabled unless the page is loading or has no URL, and a page without an article shows the "no article" notice. **Keep Page** remains conditional (`Keep only chosen pages`); placement is still open, likely first row of the Copy/Reader/Translate group.
 - Minimal mode keeps its navigation row at the bottom of the panel (unchanged).
 
 ### Site Settings
@@ -64,13 +64,16 @@ Confirm the Android container before building: native bottom sheet vs. keeping a
 
 ## Phase 2 — after Phase 1
 
-- **Long-press Reload**: normal tap reloads; long press (~0.5 s) opens a menu with **Hard Reload** (bypass cache; iOS `reloadFromOrigin()`, Android via cache mode) and **Reload without Blocking** (reuse the existing temporary bypass). No permanent banner.
-- **Permissions only after request**: add “asked” tracking to the site permission store (iOS `SitePermissionStore`, Android `data/SitePermissions.kt`); private pages in memory only.
+Done in PR #131 (moved here from the list below): **Long-press Reload** with **Hard Reload** and **Reload without Blocking**, and **Permissions only after request** with the per-kind, per-host "asked" state (in memory only on private pages).
+
+Still pending:
+
 - **Essentials** (below).
 - **Bookmarks** (later) and the shared Save model.
 - **Onboarding** for Essentials (later; sign-in to Zen happens there).
 - Address-bar shield with the blocked count (idea, not agreed).
 - Per-site **Clear Website Data** / **Reset Site Settings** (idea, not agreed).
+- **Android:** the Print row was removed from the browser menu; whether it comes back is the user's call.
 
 ## Essentials (decided, build later)
 
@@ -96,10 +99,8 @@ Confirm the Android container before building: native bottom sheet vs. keeping a
 - Android menu container: native `ModalBottomSheet` confirmed?
 - Keep Page placement in the new menu.
 - 9+ Essentials: `5+4` (two rows) vs three rows (`3+3+3`).
-- Permissions “asked” storage and migration.
 - Bookmark/Essential data model once bookmarks exist.
 - Settings group placement.
-- Reader when no article: greyed or still tappable? (Current behavior: tappable unless loading/no URL.)
 
 ## Files
 

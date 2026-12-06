@@ -17,7 +17,9 @@
     --phone-h: 672px;
   }
   *{box-sizing:border-box}
-  body{margin:0;color:var(--ink);font-size:14px;line-height:1.5;
+  /* Standalone page: the mocks are dark, so the page behind them is too. */
+  html{background:#111413}
+  body{margin:0;background:#111413;color:var(--ink);font-size:14px;line-height:1.5;
     font-family:var(--font-sans, ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif);
     -webkit-font-smoothing:antialiased}
   .wrap{max-width:980px;margin:0 auto;padding:6px 0 24px}
@@ -251,7 +253,7 @@
   <header>
     <div class="eyebrow"><i></i>Z-Sync · Browser · Übergabe</div>
     <h1>Browser-Menü &amp; Site Settings</h1>
-    <p class="lede">Entschiedener Stand für die spätere Umsetzung — <b>nichts davon ist gebaut</b>. iOS und Android bekommen dieselbe Struktur; die App-Sprache bleibt Englisch.</p>
+    <p class="lede">Entschiedener Stand — <b>Phase 1 (Menü, Site Settings), Long-Press Reload und Berechtigungen nach Anfrage sind in PR&nbsp;#131 umgesetzt</b>; Essentials, Bookmarks und Onboarding stehen noch aus. iOS und Android teilen dieselbe Struktur; die App-Sprache bleibt Englisch.</p>
     <div class="spec-strip">
       <span>Panel <b>26</b></span>
       <span>Cards <b>20, flach</b>, kein Rim</span>
@@ -400,7 +402,7 @@
 
   <section>
     <div class="head"><span class="num">04</span><h2>Reader</h2></div>
-    <p class="sub">Reader bleibt immer in der Gruppe. Nicht ausblenden. Der Zustand „kein Artikel" ist noch offen: so lassen (antippbar) oder ausgegraut.</p>
+    <p class="sub">Reader bleibt immer in der Gruppe. Nicht ausblenden. Ohne Artikel bleibt die Zeile antippbar wie heute (kein ausgegrauter Zustand); die App zeigt dann den „kein Artikel“-Hinweis.</p>
     <div class="reader-demo">
       <div class="rdrow"><span class="ico"><svg><use href="#i-reader"/></svg></span>Reader</div>
       <div class="rdrow"><span class="ico"><svg><use href="#i-reader"/></svg></span>Reader<span class="sp"></span></div>
@@ -460,7 +462,7 @@
   </section>
 
   <div class="foot">
-    Design-Stand aus dem Thread. Kein App-Code geändert. Die Phone-Mocks sind HTML, keine Screenshots; Maße und Labels folgen den bestehenden App-Metriken und `Localizable.xcstrings`.
+    Design-Stand aus dem Thread; Phase 1, Long-Press Reload und Berechtigungen nach Anfrage sind in PR&nbsp;#131 umgesetzt, Essentials, Bookmarks und Onboarding stehen noch aus. Die Phone-Mocks sind HTML, keine Screenshots; Maße und Labels folgen den bestehenden App-Metriken und `Localizable.xcstrings`.
   </div>
 </div>
 

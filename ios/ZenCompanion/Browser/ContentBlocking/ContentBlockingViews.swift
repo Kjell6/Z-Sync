@@ -305,15 +305,23 @@ private struct SiteBlockingCard: View {
 
     private var blocker: ContentBlocker { .shared }
 
-    /// The one switch covers both kinds: it is on only while both are on here.
-    private var blocksHere: Bool {
-        blocker.settings.isOn(.ads, host: host) && blocker.settings.isOn(.trackers, host: host)
+    /// The kinds Settings blocks everywhere. They are the only ones this switch
+    /// can move: a site turns off what Settings has on, never on what Settings
+    /// leaves off. Cookie banners keep their own row.
+    private var enabledCategories: [BlockCategory] {
+        [BlockCategory.ads, .trackers].filter { blocker.settings.isOn($0) }
     }
 
-    /// A site can only turn off what Settings has on, so both kinds have to be
-    /// on in Settings for this switch to mean anything here.
+    /// The one switch covers every kind Settings blocks: it reads on while any
+    /// of them is still on here, and off only once all of them are off.
+    private var blocksHere: Bool {
+        enabledCategories.contains { blocker.settings.isOn($0, host: host) }
+    }
+
+    /// With both kinds off in Settings there is nothing this switch could turn
+    /// on or off here.
     private var canChange: Bool {
-        blocker.settings.ads && blocker.settings.trackers
+        blocker.settings.ads || blocker.settings.trackers
     }
 
     /// What the switch did here, or why it cannot move.
@@ -351,11 +359,13 @@ private struct SiteBlockingCard: View {
         .menuCard(scheme)
     }
 
-    /// Both overrides move together, so the page never keeps one half on.
+    /// Every kind Settings blocks moves together, so the page never keeps one
+    /// half on. A kind that is off everywhere keeps no site override at all.
     private func setBlocking(_ on: Bool) {
         var settings = blocker.settings
-        settings = settings.withSite(.ads, host: host, on: on)
-        settings = settings.withSite(.trackers, host: host, on: on)
+        for category in enabledCategories {
+            settings = settings.withSite(category, host: host, on: on)
+        }
         blocker.update(settings)
         onChange()
     }

@@ -13,7 +13,9 @@
     --r: 16px;
   }
   *{box-sizing:border-box}
-  body{margin:0;color:var(--ink);font-size:14px;line-height:1.5;font-family:var(--font-sans, ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif);-webkit-font-smoothing:antialiased}
+  /* Standalone page: the screens are dark, so the page behind them is too. */
+  html{background:#111412}
+  body{margin:0;background:#111412;color:var(--ink);font-size:14px;line-height:1.5;font-family:var(--font-sans, ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif);-webkit-font-smoothing:antialiased}
   .wrap{max-width:760px;margin:0 auto;padding:6px 0 24px}
   h1{font-size:clamp(26px,3.6vw,34px);line-height:1.1;letter-spacing:-0.035em;font-weight:650;margin:4px 0 22px}
   h2{font-size:18px;line-height:1.2;letter-spacing:-0.02em;margin:0 0 12px;font-weight:620}
@@ -183,7 +185,7 @@
       <div class="rule"><div class="rmini" style="grid-template-columns:repeat(4,1fr)"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="rlabel"><b>8</b><span>4+4</span></div></div>
       <div class="rule"><div class="rmini" style="grid-template-columns:repeat(5,1fr)"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="rlabel"><b>9</b><span>5+4</span></div></div>
     </div>
-    <p class="rnote">Bis 5 eine Reihe; 6 wird 3+3, 7–8 wird 4+4, 9 wird 5+4, 10 wird 5+5. Ab 11 bleiben vier oder fünf Spalten, je nachdem, was die letzte Reihe ausgleicht.</p>
+    <p class="rnote">Bis 5 eine Reihe; 6 wird 3+3, 7 wird 4+3, 8 wird 4+4, 9 wird 5+4, 10 wird 5+5. Ab 11 bleiben vier oder fünf Spalten, je nachdem, was die letzte Reihe ausgleicht.</p>
   </section>
 </div>
 

@@ -1048,10 +1048,10 @@ final class MiniBrowserModel {
 
     /// The reload a long press offers: the page from the network, not from
     /// WebKit's cache, so a site that changed shows it. Same scroll handling
-    /// as a plain reload.
+    /// as a plain reload; a failed load retries its address without the cache.
     func hardReload() {
         if pageError != nil {
-            retryFailedLoad()
+            retryFailedLoad(ignoringCache: true)
             return
         }
         reloadScrollY = webView?.scrollView.contentOffset.y
@@ -1061,9 +1061,12 @@ final class MiniBrowserModel {
     /// The other reload a long press offers: the page once without this host's
     /// blocking. The bypass is the temporary one the menu used to offer — it
     /// lasts until the reader leaves the page, where `prepareBlocking` turns
-    /// blocking back on.
+    /// blocking back on, or until they change the site's switches.
     func reloadWithoutBlocking() {
-        guard blockingHost != nil else { return }
+        // Only a page that is showing can be reloaded without blocking: an
+        // error panel keeps the web view on the page underneath, and a page
+        // that failed has nothing to reload.
+        guard pageError == nil, currentURL != nil else { return }
         originalPage = currentURL.map(Self.withoutFragment)
         showingOriginal = true
         reloadForBlocking()
@@ -1071,9 +1074,10 @@ final class MiniBrowserModel {
 
     /// Whether blocking is on for this page's host right now. Only then does
     /// "Reload without Blocking" have something to lift, so the reload menu
-    /// only offers it then.
+    /// only offers it then. A failed load has no page to reload.
     var offersReloadWithoutBlocking: Bool {
-        guard !showingOriginal, let host = blockingHost else { return false }
+        guard !showingOriginal, pageError == nil, currentURL != nil,
+              let host = blockingHost else { return false }
         return blocker.settings.isOn(.ads, host: host)
             || blocker.settings.isOn(.trackers, host: host)
     }
@@ -1778,6 +1782,16 @@ final class MiniBrowserModel {
         reloadForBlocking()
     }
 
+    /// The reader moved a switch while the page was loaded without blocking.
+    /// The switch describes the next load, so the bypass ends with the change:
+    /// otherwise the switch could read on over a page that is still unblocked,
+    /// and it would stay off for the rest of the visit.
+    func endBlockingBypass() {
+        guard originalPage != nil || showingOriginal else { return }
+        originalPage = nil
+        showingOriginal = false
+    }
+
     private func reloadForBlocking() {
         applyBlocking(host: currentURL?.host)
         webView?.reload()
@@ -1903,12 +1917,24 @@ final class MiniBrowserModel {
         addressText = BrowserInput.displayText(for: url)
     }
 
-    func retryFailedLoad() {
+    /// Retries the address that failed, or the page itself when none was kept.
+    /// [ignoringCache] is the long press's hard reload: the failed address is
+    /// tried again from the network rather than from any cache.
+    func retryFailedLoad(ignoringCache: Bool = false) {
         guard let failedURL else {
-            webView?.reload()
+            if ignoringCache {
+                webView?.reloadFromOrigin()
+            } else {
+                webView?.reload()
+            }
             return
         }
-        load(url: failedURL)
+        guard ignoringCache else {
+            load(url: failedURL)
+            return
+        }
+        appLoadAt = CACurrentMediaTime()
+        webView?.load(URLRequest(url: failedURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData))
     }
 
     /// Searches for the host that couldn't be found, usually a typo.

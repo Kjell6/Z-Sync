@@ -4,6 +4,9 @@ extension EnvironmentValues {
     /// Overrides the chrome's ink: a private page's dark chrome uses the
     /// system's white, not the app's warm paper tone.
     @Entry var browserInk: Color?
+    /// The corner of the page menu's cards and tiles. The menu's own sheet
+    /// sets it to sit concentric with the sheet's corner.
+    @Entry var menuCardRadius: CGFloat = 20
 }
 
 /// How tall the floating chrome is. One source of truth: the rows draw with
@@ -30,6 +33,18 @@ enum MiniBrowserChromeMetrics {
     /// open iPhone Duo held upright, so on iPad and the Duo it stays a bar
     /// rather than a strip across the screen.
     static let maxWidth: CGFloat = 560
+    /// The page menu as a sheet on iPhone: the inset of its content from the
+    /// sheet's sides, from its top edge, and above the navigation row.
+    static let menuSheetSideInset: CGFloat = 16
+    static let menuSheetTopInset: CGFloat = 20
+    static let menuSheetNavSpacing: CGFloat = 16
+    /// The sheet's cards: its top corner less the inset, so the first card
+    /// is concentric with it, and every other card takes the same corner.
+    static let menuSheetCardRadius: CGFloat = 26
+    /// On iPhone the page menu is a system sheet: it opens, drags and closes
+    /// the way every sheet does. iPad keeps the panel over the bar, where a
+    /// sheet would be a form in the middle of the screen.
+    @MainActor static var menuInSheet: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
     /// How far the address sheet runs past the bar on each side to reach the
     /// window's edges: the bar's own margin upright, and the sensor housing's
@@ -207,6 +222,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.spacesDrawer) private var spacesDrawer
     @State private var copied = false
+    /// What the menu leaves to do once its sheet is gone: a sheet or the
+    /// find bar cannot come up while the menu's sheet still is.
+    @State private var afterMenuSheet: (() -> Void)?
+    /// The sheet's menu, measured, so the sheet is exactly its height.
+    @State private var menuSheetContentHeight: CGFloat = 0
     /// The spaces are open over the browser. An explicit `accessibilityHidden`
     /// overrides one from further out, so each one here folds this in.
     private var coveredByDrawer: Bool { spacesDrawer?.isOpen == true }
@@ -289,7 +309,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
 
     var body: some View {
         VStack(spacing: MiniBrowserChromeMetrics.rowSpacing) {
-            if menuOpen {
+            if menuOpen, !MiniBrowserChromeMetrics.menuInSheet {
                 // The menu opens from the bar under the thumb, so when it has
                 // to scroll (an iPhone held sideways) it starts at the bottom.
                 ScrollsWhenTall(anchor: .bottom) {
@@ -366,6 +386,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
         .onChange(of: addressEditing) { _, editing in
             model.refreshSuggestions(isEditing: editing)
+        }
+        .sheet(isPresented: menuSheetShown, onDismiss: runAfterMenuSheet) {
+            menuSheet
         }
         .animation(motion, value: overviewShown)
         .animation(motion, value: model.menuExpanded)
@@ -749,17 +772,83 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// of the menu; only the panel's content and height change.
     private var menuPanel: some View {
         VStack(spacing: 0) {
-            if model.menuSiteSettings, let host = model.blockingHost {
-                siteSettingsPage(host: host)
-            } else {
-                expandedContent
-            }
+            menuPage
             if hidesTopBar {
                 menuNavigationRow
                     .padding(.top, 14)
             }
         }
         .padding(14)
+    }
+
+    /// The menu's page on screen: its own, or Site Settings.
+    @ViewBuilder
+    private var menuPage: some View {
+        if model.menuSiteSettings, let host = model.blockingHost {
+            siteSettingsPage(host: host)
+        } else {
+            expandedContent
+        }
+    }
+
+    // MARK: - Menu sheet (iPhone)
+
+    private var menuSheetShown: Binding<Bool> {
+        Binding(
+            get: { MiniBrowserChromeMetrics.menuInSheet && model.menuExpanded },
+            set: { shown in
+                if !shown, model.menuExpanded { model.collapseMenu() }
+            }
+        )
+    }
+
+    /// The menu's page over its navigation row. The row is there in both
+    /// modes: the sheet covers the bar it would otherwise stand in for. The
+    /// page scrolls only when it is taller than the screen (an iPhone held
+    /// sideways); the row stays at the bottom.
+    private var menuSheet: some View {
+        ScrollView(.vertical) {
+            menuPage
+                .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
+                .padding(.top, MiniBrowserChromeMetrics.menuSheetTopInset)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                    menuSheetContentHeight = $0
+                }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: MiniBrowserChromeMetrics.menuSheetNavSpacing) {
+            menuNavigationRow
+                .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
+        }
+        .environment(\.menuCardRadius, MiniBrowserChromeMetrics.menuSheetCardRadius)
+        .presentationDetents([.height(menuSheetHeight)])
+        .presentationDragIndicator(.hidden)
+    }
+
+    /// The page, the air above the row and the row. Below it the sheet keeps
+    /// its own safe area.
+    private var menuSheetHeight: CGFloat {
+        menuSheetContentHeight
+            + MiniBrowserChromeMetrics.menuSheetNavSpacing
+            + MiniBrowserChromeMetrics.menuNavBarHeight
+    }
+
+    /// Closes the menu, then does what the row asked for. With the menu in a
+    /// sheet that waits for the sheet to be gone; the panel goes at once.
+    private func closeMenu(then action: @escaping () -> Void) {
+        guard MiniBrowserChromeMetrics.menuInSheet, model.menuExpanded else {
+            withAnimation(motion) { model.collapseMenu() }
+            action()
+            return
+        }
+        afterMenuSheet = action
+        model.collapseMenu()
+    }
+
+    private func runAfterMenuSheet() {
+        let action = afterMenuSheet
+        afterMenuSheet = nil
+        action?()
     }
 
     /// The page menu's last row in minimal mode: the same navigation row the
@@ -793,8 +882,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 withAnimation(motion) { model.collapseMenu() }
             },
             onAddress: {
-                withAnimation(motion) { model.collapseMenu() }
-                onBeginAddressEdit()
+                closeMenu(then: onBeginAddressEdit)
             },
             onReload: {
                 if model.isLoading { model.stopLoading() } else { model.reload() }
@@ -936,9 +1024,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 title: "browser.find_short",
                 accessibility: "browser.find_on_page"
             ) {
-                withAnimation(motion) {
-                    model.presentFindOnPage()
-                }
+                closeMenu(then: model.presentFindOnPage)
             }
             shareTile
             if canSave {
@@ -1280,8 +1366,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// Site Settings: one destination, and the device list opens over the page.
     private var sendToDeviceRow: some View {
         Button {
-            withAnimation(motion) { model.collapseMenu() }
-            onSendToDevice()
+            closeMenu(then: onSendToDevice)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "laptopcomputer.and.iphone")
@@ -1314,8 +1399,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// first keeps the sheet off a panel that is collapsing under it.
     private var downloadsRow: some View {
         Button {
-            withAnimation(motion) { model.collapseMenu() }
-            onOpenDownloads()
+            closeMenu(then: onOpenDownloads)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "arrow.down.circle")
@@ -1388,11 +1472,12 @@ private struct GlyphPressStyle: ButtonStyle {
 /// tile, and the card brightens as one piece under the finger.
 private struct TilePressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.menuCardRadius) private var radius
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(Color.primary.opacity(configuration.isPressed ? 0.07 : 0))
                     .allowsHitTesting(false)
             }
@@ -2273,11 +2358,21 @@ private struct ScrollsWhenTall<Content: View>: View {
 /// squaring them off.
 extension View {
     func menuCard(_ scheme: ColorScheme) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        return background(
-            scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
-            in: shape
-        )
-        .clipShape(shape)
+        modifier(MenuCard(scheme: scheme))
+    }
+}
+
+private struct MenuCard: ViewModifier {
+    var scheme: ColorScheme
+    @Environment(\.menuCardRadius) private var radius
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return content
+            .background(
+                scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
+                in: shape
+            )
+            .clipShape(shape)
     }
 }

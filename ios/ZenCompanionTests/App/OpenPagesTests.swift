@@ -82,6 +82,22 @@ final class OpenPagesTests: XCTestCase {
         XCTAssertEqual(store(directory: directory).pages.map(\.url), [a])
     }
 
+    func testAPageKeepsItsZoomAcrossARestart() {
+        let directory = tempDirectory()
+        let preferences = FakePreferences()
+        // A new page would start here; a page read back keeps its own level.
+        preferences.setString("150", PreferenceKeys.pageZoom, scope: .standard)
+        let pages = store(directory: directory, preferences: preferences)
+        let page = pages.open(url: a, title: "A")
+        pages.pageDidFinishLoading(page.model)
+        page.model.applyPageZoomSetting(1.25)
+
+        pages.endBrowserSession()
+
+        let reopened = store(directory: directory, preferences: preferences)
+        XCTAssertEqual(reopened.pages.first?.model.pageZoom ?? 0, 1.25, accuracy: 0.001)
+    }
+
     func testAnUntouchedTabFromASpaceDoesNotStay() {
         let pages = store()
         pages.open(url: a, openedFromSpace: true)

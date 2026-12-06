@@ -2228,31 +2228,16 @@ enum NewTabCloseTransition {
     }
 }
 
-/// The browser settings that steer pages already open, not only the ones
-/// opened next: page zoom and link previews follow the settings sheet live.
+/// The browser settings that steer pages already open: link previews follow
+/// the settings sheet live. Page zoom does not: it only starts a new page, and
+/// a page keeps its own zoom for its lifetime.
 private struct BrowserPreferencesChanges: ViewModifier {
     let pages: OpenPagesStore
 
-    @AppStorage(PreferenceKeys.pageZoom) private var pageZoomSetting = ""
     @AppStorage(PreferenceKeys.linkPreviews) private var linkPreviewsSetting = true
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: pageZoomSetting) { oldValue, newValue in
-                let previous = PageZoomSetting.zoom(percent: Int(oldValue) ?? 100)
-                let next = PageZoomSetting.zoom(percent: Int(newValue) ?? 100)
-                for page in pages.pages {
-                    // A page the reader zoomed from its own page menu keeps
-                    // that zoom; only the pages still on the old global level
-                    // follow the setting.
-                    guard let zoom = PageZoomSetting.zoom(
-                        following: previous,
-                        to: next,
-                        page: page.model.pageZoom
-                    ) else { continue }
-                    page.model.applyPageZoomSetting(zoom)
-                }
-            }
             .onChange(of: linkPreviewsSetting) { _, _ in
                 for page in pages.pages {
                     page.model.applyLinkPreviewSetting()

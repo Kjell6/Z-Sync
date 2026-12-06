@@ -66,17 +66,4 @@ final class BrowserPreferencesTests: XCTestCase {
             XCTAssertEqual(MiniBrowserTools.zoomPercentLabel(model.pageZoom), "\(level)%")
         }
     }
-
-    func testGlobalZoomChangeOnlyMovesPagesThatStillFollowedIt() {
-        // A page still on the previous global level was following it.
-        let follower = PageZoomSetting.zoom(following: 1, to: 1.5, page: 1)
-        XCTAssertEqual(follower ?? 0, 1.5, accuracy: 0.001)
-
-        // A page the reader zoomed from its own page menu has an override.
-        XCTAssertNil(PageZoomSetting.zoom(following: 1, to: 1.5, page: 0.5))
-
-        // The level itself is not re-quantised on the way in.
-        let exact = PageZoomSetting.zoom(following: 1, to: 0.85, page: 1)
-        XCTAssertEqual(exact ?? 0, 0.85, accuracy: 0.001)
-    }
 }

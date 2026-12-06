@@ -455,6 +455,25 @@ final class MiniBrowserModelTests: XCTestCase {
         XCTAssertFalse(identity.contains("style.zoom ="))
     }
 
+    /// The global Page zoom setting starts a new page only: a page brought
+    /// back from the open pages keeps the zoom it was left at.
+    func testRestoredPageKeepsItsOwnZoom() {
+        let preferences = FakePreferences()
+        preferences.setString("150", PreferenceKeys.pageZoom, scope: .standard)
+
+        let (fresh, _) = makeModel(initialURL: URL(string: "https://example.com"), preferences: preferences)
+        XCTAssertEqual(fresh.pageZoom, 1.5, accuracy: 0.001)
+
+        fresh.restore(title: "Example", zoom: 1.1)
+        XCTAssertEqual(fresh.pageZoom, 1.1, accuracy: 0.001)
+
+        // A page restored from a file that predates the stored zoom starts at
+        // the reader's setting, as a new page does.
+        let (older, _) = makeModel(initialURL: URL(string: "https://example.com"), preferences: preferences)
+        older.restore(title: "Example")
+        XCTAssertEqual(older.pageZoom, 1.5, accuracy: 0.001)
+    }
+
     func testDesktopSiteTogglesWithoutAWebView() {
         let (model, _) = makeModel(initialURL: URL(string: "https://example.com"))
         XCTAssertFalse(model.requestsDesktopSite)

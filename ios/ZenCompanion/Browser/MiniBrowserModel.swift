@@ -120,9 +120,9 @@ enum MiniBrowserRefresh {
     }
 }
 
-/// The reader's "Page zoom" setting: the zoom every page loads at, as a
-/// percentage of the page's own size. A page's menu still changes its zoom
-/// for that page alone.
+/// The reader's "Page zoom" setting: the zoom a new page starts at, as a
+/// percentage of the page's own size. A page keeps its zoom for its lifetime,
+/// and its menu changes it for that page alone.
 @MainActor
 enum PageZoomSetting {
     /// The stored level as a zoom factor (1.0 = 100%). A missing or no longer
@@ -140,19 +140,6 @@ enum PageZoomSetting {
             return MiniBrowserTools.defaultZoom
         }
         return zoom(percent: percent)
-    }
-
-    /// The zoom a page should move to when the global level changes from
-    /// [previousGlobal] to [newGlobal], or nil when the page keeps its own.
-    /// Only a page still sitting on the old global level was following it; a
-    /// page the reader zoomed from its own menu has an override to keep.
-    static func zoom(
-        following previousGlobal: Double,
-        to newGlobal: Double,
-        page: Double
-    ) -> Double? {
-        guard abs(page - previousGlobal) <= 0.001 else { return nil }
-        return newGlobal
     }
 }
 
@@ -974,9 +961,12 @@ final class MiniBrowserModel {
         driver?.peekEnded()
     }
 
-    /// Brings a page back from the list with what was saved about it.
-    func restore(title: String) {
+    /// Brings a page back from the list with what was saved about it. The page
+    /// keeps the zoom it was left at: the global Page zoom setting only starts
+    /// a new page, never overrides one that already exists.
+    func restore(title: String, zoom: Double? = nil) {
         pageTitle = title
+        if let zoom { pageZoom = MiniBrowserTools.plainZoom(zoom) }
     }
 
     /// For a page kept from an earlier run: coming back to it is not a visit.

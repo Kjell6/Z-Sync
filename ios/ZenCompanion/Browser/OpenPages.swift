@@ -225,7 +225,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         self.makeModel = makeModel
         pages = Self.read(from: directory).map { saved in
             let model = makeModel(saved.url)
-            model.restore(title: saved.title)
+            model.restore(title: saved.title, zoom: saved.zoom)
             // Written before each private page had a store of its own: a fresh one.
             if let id = saved.privateDataID ?? (saved.isPrivate == true ? UUID() : nil) {
                 model.makePrivate(id)
@@ -944,7 +944,8 @@ final class OpenPagesStore: MiniBrowserPageHost {
             guard let keptAt = page.keptAt, let url = page.url else { return nil }
             return SavedPage(
                 id: page.id, url: url, title: page.model.pageTitle, keptAt: keptAt,
-                lastUsedAt: page.lastUsedAt, privateDataID: page.model.privateDataID, isPrivate: nil
+                lastUsedAt: page.lastUsedAt, zoom: page.model.pageZoom,
+                privateDataID: page.model.privateDataID, isPrivate: nil
             )
         }
         ensureDirectory()
@@ -967,6 +968,9 @@ final class OpenPagesStore: MiniBrowserPageHost {
         let title: String
         let keptAt: Date
         let lastUsedAt: Date
+        /// The page's own zoom. Absent in files from builds that kept only the
+        /// global setting, so such a page starts at it as before.
+        let zoom: Double?
         /// A private page's own website data; absent for a normal page.
         let privateDataID: UUID?
         /// Written by builds before each private page had a store of its own.

@@ -2000,7 +2000,6 @@ private fun BrowserPageScreen(
                         consentBundle = consentBundle,
                         forceDark = forceDark,
                         forceDarkSchedule = forceDarkSchedule,
-                        linkPreviews = linkPreviews,
                         onActiveScroll = onPageScroll,
                         onActivePageStarted = {
                             barHidden = false
@@ -2515,6 +2514,11 @@ private fun BrowserPageScreen(
                     hitMenu = null
                     shareUrl(context, link, "")
                 },
+                // A link that wraps an image offers the image's actions below
+                // its own, as the same press does with previews on.
+                onSaveImage = saveImage,
+                onOpenImageInNewPage = openImageInNewPage,
+                onCopyImage = copyImage,
                 onDismiss = { hitMenu = null },
             )
         } else {
@@ -2603,8 +2607,6 @@ private fun PageStack(
     consentBundle: String?,
     forceDark: Boolean,
     forceDarkSchedule: ForceDarkSchedule,
-    /** A long press on a link previews it; off falls back to the plain menu. */
-    linkPreviews: Boolean,
     onActiveScroll: (scrollY: Int, userDriven: Boolean) -> Unit,
     onActivePageStarted: () -> Unit,
     onHitLongPress: (BrowserHitMenu) -> Unit,
@@ -2706,7 +2708,6 @@ private fun PageStack(
                         isAddressFocused = state.isAddressFocused,
                         desktopSite = state.requestsDesktopSite,
                         pageZoom = state.pageZoom,
-                        linkPreviews = linkPreviews,
                         pageThemeColor = state.siteThemeColor,
                         savedHistory = { pages.takeHistory(session) },
                         takePopup = { session.pendingPopup.also { session.pendingPopup = null } },

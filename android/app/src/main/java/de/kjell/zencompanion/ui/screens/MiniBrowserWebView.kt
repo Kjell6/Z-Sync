@@ -111,11 +111,6 @@ internal fun MiniBrowserWebView(
     desktopSite: Boolean,
     /** 1.0 = 100%. Page zoom for the page's document. */
     pageZoom: Float,
-    /**
-     * A long press on a link previews it in the browser. Off, the WebView's
-     * own link context menu answers instead.
-     */
-    linkPreviews: Boolean = true,
     /** The page's own colour: the pull indicator has to sit on it and contrast. */
     pageThemeColor: Color?,
     /** The back and forward list to come back to, if the page has one. */
@@ -221,8 +216,6 @@ internal fun MiniBrowserWebView(
     val blockedRedirect by rememberUpdatedState(onBlockedRedirect)
     val externalAppRequested by rememberUpdatedState(onExternalAppRequested)
     val hitLongPress by rememberUpdatedState(onHitLongPress)
-    // A switch flipped in Settings reaches a long press on a page already up.
-    val linkPreviewsLive by rememberUpdatedState(linkPreviews)
     val pullRefresh by rememberUpdatedState(onPullRefresh)
     val webViewReleased by rememberUpdatedState(onWebViewReleased)
     val translationMessage by rememberUpdatedState(onTranslationMessage)
@@ -989,25 +982,14 @@ internal fun MiniBrowserWebView(
                             true
                         }
                         WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
-                            // The hit test reports the image; the link has to be asked for.
+                            // The hit test reports the image; the link has to be
+                            // asked for. Both come back together, so one menu
+                            // carries link and image, whatever the previews
+                            // setting: the menu never changes, only which of
+                            // its actions can act.
                             val image = hit.extra?.trim()?.takeIf { it.isNotEmpty() }
-                            if (!linkPreviewsLive) {
-                                // With previews off the press offers the image's
-                                // own actions only. Without any, the WebView's
-                                // own link menu takes it rather than the press
-                                // being swallowed.
-                                val menu = BrowserHitMenu(image = image)
-                                if (!menu.hasImageActions) return@setOnLongClickListener false
-                                hitLongPress(menu)
-                                return@setOnLongClickListener true
-                            }
-                            // Both come back together, so one menu carries link and image.
                             val answer = Handler(Looper.getMainLooper()) { message ->
-                                val menu = BrowserHitMenu(
-                                    link = sameTabUrl(message.data.getString("url")),
-                                    image = image,
-                                )
-                                if (menu.link != null || menu.hasImageActions) hitLongPress(menu)
+                                imageAnchorMenu(message.data.getString("url"), image)?.let(hitLongPress)
                                 true
                             }
                             requestFocusNodeHref(answer.obtainMessage())

@@ -83,6 +83,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -1552,8 +1553,8 @@ private fun PageCardMenu(
 
 /**
  * Long press on a link with link previews off: the link's own actions in a
- * dialog, the plain menu the preview card stands in for. An image under the
- * finger keeps its own menu ([ImageMenu]) as it does with previews on.
+ * dialog, the plain menu the preview card stands in for. An image the link
+ * wraps adds its own actions under the link's, in the same dialog.
  */
 @Composable
 internal fun LinkMenu(
@@ -1565,6 +1566,13 @@ internal fun LinkMenu(
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onDismiss: () -> Unit,
+    /** What following the link is called here: a new page, or the same one. */
+    @StringRes openLabelRes: Int = R.string.browser_open_in_new_page,
+    /** The image under the finger: its actions come below the link's. */
+    saveImage: Boolean = menu.canSaveImage,
+    onSaveImage: () -> Unit = {},
+    onOpenImageInNewPage: () -> Unit = {},
+    onCopyImage: () -> Unit = {},
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1575,9 +1583,9 @@ internal fun LinkMenu(
             Column(Modifier.fillMaxWidth()) {
                 val linkActionCount = if (canOpenInApp) 4 else 3
                 var linkActionIndex = 0
-                ZenMenuGroup(index = 0, count = 1) {
+                ZenMenuGroup(index = 0, count = if (menu.hasImageActions) 2 else 1) {
                     ZenMenuItem(
-                        text = { Text(stringResource(R.string.browser_open_in_new_page)) },
+                        text = { Text(stringResource(openLabelRes)) },
                         onClick = onOpenInNewPage,
                         index = linkActionIndex++,
                         count = linkActionCount,
@@ -1603,6 +1611,18 @@ internal fun LinkMenu(
                         onClick = onShare,
                         index = linkActionIndex++,
                         count = linkActionCount,
+                    )
+                }
+                if (menu.hasImageActions) {
+                    ZenMenuGroupGap()
+                    ImageActionRows(
+                        menu = menu,
+                        saveImage = saveImage,
+                        onSaveImage = onSaveImage,
+                        onOpenImageInNewPage = onOpenImageInNewPage,
+                        onCopyImage = onCopyImage,
+                        groupIndex = 1,
+                        groupCount = 2,
                     )
                 }
             }
@@ -1632,25 +1652,48 @@ internal fun ImageMenu(
         },
         text = {
             Column(Modifier.fillMaxWidth()) {
-                val imageActions = buildList {
-                    if (saveImage) add(R.string.browser_image_save to onSaveImage)
-                    if (menu.canOpenImage) add(R.string.browser_image_open to onOpenImageInNewPage)
-                    if (menu.canCopyImage) add(R.string.browser_image_copy to onCopyImage)
-                }
-                ZenMenuGroup(index = 0, count = 1) {
-                    imageActions.forEachIndexed { index, (label, action) ->
-                        ZenMenuItem(
-                            text = { Text(stringResource(label)) },
-                            onClick = action,
-                            index = index,
-                            count = imageActions.size,
-                        )
-                    }
-                }
+                ImageActionRows(
+                    menu = menu,
+                    saveImage = saveImage,
+                    onSaveImage = onSaveImage,
+                    onOpenImageInNewPage = onOpenImageInNewPage,
+                    onCopyImage = onCopyImage,
+                    groupIndex = 0,
+                    groupCount = 1,
+                )
             }
         },
         confirmButton = {},
     )
+}
+
+/** The image's rows: save, open and copy, each only where it can act. */
+@Composable
+private fun ImageActionRows(
+    menu: BrowserHitMenu,
+    saveImage: Boolean,
+    onSaveImage: () -> Unit,
+    onOpenImageInNewPage: () -> Unit,
+    onCopyImage: () -> Unit,
+    /** Where this group sits among the dialog's groups. */
+    groupIndex: Int,
+    groupCount: Int,
+) {
+    val imageActions = buildList {
+        if (saveImage) add(R.string.browser_image_save to onSaveImage)
+        if (menu.canOpenImage) add(R.string.browser_image_open to onOpenImageInNewPage)
+        if (menu.canCopyImage) add(R.string.browser_image_copy to onCopyImage)
+    }
+    ZenMenuGroup(index = groupIndex, count = groupCount) {
+        imageActions.forEachIndexed { index, (label, action) ->
+            ZenMenuItem(
+                text = { Text(stringResource(label)) },
+                onClick = action,
+                index = index,
+                count = imageActions.size,
+            )
+        }
+    }
 }
 
 internal fun copyLink(context: Context, url: String) {

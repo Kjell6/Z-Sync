@@ -234,6 +234,9 @@ internal data class BrowserHitMenu(
     /** The address the menu names: the link when there is one. */
     val title: String get() = link ?: image?.let(::menuTitle).orEmpty()
 
+    /** The link block is in the menu: an image link offers both. */
+    val hasLinkActions: Boolean get() = link != null
+
     /** A web image opens as a page of its own. */
     val canOpenImage: Boolean get() = image?.let(::isWebDownload) == true
 
@@ -246,6 +249,20 @@ internal data class BrowserHitMenu(
 
     /** Whether the image block has anything in it at all. */
     val hasImageActions: Boolean get() = canOpenImage || canSaveImage || canCopyImage
+}
+
+/**
+ * The menu for a press on an image, which may sit inside a link. The hit test
+ * reports only the image, so the link comes from the page itself. Both arrive
+ * together and make one menu: the link's actions, then the image's below them.
+ * Null when neither side has an action, so no empty menu opens.
+ */
+internal fun imageAnchorMenu(link: String?, image: String?): BrowserHitMenu? {
+    val menu = BrowserHitMenu(
+        link = sameTabUrl(link),
+        image = image?.trim()?.takeIf { it.isNotEmpty() },
+    )
+    return menu.takeIf { it.hasLinkActions || it.hasImageActions }
 }
 
 /** An address as a menu names it: a data: image's payload is far too long to show. */

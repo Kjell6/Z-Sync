@@ -389,10 +389,6 @@ fun SpacePeekOverlay(
                         // zoom apply to it as they do to every page.
                         desktopSite = state.requestsDesktopSite,
                         pageZoom = state.pageZoom,
-                        // With link previews off, a press on a link inside the
-                        // card gets the same plain link menu as in the main
-                        // browser: no second preview and no navigation.
-                        linkPreviews = linkPreviews,
                         pageThemeColor = state.siteThemeColor,
                         savedHistory = { null },
                         takePopup = { null },

@@ -326,7 +326,11 @@ internal fun MiniBrowserBar(
     val zen = LocalZenColors.current
     // The temporary bypass only exists where blocking actually runs for the
     // site: with both switches off for it, there is nothing to show original.
-    val canReloadWithoutBlocking = blockingHost != null &&
+    val canReloadWithoutBlocking = state.pageError == null &&
+        // Nothing is loaded on an empty page, and a failed load has no page to
+        // show unblocked: the action has nothing to act on in either.
+        state.currentUrl.isNotEmpty() &&
+        blockingHost != null &&
         (blockingSettings.isOn(BlockCategory.ADS, blockingHost) ||
             blockingSettings.isOn(BlockCategory.TRACKERS, blockingHost))
 

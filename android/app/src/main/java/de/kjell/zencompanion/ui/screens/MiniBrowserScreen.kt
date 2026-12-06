@@ -1524,6 +1524,11 @@ private fun BrowserPageScreen(
         if (target.isEmpty()) return
         if (loadsInWebView(target)) {
             webView?.let { view ->
+                // A Hard Reload's no-cache mode is for that one load only: a
+                // typed address must not inherit it.
+                if (!view.settings.blockNetworkLoads) {
+                    view.settings.cacheMode = WebSettings.LOAD_DEFAULT
+                }
                 AppLoadClock.mark(view)
                 view.loadUrl(target)
             }
@@ -2315,7 +2320,9 @@ private fun BrowserPageScreen(
                         onStop = { webView?.stopLoading() },
                         onHardReload = { reloadPage(bypassCache = true) },
                         onReloadWithoutBlocking = {
-                            if (effectiveUrl.isNotEmpty()) {
+                            // A failed load has no page to show unblocked, and
+                            // an empty page has nothing loaded yet.
+                            if (state.pageError == null && state.currentUrl.isNotEmpty() && effectiveUrl.isNotEmpty()) {
                                 // The page is loaded once as the site made it.
                                 // Blocking comes back on by itself when the
                                 // page is left: the blocker forgets the
@@ -2354,10 +2361,22 @@ private fun BrowserPageScreen(
                         },
                         onAdsTrackersChange = { on ->
                             pageHost(effectiveUrl)?.let { host ->
-                                val updated = blockingSettings
-                                    .withSite(BlockCategory.ADS, host, on)
-                                    .withSite(BlockCategory.TRACKERS, host, on)
+                                // Only the categories Settings has on are the
+                                // site's to turn off; a category off in
+                                // Settings is never turned on from here.
+                                var updated = blockingSettings
+                                if (blockingSettings.isOn(BlockCategory.ADS)) {
+                                    updated = updated.withSite(BlockCategory.ADS, host, on)
+                                }
+                                if (blockingSettings.isOn(BlockCategory.TRACKERS)) {
+                                    updated = updated.withSite(BlockCategory.TRACKERS, host, on)
+                                }
                                 ContentBlocking.update(updated)
+                                // Blocking is back on for this page before it
+                                // reloads: the switch must never read On while
+                                // the page is still the unblocked copy.
+                                blocker.blockAgain()
+                                viewModel.onShowingOriginalChange(false)
                                 // The page reloads so the new switches apply.
                                 session.blockingReload++
                             }

@@ -1,5 +1,6 @@
 package de.kjell.zencompanion.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -61,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -100,6 +102,9 @@ private const val MenuPageFadeMs = 160
 
 private val MenuTileMinHeight = 76.dp
 private val MenuGroupGap = 16.dp
+
+/** The two categories Site Settings' one "Block ads and trackers" switch drives. */
+private val AdsAndTrackers = listOf(BlockCategory.ADS, BlockCategory.TRACKERS)
 
 /**
  * The page menu, as a native Material 3 modal sheet: one surface with the
@@ -145,7 +150,14 @@ internal fun BrowserPageMenu(
     ZenSheet(
         onDismiss = onDismiss,
         skipPartiallyExpanded = true,
+        // On Site Settings, Back is the page's own: it returns to the menu
+        // instead of dismissing the whole sheet. Drag-down and the scrim still
+        // dismiss, as on every sheet.
+        dismissOnBackPress = !(state.menuSiteSettings && host != null),
     ) {
+        BackHandler(enabled = state.menuSiteSettings && host != null) {
+            onBackToMenu()
+        }
         // Inside the sheet there is no page to sample: the minimal-mode row is
         // lift on the sheet, never glass on glass.
         CompositionLocalProvider(
@@ -380,8 +392,13 @@ private fun SiteSettingsPage(
     onBack: () -> Unit,
 ) {
     val site = blockingSiteKey(host)
-    val blockingOn = settings.isOn(BlockCategory.ADS, host) && settings.isOn(BlockCategory.TRACKERS, host)
-    val blockingEnabled = settings.isOn(BlockCategory.ADS) && settings.isOn(BlockCategory.TRACKERS)
+    // The pair's one switch: usable when Settings leaves either category on.
+    // Checked when any category that is on in Settings is still on for this
+    // site, so a site that turned off only the ads it can turn off reads Off.
+    val blockingEnabled = AdsAndTrackers.any { settings.isOn(it) }
+    val blockingOn = AdsAndTrackers.any { category ->
+        settings.isOn(category) && settings.isOn(category, host)
+    }
     val cookieBannersOn = settings.isOn(BlockCategory.COOKIE_BANNERS, host)
     val cookieBannersEnabled = settings.isOn(BlockCategory.COOKIE_BANNERS)
     val choices by permissions.choices.collectAsState()
@@ -525,17 +542,21 @@ leadingContent = { Icon(Icons.Outlined.FormatSize, contentDescription = null) },
                 SectionLabel(stringResource(R.string.site_settings_permissions))
                 SheetGroup {
                     askedKinds.forEachIndexed { index, kind ->
-                        if (index > 0) MenuDivider()
-                        val current = choices.let { permissions.choice(kind, host) }
-                        ChoiceRow(
-                            icon = kind.icon,
-                            title = stringResource(kind.title),
-                            value = stringResource(choiceTitle(current)),
-                            options = listOf(null, SitePermissionChoice.ALLOW, SitePermissionChoice.BLOCK),
-                            optionTitle = { stringResource(choiceTitle(it)) },
-                            selected = current,
-                            onSelect = { choice -> permissions.set(choice, listOf(kind), host) },
-                        )
+                        // A remembered dropdown stays with its kind when the
+                        // list gains a row while the sheet is open.
+                        key(host, kind) {
+                            if (index > 0) MenuDivider()
+                            val current = choices.let { permissions.choice(kind, host) }
+                            ChoiceRow(
+                                icon = kind.icon,
+                                title = stringResource(kind.title),
+                                value = stringResource(choiceTitle(current)),
+                                options = listOf(null, SitePermissionChoice.ALLOW, SitePermissionChoice.BLOCK),
+                                optionTitle = { stringResource(choiceTitle(it)) },
+                                selected = current,
+                                onSelect = { choice -> permissions.set(choice, listOf(kind), host) },
+                            )
+                        }
                     }
                 }
             }

@@ -893,14 +893,20 @@ struct OpenPagesOverview: View {
         // One fog, whole, behind both parts: the status bar's strip and the
         // deck are windows onto it, so the artwork never squeezes into a
         // strip and never restarts halfway down the screen.
-        NebelwaldBackground()
+        //
+        // While a grid card's page waits for its first paint the fog stays
+        // whole: the tapped card still stands in its place, and a page still
+        // blank would otherwise show around it. The card and the fog then go
+        // together, once the page is there.
+        let holds = expandingCardID != nil || openingCardID != nil
+        return NebelwaldBackground()
             .mask {
                 VStack(spacing: 0) {
                     Color.black
                         .frame(height: topInset)
-                        .opacity(Double(reveal))
+                        .opacity(openingCardID != nil ? 1 : Double(reveal))
                     Color.black
-                        .opacity(expandingCardID == nil ? Double(reveal) : 1)
+                        .opacity(holds ? 1 : Double(reveal))
                 }
             }
         // Nothing reaches the browser underneath.

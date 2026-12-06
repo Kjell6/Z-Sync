@@ -147,76 +147,6 @@
         }
       }
     },
-    "blocking.card.block_again": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap to block ads and trackers again"
-          }
-        }
-      }
-    },
-    "blocking.card.blocked.one": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Z-Sync blocked %d ad or tracker"
-          }
-        }
-      }
-    },
-    "blocking.card.blocked.other": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Z-Sync blocked %d ads and trackers"
-          }
-        }
-      }
-    },
-    "blocking.card.off_for_site": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Blocking is off for %@"
-          }
-        }
-      }
-    },
-    "blocking.card.open_site_settings": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap to open Site Settings"
-          }
-        }
-      }
-    },
-    "blocking.card.original": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Showing the original page"
-          }
-        }
-      }
-    },
-    "blocking.card.restore": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Problems? Tap to restore the original page"
-          }
-        }
-      }
-    },
     "blocking.cookie_banners": {
       "localizations": {
         "en": {
@@ -353,6 +283,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Block ads and trackers?"
+          }
+        }
+      }
+    },
+    "blocking.site.ads_and_trackers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Block ads and trackers"
+          }
+        }
+      }
+    },
+    "blocking.site.blocked %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld blocked on this page"
           }
         }
       }
@@ -3194,16 +3144,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "More"
-          }
-        }
-      }
-    },
-    "browser.open_short": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open"
           }
         }
       }

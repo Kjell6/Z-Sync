@@ -50,8 +50,13 @@ final class SitePermissionStore {
     static let shared = SitePermissionStore()
 
     private(set) var choices: [String: SitePermissionChoice]
+    /// Kinds each site has asked for, as `host|kind` keys. Site Settings shows
+    /// a permission only once its site asked for it.
+    private(set) var asked: Set<String>
     /// Nil for private pages: their answers live in memory only.
     @ObservationIgnored private let fileURL: URL?
+    /// Beside the answers: the kinds each site asked for.
+    @ObservationIgnored private let askedFileURL: URL?
     /// Beside the answers: notes that the old keys were folded, once.
     @ObservationIgnored private let migrationMarkerURL: URL?
     /// Kinds whose question went unanswered this run: no until the app restarts.
@@ -66,26 +71,42 @@ final class SitePermissionStore {
 
     private init(memoryOnly: Void) {
         self.fileURL = nil
+        askedFileURL = nil
         migrationMarkerURL = nil
         choices = [:]
+        asked = []
     }
 
     init(fileURL: URL = SitePermissionStore.defaultFileURL) {
         self.fileURL = fileURL
+        let askedFileURL = fileURL.appendingPathExtension(Self.askedExtension)
+        self.askedFileURL = askedFileURL
         let migrationMarkerURL = fileURL.appendingPathExtension(Self.keysFoldedExtension)
         self.migrationMarkerURL = migrationMarkerURL
         let saved = (try? Data(contentsOf: fileURL))
             .flatMap { try? JSONDecoder().decode([String: SitePermissionChoice].self, from: $0) }
+        asked = Set(
+            (try? Data(contentsOf: askedFileURL))
+                .flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        )
         // Answers saved under a leading `www.` move over once, so a later
         // change and a read agree on the same key. The marker keeps the fold
         // to the first launch: folding again would eat a second `www.`.
-        guard !FileManager.default.fileExists(atPath: migrationMarkerURL.path) else {
+        if FileManager.default.fileExists(atPath: migrationMarkerURL.path) {
             choices = saved ?? [:]
-            return
+        } else {
+            choices = Self.foldingLegacyKeys(saved ?? [:])
+            if let saved, choices != saved { save() }
+            markKeysFolded()
         }
-        choices = Self.foldingLegacyKeys(saved ?? [:])
-        if let saved, choices != saved { save() }
-        markKeysFolded()
+        // A site with an answer asked for that kind: before this list existed,
+        // its answer was the only trace. Fold those in once, so a cleared
+        // answer does not take the kind away from Site Settings.
+        let answered = choices.keys.filter { !asked.contains($0) }
+        if !answered.isEmpty {
+            asked.formUnion(answered)
+            saveAsked()
+        }
     }
 
     /// One blocked kind blocks the whole request, and every kind must be
@@ -123,6 +144,25 @@ final class SitePermissionStore {
         }
     }
 
+    /// The kinds this site has asked for. A kind it answered for before the
+    /// list existed counts too, so an older install shows what it already has
+    /// an answer for.
+    func askedKinds(for host: String) -> Set<SitePermission> {
+        Set(SitePermission.allCases.filter { kind in
+            let key = Self.key(kind, host: host)
+            return asked.contains(key) || choices[key] != nil
+        })
+    }
+
+    /// The site asked for these kinds: Site Settings offers them from now on,
+    /// whichever way the question was answered.
+    func markAsked(for kinds: [SitePermission], host: String) {
+        let keys = kinds.map { Self.key($0, host: host) }
+        guard keys.contains(where: { !asked.contains($0) }) else { return }
+        asked.formUnion(keys)
+        saveAsked()
+    }
+
     /// True only the first time this run explains that the system refuses a
     /// site, so a page asking again just hears the refusal.
     func shouldExplainSystemAccess(host: String) -> Bool {
@@ -131,22 +171,34 @@ final class SitePermissionStore {
 
     func removeAll() {
         choices = [:]
+        asked = []
         unanswered = []
         explainedSystemAccess = []
         if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
+        if let askedFileURL { try? FileManager.default.removeItem(at: askedFileURL) }
     }
 
     private func save() {
         guard let fileURL, let data = try? JSONEncoder().encode(choices) else { return }
+        write(data, to: fileURL)
+    }
+
+    private func saveAsked() {
+        guard let askedFileURL, let data = try? JSONEncoder().encode(asked.sorted()) else { return }
+        write(data, to: askedFileURL)
+    }
+
+    /// A small file beside the answers, out of the device backup like them.
+    private func write(_ data: Data, to url: URL) {
         try? FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
+            at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        guard (try? data.write(to: fileURL, options: .atomic)) != nil else { return }
+        guard (try? data.write(to: url, options: .atomic)) != nil else { return }
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        var url = fileURL
-        try? url.setResourceValues(values)
+        var target = url
+        try? target.setResourceValues(values)
     }
 
     /// The fold has happened: a launch from now on reads the keys as they are.
@@ -189,6 +241,7 @@ final class SitePermissionStore {
     }
 
     private static let keysFoldedExtension = "keysFolded"
+    private static let askedExtension = "asked"
 }
 
 /// What the browser keeps for websites. Open pages and history are the

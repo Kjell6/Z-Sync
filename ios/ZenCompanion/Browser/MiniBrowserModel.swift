@@ -1705,10 +1705,6 @@ final class MiniBrowserModel {
         return url.host
     }
 
-    var blockingCard: BlockingCard {
-        BlockingCard.of(settings: blocker.settings, host: blockingHost, blockedCount: blockedCount, showingOriginal: showingOriginal)
-    }
-
     /// A main-frame load is about to start: the lists and scripts for its site
     /// go on the web view first. Leaving the page shown as the original turns
     /// blocking back on.
@@ -1731,25 +1727,6 @@ final class MiniBrowserModel {
             countedResources.insert(raw)
         }
         if blockedCount != countedResources.count { blockedCount = countedResources.count }
-    }
-
-    func tapBlockingCard() {
-        switch blockingCard {
-        case .blocked:
-            originalPage = currentURL.map(Self.withoutFragment)
-            showingOriginal = true
-            collapseMenu()
-            reloadForBlocking()
-        case .showingOriginal:
-            originalPage = nil
-            showingOriginal = false
-            collapseMenu()
-            reloadForBlocking()
-        case .offForSite:
-            openSiteSettings()
-        case .hidden:
-            break
-        }
     }
 
     /// Opens the site's switches as a page inside the menu. The panel stays one
@@ -1998,6 +1975,9 @@ final class MiniBrowserModel {
     /// the system has not refused; the system's own dialog comes after that.
     func requestPermission(_ kinds: [SitePermission], host: String, completion: @escaping (Bool) -> Void) {
         let store = sitePermissions
+        // The site asked: Site Settings offers these kinds from now on,
+        // whatever the answer turns out to be.
+        store.markAsked(for: kinds, host: host)
         switch store.decision(for: kinds, host: host) {
         case .grant:
             completion(allowedBySystem(kinds, host: host))

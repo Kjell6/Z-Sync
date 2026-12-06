@@ -222,8 +222,8 @@ struct ContentBlockingSettingsView: View {
     }
 }
 
-/// "Site Settings" inside the browser menu: the switches for one site. A switch
-/// that is off in Settings stays off here, with a note saying so.
+/// "Site Settings" inside the browser menu: everything on this page is for one
+/// site, in the menu's own flat cards.
 struct SiteSettingsControls: View {
     let host: String
     /// The page's answers: a private page's never reach the phone's.
@@ -232,45 +232,318 @@ struct SiteSettingsControls: View {
     let rules: SiteTranslationRules
     /// Only a page this app can translate is offered the choice.
     let canTranslate: Bool
+    /// What blocking kept off this page, said under the switch.
+    let blockedCount: Int
     let scheme: ColorScheme
+    /// The page as the browser shows it now.
+    let requestsDesktopSite: Bool
+    let zoom: Double
+    let canZoomIn: Bool
+    let canZoomOut: Bool
+    let canResetZoom: Bool
+    var onDesktopSiteChange: (Bool) -> Void = { _ in }
+    var onZoomIn: () -> Void = {}
+    var onZoomOut: () -> Void = {}
+    var onZoomReset: () -> Void = {}
     /// The site's new translation rule, for the page currently open.
     var onTranslationRuleChange: (SiteTranslationRule) -> Void = { _ in }
-    /// The page reloads so the new switches apply to it.
+    /// The page reloads so a changed switch applies to it.
     var onChange: () -> Void
+
+    /// Only the kinds this site asked for, in their usual order.
+    private var askedKinds: [SitePermission] {
+        let asked = permissions.askedKinds(for: host)
+        return SitePermission.allCases.filter { asked.contains($0) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SiteBlockingCard(
+                host: host,
+                blockedCount: blockedCount,
+                scheme: scheme,
+                onChange: onChange
+            )
+            SiteBehaviourCard(
+                host: host,
+                rules: rules,
+                canTranslate: canTranslate,
+                scheme: scheme,
+                requestsDesktopSite: requestsDesktopSite,
+                zoom: zoom,
+                canZoomIn: canZoomIn,
+                canZoomOut: canZoomOut,
+                canResetZoom: canResetZoom,
+                onDesktopSiteChange: onDesktopSiteChange,
+                onZoomIn: onZoomIn,
+                onZoomOut: onZoomOut,
+                onZoomReset: onZoomReset,
+                onTranslationRuleChange: onTranslationRuleChange
+            )
+            if !askedKinds.isEmpty {
+                SitePermissionCard(host: host, kinds: askedKinds, scheme: scheme, store: permissions)
+            }
+            footer
+        }
+    }
+
+    private var footer: some View {
+        Text("site_settings.footer \(blockingSiteKey(host))")
+            .zenFont(13, design: .rounded)
+            .foregroundStyle(Color.primary.opacity(0.6))
+            .padding(.horizontal, 4)
+    }
+}
+
+/// The site's blocking, in one card: ads and trackers behind one switch, with
+/// what it kept off the page, and how cookie banners are answered here.
+private struct SiteBlockingCard: View {
+    let host: String
+    let blockedCount: Int
+    let scheme: ColorScheme
+    let onChange: () -> Void
 
     private var blocker: ContentBlocker { .shared }
 
+    /// The one switch covers both kinds: it is on only while both are on here.
+    private var blocksHere: Bool {
+        blocker.settings.isOn(.ads, host: host) && blocker.settings.isOn(.trackers, host: host)
+    }
+
+    /// A site can only turn off what Settings has on, so both kinds have to be
+    /// on in Settings for this switch to mean anything here.
+    private var canChange: Bool {
+        blocker.settings.ads && blocker.settings.trackers
+    }
+
+    /// What the switch did here, or why it cannot move.
+    private var detail: LocalizedStringKey {
+        canChange ? "blocking.site.blocked \(blockedCount)" : "blocking.off_in_settings"
+    }
+
     var body: some View {
-        let site = blockingSiteKey(host)
-        VStack(alignment: .leading, spacing: 8) {
-            BlockingSwitches(
-                scheme: scheme,
-                isOn: { blocker.settings.isOn($0, host: host) },
-                onChange: { category, on in
-                    blocker.update(blocker.settings.withSite(category, host: host, on: on))
-                    onChange()
-                },
-                isEnabled: { blocker.settings.isOn($0) },
-                // The menu's own ink: these rows sit on its glass panel.
-                ink: .primary
-            )
-
-            SitePermissionRows(host: host, store: permissions)
-
-            if canTranslate {
-                SiteTranslationRow(host: host, rules: rules, onRuleChange: onTranslationRuleChange)
+        VStack(spacing: 0) {
+            Toggle(isOn: Binding(get: { blocksHere }, set: setBlocking)) {
+                Label {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("blocking.site.ads_and_trackers")
+                            .zenFont(16, weight: .medium, design: .rounded)
+                        Text(detail)
+                            .zenFont(13, design: .rounded)
+                            .foregroundStyle(Color.primary.opacity(0.6))
+                    }
+                } icon: {
+                    Image(systemName: "checkmark.shield")
+                        .font(.system(size: 16, weight: .semibold))
+                }
+                .foregroundStyle(Color.primary)
             }
+            .tint(Palette.coral(scheme))
+            .disabled(!canChange)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 54)
 
-            Text("site_settings.footer \(site)")
-                .zenFont(13, design: .rounded)
-                .foregroundStyle(Color.primary.opacity(0.6))
-                .padding(.horizontal, 4)
+            SiteCardDivider()
+
+            SiteCookieBannerRow(host: host, onChange: onChange)
+        }
+        .menuCard(scheme)
+    }
+
+    /// Both overrides move together, so the page never keeps one half on.
+    private func setBlocking(_ on: Bool) {
+        var settings = blocker.settings
+        settings = settings.withSite(.ads, host: host, on: on)
+        settings = settings.withSite(.trackers, host: host, on: on)
+        blocker.update(settings)
+        onChange()
+    }
+}
+
+/// Cookie banners for this site: the app's answer (Decline or Accept, chosen
+/// in Settings) or Off for this site alone. The mode itself stays in Settings,
+/// so nothing here reaches other sites.
+private struct SiteCookieBannerRow: View {
+    let host: String
+    let onChange: () -> Void
+
+    private var blocker: ContentBlocker { .shared }
+    private var mode: CookieBannerMode { blocker.settings.cookieBannerMode }
+    /// Settings has banners handled: only then can this site opt out.
+    private var canChange: Bool { mode != .off }
+    private var handledHere: Bool { blocker.settings.isOn(.cookieBanners, host: host) }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.seal")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 24)
+            Text("blocking.cookie_banners")
+                .zenFont(16, weight: .medium, design: .rounded)
+            Spacer(minLength: 8)
+            if canChange {
+                Menu {
+                    option(on: true, title: mode.title)
+                    option(on: false, title: CookieBannerMode.off.title)
+                } label: {
+                    Text(handledHere ? mode.title : CookieBannerMode.off.title)
+                        .zenFont(15, design: .rounded)
+                        .foregroundStyle(Color.primary.opacity(0.6))
+                }
+                .fixedSize()
+            } else {
+                Text("blocking.off_in_settings")
+                    .zenFont(13, design: .rounded)
+                    .foregroundStyle(Color.primary.opacity(0.6))
+                    .multilineTextAlignment(.trailing)
+            }
+        }
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+    }
+
+    private func option(on: Bool, title: LocalizedStringKey) -> some View {
+        Button {
+            blocker.update(blocker.settings.withSite(.cookieBanners, host: host, on: on))
+            onChange()
+        } label: {
+            if on == handledHere {
+                Label { Text(title) } icon: { Image(systemName: "checkmark") }
+            } else {
+                Text(title)
+            }
         }
     }
 }
 
-/// Whether this site is translated on its own, in the same menu shape as the
-/// permission rows: Default follows the switch in Settings.
+/// How this site's page is shown: its own desktop request, its zoom, and its
+/// translation rule.
+private struct SiteBehaviourCard: View {
+    let host: String
+    let rules: SiteTranslationRules
+    let canTranslate: Bool
+    let scheme: ColorScheme
+    let requestsDesktopSite: Bool
+    let zoom: Double
+    let canZoomIn: Bool
+    let canZoomOut: Bool
+    let canResetZoom: Bool
+    let onDesktopSiteChange: (Bool) -> Void
+    let onZoomIn: () -> Void
+    let onZoomOut: () -> Void
+    let onZoomReset: () -> Void
+    let onTranslationRuleChange: (SiteTranslationRule) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            desktopRow
+            SiteCardDivider()
+            zoomRow
+            if canTranslate {
+                SiteCardDivider()
+                SiteTranslationRow(host: host, rules: rules, onRuleChange: onTranslationRuleChange)
+            }
+        }
+        .menuCard(scheme)
+    }
+
+    private var desktopRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "laptopcomputer")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 24)
+            Text("browser.desktop_site")
+                .zenFont(16, weight: .medium, design: .rounded)
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            Toggle(
+                "",
+                isOn: Binding(get: { requestsDesktopSite }, set: onDesktopSiteChange)
+            )
+            .labelsHidden()
+            .tint(Palette.coral(scheme))
+        }
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The same stepper the page menu carried before it moved here.
+    private var zoomRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "textformat.size")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 24)
+            Text("browser.page_zoom")
+                .zenFont(16, weight: .medium, design: .rounded)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Spacer(minLength: 8)
+            HStack(spacing: 0) {
+                zoomStepButton(systemName: "minus", label: "browser.zoom_out", enabled: canZoomOut, action: onZoomOut)
+                Button(action: onZoomReset) {
+                    Text(MiniBrowserTools.zoomPercentLabel(zoom))
+                        .zenFont(15, weight: .semibold, design: .rounded)
+                        .monospacedDigit()
+                        .fixedSize()
+                        .frame(minWidth: 52)
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(CardPressStyle())
+                .disabled(!canResetZoom)
+                .accessibilityLabel(
+                    canResetZoom
+                        ? Text("browser.zoom_reset")
+                        : Text(verbatim: MiniBrowserTools.zoomPercentLabel(zoom))
+                )
+                zoomStepButton(systemName: "plus", label: "browser.zoom_in", enabled: canZoomIn, action: onZoomIn)
+            }
+            .padding(2)
+            .background(
+                Color.primary.opacity(scheme == .dark ? 0.12 : 0.06),
+                in: Capsule()
+            )
+        }
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+    }
+
+    private func zoomStepButton(
+        systemName: String,
+        label: LocalizedStringKey,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 14, weight: .bold))
+                .frame(width: 36, height: 32)
+                .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(CardPressStyle())
+        .disabled(!enabled)
+        .accessibilityLabel(Text(label))
+    }
+}
+
+/// The hairline between the rows of a site's card.
+private struct SiteCardDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.08))
+            .frame(height: 0.5)
+            .padding(.leading, 44)
+    }
+}
+
+/// Whether this site is translated on its own, in the same shape as the other
+/// rows of its card: Default follows the switch in Settings.
 private struct SiteTranslationRow: View {
     let host: String
     let rules: SiteTranslationRules
@@ -278,14 +551,13 @@ private struct SiteTranslationRow: View {
 
     var body: some View {
         let current = rules.rule(for: host)
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Image(systemName: "translate")
-                .zenFont(16)
-                .foregroundStyle(Color.primary.opacity(0.6))
-                .frame(width: 20)
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 24)
             Text("browser.translate.site")
                 .zenFont(16, weight: .medium, design: .rounded)
-            Spacer()
+            Spacer(minLength: 8)
             Menu {
                 option(.default, current: current)
                 option(.always, current: current)
@@ -295,8 +567,11 @@ private struct SiteTranslationRow: View {
                     .zenFont(15, design: .rounded)
                     .foregroundStyle(Color.primary.opacity(0.6))
             }
+            .fixedSize()
         }
-        .frame(minHeight: 44)
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
     }
 
     private func option(_ rule: SiteTranslationRule, current: SiteTranslationRule) -> some View {
@@ -321,45 +596,59 @@ private struct SiteTranslationRow: View {
     }
 }
 
-/// What the site may ask for, on the same page as its switches. The menu lets
-/// a remembered answer be changed, and Ask lets the site's question come back.
-private struct SitePermissionRows: View {
+/// What the site may ask for, in one card, showing only the kinds it asked for.
+/// A remembered answer can be changed, and Ask lets the question come back.
+private struct SitePermissionCard: View {
     let host: String
+    let kinds: [SitePermission]
+    let scheme: ColorScheme
     let store: SitePermissionStore
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(SitePermission.allCases) { kind in
-                row(kind)
+            ForEach(Array(kinds.enumerated()), id: \.element) { index, kind in
+                if index > 0 {
+                    SiteCardDivider()
+                }
+                SitePermissionRow(host: host, kind: kind, store: store)
             }
         }
+        .menuCard(scheme)
     }
+}
 
-    private func row(_ kind: SitePermission) -> some View {
+private struct SitePermissionRow: View {
+    let host: String
+    let kind: SitePermission
+    let store: SitePermissionStore
+
+    var body: some View {
         let current = store.choice(for: kind, host: host)
-        return HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Image(systemName: kind.symbol)
-                .zenFont(16)
-                .foregroundStyle(Color.primary.opacity(0.6))
-                .frame(width: 20)
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 24)
             Text(kind.title)
                 .zenFont(16, weight: .medium, design: .rounded)
-            Spacer()
+            Spacer(minLength: 8)
             Menu {
-                option(nil, kind: kind, current: current)
-                option(.allow, kind: kind, current: current)
-                option(.block, kind: kind, current: current)
+                option(nil, current: current)
+                option(.allow, current: current)
+                option(.block, current: current)
             } label: {
                 Text(Self.title(of: current))
                     .zenFont(15, design: .rounded)
                     .foregroundStyle(Color.primary.opacity(0.6))
             }
+            .fixedSize()
         }
-        .frame(minHeight: 44)
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
     }
 
     @ViewBuilder
-    private func option(_ choice: SitePermissionChoice?, kind: SitePermission, current: SitePermissionChoice?) -> some View {
+    private func option(_ choice: SitePermissionChoice?, current: SitePermissionChoice?) -> some View {
         Button {
             store.set(choice, for: [kind], host: host)
         } label: {

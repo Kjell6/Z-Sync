@@ -809,8 +809,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
 
     /// The menu's second page. Its header is a quiet inline nav bar: the
     /// chevron at the leading edge, title and site centred, both a touch
-    /// smaller so the row still belongs to the panel. The switches keep the
-    /// card they have in Settings.
+    /// smaller so the row still belongs to the panel. Its groups are the
+    /// menu's own flat cards.
     private func siteSettingsPage(host: String) -> some View {
         VStack(spacing: 8) {
             siteSettingsHeader(host: host)
@@ -819,11 +819,20 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 permissions: model.sitePermissions,
                 rules: model.siteTranslationRules,
                 canTranslate: model.canTranslatePage,
+                blockedCount: model.blockedCount,
                 scheme: scheme,
-                onTranslationRuleChange: { model.siteTranslationRuleChanged($0) }
-            ) {
-                model.blockingSettingsDidChange()
-            }
+                requestsDesktopSite: model.requestsDesktopSite,
+                zoom: model.pageZoom,
+                canZoomIn: model.canZoomIn,
+                canZoomOut: model.canZoomOut,
+                canResetZoom: model.canResetZoom,
+                onDesktopSiteChange: { _ in model.toggleDesktopSite() },
+                onZoomIn: { model.zoomIn() },
+                onZoomOut: { model.zoomOut() },
+                onZoomReset: { model.resetPageZoom() },
+                onTranslationRuleChange: { model.siteTranslationRuleChanged($0) },
+                onChange: { model.blockingSettingsDidChange() }
+            )
         }
     }
 
@@ -865,21 +874,28 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .frame(minHeight: 44)
     }
 
-    /// The menu's first page: the blocking status, the page tools, the quick
+    /// The menu's first page: the page's destinations, its tools, the quick
     /// actions and the save row. Everything inside shares the panel's single
     /// outer inset, so rows, tiles and the pin row start on the same edge on
     /// every side.
     private var expandedContent: some View {
         VStack(spacing: 8) {
-            // At the top: the menu grows up from the bar, so this is the far
-            // end, where Arc keeps the same status at the bottom of its sheet.
-            if model.blockingCard != .hidden {
-                blockingCard
+            // Downloads and Site Settings: one destination each, in one card.
+            VStack(spacing: 0) {
+                downloadsRow
+                rowDivider
+                siteSettingsRow
+            }
+            .menuCard(scheme)
+
+            if canSendToDevice {
+                sendToDeviceRow
+                    .menuCard(scheme)
             }
 
             // The page tools, grouped into one card. The rows keep their
             // dividers inside it, so the card reads as a list rather than
-            // four chips.
+            // three chips.
             VStack(spacing: 0) {
                 if pages.keepsOnlyChosenPages {
                     keepRow
@@ -888,31 +904,13 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 copyRow
                 rowDivider
                 readerRow
-                rowDivider
                 if model.canTranslatePage {
-                    translateRow
                     rowDivider
+                    translateRow
                 }
-                desktopRow
-                rowDivider
-                zoomRow
             }
             .padding(.horizontal, 14)
             .menuCard(scheme)
-
-            // Site settings and downloads: one destination each, in one card,
-            // with the same divider the tools card uses between its rows.
-            VStack(spacing: 0) {
-                siteSettingsRow
-                rowDivider
-                downloadsRow
-            }
-            .menuCard(scheme)
-
-            if canSendToDevice {
-                sendToDeviceRow
-                    .menuCard(scheme)
-            }
 
             actionRow
 
@@ -925,7 +923,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     }
 
     /// Bottom row, trailing edge first for the thumb: Pin sits on the right.
-    /// Left to right: Find, Share, Open, Pin.
+    /// Left to right: Find, Share, Pin.
     private var actionRow: some View {
         HStack(spacing: 8) {
             tile(
@@ -938,16 +936,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 }
             }
             shareTile
-            tile(
-                systemName: "safari",
-                title: "browser.open_short",
-                accessibility: "browser.open_in_browser"
-            ) {
-                model.openCurrentInExternalBrowser()
-                withAnimation(motion) {
-                    model.collapseMenu()
-                }
-            }
             if canSave {
                 tile(
                     systemName: "pin",
@@ -1199,125 +1187,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
     }
 
-    private var desktopRow: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "laptopcomputer")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 24)
-            Text("browser.desktop_site")
-                .zenFont(16, weight: .medium, design: .rounded)
-                .lineLimit(2)
-            Spacer(minLength: 8)
-            Toggle(
-                "",
-                isOn: Binding(
-                    get: { model.requestsDesktopSite },
-                    set: { _ in model.toggleDesktopSite() }
-                )
-            )
-            .labelsHidden()
-            .tint(ink)
-        }
-        .frame(minHeight: 44)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var zoomRow: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "textformat.size")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 24)
-            Text("browser.page_zoom")
-                .zenFont(16, weight: .medium, design: .rounded)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Spacer(minLength: 8)
-            HStack(spacing: 0) {
-                zoomStepButton(systemName: "minus", label: "browser.zoom_out", enabled: model.canZoomOut) {
-                    model.zoomOut()
-                }
-                Button {
-                    model.resetPageZoom()
-                } label: {
-                    Text(MiniBrowserTools.zoomPercentLabel(model.pageZoom))
-                        .zenFont(15, weight: .semibold, design: .rounded)
-                        .monospacedDigit()
-                        .fixedSize()
-                        .frame(minWidth: 52)
-                        .frame(height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(CardPressStyle())
-                .disabled(!model.canResetZoom)
-                .accessibilityLabel(
-                    model.canResetZoom
-                        ? Text("browser.zoom_reset")
-                        : Text(verbatim: MiniBrowserTools.zoomPercentLabel(model.pageZoom))
-                )
-                zoomStepButton(systemName: "plus", label: "browser.zoom_in", enabled: model.canZoomIn) {
-                    model.zoomIn()
-                }
-            }
-            .padding(2)
-            .background(
-                Color.primary.opacity(scheme == .dark ? 0.12 : 0.06),
-                in: Capsule()
-            )
-        }
-        .frame(minHeight: 44)
-    }
-
-    private func zoomStepButton(
-        systemName: String,
-        label: LocalizedStringKey,
-        enabled: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 14, weight: .bold))
-                .frame(width: 36, height: 32)
-                .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(CardPressStyle())
-        .disabled(!enabled)
-        .accessibilityLabel(Text(label))
-    }
-
-    /// The blocked count, or what blocking does on this page, with what a tap does.
-    /// Its own card above the page tools, so the status reads as one of the
-    /// menu's surfaces and the icon lines up with the rows below it.
-    @ViewBuilder
-    private var blockingCard: some View {
-        let card = model.blockingCard
-        Button {
-            withAnimation(motion) { model.tapBlockingCard() }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: card.symbol)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.primary)
-                    .frame(width: 24)
-                VStack(alignment: .leading, spacing: 1) {
-                    card.title
-                        .zenFont(16, weight: .medium, design: .rounded)
-                        .foregroundStyle(Color.primary)
-                    Text(card.detail)
-                        .zenFont(13, design: .rounded)
-                        .foregroundStyle(Color.primary.opacity(0.6))
-                }
-                .multilineTextAlignment(.leading)
-                Spacer(minLength: 8)
-            }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(CardPressStyle())
-        .menuCard(scheme)
-    }
-
     private var siteSettingsRow: some View {
         Button {
             withAnimation(motion) { model.openSiteSettings() }
@@ -1454,8 +1323,9 @@ private struct GlyphPressStyle: ButtonStyle {
 }
 
 /// Press feedback for rows inside the bar: a soft fill and a small dim, since
-/// the row already sits on the panel's own surface.
-private struct CardPressStyle: ButtonStyle {
+/// the row already sits on the panel's own surface. Shared with Site Settings,
+/// which the menu draws as rows of its own.
+struct CardPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
@@ -2172,41 +2042,6 @@ struct MiniBrowserTopBar: View {
     }
 }
 
-private extension BlockingCard {
-    var symbol: String {
-        switch self {
-        case .blocked, .hidden: return "checkmark.shield"
-        case .showingOriginal: return "arrow.counterclockwise"
-        case .offForSite: return "slider.horizontal.3"
-        }
-    }
-
-    /// The count in bold, the rest of the sentence regular.
-    var title: Text {
-        switch self {
-        case .blocked(let count):
-            let format = String(localized: count == 1 ? "blocking.card.blocked.one" : "blocking.card.blocked.other")
-            let parts = format.components(separatedBy: "%d")
-            guard parts.count == 2 else { return Text(String(format: format, count)) }
-            return Text(parts[0]) + Text("\(count)").bold() + Text(parts[1])
-        case .showingOriginal:
-            return Text("blocking.card.original")
-        case .offForSite(let site):
-            return Text(String(format: String(localized: "blocking.card.off_for_site"), site))
-        case .hidden:
-            return Text(verbatim: "")
-        }
-    }
-
-    var detail: LocalizedStringKey {
-        switch self {
-        case .blocked, .hidden: return "blocking.card.restore"
-        case .showingOriginal: return "blocking.card.block_again"
-        case .offForSite: return "blocking.card.open_site_settings"
-        }
-    }
-}
-
 /// The domain in the navigation bar, drawn over the whole bar. It sits in the
 /// middle of the bar, as in Safari, so back appearing beside it does not push
 /// it around; only when the buttons leave too little room does it slide
@@ -2301,9 +2136,10 @@ private struct ScrollsWhenTall<Content: View>: View {
 }
 
 
-private extension View {
-    /// A card or tile inside the page menu: a flat grey fill on a big
-    /// continuous corner, with no rim, over the menu's glass.
+/// A card or tile inside the page menu: a flat grey fill on a big continuous
+/// corner, with no rim, over the menu's glass. Site Settings is drawn by the
+/// same cards, so its groups use it too.
+extension View {
     func menuCard(_ scheme: ColorScheme) -> some View {
         background(
             scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),

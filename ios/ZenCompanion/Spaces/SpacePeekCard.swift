@@ -300,13 +300,18 @@ private struct SpacePeekCard: View {
             ZStack(alignment: .bottom) {
                 if painted {
                     peek.themeColor ?? Color(uiColor: .systemBackground)
-                } else {
-                    Color.clear.floatingGlass(in: shape)
                 }
+
+                // Until the page has painted the card shows the tab
+                // switcher's own fog, and the page then dissolves in over it.
+                NebelwaldBackground()
+                    .opacity(painted ? 0 : 1)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: painted)
+                    .allowsHitTesting(false)
 
                 MiniBrowserRepresentable(model: peek)
                     .opacity(painted ? 1 : 0)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: painted)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: painted)
 
                 // What the page asked for on its own (an app to open, a popup
                 // it tried) is answered here, inside the card, the way the
@@ -398,14 +403,15 @@ private struct SpacePeekCard: View {
         // glass card first, after `Self.revealWait`, and paints into it.
         .task {
             guard !shown else { return }
-            // The page has been loading since the press. A long-pressed link's
-            // card waits only a short moment for its first paint, so it grows
-            // out of the finger with the page already on it, but never leaves
-            // the press unanswered on a slow line: then it comes in anyway and
-            // the page (or its offline panel) paints into it.
-            let wait = anchor != nil ? Self.linkRevealWait : Self.revealWait
+            // A long-pressed link answers the press at once: the card grows
+            // out of the finger right away and the page dissolves in over the
+            // fog once it has painted.
+            if anchor != nil {
+                reveal()
+                return
+            }
             let start = ContinuousClock.now
-            while !painted, ContinuousClock.now - start < wait {
+            while !painted, ContinuousClock.now - start < Self.revealWait {
                 do {
                     try await Task.sleep(for: .milliseconds(16))
                 } catch {
@@ -420,8 +426,6 @@ private struct SpacePeekCard: View {
 
     /// How long a peek may stay unseen while its page loads.
     private static let revealWait: Duration = .milliseconds(450)
-    /// A long-pressed link's shorter wait: the finger is still down on it.
-    private static let linkRevealWait: Duration = .milliseconds(350)
 
     private func reveal() {
         if reduceMotion {

@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import de.kjell.zencompanion.ui.theme.NebelwaldBackground
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -249,7 +250,7 @@ fun SpacePeekOverlay(
     val painted = peek.paintCount > 0 || state.progress > 0.5f || state.pageError != null
     val pageAlpha by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (painted) 1f else 0f,
-        animationSpec = tween(200),
+        animationSpec = tween(350),
         label = "peekPage",
     )
     val cardColor = if (painted) {
@@ -271,15 +272,12 @@ fun SpacePeekOverlay(
     // first, after the reveal wait, and paints into it.
     LaunchedEffect(peek.id) {
         val start = SystemClock.elapsedRealtime()
-        // The page has been loading since the press. A long-pressed link's
-        // card waits only a short moment for its first paint, so it grows out
-        // of the finger with the page on it, but never leaves the press
-        // unanswered on a slow line.
-        val wait = if (fromLink) LinkRevealWaitMs else RevealWaitMs
-        while (true) {
+        // A long-pressed link answers the press at once: its card grows out
+        // of the finger and the page dissolves in over the fog once painted.
+        while (!fromLink) {
             val current = peek.viewModel.state.value
             if (peek.paintCount > 0 || current.progress > 0.5f || current.pageError != null) break
-            if (SystemClock.elapsedRealtime() - start >= wait) break
+            if (SystemClock.elapsedRealtime() - start >= RevealWaitMs) break
             delay(16)
         }
         if (exit != null) return@LaunchedEffect
@@ -481,13 +479,10 @@ fun SpacePeekOverlay(
                 // Until the page has painted, the card wears the chrome's own
                 // surface instead of a white sheet, so a dark site never
                 // flashes light on its way in.
-                if (!painted) {
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .background(zen.lift)
-                            .border(liftBorder(), shape),
-                    )
+                // Until the page has painted the card shows the tab switcher's
+                // own fog, and the page then dissolves in over it.
+                if (pageAlpha < 1f) {
+                    NebelwaldBackground(Modifier.matchParentSize())
                 }
                 key(peek.webViewGeneration) {
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageAlpha }) {
@@ -872,9 +867,6 @@ private class RevealShape(private val height: Float, private val corner: Float) 
         ),
     )
 }
-
-/** A long-pressed link's shorter wait: the finger is still down on it. */
-private const val LinkRevealWaitMs = 350L
 
 /** How small a long-pressed link's card is as it leaves the finger. */
 private const val LinkStartScale = 0.08f

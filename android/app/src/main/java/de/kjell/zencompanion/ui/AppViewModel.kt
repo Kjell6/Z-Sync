@@ -10,6 +10,7 @@ import de.kjell.zencompanion.data.AccountStore
 import de.kjell.zencompanion.data.AppEvents
 import de.kjell.zencompanion.data.AndroidWhatsNewRepository
 import de.kjell.zencompanion.data.BrowserSettings
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.DemoCatalog
@@ -185,6 +186,8 @@ data class PreferencesState(
     val essentialsColumns: EssentialsColumns = EssentialsColumns.AUTOMATIC,
     /** Pinned (default) or normal tab for tabs saved from share/mini browser. */
     val saveKind: SaveKind = SaveKind.PINNED,
+    /** Where bookmarks come from: this app (default) or Zen via Firefox Sync. */
+    val bookmarksSource: BookmarksSource = BookmarksSource.LOCAL,
     /** What a cold start opens: the tab switcher (default), search, last tab or spaces. */
     val launchDestination: LaunchDestination = LaunchDestination.TABS,
     /** The spaces open over the whole width, with a handle at the start edge to go back. */
@@ -220,6 +223,7 @@ interface PreferencesRepository {
     fun setOpenSpaceLinksExternally(enabled: Boolean)
     fun setEssentialsColumns(columns: EssentialsColumns)
     fun setSaveKind(kind: SaveKind)
+    fun setBookmarksSource(source: BookmarksSource)
     fun setLaunchDestination(destination: LaunchDestination)
     fun setSpacesFullScreen(enabled: Boolean)
     fun setPeekSpaceTabs(enabled: Boolean)
@@ -249,6 +253,7 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         openSpaceLinksExternally = BrowserSettings.getOpenSpaceLinksExternally(context),
         essentialsColumns = BrowserSettings.getEssentialsColumns(context),
         saveKind = BrowserSettings.getSaveKind(context),
+        bookmarksSource = BrowserSettings.getBookmarksSource(context),
         launchDestination = BrowserSettings.getLaunchDestination(context),
         spacesFullScreen = BrowserSettings.getSpacesFullScreen(context),
         peekSpaceTabs = BrowserSettings.getPeekSpaceTabs(context),
@@ -274,6 +279,9 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         BrowserSettings.setEssentialsColumns(context, columns)
 
     override fun setSaveKind(kind: SaveKind) = BrowserSettings.setSaveKind(context, kind)
+
+    override fun setBookmarksSource(source: BookmarksSource) =
+        BrowserSettings.setBookmarksSource(context, source)
 
     override fun setLaunchDestination(destination: LaunchDestination) =
         BrowserSettings.setLaunchDestination(context, destination)
@@ -964,6 +972,11 @@ class AppViewModel(
     fun setSaveKind(kind: SaveKind) {
         preferencesRepository.setSaveKind(kind)
         _preferences.value = _preferences.value.copy(saveKind = kind)
+    }
+
+    fun setBookmarksSource(source: BookmarksSource) {
+        preferencesRepository.setBookmarksSource(source)
+        _preferences.value = _preferences.value.copy(bookmarksSource = source)
     }
 
     fun setLaunchDestination(destination: LaunchDestination) {

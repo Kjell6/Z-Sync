@@ -3,6 +3,7 @@ package de.kjell.zencompanion
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.ui.AndroidPreferencesRepository
@@ -47,6 +48,24 @@ class SettingsStorageTests {
         assertTrue(state.requestDesktopSite)
         assertFalse(state.linkPreviews)
         assertTrue(state.openSpaceLinksExternally)
+    }
+
+    @Test
+    fun bookmarksSourceDefaultsToThisAppAndPersists() {
+        assertEquals(BookmarksSource.LOCAL, repository().load().bookmarksSource)
+
+        repository().setBookmarksSource(BookmarksSource.ZEN)
+        assertEquals(BookmarksSource.ZEN, repository().load().bookmarksSource)
+
+        repository().setBookmarksSource(BookmarksSource.LOCAL)
+        assertEquals(BookmarksSource.LOCAL, repository().load().bookmarksSource)
+    }
+
+    @Test
+    fun anUnknownStoredBookmarksSourceReadsAsThisApp() {
+        context.prefs.edit().putString("bookmarks_source", "elsewhere").apply()
+
+        assertEquals(BookmarksSource.LOCAL, repository().load().bookmarksSource)
     }
 
     @Test

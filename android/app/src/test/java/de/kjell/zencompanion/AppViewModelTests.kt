@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import de.kjell.zencompanion.data.AccountStore
 import de.kjell.zencompanion.data.AppEvents
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.DemoCatalog
@@ -1133,6 +1134,10 @@ private class FakePreferencesRepository : PreferencesRepository {
 
     override fun setSaveKind(kind: SaveKind) {
         state = state.copy(saveKind = kind)
+    }
+
+    override fun setBookmarksSource(source: BookmarksSource) {
+        state = state.copy(bookmarksSource = source)
     }
 
     override fun setLaunchDestination(destination: LaunchDestination) {

@@ -136,6 +136,7 @@ object BrowserSettings {
     const val KEY_OPEN_SPACE_LINKS_EXTERNALLY = "open_space_links_externally"
     const val KEY_ESSENTIALS_COLUMNS = "essentials_columns"
     const val KEY_SAVE_KIND = "save_tab_kind"
+    const val KEY_BOOKMARKS_SOURCE = "bookmarks_source"
     const val KEY_LAUNCH_DESTINATION = "launch_destination"
     const val KEY_SPACES_FULL_SCREEN = "spaces_full_screen"
 
@@ -297,6 +298,20 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SAVE_KIND, kind.storageValue)
+            .apply()
+    }
+
+    /** Where bookmarks come from: this app (default) or Zen via Firefox Sync. */
+    fun getBookmarksSource(context: Context): BookmarksSource =
+        BookmarksSource.fromStorage(
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_BOOKMARKS_SOURCE, null),
+        )
+
+    fun setBookmarksSource(context: Context, source: BookmarksSource) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_BOOKMARKS_SOURCE, source.storageValue)
             .apply()
     }
 

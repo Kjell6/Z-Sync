@@ -1427,3 +1427,52 @@ class PageZoomLifetimeTests {
         }
     }
 }
+
+/** The Settings "Request desktop site" starts a new page only: an open page keeps its own. */
+class PageDesktopLifetimeTests {
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun theSettingsDesktopDefaultDoesNotFlipAPageAlreadyOpen() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "zen-desktop-${System.nanoTime()}")
+        try {
+            val store = OpenPagesStore(dir)
+            val pages = BrowserPages(FakeAppContext(), store, FakeBrowserRepository())
+            val first = pages.open("https://a.example/")
+            assertFalse(pages.session(first.id)!!.viewModel.state.value.requestsDesktopSite)
+
+            pages.updateDisplayDefaults(desktopSite = true, pageZoom = 1f)
+
+            // The open page stays mobile; only the page opened after the
+            // change starts in desktop mode.
+            assertFalse(pages.session(first.id)!!.viewModel.state.value.requestsDesktopSite)
+            val second = pages.open("https://b.example/")
+            assertTrue(pages.session(second.id)!!.viewModel.state.value.requestsDesktopSite)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aKeptPageKeepsItsDesktopChoiceAfterTheGlobalDefaultChanged() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "zen-desktop-${System.nanoTime()}")
+        try {
+            val store = OpenPagesStore(dir)
+            val pages = BrowserPages(FakeAppContext(), store, FakeBrowserRepository())
+            val page = pages.open("https://a.example/")
+            pages.store.promote(page.id) { OpenPagesStore.PageExit(failed = false, pinnedHere = false, browsedAway = false) }
+
+            // The next launch reads the Settings default as on, but the page
+            // comes back mobile: the default only starts a page.
+            val reopened = BrowserPages(FakeAppContext(), OpenPagesStore(dir), FakeBrowserRepository())
+            reopened.updateDisplayDefaults(desktopSite = true, pageZoom = 1f)
+            assertFalse(reopened.session(page.id)!!.viewModel.state.value.requestsDesktopSite)
+            // A new page still takes the default.
+            val fresh = reopened.open("https://b.example/")
+            assertTrue(reopened.session(fresh.id)!!.viewModel.state.value.requestsDesktopSite)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}

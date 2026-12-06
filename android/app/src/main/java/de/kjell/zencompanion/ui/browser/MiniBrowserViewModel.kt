@@ -228,6 +228,9 @@ class MiniBrowserViewModel(
     /** The page's own zoom changed, so the open pages can keep it with the page. */
     var onPageZoomChange: (Float) -> Unit = {}
 
+    /** The page's own desktop choice changed, so the open pages can keep it. */
+    var onPageDesktopChange: (Boolean) -> Unit = {}
+
     /** A save started: this address goes into a space. */
     var onPinStarted: (url: String) -> Unit = {}
     var onPinFailed: () -> Unit = {}
@@ -815,6 +818,7 @@ class MiniBrowserViewModel(
         // The switch sits on Site Settings now: the sheet stays open while the
         // page reloads with the other user agent.
         _state.update { it.copy(requestsDesktopSite = next) }
+        onPageDesktopChange(next)
     }
 
     /**

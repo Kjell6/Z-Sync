@@ -66,6 +66,34 @@ class OpenPagesTests {
     }
 
     @Test
+    fun aPageKeepsItsOwnDesktopChoiceAcrossARestart() {
+        val pages = store()
+        val page = pages.open(a)
+        pages.promote(page.id) { exit }
+        pages.updateDesktop(page.id, true)
+
+        // The next launch reads the page back in desktop mode, whatever the
+        // Settings default says then.
+        assertEquals(true, store().pages.value.single().desktop)
+    }
+
+    @Test
+    fun theDesktopChoiceSurvivesTheJsonAndOldPagesStillLoad() {
+        val stored = listOf(
+            OpenPage(id = "a", url = a, title = "A", keptAt = 1L, lastUsedAt = 1L, desktop = true),
+            OpenPage(id = "b", url = b, title = "B", keptAt = 2L, lastUsedAt = 2L, desktop = false),
+            OpenPage(id = "c", url = c, title = "C", keptAt = 3L, lastUsedAt = 3L),
+        )
+        val read = OpenPagesStore.decode(OpenPagesStore.encode(stored))
+        assertEquals(listOf<Boolean?>(true, false, null), read.map { it.desktop })
+
+        // A file from before pages kept a choice has no key: it loads, and the
+        // Settings default starts it.
+        val raw = """[{"id":"a","url":"https://a.example/","title":"A","keptAt":1,"lastUsedAt":1}]"""
+        assertNull(OpenPagesStore.decode(raw).single().desktop)
+    }
+
+    @Test
     fun thePageOnScreenLastIsTheOneToReopen() {
         val pages = store()
         val first = pages.open(a)

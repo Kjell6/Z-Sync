@@ -447,8 +447,8 @@ class BrowserPages(
     /**
      * The Settings display defaults for pages opened from now on. Neither
      * reaches a page already open: "Request desktop site" and Page zoom only
-     * start a new page. A page keeps its own zoom for its lifetime, and a kept
-     * page brings it back after a restart.
+     * start a new page. A page keeps its own zoom and desktop choice for its
+     * lifetime, and a kept page brings them back after a restart.
      */
     fun updateDisplayDefaults(desktopSite: Boolean, pageZoom: Float) {
         desktopSiteDefault = desktopSite
@@ -473,6 +473,9 @@ class BrowserPages(
         // A kept page comes back at the zoom it was left at; one from a build
         // that saved none starts at the Settings level, as a new page does.
         val zoom = BrowserDefaults.pageZoom(page.zoom, pageZoomDefault)
+        // Same for the page's desktop choice: the Settings default only starts
+        // a page, so a restart never flips an open page into desktop mode.
+        val desktop = BrowserDefaults.pageDesktop(page.desktop, desktopSiteDefault)
         val viewModel = MiniBrowserViewModel(
             repository = repository,
             initialUrl = page.url.ifEmpty { null },
@@ -480,7 +483,7 @@ class BrowserPages(
             spaces = spaces,
             currentSpaceId = currentSpaceId,
             isSignedIn = { signedIn },
-            initialDesktopSite = desktopSiteDefault,
+            initialDesktopSite = desktop,
             initialPageZoom = zoom,
         )
         val id = page.id
@@ -489,6 +492,9 @@ class BrowserPages(
         // down, so a restart and a fresh WebView bring the same zoom back.
         viewModel.onPageZoomChange = { next -> store.updateZoom(id, next) }
         if (page.zoom == null) store.updateZoom(id, zoom)
+        // The desktop choice stays with the page the same way.
+        viewModel.onPageDesktopChange = { next -> store.updateDesktop(id, next) }
+        if (page.desktop == null) store.updateDesktop(id, desktop)
         viewModel.onPinStarted = { url -> store.markPinned(id, url) }
         viewModel.onPinFailed = { store.unmarkPinned(id) }
         viewModel.onPinned = { url ->

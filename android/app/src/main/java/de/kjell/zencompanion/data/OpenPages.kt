@@ -42,6 +42,13 @@ data class OpenPage(
      * setting, as a new page does.
      */
     val zoom: Float? = null,
+    /**
+     * Whether this page asks for the desktop version of a site. A page keeps
+     * its own choice for its lifetime, so it is saved with the page and read
+     * back on a restart. Null for a page from a build that stored only the
+     * Settings default: it starts at the reader's setting, as a new page does.
+     */
+    val desktop: Boolean? = null,
 ) {
     val isKept: Boolean get() = keptAt != null
     val isPrivate: Boolean get() = privateProfile != null
@@ -256,6 +263,22 @@ class OpenPagesStore(
         val current = page(id) ?: return
         if (current.zoom == zoom) return
         val next = current.copy(zoom = zoom)
+        if (current.isKept) {
+            change { pages -> pages.map { if (it.id == id) next else it } }
+        } else {
+            _pages.value = _pages.value.map { if (it.id == id) next else it }
+        }
+    }
+
+    /**
+     * The page's own desktop choice changed, or is set as the page is made. It
+     * stays with the page: a kept page writes it out at once, so a restart
+     * brings it back instead of the Settings default.
+     */
+    fun updateDesktop(id: String, desktop: Boolean) {
+        val current = page(id) ?: return
+        if (current.desktop == desktop) return
+        val next = current.copy(desktop = desktop)
         if (current.isKept) {
             change { pages -> pages.map { if (it.id == id) next else it } }
         } else {
@@ -501,6 +524,9 @@ class OpenPagesStore(
                 // Absent for a page that never had one of its own: it starts
                 // at the reader's Settings level when it comes back.
                 page.zoom?.let { item.put("zoom", it) }
+                // Same for the page's own desktop choice: absent means the
+                // reader's Settings default starts it.
+                page.desktop?.let { item.put("desktop", it) }
                 array.put(item)
             }
             return array.toString()
@@ -532,6 +558,13 @@ class OpenPagesStore(
                     // none to restore, so the reader's setting starts it.
                     zoom = if (item.has("zoom") && !item.isNull("zoom")) {
                         item.optDouble("zoom").takeIf { !it.isNaN() }?.toFloat()
+                    } else {
+                        null
+                    },
+                    // Written before pages kept a desktop choice of their own:
+                    // there is none to restore, so the reader's setting starts it.
+                    desktop = if (item.has("desktop") && !item.isNull("desktop")) {
+                        item.optBoolean("desktop")
                     } else {
                         null
                     },

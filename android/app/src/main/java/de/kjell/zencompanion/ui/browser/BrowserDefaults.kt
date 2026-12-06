@@ -52,4 +52,13 @@ object BrowserDefaults {
      */
     fun pageZoom(savedZoom: Float?, settingsZoom: Float): Float =
         (savedZoom ?: settingsZoom).coerceIn(minZoomPercent / 100f, maxZoomPercent / 100f)
+
+    /**
+     * Whether a page opens in desktop mode: its own choice when it has one, the
+     * Settings default for a page that never had one. The global "Request
+     * desktop site" starts a new page only — it never flips a page already
+     * open, and a kept page brings its own choice back after a restart.
+     */
+    fun pageDesktop(savedDesktop: Boolean?, settingsDefault: Boolean): Boolean =
+        savedDesktop ?: settingsDefault
 }

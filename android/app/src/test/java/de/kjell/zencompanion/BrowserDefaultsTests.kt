@@ -61,4 +61,15 @@ class BrowserDefaultsTests {
         assertEquals(0.5f, BrowserDefaults.pageZoom(savedZoom = 0.1f, settingsZoom = 1f), 0.0001f)
         assertEquals(2f, BrowserDefaults.pageZoom(savedZoom = 4f, settingsZoom = 1f), 0.0001f)
     }
+
+    @Test
+    fun aPageOpensAtItsOwnDesktopChoiceNotTheSettingsDefault() {
+        // A kept page comes back mobile even though Settings now says desktop.
+        assertFalse(BrowserDefaults.pageDesktop(savedDesktop = false, settingsDefault = true))
+        // And one that chose desktop stays there with the default off.
+        assertTrue(BrowserDefaults.pageDesktop(savedDesktop = true, settingsDefault = false))
+        // A page saved by a build that kept no choice starts at the setting.
+        assertTrue(BrowserDefaults.pageDesktop(savedDesktop = null, settingsDefault = true))
+        assertFalse(BrowserDefaults.pageDesktop(savedDesktop = null, settingsDefault = false))
+    }
 }

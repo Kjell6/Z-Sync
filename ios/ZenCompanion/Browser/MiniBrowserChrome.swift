@@ -1919,6 +1919,11 @@ struct BrowserNavigationBar: View {
                 .opacity(0)
                 .accessibilityHidden(!minimized)
         }
+        // The pill and the full bar are one piece of geometry: without this
+        // the controls, laid out at full width, jump to the pill's edge and
+        // slide back in sideways while the glass grows (seen when a link
+        // preview hands the folded bar back).
+        .geometryGroup()
         .frame(width: glassWidth, height: barHeight)
         .background {
             LoadingFill(

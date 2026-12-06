@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser-Menü &amp; Site Settings — Übergabe</title>
+<style>
+  :root{
+    --ink: var(--foreground, #e9ecea);
+    --hair: var(--border, rgba(128,136,132,.26));
+    --quiet: color-mix(in oklab, var(--ink) 60%, transparent);
+    --faint: color-mix(in oklab, var(--ink) 40%, transparent);
+    --mint: color-mix(in srgb, #6fae9f 60%, var(--ink));
+    --red: color-mix(in srgb, #d98b6a 78%, var(--ink));
+    --r: 16px;
+    --phone-w: 320px;
+    --phone-h: 672px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;color:var(--ink);font-size:14px;line-height:1.5;
+    font-family:var(--font-sans, ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif);
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:980px;margin:0 auto;padding:6px 0 24px}
+  .eyebrow{display:flex;align-items:center;gap:7px;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--quiet);font-weight:650}
+  .eyebrow i{width:5px;height:5px;border-radius:50%;background:var(--mint)}
+  h1{font-size:clamp(26px,3.5vw,34px);line-height:1.1;letter-spacing:-0.03em;font-weight:650;margin:10px 0 8px}
+  .lede{margin:0;color:var(--quiet);max-width:70ch;font-size:14px}
+  .lede b{color:var(--ink);font-weight:600}
+
+  .spec-strip{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}
+  .spec-strip span{font-size:10.5px;line-height:1.2;padding:5px 8px;border:1px solid var(--hair);border-radius:6px;color:var(--quiet);white-space:nowrap}
+  .spec-strip b{color:var(--ink);font-weight:600}
+
+  section{margin-top:38px}
+  .head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:4px}
+  .head .num{font-size:10px;font-weight:700;color:var(--mint);letter-spacing:.06em;border:1px solid color-mix(in srgb, var(--mint) 40%, transparent);border-radius:5px;padding:2px 5px;line-height:1.4}
+  h2{font-size:19px;line-height:1.2;letter-spacing:-0.025em;margin:0;font-weight:620}
+  .sub{margin:0 0 14px;color:var(--quiet);font-size:13px;max-width:72ch}
+
+  .phones{display:flex;gap:24px;align-items:flex-start;justify-content:center}
+  @media (max-width:700px){.phones{flex-direction:column;align-items:center;gap:26px}}
+  figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:8px}
+  figcaption{font-size:11.5px;color:var(--quiet);display:flex;align-items:center;gap:6px}
+  figcaption b{color:var(--ink);font-weight:600}
+  .dotterm{width:5px;height:5px;border-radius:50%;background:var(--mint)}
+
+  /* ---------- phone (fixed dark, like the app) ---------- */
+  .phone{
+    position:relative;width:var(--phone-w);height:var(--phone-h);flex:none;border-radius:48px;background:#060807;
+    overflow:hidden;isolation:isolate;border:1px solid rgba(255,255,255,.14);
+    box-shadow:0 28px 50px -30px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.07);
+    font-family:ui-rounded, -apple-system, "SF Pro Rounded", "Segoe UI", system-ui, sans-serif;
+  }
+  .screen{position:absolute;inset:0;background:#141816;overflow:hidden}
+  .hero{height:280px;position:relative;
+    background:
+      radial-gradient(120% 85% at 82% 6%, #d8b58c 0%, rgba(216,181,140,0) 55%),
+      radial-gradient(90% 80% at 8% 0%, #7fa79a 0%, rgba(127,167,154,0) 62%),
+      linear-gradient(155deg,#263d38 0%,#33544b 38%,#6e8a75 68%,#a97f5c 100%)}
+  .hero::after{content:"";position:absolute;inset:0;background:linear-gradient(to bottom, rgba(6,10,9,.5), rgba(6,10,9,0) 40%, rgba(6,10,9,.8) 96%)}
+  .hero .art{position:absolute;inset:auto 0 0 0;height:170px;opacity:.45;mix-blend-mode:soft-light;
+    background:radial-gradient(40% 60% at 20% 70%, #f0d8b6 0%, transparent 70%), repeating-linear-gradient(112deg, rgba(255,255,255,.13) 0 2px, transparent 2px 13px)}
+  .statusbar{position:absolute;top:0;left:0;right:0;height:42px;z-index:7;display:flex;align-items:center;justify-content:space-between;
+    padding:0 24px 0 28px;color:#fff;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+  .statusbar .icons{display:flex;align-items:center;gap:5px}
+  .statusbar .bars{display:flex;align-items:flex-end;gap:2px;height:8px}
+  .statusbar .bars i{width:2.5px;border-radius:1px;background:#fff}
+  .statusbar .bars i:nth-child(1){height:3px}.statusbar .bars i:nth-child(2){height:5px}
+  .statusbar .bars i:nth-child(3){height:6px}.statusbar .bars i:nth-child(4){height:8px}
+  .statusbar .wifi{width:12px;height:8px;border:1.5px solid #fff;border-radius:50%;clip-path:inset(0 0 52% 0)}
+  .statusbar .batt{width:19px;height:9px;border:1.1px solid rgba(255,255,255,.75);border-radius:3px;padding:1px}
+  .statusbar .batt i{display:block;height:100%;width:72%;border-radius:1.2px;background:#fff}
+  .island{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:92px;height:26px;border-radius:15px;background:#000;z-index:8}
+  .masthead{position:absolute;top:58px;left:20px;right:20px;color:#fff;z-index:2}
+  .kicker{display:inline-flex;align-items:center;gap:6px;font-size:8.5px;letter-spacing:.18em;text-transform:uppercase;font-weight:700;color:rgba(255,255,255,.8)}
+  .kicker::before{content:"";width:13px;height:1px;background:rgba(255,255,255,.6)}
+  .headline{margin:8px 0 3px;font-size:25px;line-height:1.07;letter-spacing:-0.035em;font-weight:650;max-width:15ch;text-shadow:0 2px 18px rgba(0,0,0,.3)}
+  .byline{font-size:10px;color:rgba(255,255,255,.7)}
+  .chrome{position:absolute;left:12px;right:12px;bottom:11px;z-index:10;display:flex;flex-direction:column;gap:7px}
+  .panel{position:relative;border-radius:26px;padding:11px;background:rgba(255,255,255,.085);
+    -webkit-backdrop-filter:blur(26px) saturate(1.7);backdrop-filter:blur(26px) saturate(1.7);
+    border:1px solid rgba(255,255,255,.1);box-shadow:0 20px 44px -18px rgba(0,0,0,.7);
+    color:rgba(255,255,255,.94);display:flex;flex-direction:column;gap:7px}
+  .card{background:rgba(255,255,255,.10);border-radius:20px;overflow:hidden}
+  .row{display:flex;align-items:center;gap:9px;min-height:36px;padding:0 11px;font-size:12.5px;font-weight:500;position:relative}
+  .row + .row::before{content:"";position:absolute;top:0;left:32px;right:0;height:1px;background:rgba(255,255,255,.075)}
+  .ico{width:19px;height:19px;flex:none;display:grid;place-items:center;color:rgba(255,255,255,.9)}
+  .ico svg{width:16px;height:16px;display:block}
+  .label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .val{font-size:11.5px;color:rgba(255,255,255,.55);flex:none}
+  .chev{width:11px;height:11px;flex:none;color:rgba(255,255,255,.32)}
+  .chev.hi{color:#b9ded5}
+  .miniswitch{width:29px;height:18px;border-radius:999px;flex:none;position:relative;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.1)}
+  .miniswitch::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff}
+  .miniswitch.on{background:#8fc0b5}
+  .miniswitch.on::after{transform:translateX(11px);background:#0a1210}
+  .stepper{display:flex;align-items:center;flex:none;border-radius:999px;background:rgba(255,255,255,.10);padding:1px}
+  .stepper span{width:22px;height:22px;display:grid;place-items:center;color:rgba(255,255,255,.9)}
+  .stepper svg{width:9px;height:9px}
+  .stepper .pct{width:40px;text-align:center;font-size:11.5px;font-weight:600}
+  .row.tall{min-height:48px}
+  .row .stack{flex:1;min-width:0;display:flex;flex-direction:column;gap:0}
+  .row .sub{font-size:10.5px;color:rgba(255,255,255,.5);line-height:1.3}
+  .row .stack .label{flex:none}
+  .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+  .tile{min-height:50px;border-radius:20px;background:rgba(255,255,255,.10);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:5px 2px}
+  .tile svg{width:16px;height:16px;color:rgba(255,255,255,.86)}
+  .tile .lbl{font-size:9.5px;font-weight:600;color:rgba(255,255,255,.8)}
+  .addrbar{height:36px;border-radius:999px;display:flex;align-items:center;gap:2px;padding:0 5px;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.09)}
+  .addrbar .nav{width:26px;height:26px;display:grid;place-items:center;flex:none;color:rgba(255,255,255,.62)}
+  .addrbar .nav.strong{color:rgba(255,255,255,.92)}
+  .addrbar svg{width:14px;height:14px}
+  .addr{flex:1;display:flex;align-items:center;justify-content:center;gap:4px;font-size:12px;font-weight:600;min-width:0}
+  .addr .lock{width:10px;height:12px;opacity:.65;flex:none}
+  .dock{height:36px;display:flex;align-items:center;justify-content:space-between;padding:0 1px}
+  .pill{height:36px;border-radius:999px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.09);color:rgba(255,255,255,.94)}
+  .pill.pages{width:36px}
+  .badge{display:flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:0 4px;border-radius:7px;border:2px solid rgba(255,255,255,.92);font-size:11px;font-weight:800;line-height:1}
+  .pill.plus{width:74px;height:34px}
+  .pill.plus svg{width:14px;height:14px}
+  .pill.menu{width:36px}
+  .pill.menu svg{width:16px;height:16px}
+  .homebar{position:absolute;bottom:6px;left:50%;transform:translateX(-50%);width:100px;height:4px;border-radius:2px;background:rgba(255,255,255,.55);z-index:11}
+  .sheet-head{display:grid;grid-template-columns:36px minmax(0,1fr) 36px;align-items:center;min-height:36px}
+  .sheet-head .back{width:28px;height:28px;display:grid;place-items:center;color:rgba(255,255,255,.92)}
+  .sheet-head .back svg{width:16px;height:16px}
+  .sheet-title{display:flex;flex-direction:column;align-items:center;min-width:0}
+  .sheet-title b{font-size:13.5px;font-weight:650}
+  .sheet-title span{font-size:10px;color:rgba(255,255,255,.5);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .side-foot{font-size:10px;line-height:1.35;color:rgba(255,255,255,.42);padding:1px 3px 0}
+
+  /* ---------- generic spec cards ---------- */
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media (max-width:700px){.grid2{grid-template-columns:minmax(0,1fr)}}
+  .spec{background:color-mix(in oklab, var(--ink) 3%, transparent);border:1px solid var(--hair);border-radius:var(--r);padding:13px}
+  .spec .k{display:flex;align-items:center;gap:7px;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);font-weight:700;margin-bottom:10px}
+  .spec .k .tag{font-size:9.5px;letter-spacing:0;text-transform:none;padding:1px 5px;border-radius:4px;border:1px solid var(--hair);color:var(--quiet);font-weight:600}
+
+  /* pressed-state demos */
+  .pressed-row{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-end;margin-top:4px}
+  .pdemo{display:flex;flex-direction:column;align-items:center;gap:6px}
+  .pdemo .cap{font-size:10.5px;color:var(--quiet);display:flex;align-items:center;gap:5px}
+  .pdemo .cap .x{color:var(--red)}
+  .pdemo .cap .ok{color:var(--mint)}
+  .ptile{position:relative;width:96px;height:58px}
+  .ptile .fill{position:absolute;inset:0;background:rgba(255,255,255,.24);outline:1px dashed rgba(217,139,106,.55);outline-offset:1px}
+  .ptile .body{position:absolute;inset:0;border-radius:20px;background:rgba(255,255,255,.09);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
+  .ptile .body svg{width:15px;height:15px;color:rgba(255,255,255,.86)}
+  .ptile .body span{font-size:9.5px;font-weight:600;color:rgba(255,255,255,.8)}
+  .ptile.good .fill{border-radius:20px;background:rgba(255,255,255,.16);outline:0}
+  .ptile.good .body{background:transparent}
+  .pbar{position:relative;width:264px;height:38px;border-radius:999px;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.09);display:flex;align-items:center;gap:2px;padding:0 5px}
+  .pbar .nav{width:28px;height:28px;display:grid;place-items:center;color:rgba(255,255,255,.9);position:relative;z-index:2}
+  .pbar svg{width:14px;height:14px}
+  .pbar .addr{flex:1;font-size:11.5px;font-weight:600;color:rgba(255,255,255,.9);text-align:center}
+  .pbar .hit{position:absolute;top:5px;right:5px;width:28px;height:28px;border-radius:9px;background:rgba(255,255,255,.18);z-index:1}
+  .pbar.good .hit{display:none}
+  .pbar.good .nav.held{opacity:.55;transform:scale(.94)}
+  .pbar .holdlabel{position:absolute;top:-19px;right:0;font-size:9px;color:rgba(255,255,255,.45);white-space:nowrap}
+
+  .darkbox{background:#141816;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:16px 14px}
+  .darkbox .hint{font-size:10px;color:rgba(255,255,255,.4);margin-top:9px;line-height:1.4}
+
+  /* long press menu */
+  .lp{position:relative;background:#141816;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:18px;display:flex;flex-direction:column;align-items:flex-end;gap:11px}
+  .lp .barwrap{display:flex;justify-content:flex-end;width:100%}
+  .lp .pbar{width:300px}
+  .lp .hint{width:100%}
+  .ctx{position:relative;margin-right:5px;width:226px;border-radius:16px;background:rgba(38,44,41,.96);border:1px solid rgba(255,255,255,.12);box-shadow:0 18px 40px -14px rgba(0,0,0,.75);overflow:hidden;backdrop-filter:blur(18px)}
+  .ctx button{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:0 12px;background:none;border:0;color:rgba(255,255,255,.92);font:inherit;font-size:12.5px;text-align:left}
+  .ctx button + button{border-top:1px solid rgba(255,255,255,.08)}
+  .ctx button svg{width:15px;height:15px;color:rgba(255,255,255,.7);flex:none}
+  .ctx .sub{font-size:10px;color:rgba(255,255,255,.45);margin-left:auto;white-space:nowrap}
+  .ctx::after{content:"";position:absolute;right:22px;bottom:-6px;width:12px;height:12px;background:rgba(38,44,41,.96);border-right:1px solid rgba(255,255,255,.12);border-bottom:1px solid rgba(255,255,255,.12);transform:rotate(45deg)}
+  .lp .badge2{position:absolute;left:14px;top:14px;font-size:10px;color:rgba(255,255,255,.5);border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:3px 8px}
+
+
+  /* reader states */
+  .reader-demo{background:#141816;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:14px}
+  .rdrow{display:flex;align-items:center;gap:9px;min-height:38px;padding:0 10px;border-radius:10px;color:rgba(255,255,255,.9);font-size:12.5px;font-weight:500;position:relative}
+  .rdrow + .rdrow::before{content:"";position:absolute;top:0;left:32px;right:10px;height:1px;background:rgba(255,255,255,.07)}
+  .rdrow .ico{width:19px;height:19px;display:grid;place-items:center}
+  .rdrow svg{width:16px;height:16px}
+  .rdrow .sp{width:15px;height:15px;border-radius:50%;border:1.8px solid rgba(255,255,255,.25);border-top-color:rgba(255,255,255,.8);margin-left:auto}
+  .rdrow.dim{opacity:.35}
+  .rdrow .state{font-size:9.5px;color:rgba(255,255,255,.45);margin-left:auto}
+  .rdrow .state.warn{color:#d7b08f}
+
+  /* notes */
+  .notes{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media (max-width:700px){.notes{grid-template-columns:minmax(0,1fr)}}
+  .note-card{background:color-mix(in oklab, var(--ink) 3%, transparent);border:1px solid var(--hair);border-radius:var(--r);padding:13px}
+  .note-card .k{font-size:10px;letter-spacing:.13em;text-transform:uppercase;color:var(--faint);font-weight:700;margin-bottom:8px}
+  .note-card ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+  .note-card li{position:relative;padding-left:13px;font-size:12.5px;line-height:1.45;color:var(--quiet)}
+  .note-card li::before{content:"";position:absolute;left:0;top:6px;width:4px;height:4px;border-radius:50%;background:color-mix(in srgb, var(--mint) 75%, transparent)}
+  .note-card li b{color:var(--ink);font-weight:600}
+  .note-card.gone li::before{background:color-mix(in srgb, var(--red) 70%, transparent)}
+
+  .impl{font-family:var(--font-mono, ui-monospace, monospace);font-size:10.5px;line-height:1.7;color:var(--quiet)}
+  .impl b{color:var(--ink);font-weight:600}
+  .foot{margin-top:30px;padding-top:12px;border-top:1px solid var(--hair);font-size:11px;color:var(--faint);line-height:1.55}
+  .foot code{font-family:var(--font-mono, ui-monospace, monospace);font-size:10.5px}
+
+  @media (max-width:480px){
+    body{font-size:16px}
+    .wrap{padding:2px 14px 20px}
+    h1{font-size:26px}
+    .lede{font-size:14.5px}
+    .sub{font-size:13px}
+    .pressed-row{gap:22px;justify-content:center}
+    .pbar{width:min(264px,100%)}
+    .lp{padding:16px}
+    .lp .pbar{width:100%}
+    .ctx{width:min(226px,calc(100% - 4px))}
+    :root{--phone-w:min(320px, calc(100vw - 32px));--phone-h:660px}
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-download" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v7.5M8.8 12.2L12 15.4l3.2-3.2"/></g></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h9M17.5 7H20M4 12h3M11.5 12H20M4 17h11M19.5 17H20"/><circle cx="15" cy="7" r="2.1"/><circle cx="9" cy="12" r="2.1"/><circle cx="17" cy="17" r="2.1"/></g></symbol>
+  <symbol id="i-devices" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="12" height="8.6" rx="1.5"/><path d="M2 17h14"/><rect x="16.4" y="10" width="5.6" height="9" rx="1.4"/></g></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10.5 13.5a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1.6 1.6"/><path d="M13.5 10.5a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1.6-1.6"/></g></symbol>
+  <symbol id="i-reader" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5h7.5L19 8v12.5H7z"/><path d="M14 3.5V8h4.5"/><path d="M9.7 12.2h6.6M9.7 15.2h6.6M9.7 18.2h4.2"/></g></symbol>
+  <symbol id="i-translate" viewBox="0 0 24 24"><g fill="currentColor"><text x="1.5" y="16" font-size="11" font-family="-apple-system, system-ui" font-weight="600">文</text><text x="10.5" y="19" font-size="12" font-family="-apple-system, system-ui" font-weight="600">A</text></g></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4L21 21"/></g></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M8 7.2l4-4.2 4 4.2"/><path d="M5.5 12v7.5h13V12"/></g></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 8 3.2 3.1V17H13v4h-2v-4H6.8v-1.9L10 12z"/></g></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4-2.8 7.4-7 8.5-4.2-1.1-7-4.5-7-8.5V6l7-3z"/><path d="M8.8 11.8l2.2 2.2 4.2-4.4"/></g></symbol>
+  <symbol id="i-shield-off" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4-2.8 7.4-7 8.5-4.2-1.1-7-4.5-7-8.5V6l7-3z"/><path d="M4 3l16 18"/></g></symbol>
+  <symbol id="i-cookie" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12.6A8.5 8.5 0 1111.4 3.5a3 3 0 004.1 4.1 3 3 0 005 5z"/><circle cx="9" cy="10" r=".9" fill="currentColor" stroke="none"/><circle cx="12.5" cy="15" r=".9" fill="currentColor" stroke="none"/><circle cx="15.5" cy="11" r=".9" fill="currentColor" stroke="none"/></g></symbol>
+  <symbol id="i-desktop" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="10" rx="1.6"/><path d="M2.8 18.6h18.4"/></g></symbol>
+  <symbol id="i-zoom" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 7.5h3M9.5 7.5h11M3.5 16.5h11M17.5 16.5h3"/><path d="M8 5.2v4.6M16 14.2v4.6"/></g></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5h3.2L9 6.5h6l1.8 2H20v10H4z"/><circle cx="12" cy="13" r="3.2"/></g></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3M9 21h6"/></g></symbol>
+  <symbol id="i-loc" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 10-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.6"/></g></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></g></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5L8 12l6.5 7"/></g></symbol>
+  <symbol id="i-reload" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5A8 8 0 105.7 17"/><path d="M20 6.5v5h-5"/></g></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></g></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></g></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5.2" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="18.8" cy="12" r="1.9"/></g></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="6" y="10.5" width="12" height="9" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5"/></g></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 14h9l1-14"/><path d="M10 11v6M14 11v6"/></g></symbol>
+</defs></svg>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow"><i></i>Z-Sync · Browser · Übergabe</div>
+    <h1>Browser-Menü &amp; Site Settings</h1>
+    <p class="lede">Entschiedener Stand für die spätere Umsetzung — <b>nichts davon ist gebaut</b>. iOS und Android bekommen dieselbe Struktur; die App-Sprache bleibt Englisch.</p>
+    <div class="spec-strip">
+      <span>Panel <b>26</b></span>
+      <span>Cards <b>20, flach</b>, kein Rim</span>
+      <span>Zeilen <b>44</b></span>
+      <span>Kacheln <b>60</b></span>
+      <span>Englische Labels</span>
+    </div>
+  </header>
+
+  <section>
+    <div class="head"><span class="num">01</span><h2>Endzustand</h2></div>
+    <p class="sub">Zwei Gruppen plus Kachelreihe im Menü; Site Settings mit Blocking, Seitenverhalten und Berechtigungen. Site Settings ist per Tipp auf die Zeile erreichbar, der Pfeil führt zurück.</p>
+    <div class="phones">
+      <figure>
+        <div class="phone">
+          <div class="screen">
+            <div class="hero"><div class="art"></div></div>
+            <div class="masthead"><div class="kicker">Field Notes</div><div class="headline">The Quiet Return of the Long Read</div><div class="byline">Mira Halvorsen · 12 min</div></div>
+            <div class="statusbar"><span>9:41</span><span class="icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="wifi"></span><span class="batt"><i></i></span></span></div>
+            <div class="island"></div>
+            <div class="chrome">
+              <div class="panel">
+                <div class="card">
+                  <div class="row"><span class="ico"><svg><use href="#i-download"/></svg></span><span class="label">Downloads</span><svg class="chev"><use href="#i-chev"/></svg></div>
+                  <div class="row"><span class="ico"><svg><use href="#i-sliders"/></svg></span><span class="label">Site Settings</span><svg class="chev hi"><use href="#i-chev"/></svg></div>
+                </div>
+                <div class="card">
+                  <div class="row"><span class="ico"><svg><use href="#i-devices"/></svg></span><span class="label">Send to Device</span><svg class="chev"><use href="#i-chev"/></svg></div>
+                </div>
+                <div class="card">
+                  <div class="row"><span class="ico"><svg><use href="#i-link"/></svg></span><span class="label">Copy Link</span></div>
+                  <div class="row"><span class="ico"><svg><use href="#i-reader"/></svg></span><span class="label">Reader</span></div>
+                  <div class="row"><span class="ico"><svg><use href="#i-translate"/></svg></span><span class="label">Translate page</span></div>
+                </div>
+                <div class="tiles">
+                  <div class="tile"><svg><use href="#i-search"/></svg><span class="lbl">Find</span></div>
+                  <div class="tile"><svg><use href="#i-share"/></svg><span class="lbl">Share</span></div>
+                  <div class="tile"><svg><use href="#i-pin"/></svg><span class="lbl">Pin</span></div>
+                </div>
+              </div>
+              <div class="addrbar"><span class="nav strong"><svg><use href="#i-back"/></svg></span><span class="addr"><svg class="lock"><use href="#i-lock"/></svg>thelongread.com</span><span class="nav"><svg><use href="#i-reload"/></svg></span></div>
+              <div class="dock"><div class="pill pages"><span class="badge">3</span></div><div class="pill plus"><svg><use href="#i-plus"/></svg></div><div class="pill menu"><svg><use href="#i-dots"/></svg></div></div>
+            </div>
+            <div class="homebar"></div>
+          </div>
+        </div>
+        <figcaption><span class="dotterm"></span><b>Menü</b> · drei Kacheln, Open entfernt</figcaption>
+      </figure>
+
+      <figure>
+        <div class="phone">
+          <div class="screen">
+            <div class="hero"><div class="art"></div></div>
+            <div class="masthead"><div class="kicker">Field Notes</div><div class="headline">The Quiet Return of the Long Read</div><div class="byline">Mira Halvorsen · 12 min</div></div>
+            <div class="statusbar"><span>9:41</span><span class="icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="wifi"></span><span class="batt"><i></i></span></span></div>
+            <div class="island"></div>
+            <div class="chrome">
+              <div class="panel">
+                <div class="sheet-head"><span class="back"><svg><use href="#i-back"/></svg></span><span class="sheet-title"><b>Site Settings</b><span>thelongread.com</span></span><span></span></div>
+                <div class="card">
+                  <div class="row tall"><span class="ico"><svg><use href="#i-shield"/></svg></span><span class="stack"><span class="label">Block ads and trackers</span><span class="sub">142 blocked on this page</span></span><span class="miniswitch on"></span></div>
+                  <div class="row"><span class="ico"><svg><use href="#i-cookie"/></svg></span><span class="label">Cookie banners</span><span class="val">Decline</span></div>
+                </div>
+                <div class="card">
+                  <div class="row"><span class="ico"><svg><use href="#i-desktop"/></svg></span><span class="label">Request Desktop Site</span><span class="miniswitch"></span></div>
+                  <div class="row"><span class="ico"><svg><use href="#i-zoom"/></svg></span><span class="label">Page Zoom</span><span class="stepper"><span><svg><use href="#i-minus"/></svg></span><span class="pct">100%</span><span><svg><use href="#i-plus"/></svg></span></span></div>
+                  <div class="row"><span class="ico"><svg><use href="#i-translate"/></svg></span><span class="label">Translate this site</span><span class="val">Default</span></div>
+                </div>
+                <div class="card">
+                  <div class="row"><span class="ico"><svg><use href="#i-camera"/></svg></span><span class="label">Camera</span><span class="val">Allow</span></div>
+                  <div class="row"><span class="ico"><svg><use href="#i-mic"/></svg></span><span class="label">Microphone</span><span class="val">Ask</span></div>
+                  <div class="row"><span class="ico"><svg><use href="#i-loc"/></svg></span><span class="label">Location</span><span class="val">Block</span></div>
+                </div>
+                <div class="side-foot">Only for thelongread.com. To change blocking everywhere, open Settings.</div>
+              </div>
+              <div class="addrbar"><span class="nav strong"><svg><use href="#i-back"/></svg></span><span class="addr"><svg class="lock"><use href="#i-lock"/></svg>thelongread.com</span><span class="nav"><svg><use href="#i-reload"/></svg></span></div>
+              <div class="dock"><div class="pill pages"><span class="badge">3</span></div><div class="pill plus"><svg><use href="#i-plus"/></svg></div><div class="pill menu"><svg><use href="#i-dots"/></svg></div></div>
+            </div>
+            <div class="homebar"></div>
+          </div>
+        </div>
+        <figcaption><span class="dotterm"></span><b>Site Settings</b> · Status in der Blocking-Zeile</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><span class="num">02</span><h2>Pressed States</h2></div>
+    <p class="sub">Der Druck-Fill muss die Form des Elements übernehmen. Heute sind es Rechtecke hinter abgerundeten Flächen.</p>
+    <div class="grid2">
+      <div class="spec">
+        <div class="k">Kacheln <span class="tag">Find · Share · Pin</span></div>
+        <div class="darkbox">
+          <div class="pressed-row">
+            <div class="pdemo">
+              <div class="ptile"><span class="fill"></span><span class="body"><svg><use href="#i-search"/></svg><span>Find</span></span></div>
+              <span class="cap"><span class="x">✕</span> Rechteck dahinter</span>
+            </div>
+            <div class="pdemo">
+              <div class="ptile good"><span class="fill"></span><span class="body"><svg><use href="#i-search"/></svg><span>Find</span></span></div>
+              <span class="cap"><span class="ok">✓</span> Fill im 20-pt-Radius</span>
+            </div>
+          </div>
+          <div class="hint">Fill als Teil der Kachel, nicht als eigener Hintergrund. Kein Rim, gleicher Corner wie die Kachel.</div>
+        </div>
+      </div>
+
+      <div class="spec">
+        <div class="k">Adresszeile <span class="tag">Back · Reload</span></div>
+        <div class="darkbox">
+          <div class="pressed-row" style="flex-direction:column;align-items:flex-start;gap:14px">
+            <div class="pdemo">
+              <div class="pbar"><span class="nav"><svg><use href="#i-back"/></svg></span><span class="addr">thelongread.com</span><span class="hit"></span><span class="nav"><svg><use href="#i-reload"/></svg></span></div>
+              <span class="cap"><span class="x">✕</span> 10-pt-Quadrat im Capsule</span>
+            </div>
+            <div class="pdemo">
+              <div class="pbar good"><span class="nav"><svg><use href="#i-back"/></svg></span><span class="addr">thelongread.com</span><span class="nav held"><svg><use href="#i-reload"/></svg></span></div>
+              <span class="cap"><span class="ok">✓</span> Kein Fill, nur Opacity/Scale</span>
+            </div>
+          </div>
+          <div class="hint">Wenn ein Fill nötig ist: Capsule oder Kreis. Nicht das kleine Quadrat.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><span class="num">03</span><h2>Long-Press Reload</h2></div>
+    <p class="sub">Ein normaler Tap lädt normal. Erst langes Halten (~0,5 s) öffnet die Alternativen. Ersetzt den früheren Banner-Ausweg.</p>
+    <div class="lp">
+      <span class="badge2">0,5 s halten</span>
+      <div class="ctx">
+        <button><svg><use href="#i-reload"/></svg>Hard Reload</button>
+        <button><svg><use href="#i-shield-off"/></svg>Reload without Blocking</button>
+      </div>
+      <div class="barwrap">
+        <div class="pbar good"><span class="nav"><svg><use href="#i-back"/></svg></span><span class="addr">thelongread.com</span><span class="nav held"><svg><use href="#i-reload"/></svg></span></div>
+      </div>
+      <div class="hint">Nur auf einer echten Seite. „Reload without Blocking" nutzt den bestehenden temporären Pfad (Seite neu laden, Blocking bleibt für den Rest der Site an).</div>
+    </div>
+    <div class="grid2" style="margin-top:12px">
+      <div class="spec"><div class="k">iOS</div><div class="impl"><b>Menu</b> mit <b>primaryAction</b>: Tap = reload, Long-Press = Menü.<br>Hard Reload: <b>WKWebView.reloadFromOrigin()</b>.<br>Ohne Blocking: <b>reloadForBlocking()</b> bzw. der <b>showingOriginal</b>-Pfad.</div></div>
+      <div class="spec"><div class="k">Android</div><div class="impl"><b>combinedClickable</b> auf Reload: onClick = reload, onLongClick = DropdownMenu.<br>Hard Reload: kein <b>reloadFromOrigin</b>; Cache umgehen (CacheMode kurz auf <b>LOAD_NO_CACHE</b>) und danach zurücksetzen.<br>Ohne Blocking: denselben Bypass wie heute nutzen.</div></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><span class="num">04</span><h2>Reader</h2></div>
+    <p class="sub">Reader bleibt immer in der Gruppe. Nicht ausblenden. Der Zustand „kein Artikel" ist noch offen: so lassen (antippbar) oder ausgegraut.</p>
+    <div class="reader-demo">
+      <div class="rdrow"><span class="ico"><svg><use href="#i-reader"/></svg></span>Reader</div>
+      <div class="rdrow"><span class="ico"><svg><use href="#i-reader"/></svg></span>Reader<span class="sp"></span></div>
+      <div class="rdrow dim"><span class="ico"><svg><use href="#i-reader"/></svg></span>Reader<span class="state warn">kein Artikel · Variante ausgegraut</span></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><span class="num">05</span><h2>Notizen</h2></div>
+    <div class="notes">
+      <div class="note-card gone">
+        <div class="k">Entfernt</div>
+        <ul>
+          <li><b>Open</b> — Z-Sync ist der Browser.</li>
+          <li><b>Blocking-Banner</b> im Menü.</li>
+          <li><b>Desktop + Zoom</b> aus dem Menü.</li>
+          <li><b>History</b> — bleibt im Seiten-Überblick.</li>
+        </ul>
+      </div>
+      <div class="note-card">
+        <div class="k">Verschoben / neu</div>
+        <ul>
+          <li>Blocking-Status als <b>Unterzeile</b> in der Blocking-Card.</li>
+          <li>Ads + Trackers als <b>ein Schalter</b>, pro Site.</li>
+          <li>Desktop, Zoom, Translate in <b>Site Settings</b>.</li>
+          <li>Berechtigungen als <b>eigene Card</b>, nur nach Anfrage.</li>
+          <li>Footer: <b>Only for &lt;host&gt;…</b></li>
+        </ul>
+      </div>
+      <div class="note-card">
+        <div class="k">Bleibt</div>
+        <ul>
+          <li>Reader immer sichtbar.</li>
+          <li>Find, Share, Pin als <b>drei Kacheln</b>.</li>
+          <li>Copy Link, Reader, Translate als Gruppe.</li>
+          <li>Cookie-Banner-Modus (<b>Decline</b>).</li>
+        </ul>
+      </div>
+      <div class="note-card">
+        <div class="k">Offen</div>
+        <ul>
+          <li>Reader bei „kein Artikel": grau oder antippbar.</li>
+          <li>Platz der <b>Keep Page</b>-Zeile.</li>
+          <li>Schild mit Zähler in der Adresszeile (Idee).</li>
+          <li>Clear Website Data / Reset pro Site (Idee).</li>
+        </ul>
+      </div>
+    </div>
+    <div class="spec" style="margin-top:12px">
+      <div class="k">Dateien für die Umsetzung</div>
+      <div class="impl">
+        iOS: <b>MiniBrowserChrome.swift</b> · <b>ContentBlockingViews.swift</b> · <b>MiniBrowserModel.swift</b><br>
+        Android: <b>MiniBrowserBar.kt</b> · <b>MiniBrowserViewModel.kt</b> · <b>data/SitePermissions.kt</b><br>
+        Notizen: <b>notes/browser-menu-redesign.md</b>
+      </div>
+    </div>
+  </section>
+
+  <div class="foot">
+    Design-Stand aus dem Thread. Kein App-Code geändert. Die Phone-Mocks sind HTML, keine Screenshots; Maße und Labels folgen den bestehenden App-Metriken und `Localizable.xcstrings`.
+  </div>
+</div>
+
+</body>
+</html>

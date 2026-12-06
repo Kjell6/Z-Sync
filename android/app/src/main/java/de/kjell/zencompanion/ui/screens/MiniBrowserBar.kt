@@ -262,11 +262,6 @@ internal fun MiniBrowserBar(
     /** The page has no history left, but a link opened it: Back returns there. */
     canReturnToOpener: Boolean,
     onReturnToOpener: () -> Unit,
-    /** With "Keep only chosen pages" on, the menu offers Keep. */
-    showsKeep: Boolean,
-    isKept: Boolean,
-    canKeep: Boolean,
-    onToggleKeep: () -> Unit,
     swipe: PageSwipe,
     effectiveUrl: String,
     addressText: TextFieldValue,
@@ -429,10 +424,6 @@ internal fun MiniBrowserBar(
                 signedIn = signedIn,
                 canSendToDevice = canSendToDevice,
                 onSendToDevice = onSendToDevice,
-                showsKeep = showsKeep,
-                isKept = isKept,
-                canKeep = canKeep,
-                onToggleKeep = onToggleKeep,
                 canPin = canPin,
                 onCopyLink = onCopyLink,
                 onFind = onFind,

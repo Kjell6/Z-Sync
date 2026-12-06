@@ -911,10 +911,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
             // dividers inside it, so the card reads as a list rather than
             // three chips.
             VStack(spacing: 0) {
-                if pages.keepsOnlyChosenPages {
-                    keepRow
-                    rowDivider
-                }
                 copyRow
                 rowDivider
                 readerRow
@@ -1063,35 +1059,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .frame(maxWidth: .infinity)
         .frame(height: 60)
         .menuCard(scheme)
-    }
-
-    /// With "Keep only chosen pages" on: keeps this page. Tap Kept to let it go.
-    private var keepRow: some View {
-        let page = pages.active
-        let kept = page?.isKept ?? false
-        return Button {
-            guard let page else { return }
-            pages.toggleKeep(page.id)
-            Task { _ = await pages.capture(page) }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: kept ? "bookmark.fill" : "bookmark")
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 24)
-                Text(kept ? "browser.kept" : "browser.keep_page")
-                    .zenFont(16, weight: .medium, design: .rounded)
-                Spacer(minLength: 0)
-                if kept {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 14, weight: .semibold))
-                }
-            }
-            .foregroundStyle(kept ? ink : Color.primary)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(CardPressStyle())
-        .disabled(page.map(pages.canKeep) != true)
     }
 
     private var copyRow: some View {

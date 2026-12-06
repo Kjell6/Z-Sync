@@ -1790,7 +1790,6 @@ private fun BrowserPageScreen(
     )
 
     val openPages by pages.store.pages.collectAsState()
-    val pageInfo = openPages.firstOrNull { it.id == session.id }
     // The same neighbours the deck shows this page between.
     val switchingOrder by pages.store.switchingOrder.collectAsState()
     val (previousPage, nextPage) = remember(openPages, switchingOrder, session.id) { pages.store.neighbours() }
@@ -2267,10 +2266,6 @@ private fun BrowserPageScreen(
                         onOpenPages = onOpenOverview,
                         canReturnToOpener = pages.canReturnToOpener(session.id),
                         onReturnToOpener = { pages.close(session.id) },
-                        showsKeep = pages.keepsOnlyChosenPages(),
-                        isKept = pageInfo?.isKept == true,
-                        canKeep = pageInfo?.let { pages.store.canKeep(it, state.pageError != null) } == true,
-                        onToggleKeep = { pages.toggleKeep(session.id) },
                         swipe = swipe,
                         effectiveUrl = effectiveUrl,
                         addressText = state.addressText,

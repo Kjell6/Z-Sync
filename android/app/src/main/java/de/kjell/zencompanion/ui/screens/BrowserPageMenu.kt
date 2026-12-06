@@ -25,8 +25,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.Bookmark
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Cookie
@@ -129,10 +127,6 @@ internal fun BrowserPageMenu(
     signedIn: Boolean,
     canSendToDevice: Boolean,
     onSendToDevice: () -> Unit,
-    showsKeep: Boolean,
-    isKept: Boolean,
-    canKeep: Boolean,
-    onToggleKeep: () -> Unit,
     canPin: Boolean,
     onCopyLink: () -> Unit,
     onFind: () -> Unit,
@@ -202,10 +196,6 @@ internal fun BrowserPageMenu(
                             signedIn = signedIn,
                             canSendToDevice = canSendToDevice,
                             onSendToDevice = onSendToDevice,
-                            showsKeep = showsKeep,
-                            isKept = isKept,
-                            canKeep = canKeep,
-                            onToggleKeep = onToggleKeep,
                             canPin = canPin,
                             onCopyLink = onCopyLink,
                             onFind = onFind,
@@ -235,10 +225,6 @@ private fun MenuPage(
     signedIn: Boolean,
     canSendToDevice: Boolean,
     onSendToDevice: () -> Unit,
-    showsKeep: Boolean,
-    isKept: Boolean,
-    canKeep: Boolean,
-    onToggleKeep: () -> Unit,
     canPin: Boolean,
     onCopyLink: () -> Unit,
     onFind: () -> Unit,
@@ -288,15 +274,6 @@ private fun MenuPage(
 
         // The page's tools.
         SheetGroup {
-            if (showsKeep) {
-                MenuRow(
-                    icon = if (isKept) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
-                    title = stringResource(if (isKept) R.string.browser_kept else R.string.browser_keep_page),
-                    enabled = canKeep,
-                    onClick = onToggleKeep,
-                )
-                MenuDivider()
-            }
             MenuRow(
                 icon = if (state.copyConfirmed) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
                 title = stringResource(

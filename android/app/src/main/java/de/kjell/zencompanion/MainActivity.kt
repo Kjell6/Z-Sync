@@ -244,7 +244,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // The Settings zoom and desktop default for every page opened from now on.
     // Keyed, so they are written only when they change, and in a LaunchedEffect
     // rather than in composition: the first page of a launch opens from an
-    // effect too, after this one.
+    // effect too, after this one. Neither reaches a page already open: a page
+    // keeps its own zoom and desktop choice for its lifetime.
     val defaultPageZoom = BrowserDefaults.pageZoom(preferences.pageZoom)
     LaunchedEffect(preferences.requestDesktopSite, defaultPageZoom) {
         pages.updateDisplayDefaults(
@@ -300,21 +301,6 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // The browser's pin path follows the account, including a sign-out that
     // happened while a page stayed open.
     SideEffect { pages.setSignedIn(signedIn) }
-
-    // The global page zoom changed: pages already open follow it, but only the
-    // ones still on the old value — a page the reader zoomed from its own menu
-    // keeps that choice. The value the pages were last told about starts at
-    // today's, so a fresh composition (an activity recreated by dark mode or a
-    // font change) moves nothing. "Request desktop site" has no live path: it
-    // applies to new pages only, so a change never reloads the page on screen.
-    val appliedPageZoom = remember { mutableStateOf(defaultPageZoom) }
-    LaunchedEffect(defaultPageZoom) {
-        val previous = appliedPageZoom.value
-        appliedPageZoom.value = defaultPageZoom
-        if (kotlin.math.abs(previous - defaultPageZoom) > 0.001f) {
-            pages.applyPageZoomToOpenPages(previous, defaultPageZoom)
-        }
-    }
 
     // Android 12 and later: a fullscreen video over the page makes leaving the
     // app enter Picture in Picture. On older versions `onUserLeaveHint` asks.

@@ -445,20 +445,14 @@ class BrowserPages(
     }
 
     /**
-     * The Settings display defaults for pages opened from now on. "Request
-     * desktop site" reaches no open page at all: a change applies to new pages
-     * only. A zoom change reaches the pages through [applyPageZoomToOpenPages],
-     * which moves only the pages still following the old value.
+     * The Settings display defaults for pages opened from now on. Neither
+     * reaches a page already open: "Request desktop site" and Page zoom only
+     * start a new page. A page keeps its own zoom for its lifetime, and a kept
+     * page brings it back after a restart.
      */
     fun updateDisplayDefaults(desktopSite: Boolean, pageZoom: Float) {
         desktopSiteDefault = desktopSite
         pageZoomDefault = pageZoom
-    }
-
-    /** The global page zoom changed: pages still on [previous] follow [next]. */
-    fun applyPageZoomToOpenPages(previous: Float, next: Float) {
-        sessions.values.forEach { it.viewModel.applyGlobalPageZoom(previous, next) }
-        peek?.viewModel?.applyGlobalPageZoom(previous, next)
     }
 
     /** The spaces a pin can go to, as the browser opens. */
@@ -476,6 +470,9 @@ class BrowserPages(
     }
 
     private fun makeSession(page: OpenPage): PageSession {
+        // A kept page comes back at the zoom it was left at; one from a build
+        // that saved none starts at the Settings level, as a new page does.
+        val zoom = BrowserDefaults.pageZoom(page.zoom, pageZoomDefault)
         val viewModel = MiniBrowserViewModel(
             repository = repository,
             initialUrl = page.url.ifEmpty { null },
@@ -484,10 +481,14 @@ class BrowserPages(
             currentSpaceId = currentSpaceId,
             isSignedIn = { signedIn },
             initialDesktopSite = desktopSiteDefault,
-            initialPageZoom = pageZoomDefault,
+            initialPageZoom = zoom,
         )
         val id = page.id
         viewModel.onPageChange = { url, title -> store.update(id, url, title) }
+        // The page's zoom stays with it: the menu's own changes are written
+        // down, so a restart and a fresh WebView bring the same zoom back.
+        viewModel.onPageZoomChange = { next -> store.updateZoom(id, next) }
+        if (page.zoom == null) store.updateZoom(id, zoom)
         viewModel.onPinStarted = { url -> store.markPinned(id, url) }
         viewModel.onPinFailed = { store.unmarkPinned(id) }
         viewModel.onPinned = { url ->

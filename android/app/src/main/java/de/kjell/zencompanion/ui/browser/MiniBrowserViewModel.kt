@@ -225,6 +225,9 @@ class MiniBrowserViewModel(
     /** Address and title for the open pages. Blank means no change. */
     var onPageChange: (url: String, title: String) -> Unit = { _, _ -> }
 
+    /** The page's own zoom changed, so the open pages can keep it with the page. */
+    var onPageZoomChange: (Float) -> Unit = {}
+
     /** A save started: this address goes into a space. */
     var onPinStarted: (url: String) -> Unit = {}
     var onPinFailed: () -> Unit = {}
@@ -815,29 +818,27 @@ class MiniBrowserViewModel(
     }
 
     /**
-     * The Settings page zoom changed from [previous] to [next]: a page still
-     * on the previous value was following it and moves along; a page the
-     * reader zoomed from its own menu keeps that zoom.
+     * The page's zoom changed from its own menu. It stays on this page for its
+     * lifetime: the Settings level only starts a new page, so a change there
+     * never retargets a page that is already open.
      */
-    fun applyGlobalPageZoom(previous: Float, next: Float) {
-        val zoom = MiniBrowserZoom.min.coerceAtLeast(MiniBrowserZoom.max.coerceAtMost(next))
-        _state.update { state ->
-            BrowserDefaults.pageZoomFollowing(previous, zoom, state.pageZoom)
-                ?.let { state.copy(pageZoom = it) } ?: state
-        }
-    }
-
     fun zoomIn() {
-        _state.update { it.copy(pageZoom = MiniBrowserZoom.stepped(it.pageZoom, up = true)) }
+        setPageZoom(MiniBrowserZoom.stepped(_state.value.pageZoom, up = true))
     }
 
     fun zoomOut() {
-        _state.update { it.copy(pageZoom = MiniBrowserZoom.stepped(it.pageZoom, up = false)) }
+        setPageZoom(MiniBrowserZoom.stepped(_state.value.pageZoom, up = false))
     }
 
     /** Back to 100%, the way a browser resets its zoom. */
     fun resetPageZoom() {
-        _state.update { it.copy(pageZoom = MiniBrowserZoom.default) }
+        setPageZoom(MiniBrowserZoom.default)
+    }
+
+    private fun setPageZoom(zoom: Float) {
+        if (_state.value.pageZoom == zoom) return
+        _state.update { it.copy(pageZoom = zoom) }
+        onPageZoomChange(zoom)
     }
 
     /** Transient confirmation on the copy row; the screen does the clipboard. */

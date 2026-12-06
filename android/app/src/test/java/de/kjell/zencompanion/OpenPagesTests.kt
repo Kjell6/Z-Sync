@@ -44,6 +44,28 @@ class OpenPagesTests {
     }
 
     @Test
+    fun aPageKeepsItsOwnZoomAcrossARestart() {
+        val pages = store()
+        val page = pages.open(a)
+        pages.promote(page.id) { exit }
+        pages.updateZoom(page.id, 1.25f)
+
+        // The next launch reads the page back at the zoom it was left at, not
+        // at the Settings level that would start a new page.
+        assertEquals(1.25f, store().pages.value.single().zoom ?: 0f, 0.0001f)
+    }
+
+    @Test
+    fun aPageFromBeforeStoredZoomsStillLoads() {
+        val raw = """[{"id":"a","url":"https://a.example/","title":"A","keptAt":1,"lastUsedAt":1}]"""
+        val page = OpenPagesStore.decode(raw).single()
+        assertEquals("https://a.example/", page.url)
+        assertEquals("A", page.title)
+        // No zoom of its own: the reader's setting starts it, as a new page.
+        assertNull(page.zoom)
+    }
+
+    @Test
     fun thePageOnScreenLastIsTheOneToReopen() {
         val pages = store()
         val first = pages.open(a)

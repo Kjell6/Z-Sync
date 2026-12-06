@@ -35,6 +35,13 @@ data class OpenPage(
      * stays like any other.
      */
     val privateProfile: String? = null,
+    /**
+     * The page's own zoom, 1.0 = 100%. A page keeps it for its lifetime, so it
+     * is saved with the page and read back on a restart. Null for a page from
+     * a build that stored only the Settings level: it starts at the reader's
+     * setting, as a new page does.
+     */
+    val zoom: Float? = null,
 ) {
     val isKept: Boolean get() = keptAt != null
     val isPrivate: Boolean get() = privateProfile != null
@@ -234,6 +241,21 @@ class OpenPagesStore(
         val current = page(id) ?: return
         val next = current.copy(url = url.ifEmpty { current.url }, title = title.ifBlank { current.title })
         if (next == current) return
+        if (current.isKept) {
+            change { pages -> pages.map { if (it.id == id) next else it } }
+        } else {
+            _pages.value = _pages.value.map { if (it.id == id) next else it }
+        }
+    }
+
+    /**
+     * The page's own zoom changed, or is set as the page is made. It stays with
+     * the page: a kept page writes it out at once, so a restart brings it back.
+     */
+    fun updateZoom(id: String, zoom: Float) {
+        val current = page(id) ?: return
+        if (current.zoom == zoom) return
+        val next = current.copy(zoom = zoom)
         if (current.isKept) {
             change { pages -> pages.map { if (it.id == id) next else it } }
         } else {
@@ -469,15 +491,17 @@ class OpenPagesStore(
         internal fun encode(pages: List<OpenPage>): String {
             val array = JSONArray()
             for (page in pages) {
-                array.put(
-                    JSONObject()
-                        .put("id", page.id)
-                        .put("url", page.url)
-                        .put("title", page.title)
-                        .put("keptAt", page.keptAt)
-                        .put("lastUsedAt", page.lastUsedAt)
-                        .put("privateProfile", page.privateProfile),
-                )
+                val item = JSONObject()
+                    .put("id", page.id)
+                    .put("url", page.url)
+                    .put("title", page.title)
+                    .put("keptAt", page.keptAt)
+                    .put("lastUsedAt", page.lastUsedAt)
+                    .put("privateProfile", page.privateProfile)
+                // Absent for a page that never had one of its own: it starts
+                // at the reader's Settings level when it comes back.
+                page.zoom?.let { item.put("zoom", it) }
+                array.put(item)
             }
             return array.toString()
         }
@@ -503,6 +527,13 @@ class OpenPagesStore(
                     privateProfile = item.optString("privateProfile").ifEmpty {
                         // Written before each private page had a profile of its own.
                         if (item.optBoolean("isPrivate")) "private-" + item.getString("id") else null
+                    },
+                    // Written before pages kept a zoom of their own: there is
+                    // none to restore, so the reader's setting starts it.
+                    zoom = if (item.has("zoom") && !item.isNull("zoom")) {
+                        item.optDouble("zoom").takeIf { !it.isNaN() }?.toFloat()
+                    } else {
+                        null
                     },
                 )
             }

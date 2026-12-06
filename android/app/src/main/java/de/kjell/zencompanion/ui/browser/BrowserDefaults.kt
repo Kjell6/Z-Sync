@@ -1,7 +1,6 @@
 package de.kjell.zencompanion.ui.browser
 
 import de.kjell.zencompanion.data.BrowserSettings
-import kotlin.math.abs
 
 /**
  * The browser display choices stored in Settings, resolved into what a page
@@ -46,11 +45,11 @@ object BrowserDefaults {
         )
 
     /**
-     * The zoom a page moves to when the global level changes from [previous]
-     * to [next], or null when the page keeps its own. Only a page still sitting
-     * on the old global level was following it; a page the reader zoomed from
-     * its own menu has an override to keep.
+     * The zoom a page opens at: its own when it has one, the Settings level for
+     * a page that never had one. The global Page zoom starts a new page only —
+     * it never retargets a page already open, and a kept page brings its own
+     * zoom back with it after a restart.
      */
-    fun pageZoomFollowing(previous: Float, next: Float, page: Float): Float? =
-        if (abs(page - previous) <= 0.001f) next else null
+    fun pageZoom(savedZoom: Float?, settingsZoom: Float): Float =
+        (savedZoom ?: settingsZoom).coerceIn(minZoomPercent / 100f, maxZoomPercent / 100f)
 }

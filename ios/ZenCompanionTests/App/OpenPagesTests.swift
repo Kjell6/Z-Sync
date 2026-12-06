@@ -44,20 +44,14 @@ final class OpenPagesTests: XCTestCase {
         return file
     }
 
-    private func choosing() -> FakePreferences {
-        let preferences = FakePreferences()
-        preferences.setBool(true, PreferenceKeys.keepOnlyChosenPages, scope: .standard)
-        return preferences
-    }
-
     // MARK: - Like any browser
 
     func testKeptPageLosesItsWayBackWhenItsOpenerGoesWithTheBrowser() {
-        let pages = store(preferences: choosing())
-        let opener = pages.open(url: a, title: "A")
+        let pages = store()
+        let opener = pages.open(url: a, title: "A", openedFromSpace: true)
         let linked = pages.open(url: b, title: "B")
         linked.openerID = opener.id
-        pages.toggleKeep(linked.id)
+        pages.pageDidFinishLoading(linked.model)
 
         pages.endBrowserSession()
 
@@ -73,16 +67,6 @@ final class OpenPagesTests: XCTestCase {
         pages.pageDidFinishLoading(loaded.model)
 
         XCTAssertEqual(store(directory: directory).pages.map(\.url), [a])
-    }
-
-    func testLoadedPageIsNotSavedWhenOnlyChosenPagesStay() {
-        let directory = tempDirectory()
-        let pages = store(directory: directory, preferences: choosing())
-        let loaded = pages.open(url: a, title: "A")
-
-        pages.pageDidFinishLoading(loaded.model)
-
-        XCTAssertTrue(store(directory: directory).pages.isEmpty)
     }
 
     func testPagesStayWhenTheBrowserCloses() {
@@ -157,79 +141,28 @@ final class OpenPagesTests: XCTestCase {
         XCTAssertEqual(pages.pages.map(\.id), [page.id])
     }
 
-    // MARK: - Keep only chosen pages
-
-    func testOnlyChosenPagesStay() {
-        let pages = store(preferences: choosing())
-        let kept = pages.open(url: a)
-        pages.open(url: b)
-        pages.toggleKeep(kept.id)
-
-        pages.endBrowserSession()
-
-        XCTAssertEqual(pages.pages.map(\.id), [kept.id])
-    }
-
-    func testChosenPagesSurviveARestartAndOthersDoNot() {
-        let directory = tempDirectory()
-        let preferences = choosing()
-        let pages = store(directory: directory, preferences: preferences)
-        let kept = pages.open(url: a, title: "A")
-        pages.open(url: b, title: "B")
-        pages.toggleKeep(kept.id)
-
-        let reopened = store(directory: directory, preferences: preferences)
-
-        XCTAssertEqual(reopened.pages.map(\.id), [kept.id])
-        XCTAssertEqual(reopened.pages.first?.url, a)
-        XCTAssertEqual(reopened.pages.first?.model.pageTitle, "A")
-        XCTAssertNil(reopened.activeID)
-    }
-
-    func testTappingKeptAgainLetsThePageGo() {
-        let directory = tempDirectory()
-        let preferences = choosing()
-        let pages = store(directory: directory, preferences: preferences)
-        let page = pages.open(url: a)
-        pages.toggleKeep(page.id)
-        pages.toggleKeep(page.id)
-
-        XCTAssertFalse(page.isKept)
-        XCTAssertTrue(store(directory: directory, preferences: preferences).pages.isEmpty)
-    }
-
-    func testANewPageCannotBeKept() {
-        let pages = store(preferences: choosing())
-        let page = pages.open(url: nil)
-        XCTAssertFalse(pages.canKeep(page))
-        pages.toggleKeep(page.id)
-        XCTAssertFalse(page.isKept)
-    }
+    // MARK: - What stays
 
     func testLeavePolicy() {
         func action(
             isKept: Bool = false,
-            keepEvery: Bool = true,
             url: URL? = URL(string: "https://a.example/"),
             failed: Bool = false,
             pinned: Bool = false,
-            released: Bool = false,
             fromSpace: Bool = false,
             browsedAway: Bool = false
         ) -> LeaveAction {
             KeptPagesPolicy.onLeave(
-                isKept: isKept, keepEveryPage: keepEvery, url: url, failed: failed, pinnedHere: pinned,
-                releasedHere: released, openedFromSpace: fromSpace, browsedAway: browsedAway
+                isKept: isKept, url: url, failed: failed, pinnedHere: pinned,
+                openedFromSpace: fromSpace, browsedAway: browsedAway
             )
         }
-        XCTAssertEqual(action(isKept: true, keepEvery: false), .update)
-        XCTAssertEqual(action(keepEvery: false), .discard)
+        XCTAssertEqual(action(isKept: true), .update)
         XCTAssertEqual(action(), .keep)
         XCTAssertEqual(action(url: URL(string: "about:blank")), .discard)
         XCTAssertEqual(action(url: nil), .discard)
         XCTAssertEqual(action(failed: true), .discard)
         XCTAssertEqual(action(pinned: true), .discard)
-        XCTAssertEqual(action(released: true), .discard)
         XCTAssertEqual(action(fromSpace: true), .discard)
         XCTAssertEqual(action(fromSpace: true, browsedAway: true), .keep)
     }
@@ -291,7 +224,7 @@ final class OpenPagesTests: XCTestCase {
         let first = pages.open(url: a)
         let second = pages.open(url: b)
         let third = pages.open(url: c)
-        [first, second, third].forEach { pages.toggleKeep($0.id) }
+        pages.saveStayingPages()
 
         pages.move(first.id, onto: third.id)
         XCTAssertEqual(pages.pages.map(\.id), [second.id, third.id, first.id])
@@ -355,7 +288,7 @@ final class OpenPagesTests: XCTestCase {
         let directory = tempDirectory()
         let pages = store(directory: directory)
         let page = pages.open(url: a)
-        pages.toggleKeep(page.id)
+        pages.pageDidFinishLoading(page.model)
 
         pages.pageWasPinned(page.model, url: a)
 
@@ -366,7 +299,7 @@ final class OpenPagesTests: XCTestCase {
     func testAPinOfAnEarlierAddressLeavesAMovedPageKept() {
         let pages = store()
         let page = pages.open(url: a)
-        pages.toggleKeep(page.id)
+        pages.pageDidFinishLoading(page.model)
         page.model.updateCurrentURL(b)
 
         pages.pageWasPinned(page.model, url: a)
@@ -448,8 +381,7 @@ final class OpenPagesTests: XCTestCase {
         var clock = Date(timeIntervalSince1970: 1_000_000)
         let directory = tempDirectory()
         let pages = store(directory: directory, preferences: preferences, now: { clock })
-        let old = pages.open(url: a)
-        pages.toggleKeep(old.id)
+        _ = pages.open(url: a)
         pages.endBrowserSession()
 
         clock += 86_400 - 1
@@ -468,7 +400,7 @@ final class OpenPagesTests: XCTestCase {
         var clock = Date(timeIntervalSince1970: 1_000_000)
         let pages = store(preferences: preferences, now: { clock })
         let page = pages.open(url: a)
-        pages.toggleKeep(page.id)
+        pages.pageDidFinishLoading(page.model)
 
         clock += 10 * 86_400
         pages.closeExpired()
@@ -493,8 +425,7 @@ final class OpenPagesTests: XCTestCase {
     func testCloseAllLeavesNothingOnDisk() {
         let directory = tempDirectory()
         let pages = store(directory: directory)
-        let page = pages.open(url: a)
-        pages.toggleKeep(page.id)
+        _ = pages.open(url: a)
 
         pages.closeAll()
 
@@ -618,22 +549,10 @@ final class OpenPagesTests: XCTestCase {
         XCTAssertEqual(store(directory: directory).pages.map(\.url), [a], "And it is saved as such")
     }
 
-    func testSavingStayingPagesKeepsNothingWhenOnlyChosenPagesStay() {
-        let directory = tempDirectory()
-        let pages = store(directory: directory, preferences: choosing())
-        let page = pages.open(url: a, title: "A")
-
-        pages.saveStayingPages()
-
-        XCTAssertEqual(pages.activeID, page.id)
-        XCTAssertFalse(page.isKept)
-        XCTAssertTrue(store(directory: directory).pages.isEmpty)
-    }
-
     /// A private link preview shares its opener's store: the store is in use
     /// while the preview is up, and goes with the preview.
     func testAPrivatePreviewKeepsItsStoreUntilItEnds() {
-        let pages = store(preferences: choosing())
+        let pages = store()
         let opener = pages.open(url: a)
         let id = UUID()
         opener.model.makePrivate(id)
@@ -644,7 +563,7 @@ final class OpenPagesTests: XCTestCase {
         XCTAssertEqual(pages.peek?.privateDataID, id, "The preview shares the opener's store")
 
         // The opener closes while the card is up: its store is still needed.
-        pages.endBrowserSession()
+        pages.close(opener.id)
         XCTAssertTrue(pages.pages.isEmpty)
         XCTAssertTrue(PrivateBrowsing.holds(id))
 

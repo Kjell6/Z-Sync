@@ -749,18 +749,6 @@ struct OpenPagesOverview: View {
     /// the choice the browser's Pin offers.
     @ViewBuilder
     private func menu(for page: OpenPage) -> some View {
-        if pages.keepsOnlyChosenPages, pages.canKeep(page) {
-            Button {
-                pages.toggleKeep(page.id)
-            } label: {
-                Label {
-                    Text(page.isKept ? "browser.kept" : "browser.keep_page")
-                } icon: {
-                    Image(systemName: page.isKept ? "bookmark.fill" : "bookmark")
-                }
-            }
-        }
-
         if let url = page.url {
             if !spaces.isEmpty {
                 Menu {

@@ -38,12 +38,6 @@ final class ClosedPagesRecordingTests: XCTestCase {
         )
     }
 
-    private func choosing() -> FakePreferences {
-        let preferences = FakePreferences()
-        preferences.setBool(true, PreferenceKeys.keepOnlyChosenPages, scope: .standard)
-        return preferences
-    }
-
     // MARK: - What the reader closed
 
     func testClosingAPageFromTheMenuRemembersIt() {
@@ -109,7 +103,7 @@ final class ClosedPagesRecordingTests: XCTestCase {
         let closed = closedStore()
         let pages = store(closedPages: closed)
         let kept = pages.open(url: a, title: "A")
-        pages.toggleKeep(kept.id)
+        pages.pageDidFinishLoading(kept.model)
         _ = pages.open(url: b, title: "B")
 
         pages.pageWasPinned(kept.model, url: a)
@@ -126,8 +120,7 @@ final class ClosedPagesRecordingTests: XCTestCase {
         preferences.setString(KeptPageLifetime.day.rawValue, PreferenceKeys.keptPageLifetime, scope: .standard)
         var clock = Date(timeIntervalSince1970: 1_000_000)
         let pages = store(preferences: preferences, now: { clock }, closedPages: closed)
-        let page = pages.open(url: a, title: "A")
-        pages.toggleKeep(page.id)
+        _ = pages.open(url: a, title: "A")
         pages.endBrowserSession()
 
         clock += 86_400
@@ -136,19 +129,6 @@ final class ClosedPagesRecordingTests: XCTestCase {
         XCTAssertTrue(pages.pages.isEmpty)
         XCTAssertEqual(closed.entries.map(\.url), ["https://a.example/"])
         XCTAssertEqual(closed.entries.map(\.reason), [.automatic])
-    }
-
-    func testAPageTheBrowserLetsGoOfAtTheEndIsRememberedAsAutomatic() {
-        let closed = closedStore()
-        let pages = store(preferences: choosing(), closedPages: closed)
-        pages.open(url: a, title: "A")
-        pages.open(url: b, title: "B")
-
-        pages.endBrowserSession()
-
-        XCTAssertTrue(pages.pages.isEmpty)
-        XCTAssertEqual(closed.entries.map(\.url), ["https://b.example/", "https://a.example/"])
-        XCTAssertEqual(closed.entries.map(\.reason), [.automatic, .automatic])
     }
 
     func testAPageThatStaysIsNotRemembered() {

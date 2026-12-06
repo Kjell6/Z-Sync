@@ -5,15 +5,18 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import de.kjell.zencompanion.data.AccountStore
 import de.kjell.zencompanion.data.AppEvents
+import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.DemoCatalog
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.LaunchDestination
+import de.kjell.zencompanion.data.OpenPagesStore
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SnapshotCache
+import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.data.WhatsNewRepository
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.ReceivedTab
@@ -207,14 +210,20 @@ class AppViewModelTests {
         val pages = BrowserPages.shared(context, repository)
         val address = "https://sign-out-keeps.example/page"
         val page = pages.open(address, "Kept")
-        pages.toggleKeep(page.id)
+        // The browser leaves: the page is stored, not only held in memory.
+        pages.saveStayingPages()
         BrowserHistory.record(address, "Kept")
 
         try {
             vm.signOut()
 
             assertTrue(BrowserHistory.visits.value.any { it.url == address })
-            assertEquals(listOf(page.id), pages.store.pages.value.map { it.id })
+            val stored = pages.store.page(page.id)
+            assertEquals(page.id, stored?.id)
+            assertTrue(stored?.isKept == true)
+            // And a restart reads it back from disk.
+            val reopened = OpenPagesStore(File(context.noBackupFilesDir, "open_pages"))
+            assertEquals(listOf(page.id), reopened.pages.value.map { it.id })
         } finally {
             pages.closeAll()
             BrowserHistory.clear()
@@ -1132,10 +1141,6 @@ private class FakePreferencesRepository : PreferencesRepository {
 
     override fun setSpacesFullScreen(enabled: Boolean) {
         state = state.copy(spacesFullScreen = enabled)
-    }
-
-    override fun setKeepOnlyChosenPages(enabled: Boolean) {
-        state = state.copy(keepOnlyChosenPages = enabled)
     }
 
     override fun setPeekSpaceTabs(enabled: Boolean) {

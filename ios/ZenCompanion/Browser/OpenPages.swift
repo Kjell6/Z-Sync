@@ -22,8 +22,8 @@ protocol MiniBrowserPageHost: AnyObject {
 }
 
 /// One page open on this phone. Pages stay open like in any browser, and on
-/// disk, until they are closed; with "Keep only chosen pages" on, only those the
-/// user keeps do. Neither kind ever enters Zen's data.
+/// disk, until they are closed or reach the chosen lifetime. They never enter
+/// Zen's data.
 @MainActor
 @Observable
 final class OpenPage: Identifiable {
@@ -44,8 +44,6 @@ final class OpenPage: Identifiable {
     @ObservationIgnored var shotGeneration = 0
     /// True when `shot` is the picture on disk, so letting go of it loses nothing.
     @ObservationIgnored var shotStored = false
-    /// The user stopped keeping this page, so it goes with the browser.
-    @ObservationIgnored var released = false
     /// WebKit's history blob while the page has no web view.
     @ObservationIgnored var history: Any?
 
@@ -124,26 +122,21 @@ enum EmptyAddressEnding: Equatable {
 }
 
 enum KeptPagesPolicy {
-    /// A kept page stays and takes its latest address. Any other page stays too,
-    /// unless "Keep only chosen pages" is on. Even then a page is not kept
-    /// when there is nothing worth reopening (no web address, a failed load),
-    /// when it was just pinned into a space, when the user stopped keeping it
-    /// during this visit, or when it is a space's tab that was opened and left
-    /// without browsing away from it.
+    /// Any page stays, and a kept one takes its latest address. A page is not
+    /// kept when there is nothing worth reopening (no web address, a failed
+    /// load), when it was just pinned into a space, or when it is a space's
+    /// tab that was opened and left without browsing away from it.
     static func onLeave(
         isKept: Bool,
-        keepEveryPage: Bool,
         url: URL?,
         failed: Bool,
         pinnedHere: Bool,
-        releasedHere: Bool,
         openedFromSpace: Bool,
         browsedAway: Bool
     ) -> LeaveAction {
         if isKept { return .update }
-        guard keepEveryPage else { return .discard }
         guard let scheme = url?.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return .discard }
-        if failed || pinnedHere || releasedHere { return .discard }
+        if failed || pinnedHere { return .discard }
         if openedFromSpace && !browsedAway { return .discard }
         return .keep
     }
@@ -159,12 +152,13 @@ enum PeekOrigin {
 /// Every page open on this phone, the one on screen and what stays on disk.
 ///
 /// The pages live here and not in the browser view, so they outlast it, the way
-/// tabs outlast a browser window. Pages that were never saved to stay go when
-/// the browser closes, and the setting decides which ones those are. Only the most
-/// recently used pages hold a web view; the others sleep with their history and
-/// wake when they are shown. Kept pages live in Application Support as one JSON
-/// file plus a picture and a history file per page. They belong to the phone
-/// and not to the account, so signing out keeps them.
+/// tabs outlast a browser window. Pages stay when the browser closes, unless
+/// there is nothing worth reopening, and they close by themselves once the
+/// chosen lifetime passes. Only the most recently used pages hold a web view;
+/// the others sleep with their history and wake when they are shown. Kept pages
+/// live in Application Support as one JSON file plus a picture and a history
+/// file per page. They belong to the phone and not to the account, so signing
+/// out keeps them.
 @MainActor
 @Observable
 final class OpenPagesStore: MiniBrowserPageHost {
@@ -314,18 +308,6 @@ final class OpenPagesStore: MiniBrowserPageHost {
     func releaseSwitchingOrder() {
         switchingRelease?.cancel()
         switchingOrder = nil
-    }
-
-    /// Keeping a page is a choice only with "Keep only chosen pages" on; the
-    /// Keep controls exist for that mode alone.
-    var keepsOnlyChosenPages: Bool {
-        preferences.bool(PreferenceKeys.keepOnlyChosenPages, scope: .standard)
-    }
-
-    func canKeep(_ page: OpenPage) -> Bool {
-        if page.isKept { return true }
-        guard page.model.pageError == nil else { return false }
-        return Self.isWebAddress(page.url)
     }
 
     // MARK: - Opening and switching
@@ -611,18 +593,6 @@ final class OpenPagesStore: MiniBrowserPageHost {
         )
     }
 
-    /// A page the browser does not carry into its next session: "Keep only
-    /// chosen pages" let go of it, or there was nothing worth reopening. A page
-    /// that moved into a space has not closed, so it is left out.
-    private func recordDiscarded(_ page: OpenPage) {
-        let model = page.model
-        guard !PageTitle.sameDocument(model.pinnedURL, page.url) else { return }
-        let browsedAway = model.webView?.canGoBack ?? model.sleptWithBackHistory
-        guard !(page.openedFromSpace && !browsedAway) else { return }
-        guard model.pageError == nil else { return }
-        recordClosed(page, reason: .automatic)
-    }
-
     /// Pages that stay let go of their web views; the others go.
     func endBrowserSession() {
         let onScreen = activeID
@@ -634,7 +604,6 @@ final class OpenPagesStore: MiniBrowserPageHost {
             if page.id == onScreen { page.lastUsedAt = now() }
             saveIfItStays(page)
             guard page.isKept else {
-                recordDiscarded(page)
                 page.model.sleep()
                 removeFiles(of: page)
                 continue
@@ -671,30 +640,16 @@ final class OpenPagesStore: MiniBrowserPageHost {
 
     // MARK: - Keeping
 
-    /// Keep Page / Kept. Tapping again lets the page go with the browser.
-    func toggleKeep(_ id: String) {
-        guard let page = page(id) else { return }
-        if page.isKept {
-            release(page)
-            AppServices.haptics.selectionChanged()
-        } else if canKeep(page) {
-            keep(page)
-            AppServices.haptics.pinSucceeded()
-        }
-    }
-
     private func keep(_ page: OpenPage) {
         guard !page.isKept else { return }
         page.keptAt = now()
-        page.released = false
         if let shot = page.shot { writeShot(shot, of: page) }
         saveHistory(of: page)
         persist()
     }
 
-    private func release(_ page: OpenPage, byUser: Bool = true) {
+    private func release(_ page: OpenPage) {
         page.keptAt = nil
-        if byUser { page.released = true }
         restoreShot(of: page)
         removeFiles(of: page)
         persist()
@@ -728,11 +683,9 @@ final class OpenPagesStore: MiniBrowserPageHost {
         let model = page.model
         let action = KeptPagesPolicy.onLeave(
             isKept: page.isKept,
-            keepEveryPage: !keepsOnlyChosenPages,
             url: page.url,
             failed: model.pageError != nil,
             pinnedHere: PageTitle.sameDocument(model.pinnedURL, page.url),
-            releasedHere: page.released,
             openedFromSpace: page.openedFromSpace,
             browsedAway: model.webView?.canGoBack ?? model.sleptWithBackHistory
         )
@@ -813,7 +766,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         guard PageTitle.sameDocument(url, page.url) else { return }
         if page.id == activeID {
             // Still on screen; it stays if the user browses on from here.
-            release(page, byUser: false)
+            release(page)
         } else {
             discardWithoutRecord(page.id)
         }
@@ -1029,10 +982,5 @@ final class OpenPagesStore: MiniBrowserPageHost {
         // has nothing to reopen and goes.
         let saved = (try? JSONDecoder().decode([SavedPage].self, from: data)) ?? []
         return saved.filter { $0.url != nil }
-    }
-
-    private static func isWebAddress(_ url: URL?) -> Bool {
-        guard let scheme = url?.scheme?.lowercased() else { return false }
-        return scheme == "http" || scheme == "https"
     }
 }

@@ -986,19 +986,13 @@ private fun OpenPageCard(
                     },
             )
         }
-        val pageFailed = session?.viewModel?.state?.collectAsState()?.value?.pageError != null
         PageCardMenu(
             expanded = menuOpen,
             page = page,
-            canKeep = pages.keepsOnlyChosenPages() && pages.store.canKeep(page, pageFailed),
             spaces = spaces,
             canPin = canPin,
             pinsIntoFolders = pinsIntoFolders,
             onDismiss = onMenuDismiss,
-            onToggleKeep = {
-                onMenuDismiss()
-                session?.let { pages.toggleKeep(it.id) }
-            },
             onPin = { destination ->
                 onMenuDismiss()
                 onPin(destination)
@@ -1096,12 +1090,10 @@ private fun OpenPageShot(page: OpenPage, session: PageSession?, surface: Color) 
 private fun PageCardMenu(
     expanded: Boolean,
     page: OpenPage,
-    canKeep: Boolean,
     spaces: List<ZenSpaces.ZenSpace>,
     canPin: Boolean,
     pinsIntoFolders: Boolean,
     onDismiss: () -> Unit,
-    onToggleKeep: () -> Unit,
     onPin: (PinDestination) -> Unit,
     onCopy: () -> Unit,
     onShare: () -> Unit,
@@ -1141,33 +1133,12 @@ private fun PageCardMenu(
         }
         val hasUrl = page.url.isNotEmpty()
         val showsPin = hasUrl && canPin
-        val actionCount = (if (canKeep) 1 else 0) + (if (showsPin) 1 else 0) + (if (hasUrl) 2 else 0)
+        val actionCount = (if (showsPin) 1 else 0) + (if (hasUrl) 2 else 0)
         if (actionCount > 0) {
-            val keepIndex = if (canKeep) 0 else -1
-            val pinIndex = if (canKeep) 1 else 0
-            val copyIndex = if (showsPin) pinIndex + 1 else pinIndex
+            val pinIndex = 0
+            val copyIndex = if (showsPin) 1 else 0
             val shareIndex = copyIndex + 1
             ZenMenuGroup(index = 0, count = 2) {
-                if (canKeep) {
-                    ZenMenuItem(
-                        text = {
-                            Text(
-                                stringResource(
-                                    if (page.isKept) R.string.browser_kept else R.string.browser_keep_page,
-                                ),
-                            )
-                        },
-                        onClick = onToggleKeep,
-                        index = keepIndex,
-                        count = actionCount,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (page.isKept) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
-                                contentDescription = null,
-                            )
-                        },
-                    )
-                }
                 if (showsPin) {
                     ZenMenuItem(
                         text = { Text(stringResource(R.string.kept_pin_to_space)) },

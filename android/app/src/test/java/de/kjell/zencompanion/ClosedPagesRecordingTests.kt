@@ -113,7 +113,7 @@ class ClosedPagesRecordingTests {
     fun aPagePinnedIntoASpaceHasNotClosed() {
         val pages = store()
         val kept = pages.open(a, "A")
-        pages.toggleKeep(kept.id, failed = false)
+        pages.promote(kept.id) { exit }
         pages.open(b, "B")
 
         pages.pinned(kept.id, a, ::sameDocument)
@@ -128,8 +128,7 @@ class ClosedPagesRecordingTests {
     fun aPageThatRunsOutOfItsLifetimeIsRememberedAsAutomatic() {
         val pages = store()
         val page = pages.open(a, "A")
-        pages.toggleKeep(page.id, failed = false)
-        pages.endSession(keepEveryPage = true) { exit }
+        pages.endSession { exit }
 
         clock += 86_400_000L
         pages.closeExpired(KeptPageLifetime.DAY)
@@ -141,17 +140,15 @@ class ClosedPagesRecordingTests {
     }
 
     @Test
-    fun aPageTheBrowserLetsGoOfAtTheEndIsRememberedAsAutomatic() {
+    fun aPageThatNeverLoadedIsLetGoAtTheEndWithoutAnEntry() {
         val pages = store()
+        pages.open("")
         pages.open(a, "A")
-        pages.open(b, "B")
 
-        pages.endSession(keepEveryPage = false) { exit }
+        pages.endSession { exit }
 
-        assertTrue(pages.pages.value.isEmpty())
-        val entries = ClosedPages.entries.value
-        assertEquals(listOf("https://b.example/", "https://a.example/"), entries.map { it.url })
-        assertEquals(listOf(ClosedPageReason.AUTOMATIC, ClosedPageReason.AUTOMATIC), entries.map { it.reason })
+        assertEquals("The page that loaded stays", 1, pages.pages.value.size)
+        assertTrue("A new tab nothing was loaded in has not closed", ClosedPages.entries.value.isEmpty())
     }
 
     @Test
@@ -159,7 +156,7 @@ class ClosedPagesRecordingTests {
         val pages = store()
         pages.open(a, "A")
 
-        pages.endSession(keepEveryPage = true) { exit }
+        pages.endSession { exit }
 
         assertEquals("Every page stays by default", 1, pages.pages.value.size)
         assertTrue(ClosedPages.entries.value.isEmpty())

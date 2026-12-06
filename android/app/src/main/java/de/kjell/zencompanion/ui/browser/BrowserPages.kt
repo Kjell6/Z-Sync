@@ -779,22 +779,6 @@ class BrowserPages(
         syncActive()
     }
 
-    fun toggleKeep(id: String) {
-        val session = sessions[id] ?: return
-        // Letting go deletes the page's files: what it had there stays in memory.
-        if (store.page(id)?.isKept == true) {
-            loadHistory(session)
-            restoreShot(session)
-        }
-        store.toggleKeep(id, failed = session.viewModel.state.value.pageError != null)
-        if (store.page(id)?.isKept == true) {
-            saveHistory(session)
-            capture(session)
-        } else {
-            holdReleasedShot(session)
-        }
-    }
-
     /** Back on a page a link opened, with no history left in it. */
     fun canReturnToOpener(id: String): Boolean = store.page(id)?.openerId != null
 
@@ -836,7 +820,7 @@ class BrowserPages(
             saveHistory(it)
             it.webView?.pausePage()
         }
-        store.endSession(keepEveryPage(), ::exit)
+        store.endSession(::exit)
         // Kept pages let go of their WebViews; the history is saved on release.
         live.clear()
         recent.clear()
@@ -854,12 +838,12 @@ class BrowserPages(
             it.viewModel.commitPendingPinSave()
             saveHistory(it)
         }
-        store.promote(keepEveryPage(), ::exit)
+        store.promote(::exit)
     }
 
     /** A page that stays is saved now: the app can end without saying so. */
     fun pageLoaded(session: PageSession) {
-        store.promote(session.id, keepEveryPage(), ::exit)
+        store.promote(session.id, ::exit)
         saveHistory(session)
         recordVisit(session)
     }
@@ -891,7 +875,7 @@ class BrowserPages(
 
     /** The app went to the background and may not come back. */
     fun appWentToBackground() {
-        store.promote(keepEveryPage(), ::exit)
+        store.promote(::exit)
         store.markActiveUsed()
         BrowserHistory.saveNow()
         sessions.values.forEach(::saveHistory)
@@ -901,11 +885,6 @@ class BrowserPages(
     fun closeExpired() {
         store.closeExpired(BrowserSettings.getKeptPageLifetime(context))
     }
-
-    private fun keepEveryPage(): Boolean = !keepsOnlyChosenPages()
-
-    /** Keeping a page is a choice only in this mode; the Keep controls exist for it alone. */
-    fun keepsOnlyChosenPages(): Boolean = BrowserSettings.getKeepOnlyChosenPages(context)
 
     fun lifetime(): KeptPageLifetime = BrowserSettings.getKeptPageLifetime(context)
 
@@ -1050,7 +1029,7 @@ class BrowserPages(
         shotBitmaps.keys.retainAll(sessions.keys)
     }
 
-    /** A page let go of keeping has lost its file: its picture waits here in case it is kept again. */
+    /** A page pinned into a space has lost its file: its picture waits here in case it stays again. */
     private fun holdReleasedShot(session: PageSession) {
         if (store.page(session.id)?.isKept == true || session.id in shotBitmaps) return
         val shot = session.shot ?: return
@@ -1087,23 +1066,6 @@ class BrowserPages(
                 }
             }
         }
-    }
-
-    /**
-     * Reads a kept page's picture back from its file. Letting go of the page
-     * deletes that file, and a card far from the deck's focus has already
-     * dropped the picture, so it must be here before that happens. One small
-     * JPEG, read on the spot for a rare action the reader started.
-     */
-    private fun restoreShot(session: PageSession) {
-        if (session.shot != null) return
-        val file = store.snapshotFile(session.id)
-        if (!file.exists()) return
-        // Pictures are opaque: 565 needs half the memory at the same size.
-        val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
-        val image = runCatching { BitmapFactory.decodeFile(file.path, options) }.getOrNull() ?: return
-        session.shot = image.asImageBitmap()
-        session.shotStored = false
     }
 
     /** Loads the stored picture of a page that has none in memory. */

@@ -186,8 +186,6 @@ data class PreferencesState(
     val launchDestination: LaunchDestination = LaunchDestination.TABS,
     /** The spaces open over the whole width, with a handle at the start edge to go back. */
     val spacesFullScreen: Boolean = false,
-    /** Only the pages the user keeps stay open. */
-    val keepOnlyChosenPages: Boolean = false,
     /** A tab tapped in a space floats over the spaces as a preview card. */
     val peekSpaceTabs: Boolean = false,
     /** How long an open page stays once it was last used. */
@@ -234,17 +232,20 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
     override fun load(): PreferencesState = PreferencesState(
         searchEngine = SearchEngines.resolve(context),
         customSearchEngines = SearchEngines.custom(context),
-        alwaysOpenExternally = BrowserSettings.get(context),
+        openSpaceLinksExternally = BrowserSettings.getOpenSpaceLinksExternally(context),
         essentialsColumns = BrowserSettings.getEssentialsColumns(context),
         saveKind = BrowserSettings.getSaveKind(context),
         launchDestination = BrowserSettings.getLaunchDestination(context),
         spacesFullScreen = BrowserSettings.getSpacesFullScreen(context),
-        keepOnlyChosenPages = BrowserSettings.getKeepOnlyChosenPages(context),
         peekSpaceTabs = BrowserSettings.getPeekSpaceTabs(context),
         keptPageLifetime = BrowserSettings.getKeptPageLifetime(context),
         forceDark = BrowserSettings.getForceDark(context),
         forceDarkSchedule = BrowserSettings.getForceDarkSchedule(context),
-        browserMinimalMode = BrowserSettings.minimalMode(context),
+        controlsMode = BrowserSettings.getControlsMode(context),
+        tabLayout = BrowserSettings.getTabLayout(context),
+        pageZoom = BrowserSettings.getPageZoom(context),
+        requestDesktopSite = BrowserSettings.getRequestDesktopSite(context),
+        linkPreviews = BrowserSettings.getLinkPreviews(context),
     )
 
     override fun setSearchEngine(engine: SearchEngine) = SearchEngines.set(context, engine)
@@ -264,9 +265,6 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
 
     override fun setSpacesFullScreen(enabled: Boolean) =
         BrowserSettings.setSpacesFullScreen(context, enabled)
-
-    override fun setKeepOnlyChosenPages(enabled: Boolean) =
-        BrowserSettings.setKeepOnlyChosenPages(context, enabled)
 
     override fun setPeekSpaceTabs(enabled: Boolean) =
         BrowserSettings.setPeekSpaceTabs(context, enabled)
@@ -950,11 +948,6 @@ class AppViewModel(
     fun setSpacesFullScreen(enabled: Boolean) {
         preferencesRepository.setSpacesFullScreen(enabled)
         _preferences.value = _preferences.value.copy(spacesFullScreen = enabled)
-    }
-
-    fun setKeepOnlyChosenPages(enabled: Boolean) {
-        preferencesRepository.setKeepOnlyChosenPages(enabled)
-        _preferences.value = _preferences.value.copy(keepOnlyChosenPages = enabled)
     }
 
     fun setPeekSpaceTabs(enabled: Boolean) {

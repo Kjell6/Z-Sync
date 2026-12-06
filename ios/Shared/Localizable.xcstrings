@@ -3198,6 +3198,26 @@
         }
       }
     },
+    "browser.reload.hard": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hard Reload"
+          }
+        }
+      }
+    },
+    "browser.reload.without_blocking": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload without Blocking"
+          }
+        }
+      }
+    },
     "browser.translate.cancel": {
       "localizations": {
         "en": {

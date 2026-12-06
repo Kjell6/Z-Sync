@@ -800,6 +800,15 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 if model.isLoading { model.stopLoading() } else { model.reload() }
                 withAnimation(motion) { model.collapseMenu() }
             },
+            onHardReload: {
+                model.hardReload()
+                withAnimation(motion) { model.collapseMenu() }
+            },
+            onReloadWithoutBlocking: {
+                model.reloadWithoutBlocking()
+                withAnimation(motion) { model.collapseMenu() }
+            },
+            offersReloadWithoutBlocking: model.offersReloadWithoutBlocking,
             height: MiniBrowserChromeMetrics.menuNavBarHeight
         )
         // Inside the panel's inset, so the pill sits a little narrower than
@@ -1012,7 +1021,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
             } label: {
                 tileLabel(systemName: "square.and.arrow.up", title: "browser.share")
             }
-            .buttonStyle(CardPressStyle())
+            .buttonStyle(TilePressStyle())
             .accessibilityLabel(Text("browser.share"))
         } else {
             tileLabel(systemName: "square.and.arrow.up", title: "browser.share")
@@ -1030,7 +1039,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
         Button(action: action) {
             tileLabel(systemName: systemName, title: title)
         }
-        .buttonStyle(CardPressStyle())
+        .buttonStyle(TilePressStyle())
         .disabled(!enabled || model.effectiveURL == nil)
         .accessibilityLabel(Text(accessibility))
     }
@@ -1304,21 +1313,37 @@ private struct GlassPressStyle: ButtonStyle {
     }
 }
 
-/// Press feedback for a control with no surface of its own: a soft fill behind
-/// the glyph, so the touch target is visible on the bar.
+/// Press feedback for a control with no surface of its own: the glyph dims and
+/// shrinks a touch, without a fill of its own. A small rounded-square fill in
+/// the middle of the bar's capsule read as a second, wrong shape; on a glass
+/// bar the glyph answering the finger is enough.
 private struct GlyphPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
+        configuration.label.pressedFeedback(
+            isPressed: configuration.isPressed,
+            reduceMotion: reduceMotion
+        )
+    }
+}
+
+/// Press feedback for a tile that is its own card. The fill sits inside the
+/// tile's 20-pt continuous corner, so no rectangle shows behind the rounded
+/// tile, and the card brightens as one piece under the finger.
+private struct TilePressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.10 : 0))
-            )
-            .pressedFeedback(
-                isPressed: configuration.isPressed,
-                reduceMotion: reduceMotion
-            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.07 : 0))
+                    .allowsHitTesting(false)
+            }
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.98 : 1)
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 
@@ -1440,6 +1465,13 @@ struct BrowserNavigationControls: View {
     var onForward: () -> Void
     var onAddress: () -> Void
     var onReload: () -> Void
+    /// A long press on the reload opens the two reloads a tap does not offer:
+    /// past the cache, and past this site's blocking.
+    var onHardReload: () -> Void = {}
+    var onReloadWithoutBlocking: () -> Void = {}
+    /// Whether this site has blocking on, so the second reload has something
+    /// to lift. Hidden when it does not.
+    var offersReloadWithoutBlocking = false
     /// The row's height: the bar's own, or taller in the menu, where the
     /// buttons fill the row instead of sitting in a fixed slot.
     var height: CGFloat = MiniBrowserChromeMetrics.navBarHeight
@@ -1490,14 +1522,44 @@ struct BrowserNavigationControls: View {
             // where the reader is, while the eye gets the domain.
             .accessibilityLabel(Text(addressTitle))
 
-            iconButton(
-                systemName: isLoading ? "xmark" : "arrow.clockwise",
-                label: isLoading ? "browser.stop" : "browser.reload",
-                action: onReload
-            )
+            // A long press on the reload opens its two alternatives; a tap,
+            // the system's primary action, reloads as it always did. While a
+            // load runs the slot is Stop, a plain button with no menu.
+            if isLoading {
+                iconButton(systemName: "xmark", label: "browser.stop", action: onReload)
+            } else {
+                reloadMenu
+            }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoBack)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoForward)
+    }
+
+    /// Tap reloads, long press offers Hard Reload and Reload without Blocking.
+    /// The native menu keeps the usual iOS behaviour, so nothing has to time
+    /// the press by hand.
+    private var reloadMenu: some View {
+        Menu {
+            Button {
+                onHardReload()
+            } label: {
+                Label("browser.reload.hard", systemImage: "arrow.clockwise.circle")
+            }
+            if offersReloadWithoutBlocking {
+                Button {
+                    onReloadWithoutBlocking()
+                } label: {
+                    Label("browser.reload.without_blocking", systemImage: "shield.slash")
+                }
+            }
+        } label: {
+            glyphLabel(systemName: "arrow.clockwise")
+        } primaryAction: {
+            onReload()
+        }
+        .menuStyle(.button)
+        .buttonStyle(GlyphPressStyle())
+        .accessibilityLabel(Text("browser.reload"))
     }
 
     private func iconButton(
@@ -1506,17 +1568,21 @@ struct BrowserNavigationControls: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(ink.opacity(0.85))
-                .frame(width: 32, height: barHeight - 8)
-                // The glyph keeps its slot; the button around it takes the
-                // platform's least touch target, filling the bar's height.
-                .frame(minWidth: 44, minHeight: barHeight)
-                .contentShape(Rectangle())
+            glyphLabel(systemName: systemName)
         }
         .buttonStyle(GlyphPressStyle())
         .accessibilityLabel(Text(label))
+    }
+
+    /// One glyph in the bar's own slot: the platform's least touch target,
+    /// filling the bar's height.
+    private func glyphLabel(systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(ink.opacity(0.85))
+            .frame(width: 32, height: barHeight - 8)
+            .frame(minWidth: 44, minHeight: barHeight)
+            .contentShape(Rectangle())
     }
 }
 
@@ -1545,6 +1611,9 @@ struct BrowserNavigationBar: View {
     var onForward: () -> Void
     var onAddress: () -> Void
     var onReload: () -> Void
+    var onHardReload: () -> Void = {}
+    var onReloadWithoutBlocking: () -> Void = {}
+    var offersReloadWithoutBlocking = false
     /// The pill's height: the bar's own 44, or a touch taller as the page
     /// menu's last row in minimal mode, where the pill should read as its
     /// own row rather than a copy of the bar above.
@@ -1569,6 +1638,9 @@ struct BrowserNavigationBar: View {
             onForward: onForward,
             onAddress: onAddress,
             onReload: onReload,
+            onHardReload: onHardReload,
+            onReloadWithoutBlocking: onReloadWithoutBlocking,
+            offersReloadWithoutBlocking: offersReloadWithoutBlocking,
             height: height
         )
         .padding(.horizontal, BrowserNavigationControls.barPadding)
@@ -1690,7 +1762,10 @@ struct MiniBrowserTopBar: View {
                 },
                 onReload: {
                     if model.isLoading { model.stopLoading() } else { model.reload() }
-                }
+                },
+                onHardReload: { model.hardReload() },
+                onReloadWithoutBlocking: { model.reloadWithoutBlocking() },
+                offersReloadWithoutBlocking: model.offersReloadWithoutBlocking
             )
             .offset(x: barOffset)
             .background { peekBars }
@@ -2138,12 +2213,16 @@ private struct ScrollsWhenTall<Content: View>: View {
 
 /// A card or tile inside the page menu: a flat grey fill on a big continuous
 /// corner, with no rim, over the menu's glass. Site Settings is drawn by the
-/// same cards, so its groups use it too.
+/// same cards, so its groups use it too. The content is clipped to the card's
+/// shape, so a pressed row's fill follows the card's rounded ends instead of
+/// squaring them off.
 extension View {
     func menuCard(_ scheme: ColorScheme) -> some View {
-        background(
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return background(
             scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
-            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+            in: shape
         )
+        .clipShape(shape)
     }
 }

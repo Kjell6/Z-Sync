@@ -1046,6 +1046,38 @@ final class MiniBrowserModel {
         webView?.reload()
     }
 
+    /// The reload a long press offers: the page from the network, not from
+    /// WebKit's cache, so a site that changed shows it. Same scroll handling
+    /// as a plain reload.
+    func hardReload() {
+        if pageError != nil {
+            retryFailedLoad()
+            return
+        }
+        reloadScrollY = webView?.scrollView.contentOffset.y
+        webView?.reloadFromOrigin()
+    }
+
+    /// The other reload a long press offers: the page once without this host's
+    /// blocking. The bypass is the temporary one the menu used to offer — it
+    /// lasts until the reader leaves the page, where `prepareBlocking` turns
+    /// blocking back on.
+    func reloadWithoutBlocking() {
+        guard blockingHost != nil else { return }
+        originalPage = currentURL.map(Self.withoutFragment)
+        showingOriginal = true
+        reloadForBlocking()
+    }
+
+    /// Whether blocking is on for this page's host right now. Only then does
+    /// "Reload without Blocking" have something to lift, so the reload menu
+    /// only offers it then.
+    var offersReloadWithoutBlocking: Bool {
+        guard !showingOriginal, let host = blockingHost else { return false }
+        return blocker.settings.isOn(.ads, host: host)
+            || blocker.settings.isOn(.trackers, host: host)
+    }
+
     /// The page's top edge in the scroll view's offset. A top inset moves it
     /// below zero, so a literal 0 is not the top.
     private var topScrollY: CGFloat? {

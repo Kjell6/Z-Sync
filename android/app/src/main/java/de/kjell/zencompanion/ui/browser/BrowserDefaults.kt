@@ -46,13 +46,4 @@ object BrowserDefaults {
      */
     fun pageZoomFollowing(previous: Float, next: Float, page: Float): Float? =
         if (abs(page - previous) <= 0.001f) next else null
-
-    /**
-     * The "Request desktop site" a page moves to when the global default
-     * changes from [previous] to [next], or null when the page keeps its own:
-     * same rule as [pageZoomFollowing], for a page the reader toggled on its
-     * own.
-     */
-    fun desktopSiteFollowing(previous: Boolean, next: Boolean, page: Boolean): Boolean? =
-        if (page == previous) next else null
 }

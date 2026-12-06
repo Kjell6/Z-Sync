@@ -815,21 +815,9 @@ class MiniBrowserViewModel(
     }
 
     /**
-     * The Settings default changed from [previous] to [next]: a page still on
-     * the previous value was following it and moves along; a page the reader
-     * toggled on its own keeps that choice.
-     */
-    fun applyGlobalDesktopSite(previous: Boolean, next: Boolean) {
-        _state.update { state ->
-            BrowserDefaults.desktopSiteFollowing(previous, next, state.requestsDesktopSite)
-                ?.let { state.copy(requestsDesktopSite = it) } ?: state
-        }
-    }
-
-    /**
-     * The Settings page zoom changed from [previous] to [next]: same rule as
-     * [applyGlobalDesktopSite], so a page zoomed from its own menu keeps its
-     * zoom.
+     * The Settings page zoom changed from [previous] to [next]: a page still
+     * on the previous value was following it and moves along; a page the
+     * reader zoomed from its own menu keeps that zoom.
      */
     fun applyGlobalPageZoom(previous: Float, next: Float) {
         val zoom = MiniBrowserZoom.min.coerceAtLeast(MiniBrowserZoom.max.coerceAtMost(next))

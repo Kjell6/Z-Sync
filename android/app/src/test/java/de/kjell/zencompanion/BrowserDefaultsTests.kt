@@ -55,12 +55,4 @@ class BrowserDefaultsTests {
         assertEquals(1f, BrowserDefaults.pageZoomFollowing(1f, 1f, 1f))
         assertNull(BrowserDefaults.pageZoomFollowing(1f, 1f, 0.5f))
     }
-
-    @Test
-    fun onlyAPageStillOnTheOldDesktopDefaultFollowsTheNewOne() {
-        assertEquals(true, BrowserDefaults.desktopSiteFollowing(false, true, false))
-        assertNull(BrowserDefaults.desktopSiteFollowing(false, true, true))
-        assertEquals(false, BrowserDefaults.desktopSiteFollowing(true, false, true))
-        assertNull(BrowserDefaults.desktopSiteFollowing(true, false, false))
-    }
 }

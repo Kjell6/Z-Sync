@@ -445,20 +445,14 @@ class BrowserPages(
     }
 
     /**
-     * The Settings display defaults for pages opened from now on. A setting
-     * that changes while pages are open reaches them through
-     * [applyDesktopSiteToOpenPages] and [applyPageZoomToOpenPages], which move
-     * only the pages still following the old value.
+     * The Settings display defaults for pages opened from now on. "Request
+     * desktop site" reaches no open page at all: a change applies to new pages
+     * only. A zoom change reaches the pages through [applyPageZoomToOpenPages],
+     * which moves only the pages still following the old value.
      */
     fun updateDisplayDefaults(desktopSite: Boolean, pageZoom: Float) {
         desktopSiteDefault = desktopSite
         pageZoomDefault = pageZoom
-    }
-
-    /** "Request desktop site" changed: pages still on [previous] follow [next]. */
-    fun applyDesktopSiteToOpenPages(previous: Boolean, next: Boolean) {
-        sessions.values.forEach { it.viewModel.applyGlobalDesktopSite(previous, next) }
-        peek?.viewModel?.applyGlobalDesktopSite(previous, next)
     }
 
     /** The global page zoom changed: pages still on [previous] follow [next]. */

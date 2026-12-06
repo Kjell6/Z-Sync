@@ -301,20 +301,13 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // happened while a page stayed open.
     SideEffect { pages.setSignedIn(signedIn) }
 
-    // A display setting changed: the pages already open follow it, but only
-    // the ones still on the old value — a page the reader zoomed or toggled
-    // from its own menu keeps that choice. The values the pages were last
-    // told about start at today's, so a fresh composition (an activity
-    // recreated by dark mode or a font change) moves nothing.
-    val appliedDesktopSite = remember { mutableStateOf(preferences.requestDesktopSite) }
+    // The global page zoom changed: pages already open follow it, but only the
+    // ones still on the old value — a page the reader zoomed from its own menu
+    // keeps that choice. The value the pages were last told about starts at
+    // today's, so a fresh composition (an activity recreated by dark mode or a
+    // font change) moves nothing. "Request desktop site" has no live path: it
+    // applies to new pages only, so a change never reloads the page on screen.
     val appliedPageZoom = remember { mutableStateOf(defaultPageZoom) }
-    LaunchedEffect(preferences.requestDesktopSite) {
-        val previous = appliedDesktopSite.value
-        appliedDesktopSite.value = preferences.requestDesktopSite
-        if (previous != preferences.requestDesktopSite) {
-            pages.applyDesktopSiteToOpenPages(previous, preferences.requestDesktopSite)
-        }
-    }
     LaunchedEffect(defaultPageZoom) {
         val previous = appliedPageZoom.value
         appliedPageZoom.value = defaultPageZoom

@@ -72,10 +72,7 @@ private struct BlockingSwitches: View {
         let rows = VStack(spacing: 0) {
             ForEach(Array(BlockCategory.allCases.enumerated()), id: \.element) { index, category in
                 if index > 0 {
-                    Rectangle()
-                        .fill(rowHairline)
-                        .frame(height: 0.5)
-                        .padding(.leading, 44)
+                    divider
                 }
                 if category == .cookieBanners, showsCookieModePicker {
                     cookieModeRow
@@ -99,57 +96,40 @@ private struct BlockingSwitches: View {
 
     private var divider: some View {
         Rectangle()
-            .fill(rowInk.opacity(0.15))
+            .fill(rowHairline)
             .frame(height: 0.5)
-            .padding(.leading, 44)
+            .padding(.leading, ListRowMetrics.hairlineLeading)
     }
+
+    /// The subtitle's colour on either surface.
+    private var rowSecondary: Color { rowInk.opacity(0.5) }
 
     private func row(_ category: BlockCategory) -> some View {
         let enabled = isEnabled(category)
-        return Toggle(isOn: Binding(get: { isOn(category) }, set: { onChange(category, $0) })) {
-            Label {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(category.title)
-                        .zenFont(16, weight: .medium, design: .rounded)
-                    if !enabled {
-                        Text("blocking.off_in_settings")
-                            .zenFont(13, design: .rounded)
-                            .foregroundStyle(rowInk.opacity(0.6))
-                    }
-                }
-            } icon: {
-                Image(systemName: category.symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(rowInk.opacity(0.6))
-            }
-            .foregroundStyle(rowInk)
-        }
-        .tint(Palette.coral(scheme))
+        return ListToggleRow(
+            title: Text(category.title),
+            systemImage: category.symbol,
+            subtitle: enabled ? nil : Text("blocking.off_in_settings"),
+            tint: rowInk,
+            secondary: rowSecondary,
+            switchTint: Palette.coral(scheme),
+            isOn: Binding(get: { isOn(category) }, set: { onChange(category, $0) })
+        )
         .disabled(!enabled)
-        .padding(.horizontal, 16)
-        .frame(minHeight: 54)
     }
 
     /// The native menu picker the old cookie banner switch became. Its row
     /// names the choice on the right and explains what that choice does.
     private var cookieModeRow: some View {
-        HStack(spacing: 10) {
-            Label {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("blocking.cookie_banners")
-                        .zenFont(16, weight: .medium, design: .rounded)
-                    Text(cookieMode.detail)
-                        .zenFont(13, design: .rounded)
-                        .foregroundStyle(rowInk.opacity(0.6))
-                }
-            } icon: {
-                Image(systemName: "checkmark.seal")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(rowInk.opacity(0.6))
-            }
-            Spacer(minLength: 8)
+        ListRow(
+            title: Text("blocking.cookie_banners"),
+            systemImage: "checkmark.seal",
+            subtitle: Text(cookieMode.detail),
+            tint: rowInk,
+            secondary: rowSecondary
+        ) {
             // The menu style only draws its own label in a Form, so the row
-            // above carries the name and the picker shows just the choice.
+            // carries the name and the picker shows just the choice.
             Picker(selection: Binding(get: { cookieMode }, set: onCookieModeChange)) {
                 ForEach(CookieBannerMode.allCases) { mode in
                     Text(mode.title).tag(mode)
@@ -163,37 +143,19 @@ private struct BlockingSwitches: View {
             .foregroundStyle(rowInk)
             .fixedSize()
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 54)
     }
 
     private var cosmeticRow: some View {
-        Toggle(isOn: Binding(get: { cosmeticOn }, set: onCosmeticChange)) {
-            Label {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("blocking.cosmetic")
-                        .zenFont(16, weight: .medium, design: .rounded)
-                    if cosmeticEnabled {
-                        Text("blocking.cosmetic_detail")
-                            .zenFont(13, design: .rounded)
-                            .foregroundStyle(rowInk.opacity(0.6))
-                    } else {
-                        Text("blocking.off_in_settings")
-                            .zenFont(13, design: .rounded)
-                            .foregroundStyle(rowInk.opacity(0.6))
-                    }
-                }
-            } icon: {
-                Image(systemName: "rectangle.slash")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(rowInk.opacity(0.6))
-            }
-            .foregroundStyle(rowInk)
-        }
-        .tint(Palette.coral(scheme))
+        ListToggleRow(
+            title: Text("blocking.cosmetic"),
+            systemImage: "rectangle.slash",
+            subtitle: Text(cosmeticEnabled ? "blocking.cosmetic_detail" : "blocking.off_in_settings"),
+            tint: rowInk,
+            secondary: rowSecondary,
+            switchTint: Palette.coral(scheme),
+            isOn: Binding(get: { cosmeticOn }, set: onCosmeticChange)
+        )
         .disabled(!cosmeticEnabled)
-        .padding(.horizontal, 16)
-        .frame(minHeight: 54)
     }
 }
 

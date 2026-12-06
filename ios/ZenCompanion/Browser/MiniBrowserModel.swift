@@ -261,7 +261,14 @@ enum PageZoomScript {
     /// runs off the right edge. Never past the screen itself, so a single
     /// fixed-wide table cannot shrink the page below full size. Nil when the
     /// asked width already holds.
+    ///
+    /// Only a zoom that narrows the layout is fitted: its asked width is the
+    /// narrower one, and a site that cannot go below 320 points gets laid out
+    /// at that instead. Zoomed out, the asked width is already wider than the
+    /// screen, and fitting a wide element there would lay the page out at the
+    /// screen's width — undoing the zoom-out the reader asked for.
     static func fitted(requested: Viewport, pageWidth: Int, screenWidth: Int) -> Viewport? {
+        guard requested.layoutWidth < screenWidth else { return nil }
         guard pageWidth > requested.layoutWidth + 1 else { return nil }
         guard let fitted = viewport(layoutWidth: min(pageWidth, screenWidth), screenWidth: screenWidth),
               fitted != requested else { return nil }

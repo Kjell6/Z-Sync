@@ -518,6 +518,20 @@ final class MiniBrowserModelTests: XCTestCase {
         )
     }
 
+    /// Fitting the page to a zoom-in never undoes a zoom-out: a wide element
+    /// on a 75% page stays where the reader put it.
+    func testFittingNeverUndoesAZoomOut() {
+        let zoomedOut = PageZoomScript.viewport(zoom: 0.75, screenWidth: 402)!
+        XCTAssertNil(PageZoomScript.fitted(requested: zoomedOut, pageWidth: 1200, screenWidth: 402))
+
+        // A zoom-in keeps the 320 pt fallback: the narrowest most sites go.
+        let zoomedIn = PageZoomScript.viewport(zoom: 1.5, screenWidth: 402)!
+        XCTAssertEqual(
+            PageZoomScript.fitted(requested: zoomedIn, pageWidth: 320, screenWidth: 402),
+            PageZoomScript.Viewport(layoutWidth: 320, scale: 1.256)
+        )
+    }
+
     /// The script puts the viewport on the page and remembers the page's own,
     /// so back at 100% the site's viewport is restored rather than lost.
     func testTheViewportScriptRestoresThePagesOwn() {

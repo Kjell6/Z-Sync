@@ -385,12 +385,13 @@ fun SpacePeekOverlay(
                         initialUrl = state.currentUrl.ifEmpty { peek.startUrl },
                         privateProfile = peek.privateProfile,
                         isAddressFocused = false,
-                        // A preview is a page too: the Settings default and
+                        // A preview is a page too: the desktop default and
                         // zoom apply to it as they do to every page.
                         desktopSite = state.requestsDesktopSite,
                         pageZoom = state.pageZoom,
-                        // "Link previews" off offers the plain link menu here
-                        // too: the card must not nest a second preview.
+                        // With link previews off, a press on a link inside the
+                        // card gets the same plain link menu as in the main
+                        // browser: no second preview and no navigation.
                         linkPreviews = linkPreviews,
                         pageThemeColor = state.siteThemeColor,
                         savedHistory = { null },
@@ -424,9 +425,11 @@ fun SpacePeekOverlay(
                         onHitLongPress = { menu ->
                             val link = menu.link
                             Haptics.perform(context, Haptics.Kind.LONG_PRESS)
-                            // A web link keeps loading in the card; an image
-                            // without one gets the image menu a page shows.
-                            if (link != null) onPeekLink(link) else hitMenu = menu
+                            // A web link peeks in the card when previews are
+                            // on; with them off it gets the plain link menu,
+                            // as in the main browser. An image without a link
+                            // always gets the image menu a page shows.
+                            if (link != null && linkPreviews) onPeekLink(link) else hitMenu = menu
                         },
                         onLoadingChange = peek.viewModel::onLoadingChange,
                         onPageLoaded = { },

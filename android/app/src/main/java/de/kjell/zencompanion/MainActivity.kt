@@ -243,9 +243,11 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     val pages = remember { BrowserPages.shared(context, viewModel.browserRepository) }
     // The Settings zoom and desktop default for every page opened from now on.
     // Keyed, so they are written only when they change, and in a LaunchedEffect
-    // rather than in composition: the first page of a launch opens from an
-    // effect too, after this one. Neither reaches a page already open: a page
-    // keeps its own zoom and desktop choice for its lifetime.
+    // rather than in composition. BrowserPages seeds each new page with the
+    // defaults before the Search page of a launch is created, so that page
+    // already has them; the effect only follows a later change. Neither reaches
+    // a page already open: a page keeps its own zoom and desktop choice for its
+    // lifetime.
     val defaultPageZoom = BrowserDefaults.pageZoom(preferences.pageZoom)
     LaunchedEffect(preferences.requestDesktopSite, defaultPageZoom) {
         pages.updateDisplayDefaults(

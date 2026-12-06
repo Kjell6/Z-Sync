@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -70,7 +72,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -173,6 +178,24 @@ fun SpacePeekOverlay(
     closeRequest: Int,
     /** "Open as page" for a space's tab, "Open here" for a link. */
     @androidx.annotation.StringRes openLabelRes: Int,
+    /**
+     * Where the finger held the link, in window pixels. The card grows out of
+     * that point and shrinks back into it; null grows from the centre.
+     */
+    anchor: androidx.compose.ui.geometry.Offset? = null,
+    /**
+     * Opening grows the card over the whole screen instead of fading it: the
+     * page it shows is the page the browser then shows. The caller ends the
+     * preview, through [coverFading], once the browser shows that page.
+     */
+    growsOnOpen: Boolean = false,
+    /** The grown card fades off the page that now shows its link. */
+    coverFading: Boolean = false,
+    /**
+     * What the card shows until its page has painted: the background of the
+     * page a link was pressed in. Null takes the app's own background.
+     */
+    placeholderColor: Color? = null,
     /** A link long-pressed inside the preview loads there. */
     onPeekLink: (String) -> Unit,
     /** The card and scrim have come in. */
@@ -190,8 +213,20 @@ fun SpacePeekOverlay(
     val zen = LocalZenColors.current
     val shape = RoundedCornerShape(PeekCorner)
 
+    // A link's card starts small at the finger and grows out of it, so the
+    // press and the preview read as one movement.
+    val fromLink = anchor != null
     val fade = remember { Animatable(0f) }
-    val scale = remember { Animatable(0.92f) }
+    val scale = remember { Animatable(if (fromLink && !reduceMotion) LinkStartScale else 0.92f) }
+    // 0 as a card, 1 grown over the whole screen on its way to becoming the page.
+    val grow = remember { Animatable(0f) }
+    val coverAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (coverFading) 0f else 1f,
+        animationSpec = tween(200),
+        label = "peekCover",
+    )
+    // The card's own frame in the window, to turn the press into its pivot.
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var shown by remember { mutableStateOf(false) }
     var exit by remember { mutableStateOf<PeekExit?>(null) }
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -219,7 +254,7 @@ fun SpacePeekOverlay(
     val painted = peek.paintCount > 0 || state.progress > 0.5f || state.pageError != null
     val pageAlpha by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (painted) 1f else 0f,
-        animationSpec = tween(200),
+        animationSpec = tween(350),
         label = "peekPage",
     )
     val cardColor = if (painted) {
@@ -241,7 +276,9 @@ fun SpacePeekOverlay(
     // first, after the reveal wait, and paints into it.
     LaunchedEffect(peek.id) {
         val start = SystemClock.elapsedRealtime()
-        while (true) {
+        // A long-pressed link answers the press at once: its card grows out
+        // of the finger and the page dissolves in over the fog once painted.
+        while (!fromLink) {
             val current = peek.viewModel.state.value
             if (peek.paintCount > 0 || current.progress > 0.5f || current.pageError != null) break
             if (SystemClock.elapsedRealtime() - start >= RevealWaitMs) break
@@ -254,9 +291,15 @@ fun SpacePeekOverlay(
             scope.launch { fade.animateTo(1f, tween(200)) }
             scope.launch { scale.animateTo(1f, tween(200)) }
         } else {
-            scope.launch { fade.animateTo(1f, tween(200)) }
+            scope.launch { fade.animateTo(1f, tween(if (fromLink) 160 else 200)) }
             scope.launch {
-                scale.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow))
+                scale.animateTo(
+                    1f,
+                    spring(
+                        dampingRatio = if (fromLink) 0.84f else 0.82f,
+                        stiffness = if (fromLink) Spring.StiffnessLow else Spring.StiffnessMediumLow,
+                    ),
+                )
             }
         }
     }
@@ -267,7 +310,7 @@ fun SpacePeekOverlay(
         onDismissing()
         scope.launch {
             launch { fade.animateTo(0f, tween(120, easing = LinearOutSlowInEasing)) }
-            launch { scale.animateTo(0.92f, tween(120)) }
+            launch { scale.animateTo(if (fromLink && !reduceMotion) 0.55f else 0.92f, tween(120)) }
             delay(120)
             onClose()
         }
@@ -277,6 +320,21 @@ fun SpacePeekOverlay(
         if (exit != null) return
         exit = PeekExit.OPEN
         onDismissing()
+        if (growsOnOpen) {
+            // The card becomes the page: it grows over the screen while the
+            // browser loads the same page underneath, and the caller lets it
+            // go once that page shows.
+            onOpen()
+            scope.launch {
+                launch { dragY = 0f }
+                if (reduceMotion) {
+                    grow.snapTo(1f)
+                } else {
+                    grow.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow))
+                }
+            }
+            return
+        }
         scope.launch {
             launch { fade.animateTo(0f, tween(120, easing = LinearOutSlowInEasing)) }
             launch { scale.animateTo(0.98f, tween(120)) }
@@ -309,6 +367,12 @@ fun SpacePeekOverlay(
     val flickPx = with(density) { 900.dp.toPx() }
     val densityContext = context
 
+    val safeInsets = WindowInsets.safeDrawing
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val insetLeft = with(density) { safeInsets.getLeft(this, layoutDirection).toDp() }
+    val insetRight = with(density) { safeInsets.getRight(this, layoutDirection).toDp() }
+    val insetBottom = with(density) { safeInsets.getBottom(this).toDp() }
+
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -318,24 +382,73 @@ fun SpacePeekOverlay(
         val safeHeight = maxHeight
         val cardWidth = (safeWidth - stripWidth - PeekInset * 2).coerceAtLeast(0.dp)
         val cardHeight = (safeHeight * 0.82f - PeekGroupRoom).coerceAtLeast(0.dp)
+        // Grown open, the page takes the browser page's own place: under the
+        // status bar, down to the screen's bottom edge, side to side, with the
+        // controls hanging below the bottom edge. It is laid out at that size
+        // once, as opening starts; the growth only scales it up from where the
+        // card sat and uncovers it downwards, so the page never re-lays out
+        // on the way.
+        val growing = growsOnOpen && exit == PeekExit.OPEN
+        val fullWidth = safeWidth + insetLeft + insetRight
+        val fullHeight = safeHeight + insetBottom
+        val cardX = stripWidth + PeekInset
+        val cardY = (safeHeight - cardHeight - PeekGroupRoom) / 2
+        val pageWidth = if (growing) fullWidth else cardWidth
+        val pageHeight = if (growing) fullHeight else cardHeight
+        val pageX = if (growing) -insetLeft else cardX
+        val pageY = if (growing) 0.dp else cardY
+        val startScale = if (fullWidth > 0.dp) cardWidth / fullWidth else 1f
+        val shiftXPx = with(density) { (cardX + insetLeft).toPx() }
+        val shiftYPx = with(density) { cardY.toPx() }
+        val revealStartPx = with(density) { (cardHeight / startScale).toPx() }
+        val revealEndPx = with(density) { (fullHeight + PeekGroupRoom).toPx() }
+        val cornerStartPx = with(density) { (PeekCorner / startScale).toPx() }
+        val pageShape = if (growing) androidx.compose.ui.graphics.RectangleShape else shape
 
         Column(
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .offset(x = stripWidth + PeekInset)
-                .width(cardWidth)
-                .height(cardHeight + PeekGroupRoom)
+                .align(Alignment.TopStart)
+                .offset(x = pageX, y = pageY)
+                .requiredWidth(pageWidth)
+                .requiredHeight(pageHeight + PeekGroupRoom)
                 // The card is the only thing a screen reader reaches while it
                 // is up: one pane, read as a whole.
                 .semantics {
                     this.paneTitle = previewLabel
                     isTraversalGroup = true
                 }
+                .onGloballyPositioned { cardBounds = it.boundsInWindow() }
                 .graphicsLayer {
-                    this.alpha = fade.value
+                    this.alpha = fade.value * coverAlpha
+                    if (growing) {
+                        val t = grow.value
+                        val s = startScale + (1f - startScale) * t
+                        scaleX = s
+                        scaleY = s
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        translationX = shiftXPx * (1f - t)
+                        translationY = shiftYPx * (1f - t)
+                        clip = true
+                        this.shape = RevealShape(
+                            height = revealStartPx + (revealEndPx - revealStartPx) * t,
+                            corner = cornerStartPx * (1f - t),
+                        )
+                        return@graphicsLayer
+                    }
                     scaleX = scale.value
                     scaleY = scale.value
                     translationY = dragY
+                    val bounds = cardBounds
+                    transformOrigin = if (anchor != null && bounds != null &&
+                        bounds.width > 0f && bounds.height > 0f
+                    ) {
+                        TransformOrigin(
+                            (anchor.x - bounds.left) / bounds.width,
+                            (anchor.y - bounds.top) / bounds.height,
+                        )
+                    } else {
+                        TransformOrigin.Center
+                    }
                 }
                 // Not touchable until the card has come in.
                 .then(
@@ -356,27 +469,24 @@ fun SpacePeekOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(cardHeight)
+                    .height(pageHeight)
                     .shadow(
-                        elevation = 24.dp,
-                        shape = shape,
+                        elevation = if (growing) 0.dp else 24.dp,
+                        shape = pageShape,
                         clip = false,
                         ambientColor = Color.Black.copy(alpha = 0.35f),
                         spotColor = Color.Black.copy(alpha = 0.35f),
                     )
-                    .clip(shape)
+                    .clip(pageShape)
                     .background(cardColor),
             ) {
                 // Until the page has painted, the card wears the chrome's own
                 // surface instead of a white sheet, so a dark site never
                 // flashes light on its way in.
-                if (!painted) {
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .background(zen.lift)
-                            .border(liftBorder(), shape),
-                    )
+                // Until the page has painted the card wears the background of
+                // the page it came from, and the page then dissolves in over it.
+                if (pageAlpha < 1f) {
+                    Box(Modifier.matchParentSize().background(placeholderColor ?: zen.background))
                 }
                 key(peek.webViewGeneration) {
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageAlpha }) {
@@ -419,7 +529,7 @@ fun SpacePeekOverlay(
                         onExternalAppRequested = { appLabel, open ->
                             peek.viewModel.onExternalAppRequested(appLabel, open)
                         },
-                        onHitLongPress = { menu ->
+                        onHitLongPress = { menu, _ ->
                             val link = menu.link
                             Haptics.perform(context, Haptics.Kind.LONG_PRESS)
                             // A web link peeks in the card when previews are
@@ -563,7 +673,10 @@ fun SpacePeekOverlay(
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        // Opening hands over to the browser's own bar: the
+                        // card's controls fade as the card grows.
+                        .graphicsLayer { alpha = 1f - grow.value },
                     horizontalArrangement = Arrangement.spacedBy(
                         PeekButtonGap,
                         Alignment.End,
@@ -740,6 +853,27 @@ private fun PeekMoreButton(url: String?, title: String, context: Context, backdr
 
 /** How long a preview may stay unseen while its page loads. */
 private const val RevealWaitMs = 450L
+
+/** The top [height] pixels of a layer, with rounded corners: a growing card's page. */
+private class RevealShape(private val height: Float, private val corner: Float) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        density: androidx.compose.ui.unit.Density,
+    ): androidx.compose.ui.graphics.Outline = androidx.compose.ui.graphics.Outline.Rounded(
+        androidx.compose.ui.geometry.RoundRect(
+            left = 0f,
+            top = 0f,
+            right = size.width,
+            bottom = height.coerceAtMost(size.height),
+            radiusX = corner,
+            radiusY = corner,
+        ),
+    )
+}
+
+/** How small a long-pressed link's card is as it leaves the finger. */
+private const val LinkStartScale = 0.08f
 
 /**
  * A preview's page requests: it has no browser chrome around it, so it grants

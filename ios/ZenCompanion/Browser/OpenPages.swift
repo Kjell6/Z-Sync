@@ -10,8 +10,9 @@ protocol MiniBrowserPageHost: AnyObject {
     func openPopup(from model: MiniBrowserModel, url: URL?, configuration: WKWebViewConfiguration) -> WKWebView?
     func openInNewPage(_ url: URL, from model: MiniBrowserModel)
     /// A long press on a link: peek it over the browser, or inside the peek
-    /// when the link is in the peek itself.
-    func peekLink(_ url: URL, from model: MiniBrowserModel)
+    /// when the link is in the peek itself. `point` is where the finger is,
+    /// in window coordinates, so the preview can grow out of it.
+    func peekLink(_ url: URL, from model: MiniBrowserModel, at point: CGPoint?)
     /// `window.close()`.
     func pageRequestedClose(_ model: MiniBrowserModel)
     func pageDidChange(_ model: MiniBrowserModel)
@@ -187,6 +188,9 @@ final class OpenPagesStore: MiniBrowserPageHost {
     private(set) var peek: MiniBrowserModel?
     /// Where the preview came from, so its controls know what opening means.
     private(set) var peekOrigin: PeekOrigin?
+    /// Where the finger held the link that raised the preview, in window
+    /// coordinates: the card grows out of it and shrinks back into it.
+    private(set) var peekAnchor: CGPoint?
 
     /// Whether this account can write normal tabs. Follows the synced browser.
     @ObservationIgnored var allowsNormalTabs = false {
@@ -322,7 +326,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
 
     /// Shows `url` as a preview. A preview already up goes. It loads right
     /// away, so opening it needs no second request.
-    func startPeek(url: URL, title: String?, origin: PeekOrigin = .space) {
+    func startPeek(url: URL, title: String?, origin: PeekOrigin = .space, anchor: CGPoint? = nil) {
         endPeek()
         let model = makeModel(url)
         if let title { model.restore(title: title) }
@@ -339,6 +343,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         }
         peek = model
         peekOrigin = origin
+        peekAnchor = anchor
         model.wake(history: nil)
     }
 
@@ -349,6 +354,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         released(peekOrigin)
         peek = nil
         peekOrigin = nil
+        peekAnchor = nil
         model.didLeaveScreen()
         // A press inside the preview is over with it.
         model.peekingLink = nil
@@ -379,6 +385,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         released(peekOrigin)
         peek = nil
         peekOrigin = nil
+        peekAnchor = nil
         let page = insert(
             OpenPage(model: model, openedFromSpace: false, lastUsedAt: now()),
             after: nil
@@ -388,6 +395,26 @@ final class OpenPagesStore: MiniBrowserPageHost {
         model.peekingLink = nil
         model.recordVisitOnceAsPage()
         return page
+    }
+
+    /// The first half of taking a link's preview into its page: the page
+    /// starts loading the link while the card, grown over the whole screen,
+    /// still covers it. The caller ends the preview once the page shows it,
+    /// so the reader never sees the page reload. Returns the page's model, or
+    /// nil when there was none and the preview was opened the plain way.
+    func beginOpeningPeekInPlace() -> MiniBrowserModel? {
+        guard case .link(let opener) = peekOrigin, let preview = peek, let url = preview.pageURL,
+              let page = pages.first(where: { $0.model === opener }) else {
+            openPeekInPlace()
+            return nil
+        }
+        // The press is over: the page may follow the link now.
+        released(peekOrigin)
+        if page.id != activeID {
+            activate(page.id)
+        }
+        page.model.load(url: url)
+        return page.model
     }
 
     /// A link preview taken into the page it was pressed in: that page becomes
@@ -724,7 +751,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
 
     /// A long press on a link. From a page it peeks the link over the browser;
     /// inside the preview it loads there, so the reader can go on browsing it.
-    func peekLink(_ url: URL, from model: MiniBrowserModel) {
+    func peekLink(_ url: URL, from model: MiniBrowserModel, at point: CGPoint?) {
         if peek === model {
             // Loaded now, on the press: the lift that ends it must not load
             // the same link a second time.
@@ -732,7 +759,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
             model.load(url: url)
             return
         }
-        startPeek(url: url, title: nil, origin: .link(from: model))
+        startPeek(url: url, title: nil, origin: .link(from: model), anchor: point)
     }
 
     func pageRequestedClose(_ model: MiniBrowserModel) {

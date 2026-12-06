@@ -140,7 +140,11 @@ internal fun MiniBrowserWebView(
      */
     onExternalAppRequested: (appLabel: String?, open: () -> Unit) -> Unit,
     /** Long press on a link or an image. */
-    onHitLongPress: (BrowserHitMenu) -> Unit,
+    /**
+     * A long press found something. The second value is where the finger
+     * came down, in window pixels, so a link's preview can grow out of it.
+     */
+    onHitLongPress: (BrowserHitMenu, androidx.compose.ui.geometry.Offset?) -> Unit,
     onLoadingChange: (Boolean) -> Unit,
     /** The document finished loading. */
     onPageLoaded: () -> Unit,
@@ -247,6 +251,8 @@ internal fun MiniBrowserWebView(
             var navigationInFlight = false
             var pageFinishedAt = 0L
             var lastTouchAt = 0L
+            // Where that touch came down, in window pixels.
+            var lastTouchInWindow: androidx.compose.ui.geometry.Offset? = null
             // When the reader last tapped a link in the main frame. A search
             // result often reaches its site through a hop of its own (a
             // redirect page) that no longer carries the tap; those hops still
@@ -418,9 +424,15 @@ internal fun MiniBrowserWebView(
                     WebViewCompat.addDocumentStartJavaScript(this, MEDIA_BACKGROUND_SCRIPT, setOf("*"))
                 }
                 // The page is answering this touch for a few seconds after it.
-                setOnTouchListener { _, event ->
+                setOnTouchListener { view, event ->
                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                         lastTouchAt = SystemClock.uptimeMillis()
+                        val origin = IntArray(2)
+                        view.getLocationInWindow(origin)
+                        lastTouchInWindow = androidx.compose.ui.geometry.Offset(
+                            origin[0] + event.x,
+                            origin[1] + event.y,
+                        )
                     }
                     false
                 }
@@ -958,6 +970,9 @@ internal fun MiniBrowserWebView(
                     }
                 }
 
+                // The press answers with one buzz of its own (the caller's):
+                // a handled long click would add the view's on top.
+                isHapticFeedbackEnabled = false
                 setOnLongClickListener {
                     val hit = webView.hitTestResult
                     // An image link's link is not in the hit test: the page
@@ -979,7 +994,7 @@ internal fun MiniBrowserWebView(
                     // and no empty menu opens.
                     val menu = longPressMenu(hit.type, hit.extra, linkOfImage)
                         ?: return@setOnLongClickListener false
-                    hitLongPress(menu)
+                    hitLongPress(menu, lastTouchInWindow)
                     true
                 }
 

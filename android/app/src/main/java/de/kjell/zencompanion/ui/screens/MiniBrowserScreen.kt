@@ -2039,13 +2039,13 @@ private fun BrowserPageScreen(
                             scroll.downRun = 0
                             scroll.lastY = 0
                         },
-                        onHitLongPress = { menu ->
+                        onHitLongPress = { menu, at ->
                             val link = menu.link
                             // With previews off the press is the plain link
                             // menu, not the peek card.
                             if (link != null && linkPreviews) {
                                 Haptics.perform(context, Haptics.Kind.LONG_PRESS)
-                                pages.peekLink(link, session)
+                                pages.peekLink(link, session, at)
                             } else {
                                 hitMenu = menu
                             }
@@ -2642,7 +2642,7 @@ private fun PageStack(
     forceDarkSchedule: ForceDarkSchedule,
     onActiveScroll: (scrollY: Int, userDriven: Boolean) -> Unit,
     onActivePageStarted: () -> Unit,
-    onHitLongPress: (BrowserHitMenu) -> Unit,
+    onHitLongPress: (BrowserHitMenu, Offset?) -> Unit,
     onPullRefresh: () -> Unit,
 ) {
     val context = LocalContext.current

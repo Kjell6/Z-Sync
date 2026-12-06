@@ -371,7 +371,8 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         )
         AppServices.haptics.mediumImpact()
         MainActor.assumeIsolated {
-            host.peekLink(url, from: model)
+            let point = (webView as? MiniBrowserWebView)?.lastTouchPoint
+            host.peekLink(url, from: model, at: point)
         }
     }
 

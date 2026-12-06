@@ -70,7 +70,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -173,6 +176,11 @@ fun SpacePeekOverlay(
     closeRequest: Int,
     /** "Open as page" for a space's tab, "Open here" for a link. */
     @androidx.annotation.StringRes openLabelRes: Int,
+    /**
+     * Where the finger held the link, in window pixels. The card grows out of
+     * that point and shrinks back into it; null grows from the centre.
+     */
+    anchor: androidx.compose.ui.geometry.Offset? = null,
     /** A link long-pressed inside the preview loads there. */
     onPeekLink: (String) -> Unit,
     /** The card and scrim have come in. */
@@ -190,8 +198,13 @@ fun SpacePeekOverlay(
     val zen = LocalZenColors.current
     val shape = RoundedCornerShape(PeekCorner)
 
+    // A link's card starts small at the finger and grows out of it, so the
+    // press and the preview read as one movement.
+    val fromLink = anchor != null
     val fade = remember { Animatable(0f) }
-    val scale = remember { Animatable(0.92f) }
+    val scale = remember { Animatable(if (fromLink && !reduceMotion) LinkStartScale else 0.92f) }
+    // The card's own frame in the window, to turn the press into its pivot.
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var shown by remember { mutableStateOf(false) }
     var exit by remember { mutableStateOf<PeekExit?>(null) }
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -241,7 +254,9 @@ fun SpacePeekOverlay(
     // first, after the reveal wait, and paints into it.
     LaunchedEffect(peek.id) {
         val start = SystemClock.elapsedRealtime()
-        while (true) {
+        // A long-pressed link answers the press at once: its glass card grows
+        // out of the finger and the page paints into it.
+        while (!fromLink) {
             val current = peek.viewModel.state.value
             if (peek.paintCount > 0 || current.progress > 0.5f || current.pageError != null) break
             if (SystemClock.elapsedRealtime() - start >= RevealWaitMs) break
@@ -254,9 +269,15 @@ fun SpacePeekOverlay(
             scope.launch { fade.animateTo(1f, tween(200)) }
             scope.launch { scale.animateTo(1f, tween(200)) }
         } else {
-            scope.launch { fade.animateTo(1f, tween(200)) }
+            scope.launch { fade.animateTo(1f, tween(if (fromLink) 160 else 200)) }
             scope.launch {
-                scale.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow))
+                scale.animateTo(
+                    1f,
+                    spring(
+                        dampingRatio = if (fromLink) 0.84f else 0.82f,
+                        stiffness = if (fromLink) Spring.StiffnessLow else Spring.StiffnessMediumLow,
+                    ),
+                )
             }
         }
     }
@@ -267,7 +288,7 @@ fun SpacePeekOverlay(
         onDismissing()
         scope.launch {
             launch { fade.animateTo(0f, tween(120, easing = LinearOutSlowInEasing)) }
-            launch { scale.animateTo(0.92f, tween(120)) }
+            launch { scale.animateTo(if (fromLink && !reduceMotion) 0.55f else 0.92f, tween(120)) }
             delay(120)
             onClose()
         }
@@ -331,11 +352,23 @@ fun SpacePeekOverlay(
                     this.paneTitle = previewLabel
                     isTraversalGroup = true
                 }
+                .onGloballyPositioned { cardBounds = it.boundsInWindow() }
                 .graphicsLayer {
                     this.alpha = fade.value
                     scaleX = scale.value
                     scaleY = scale.value
                     translationY = dragY
+                    val bounds = cardBounds
+                    transformOrigin = if (anchor != null && bounds != null &&
+                        bounds.width > 0f && bounds.height > 0f
+                    ) {
+                        TransformOrigin(
+                            (anchor.x - bounds.left) / bounds.width,
+                            (anchor.y - bounds.top) / bounds.height,
+                        )
+                    } else {
+                        TransformOrigin.Center
+                    }
                 }
                 // Not touchable until the card has come in.
                 .then(
@@ -419,7 +452,7 @@ fun SpacePeekOverlay(
                         onExternalAppRequested = { appLabel, open ->
                             peek.viewModel.onExternalAppRequested(appLabel, open)
                         },
-                        onHitLongPress = { menu ->
+                        onHitLongPress = { menu, _ ->
                             val link = menu.link
                             Haptics.perform(context, Haptics.Kind.LONG_PRESS)
                             // A web link peeks in the card when previews are
@@ -740,6 +773,9 @@ private fun PeekMoreButton(url: String?, title: String, context: Context, backdr
 
 /** How long a preview may stay unseen while its page loads. */
 private const val RevealWaitMs = 450L
+
+/** How small a long-pressed link's card is as it leaves the finger. */
+private const val LinkStartScale = 0.08f
 
 /**
  * A preview's page requests: it has no browser chrome around it, so it grants

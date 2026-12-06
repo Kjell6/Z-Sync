@@ -40,6 +40,9 @@ struct SpacePeekOverlay: View {
     let scheme: ColorScheme
     /// "Open as page" for a space's tab, "Open here" for a link.
     let openLabel: LocalizedStringKey
+    /// Where the finger held the link, in global coordinates. The card grows
+    /// out of that point and shrinks back into it; nil grows from the centre.
+    var anchor: CGPoint? = nil
     /// Shared with the scrim, so the two fade in and out together.
     @Binding var shown: Bool
     @Binding var exit: SpacePeekExit?
@@ -58,18 +61,32 @@ struct SpacePeekOverlay: View {
             let cardWidth = max(0, width - 24)
             // Room for the controls under the card, part of one centred group.
             let cardHeight = max(0, height * 0.82 - 58)
+            let groupHeight = cardHeight + 58
+            // The press point in the card's own unit space, so scaling about
+            // it keeps that point still: the card comes out of the link.
+            let frame = proxy.frame(in: .global)
+            let unitAnchor: UnitPoint? = anchor.flatMap { point in
+                guard cardWidth > 0, groupHeight > 0 else { return nil }
+                let originX = frame.minX + 12
+                let originY = frame.minY + height / 2 - groupHeight / 2
+                return UnitPoint(
+                    x: (point.x - originX) / cardWidth,
+                    y: (point.y - originY) / groupHeight
+                )
+            }
 
             SpacePeekCard(
                 peek: peek,
                 scheme: scheme,
                 openLabel: openLabel,
+                anchor: unitAnchor,
                 shown: $shown,
                 exit: $exit,
                 closeRequest: closeRequest,
                 onClose: onClose,
                 onOpen: onOpen
             )
-            .frame(width: cardWidth, height: cardHeight + 58)
+            .frame(width: cardWidth, height: groupHeight)
             .position(x: 12 + cardWidth / 2, y: height / 2)
         }
     }
@@ -110,6 +127,7 @@ private struct LinkPeekLayer: View {
                 peek: peek,
                 scheme: scheme,
                 openLabel: "Open here",
+                anchor: pages.peekAnchor,
                 shown: $shown,
                 exit: $exit,
                 closeRequest: closeRequests,
@@ -143,6 +161,8 @@ private struct SpacePeekCard: View {
     let peek: MiniBrowserModel
     let scheme: ColorScheme
     let openLabel: LocalizedStringKey
+    /// The press point in the card's unit space, for a long-pressed link.
+    let anchor: UnitPoint?
     @Binding var shown: Bool
     @Binding var exit: SpacePeekExit?
     var closeRequest: Int
@@ -162,10 +182,13 @@ private struct SpacePeekCard: View {
     }
 
     /// How settled the card is: grown in, and then only moved by the finger.
+    /// A link's card starts small at the finger and grows out of it, so it
+    /// reads as that link opening; closing shrinks it back towards it.
     private var scale: CGFloat {
-        if exit == .close { return reduceMotion ? 1 : 0.92 }
+        let fromLink = anchor != nil
+        if exit == .close { return reduceMotion ? 1 : (fromLink ? 0.55 : 0.92) }
         if exit == .open { return reduceMotion ? 1 : 0.98 }
-        guard shown else { return reduceMotion ? 1 : 0.92 }
+        guard shown else { return reduceMotion ? 1 : (fromLink ? 0.08 : 0.92) }
         return 1 - min(abs(dragY) / 2400, 0.04)
     }
 
@@ -272,7 +295,7 @@ private struct SpacePeekCard: View {
             .frame(height: 44)
             .padding(.top, 14)
         }
-        .scaleEffect(scale)
+        .scaleEffect(scale, anchor: anchor ?? .center)
         .opacity(opacity)
         .offset(y: dragY)
         .accessibilityElement(children: .contain)
@@ -287,6 +310,13 @@ private struct SpacePeekCard: View {
         // glass card first, after `Self.revealWait`, and paints into it.
         .task {
             guard !shown else { return }
+            // A long-pressed link answers the press at once: the card grows
+            // out of the finger right away and the page paints into its glass,
+            // so the press and the preview read as one movement.
+            if anchor != nil {
+                reveal()
+                return
+            }
             let start = ContinuousClock.now
             while !painted, ContinuousClock.now - start < Self.revealWait {
                 do {
@@ -307,6 +337,8 @@ private struct SpacePeekCard: View {
     private func reveal() {
         if reduceMotion {
             withAnimation(.easeOut(duration: 0.2)) { shown = true }
+        } else if anchor != nil {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { shown = true }
         } else {
             withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { shown = true }
         }

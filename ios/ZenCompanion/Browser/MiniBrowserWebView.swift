@@ -21,9 +21,15 @@ final class MiniBrowserWebView: WKWebView {
     /// elsewhere right after a touch is answering it; one that does so on its
     /// own is not (see `PopupBlocking`).
     private(set) var lastTouchAt: CFTimeInterval = 0
+    /// Where that finger came down, in window coordinates. A long-pressed
+    /// link's preview grows out of this point, so it reads as that link.
+    private(set) var lastTouchPoint: CGPoint?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if event?.type == .touches { lastTouchAt = CACurrentMediaTime() }
+        if event?.type == .touches {
+            lastTouchAt = CACurrentMediaTime()
+            lastTouchPoint = convert(point, to: nil)
+        }
         return super.hitTest(point, with: event)
     }
 

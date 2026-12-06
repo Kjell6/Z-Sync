@@ -669,6 +669,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 } else {
                     R.string.browser_open_here
                 },
+                anchor = if (peekFromSpace) null else pages.peekAnchor,
                 onPeekLink = { url -> pages.peekLink(url, peek) },
                 onShown = { peekShown = true },
                 onDismissing = { peekShown = false },

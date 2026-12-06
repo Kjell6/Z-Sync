@@ -29,13 +29,15 @@ extension View {
     }
 
     /// Floating glass capsule: a pill that hovers over the page.
+    /// `interactive` makes the glass itself the button: on iOS 26 it gives
+    /// under the finger and springs back, like the system's glass buttons.
     @ViewBuilder
-    func floatingGlassCapsule() -> some View {
+    func floatingGlassCapsule(interactive: Bool = false) -> some View {
         let shape = Capsule(style: .continuous)
         if #available(iOS 26.0, *) {
             self
                 .clipShape(shape)
-                .glassEffect(.regular, in: shape)
+                .glassEffect(.regular.interactive(interactive), in: shape)
                 .shadow(color: .black.opacity(0.20), radius: 16, y: 6)
         } else {
             self

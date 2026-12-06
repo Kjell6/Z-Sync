@@ -364,6 +364,7 @@ internal fun OpenPagesOverview(
             openPages = orderedOpen,
             activeId = activeId,
             hiddenCardId = hiddenCardId,
+            expandingCardId = expandingCardId,
             reveal = reveal,
             bottomBandPx = bottomBandPx,
             spaces = spaces,
@@ -890,6 +891,8 @@ private fun OpenPagesGrid(
     activeId: String?,
     /** The card the page itself stands in for: its cell goes while the page floats. */
     hiddenCardId: String?,
+    /** The tapped card: it stays in place, at full opacity, until the page shows. */
+    expandingCardId: String?,
     reveal: () -> Float,
     /** The strip under the page, so the grid ends above the dock. */
     bottomBandPx: Float,
@@ -955,8 +958,7 @@ private fun OpenPagesGrid(
                 state = gridState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .graphicsLayer { alpha = reveal() },
+                    .statusBarsPadding(),
                 contentPadding = PaddingValues(
                     start = cellPadding,
                     end = cellPadding,
@@ -974,7 +976,12 @@ private fun OpenPagesGrid(
                     GridPageCard(
                         page = page,
                         pages = pages,
-                        isCurrent = page.id == activeId,
+                        // A card on its way to being the page is not the page.
+                        isCurrent = page.id == activeId && page.id != expandingCardId,
+                        // The grid has no card to grow: the tapped one stays
+                        // where it is while the rest fades, and is taken away
+                        // once the page has painted.
+                        alpha = { if (page.id == expandingCardId) 1f else reveal() },
                         spaces = spaces,
                         canPin = canPin,
                         pinsIntoFolders = pinsIntoFolders,
@@ -1015,6 +1022,11 @@ private fun GridPageCard(
     page: OpenPage,
     pages: BrowserPages,
     isCurrent: Boolean,
+    /**
+     * The cell's share of the overview's fade, read in the draw phase: the
+     * tapped card keeps 1 while the rest go.
+     */
+    alpha: () -> Float,
     spaces: List<ZenSpaces.ZenSpace>,
     canPin: Boolean,
     pinsIntoFolders: Boolean,
@@ -1049,7 +1061,7 @@ private fun GridPageCard(
         onDispose { session?.let(pages::dropShot) }
     }
 
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().graphicsLayer { this.alpha = alpha() }) {
         // The menu sits outside the clipped picture, as it does on a deck card.
         Box(Modifier.fillMaxWidth()) {
             Box(

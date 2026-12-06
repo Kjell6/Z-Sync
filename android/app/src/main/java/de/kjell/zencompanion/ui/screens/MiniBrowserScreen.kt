@@ -717,19 +717,30 @@ fun MiniBrowserScreen(
         pages.activate(page.id)
         pages.finishSwitching(afterMs = BrowserPages.CHOSEN_SETTLE_MS)
         overviewControls = false
+        // The grid has no card that grows into the page: the tapped cell stays
+        // where it is, at full opacity, while the others and the backdrop fade
+        // (see `OpenPagesOverview`), and is taken away once the page shows.
+        val grows = tabLayout != TabLayout.GRID
         expandingCardId = page.id
         if (page.isPrivate) {
             privateCoverHolds = true
             scope.launch { privateCoverFade.snapTo(1f) }
         }
         transition {
-            launch { overviewReveal.animateTo(0f, DeckOpenSpring) }
-            // The spring's last stretch is invisible; the page takes over once
-            // the card fills the screen to the eye, not when the spring rests.
-            val expanding = launch { cardExpansion.animateTo(1f, DeckOpenSpring) }
-            snapshotFlow { cardExpansion.value >= CardFilledScreen }.first { it }
-            if (wasAsleep && target != null) awaitFirstPaint(target, paintsBefore)
-            expanding.cancel()
+            if (grows) {
+                launch { overviewReveal.animateTo(0f, DeckOpenSpring) }
+                // The spring's last stretch is invisible; the page takes over
+                // once the card fills the screen to the eye, not when the
+                // spring rests.
+                val expanding = launch { cardExpansion.animateTo(1f, DeckOpenSpring) }
+                snapshotFlow { cardExpansion.value >= CardFilledScreen }.first { it }
+                if (wasAsleep && target != null) awaitFirstPaint(target, paintsBefore)
+                expanding.cancel()
+            } else {
+                // Nothing covers the page but the fog: it waits for the paint.
+                overviewReveal.animateTo(0f, DeckOpenSpring)
+                if (wasAsleep && target != null) awaitFirstPaint(target, paintsBefore)
+            }
             showOverview = false
             expandingCardId = null
             cardExpansion.snapTo(0f)

@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -352,10 +353,14 @@ internal fun OpenPagesOverview(
     var menuCardId by remember { mutableStateOf<String?>(null) }
 
     val open = openPages.filter { it.id != excludedCardId && it.id !in closed }
+    // The grid lays the cards out in the deck's order today, the page in use
+    // among them, not the store's own order.
+    val knownOpen = order.mapNotNull { id -> open.firstOrNull { it.id == id } }
+    val orderedOpen = knownOpen + open.filter { it.id !in order }
     if (tabLayout == TabLayout.GRID) {
         OpenPagesGrid(
             pages = pages,
-            openPages = open,
+            openPages = orderedOpen,
             activeId = activeId,
             reveal = reveal,
             bottomBandPx = bottomBandPx,
@@ -899,6 +904,13 @@ private fun OpenPagesGrid(
     val drawer = LocalSpacesDrawer.current
     // The card whose menu is up, as in the deck.
     var menuCardId by remember { mutableStateOf<String?>(null) }
+    // The grid lands on the page in use: it can be taller than a screen, and
+    // the card that matters must not wait below the fold when it comes up.
+    val gridState = rememberLazyGridState()
+    val pageInUse = openPages.indexOfFirst { it.id == activeId }
+    LaunchedEffect(Unit) {
+        if (pageInUse >= 0) gridState.scrollToItem(pageInUse)
+    }
     val cellPadding = 16.dp
     val cellSpacing = 12.dp
     Box(Modifier.fillMaxSize()) {
@@ -933,6 +945,7 @@ private fun OpenPagesGrid(
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
+                state = gridState,
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()

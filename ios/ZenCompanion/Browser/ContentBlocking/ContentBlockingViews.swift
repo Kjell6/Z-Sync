@@ -237,14 +237,7 @@ struct SiteSettingsControls: View {
     let scheme: ColorScheme
     /// The page as the browser shows it now.
     let requestsDesktopSite: Bool
-    let zoom: Double
-    let canZoomIn: Bool
-    let canZoomOut: Bool
-    let canResetZoom: Bool
     var onDesktopSiteChange: (Bool) -> Void = { _ in }
-    var onZoomIn: () -> Void = {}
-    var onZoomOut: () -> Void = {}
-    var onZoomReset: () -> Void = {}
     /// The site's new translation rule, for the page currently open.
     var onTranslationRuleChange: (SiteTranslationRule) -> Void = { _ in }
     /// The page reloads so a changed switch applies to it.
@@ -270,14 +263,7 @@ struct SiteSettingsControls: View {
                 canTranslate: canTranslate,
                 scheme: scheme,
                 requestsDesktopSite: requestsDesktopSite,
-                zoom: zoom,
-                canZoomIn: canZoomIn,
-                canZoomOut: canZoomOut,
-                canResetZoom: canResetZoom,
                 onDesktopSiteChange: onDesktopSiteChange,
-                onZoomIn: onZoomIn,
-                onZoomOut: onZoomOut,
-                onZoomReset: onZoomReset,
                 onTranslationRuleChange: onTranslationRuleChange
             )
             if !askedKinds.isEmpty {
@@ -431,29 +417,20 @@ private struct SiteCookieBannerRow: View {
     }
 }
 
-/// How this site's page is shown: its own desktop request, its zoom, and its
-/// translation rule.
+/// How this site's page is shown: its own desktop request and its translation
+/// rule.
 private struct SiteBehaviourCard: View {
     let host: String
     let rules: SiteTranslationRules
     let canTranslate: Bool
     let scheme: ColorScheme
     let requestsDesktopSite: Bool
-    let zoom: Double
-    let canZoomIn: Bool
-    let canZoomOut: Bool
-    let canResetZoom: Bool
     let onDesktopSiteChange: (Bool) -> Void
-    let onZoomIn: () -> Void
-    let onZoomOut: () -> Void
-    let onZoomReset: () -> Void
     let onTranslationRuleChange: (SiteTranslationRule) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             desktopRow
-            SiteCardDivider()
-            zoomRow
             if canTranslate {
                 SiteCardDivider()
                 SiteTranslationRow(host: host, rules: rules, onRuleChange: onTranslationRuleChange)
@@ -482,66 +459,6 @@ private struct SiteBehaviourCard: View {
         .padding(.horizontal, 16)
         .frame(minHeight: 48)
         .accessibilityElement(children: .combine)
-    }
-
-    /// The same stepper the page menu carried before it moved here.
-    private var zoomRow: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "textformat.size")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 24)
-            Text("browser.page_zoom")
-                .zenFont(16, weight: .medium, design: .rounded)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Spacer(minLength: 8)
-            HStack(spacing: 0) {
-                zoomStepButton(systemName: "minus", label: "browser.zoom_out", enabled: canZoomOut, action: onZoomOut)
-                Button(action: onZoomReset) {
-                    Text(MiniBrowserTools.zoomPercentLabel(zoom))
-                        .zenFont(15, weight: .semibold, design: .rounded)
-                        .monospacedDigit()
-                        .fixedSize()
-                        .frame(minWidth: 52)
-                        .frame(height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(CardPressStyle())
-                .disabled(!canResetZoom)
-                .accessibilityLabel(
-                    canResetZoom
-                        ? Text("browser.zoom_reset")
-                        : Text(verbatim: MiniBrowserTools.zoomPercentLabel(zoom))
-                )
-                zoomStepButton(systemName: "plus", label: "browser.zoom_in", enabled: canZoomIn, action: onZoomIn)
-            }
-            .padding(2)
-            .background(
-                Color.primary.opacity(scheme == .dark ? 0.12 : 0.06),
-                in: Capsule()
-            )
-        }
-        .foregroundStyle(Color.primary)
-        .padding(.horizontal, 16)
-        .frame(minHeight: 48)
-    }
-
-    private func zoomStepButton(
-        systemName: String,
-        label: LocalizedStringKey,
-        enabled: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 14, weight: .bold))
-                .frame(width: 36, height: 32)
-                .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(CardPressStyle())
-        .disabled(!enabled)
-        .accessibilityLabel(Text(label))
     }
 }
 

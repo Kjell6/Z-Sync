@@ -183,10 +183,6 @@ internal fun BrowserPageMenu(
                             onTranslationRuleChange = onTranslationRuleChange,
                             requestsDesktopSite = state.requestsDesktopSite,
                             onToggleDesktopSite = viewModel::toggleDesktopSite,
-                            pageZoom = state.pageZoom,
-                            onZoomIn = viewModel::zoomIn,
-                            onZoomOut = viewModel::zoomOut,
-                            onZoomReset = viewModel::resetPageZoom,
                             onBack = onBackToMenu,
                         )
                     } else {
@@ -274,6 +270,20 @@ private fun MenuPage(
 
         // The page's tools.
         SheetGroup {
+            ListItem(
+                colors = transparentRow(),
+                leadingContent = { Icon(Icons.Outlined.FormatSize, contentDescription = null) },
+                headlineContent = { Text(stringResource(R.string.browser_page_zoom)) },
+                trailingContent = {
+                    ZoomStepper(
+                        zoom = state.pageZoom,
+                        onZoomIn = viewModel::zoomIn,
+                        onZoomOut = viewModel::zoomOut,
+                        onReset = viewModel::resetPageZoom,
+                    )
+                },
+            )
+            MenuDivider()
             MenuRow(
                 icon = if (state.copyConfirmed) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
                 title = stringResource(
@@ -364,10 +374,6 @@ private fun SiteSettingsPage(
     onTranslationRuleChange: (SiteTranslationRule) -> Unit,
     requestsDesktopSite: Boolean,
     onToggleDesktopSite: () -> Unit,
-    pageZoom: Float,
-    onZoomIn: () -> Unit,
-    onZoomOut: () -> Unit,
-    onZoomReset: () -> Unit,
     onBack: () -> Unit,
 ) {
     val site = blockingSiteKey(host)
@@ -479,20 +485,6 @@ modifier = Modifier.toggleable(
                     headlineContent = { Text(stringResource(R.string.browser_desktop_site)) },
                     trailingContent = {
                         Switch(checked = requestsDesktopSite, onCheckedChange = null)
-                    },
-                )
-                MenuDivider()
-                ListItem(
-                    colors = transparentRow(),
-leadingContent = { Icon(Icons.Outlined.FormatSize, contentDescription = null) },
-                    headlineContent = { Text(stringResource(R.string.browser_page_zoom)) },
-                    trailingContent = {
-                        ZoomStepper(
-                            zoom = pageZoom,
-                            onZoomIn = onZoomIn,
-                            onZoomOut = onZoomOut,
-                            onReset = onZoomReset,
-                        )
                     },
                 )
                 if (showsTranslation) {

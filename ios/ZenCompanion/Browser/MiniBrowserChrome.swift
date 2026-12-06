@@ -831,14 +831,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 blockedCount: model.blockedCount,
                 scheme: scheme,
                 requestsDesktopSite: model.requestsDesktopSite,
-                zoom: model.pageZoom,
-                canZoomIn: model.canZoomIn,
-                canZoomOut: model.canZoomOut,
-                canResetZoom: model.canResetZoom,
                 onDesktopSiteChange: { _ in model.toggleDesktopSite() },
-                onZoomIn: { model.zoomIn() },
-                onZoomOut: { model.zoomOut() },
-                onZoomReset: { model.resetPageZoom() },
                 onTranslationRuleChange: { model.siteTranslationRuleChanged($0) },
                 onChange: {
                     // A moved switch ends a page loaded without blocking, so
@@ -911,6 +904,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
             // dividers inside it, so the card reads as a list rather than
             // three chips.
             VStack(spacing: 0) {
+                zoomRow
+                rowDivider
                 copyRow
                 rowDivider
                 readerRow
@@ -1059,6 +1054,69 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .frame(maxWidth: .infinity)
         .frame(height: 60)
         .menuCard(scheme)
+    }
+
+    /// The page's own zoom, first of the page tools. Per tab and session-only,
+    /// moved here from Site Settings.
+    private var zoomRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "textformat.size")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 24)
+            Text("browser.page_zoom")
+                .zenFont(16, weight: .medium, design: .rounded)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Spacer(minLength: 8)
+            HStack(spacing: 0) {
+                zoomStepButton(systemName: "minus", label: "browser.zoom_out", enabled: model.canZoomOut) {
+                    model.zoomOut()
+                }
+                Button(action: { model.resetPageZoom() }) {
+                    Text(MiniBrowserTools.zoomPercentLabel(model.pageZoom))
+                        .zenFont(15, weight: .semibold, design: .rounded)
+                        .monospacedDigit()
+                        .fixedSize()
+                        .frame(minWidth: 52)
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(CardPressStyle())
+                .disabled(!model.canResetZoom)
+                .accessibilityLabel(
+                    model.canResetZoom
+                        ? Text("browser.zoom_reset")
+                        : Text(verbatim: MiniBrowserTools.zoomPercentLabel(model.pageZoom))
+                )
+                zoomStepButton(systemName: "plus", label: "browser.zoom_in", enabled: model.canZoomIn) {
+                    model.zoomIn()
+                }
+            }
+            .padding(2)
+            .background(
+                Color.primary.opacity(scheme == .dark ? 0.12 : 0.06),
+                in: Capsule()
+            )
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func zoomStepButton(
+        systemName: String,
+        label: LocalizedStringKey,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 14, weight: .bold))
+                .frame(width: 36, height: 32)
+                .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(CardPressStyle())
+        .disabled(!enabled)
+        .accessibilityLabel(Text(label))
     }
 
     private var copyRow: some View {

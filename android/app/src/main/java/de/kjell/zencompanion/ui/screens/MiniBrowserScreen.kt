@@ -187,6 +187,7 @@ import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
+import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.data.TranslationSettings
 import de.kjell.zencompanion.data.siteTranslationKey
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
@@ -984,6 +985,7 @@ fun MiniBrowserScreen(
                         signedIn = signedIn,
                         spaces = allSpaces,
                         saveKind = saveKind,
+                        tabLayout = tabLayout,
                         hiddenCardId = hiddenCardId,
                         expandingCardId = expandingCardId,
                         expansion = { cardExpansion.value },

@@ -7,8 +7,11 @@ import android.os.Build
 import android.view.RoundedCorner
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,13 +29,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Bookmark
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.PushPin
@@ -42,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -55,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -92,6 +101,7 @@ import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.OpenPage
 import de.kjell.zencompanion.data.SaveKind
+import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.PageSession
@@ -280,6 +290,8 @@ internal fun OpenPagesOverview(
     spaces: List<ZenSpaces.ZenSpace>,
     /** Folders are offered only when the save lands as a pinned tab. */
     saveKind: SaveKind,
+    /** The app switcher (default) or a two-column grid of the same pages. */
+    tabLayout: TabLayout = TabLayout.APP_SWITCHER,
     /** The card the page itself stands in for right now. */
     hiddenCardId: String?,
     /** The card growing back into its page, and how far it has got. */
@@ -340,6 +352,22 @@ internal fun OpenPagesOverview(
     var menuCardId by remember { mutableStateOf<String?>(null) }
 
     val open = openPages.filter { it.id != excludedCardId && it.id !in closed }
+    if (tabLayout == TabLayout.GRID) {
+        OpenPagesGrid(
+            pages = pages,
+            openPages = open,
+            activeId = activeId,
+            reveal = reveal,
+            bottomBandPx = bottomBandPx,
+            spaces = spaces,
+            canPin = signedIn && spaces.isNotEmpty(),
+            pinsIntoFolders = saveKind == SaveKind.PINNED,
+            onOpen = onOpen,
+            onPin = onPin,
+            onShare = onShare,
+        )
+        return
+    }
     val known = order.mapNotNull { id -> open.firstOrNull { it.id == id } }
     // A popup can arrive while the deck is up; it is the newest.
     val cards = known + open.filter { it.id !in order }
@@ -805,21 +833,310 @@ internal fun OpenPagesOverview(
         }
 
         // The grip on the cards' right edge: the deck and the spaces are one
-        // row, and the finger goes on from the last card into them. Only once
-        // the deck has come to rest, like the deck's own gestures.
+        // row, and the finger goes on from the last card into them.
         if (drawer != null && interactive) {
-            val currentReveal by rememberUpdatedState(reveal)
-            val settled by remember { derivedStateOf { currentReveal() >= 0.99f } }
-            if (settled) {
-                DrawerGrip(
-                    drawer = drawer,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        // Centred over the cards, above the strip under them.
-                        .offset(y = with(density) { -(bottomBandPx / 2f).toDp() })
-                        .zIndex(20f),
+            OverviewDrawerGrip(
+                drawer = drawer,
+                reveal = reveal,
+                bottomBandPx = bottomBandPx,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
+    }
+}
+
+/**
+ * The grip on the cards' right edge, the deck's and the grid's alike: the
+ * cards and the spaces are one row, so the finger goes on from them into the
+ * spaces. Only once the overview has come to rest, like the deck's gestures.
+ */
+@Composable
+private fun OverviewDrawerGrip(
+    drawer: SpacesDrawerState,
+    reveal: () -> Float,
+    /** The strip under the page: the grip centres over the cards, above it. */
+    bottomBandPx: Float,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val currentReveal by rememberUpdatedState(reveal)
+    val settled by remember { derivedStateOf { currentReveal() >= 0.99f } }
+    if (!settled) return
+    DrawerGrip(
+        drawer = drawer,
+        modifier = modifier
+            .offset(y = with(density) { -(bottomBandPx / 2f).toDp() })
+            .zIndex(20f),
+    )
+}
+
+/**
+ * The open pages as Safari's tab grid: two columns of page cards that scroll
+ * down, each its picture, its name under it and its own close button. A long
+ * press offers the deck's own actions (pin, copy, share, close). The app
+ * switcher's deck and its gestures are left as they are.
+ */
+@Composable
+private fun OpenPagesGrid(
+    pages: BrowserPages,
+    openPages: List<OpenPage>,
+    activeId: String?,
+    reveal: () -> Float,
+    /** The strip under the page, so the grid ends above the dock. */
+    bottomBandPx: Float,
+    spaces: List<ZenSpaces.ZenSpace>,
+    /** Signed in and with spaces, the menu offers "Pin to space". */
+    canPin: Boolean,
+    pinsIntoFolders: Boolean,
+    onOpen: (OpenPage) -> Unit,
+    onPin: (OpenPage, PinDestination) -> Unit,
+    onShare: (OpenPage) -> Unit,
+) {
+    val zen = LocalZenColors.current
+    val density = LocalDensity.current
+    // The spaces behind the browser: the grid and they are one row, as the
+    // deck and they are.
+    val drawer = LocalSpacesDrawer.current
+    // The card whose menu is up, as in the deck.
+    var menuCardId by remember { mutableStateOf<String?>(null) }
+    val cellPadding = 16.dp
+    val cellSpacing = 12.dp
+    Box(Modifier.fillMaxSize()) {
+        NebelwaldBackground(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = reveal() },
+            dark = zen.isDark,
+        )
+        if (openPages.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 40.dp)
+                    .graphicsLayer { alpha = reveal() },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    stringResource(R.string.kept_empty_title),
+                    style = ZenType.rounded(20, FontWeight.Medium),
+                    color = zen.ink,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(R.string.kept_empty_message),
+                    style = ZenType.rounded(15, FontWeight.Normal),
+                    color = zen.ink.copy(alpha = 0.65f),
+                    textAlign = TextAlign.Center,
+                    lineHeight = 22.sp,
                 )
             }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .graphicsLayer { alpha = reveal() },
+                contentPadding = PaddingValues(
+                    start = cellPadding,
+                    end = cellPadding,
+                    // Clear of the Settings button that waits in the corner
+                    // (44 dp, 8 dp under the status bar): the first row's close
+                    // buttons must stay tappable, never open Settings.
+                    top = 64.dp,
+                    // Clear of the dock the overview draws at the bottom.
+                    bottom = with(density) { bottomBandPx.toDp() } + 104.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(cellSpacing),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                items(openPages, key = { it.id }) { page ->
+                    GridPageCard(
+                        page = page,
+                        pages = pages,
+                        isCurrent = page.id == activeId,
+                        spaces = spaces,
+                        canPin = canPin,
+                        pinsIntoFolders = pinsIntoFolders,
+                        menuOpen = menuCardId == page.id,
+                        onMenuOpen = { menuCardId = page.id },
+                        onMenuDismiss = { menuCardId = null },
+                        onOpen = {
+                            menuCardId = null
+                            onOpen(page)
+                        },
+                        onPin = { destination -> onPin(page, destination) },
+                        onShare = { onShare(page) },
+                        onClose = {
+                            menuCardId = null
+                            pages.close(page.id)
+                        },
+                    )
+                }
+            }
+        }
+        // The same one-row gesture as the deck's: the cards and the spaces
+        // behind them, so a swipe off their right edge pulls the spaces in.
+        if (drawer != null) {
+            OverviewDrawerGrip(
+                drawer = drawer,
+                reveal = reveal,
+                bottomBandPx = bottomBandPx,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
+    }
+}
+
+/** One page in the grid: its picture, its name and its close button. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GridPageCard(
+    page: OpenPage,
+    pages: BrowserPages,
+    isCurrent: Boolean,
+    spaces: List<ZenSpaces.ZenSpace>,
+    canPin: Boolean,
+    pinsIntoFolders: Boolean,
+    menuOpen: Boolean,
+    onMenuOpen: () -> Unit,
+    onMenuDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onPin: (PinDestination) -> Unit,
+    onShare: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val zen = LocalZenColors.current
+    val context = LocalContext.current
+    val surface = MaterialTheme.colorScheme.surface
+    val session = remember(page.id) { pages.session(page.id) }
+    val title = when {
+        // A private page keeps its site to itself: one name for all of them.
+        page.isPrivate -> stringResource(R.string.kept_private_tab)
+        page.url.isEmpty() -> stringResource(R.string.kept_new_page)
+        else -> PageTitle.headline(page.title, page.url)
+    }
+    val closeLabel = stringResource(R.string.kept_close_page)
+    // The same words the deck's card says for the page on screen.
+    val currentLabel = stringResource(R.string.kept_current_page)
+    val corner = 14.dp
+    val shape = remember(corner) { RoundedCornerShape(corner) }
+    // A picture dropped while the page was off screen comes back from disk,
+    // and a card scrolled out of the grid lets go of its own the way a card
+    // far from the deck's focus does.
+    LaunchedEffect(page.id) { session?.let(pages::loadShot) }
+    DisposableEffect(page.id) {
+        onDispose { session?.let(pages::dropShot) }
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        // The menu sits outside the clipped picture, as it does on a deck card.
+        Box(Modifier.fillMaxWidth()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    // Portrait, as the page itself is on a phone.
+                    .aspectRatio(0.75f)
+                    .clip(shape)
+                    .background(surface)
+                    .combinedClickable(onClick = onOpen, onLongClick = onMenuOpen)
+                    // The card and its close button read as one node, as on a
+                    // deck card, so the close action rides along as a custom
+                    // one for TalkBack.
+                    .semantics {
+                        contentDescription = if (isCurrent) "$title, $currentLabel" else title
+                        customActions = listOf(
+                            CustomAccessibilityAction(closeLabel) {
+                                onClose()
+                                true
+                            },
+                        )
+                    },
+            ) {
+                if (page.isPrivate) {
+                    PrivatePageCover()
+                } else {
+                    // A cell is not a page's shape: the page fills its width
+                    // from the top and the cell shows the top of it, the rest
+                    // cut off, as Safari's tab grid does.
+                    OpenPageShot(
+                        page = page,
+                        session = session,
+                        surface = surface,
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+                if (isCurrent) {
+                    Box(Modifier.fillMaxSize().border(2.dp, zen.ink.copy(alpha = 0.7f), shape))
+                }
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        // 48 dp of touch around the circle, which itself
+                        // keeps the size the card draws it at.
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = closeLabel,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+            PageCardMenu(
+                expanded = menuOpen,
+                page = page,
+                spaces = spaces,
+                canPin = canPin,
+                pinsIntoFolders = pinsIntoFolders,
+                onDismiss = onMenuDismiss,
+                onPin = { destination ->
+                    onMenuDismiss()
+                    onPin(destination)
+                },
+                onCopy = {
+                    onMenuDismiss()
+                    copyLink(context, page.url)
+                },
+                onShare = {
+                    onMenuDismiss()
+                    onShare()
+                },
+                onClose = onClose,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (page.isPrivate) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_incognito),
+                    contentDescription = null,
+                    tint = zen.ink,
+                    modifier = Modifier.size(16.dp),
+                )
+            } else if (page.url.isNotEmpty()) {
+                Favicon(urlString = page.url, size = 16.dp)
+            }
+            Spacer(Modifier.size(6.dp))
+            Text(
+                text = title,
+                style = ZenType.rounded(13, FontWeight.Medium),
+                color = zen.ink,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -1061,7 +1378,18 @@ private val PrivateCoverCardWidth = 276.dp
  * favicon until then. Only the page: the status bar's strip is not part of a card.
  */
 @Composable
-private fun OpenPageShot(page: OpenPage, session: PageSession?, surface: Color) {
+private fun OpenPageShot(
+    page: OpenPage,
+    session: PageSession?,
+    surface: Color,
+    /**
+     * How the picture sits in the box it is given. A deck card is the page's
+     * shape, so the page fills its width and nothing is cut. A grid cell is
+     * not: there the picture fills the cell from its top edge, showing the top
+     * of the page and cutting the rest, as Safari's tab grid does.
+     */
+    contentScale: ContentScale = ContentScale.FillWidth,
+) {
     val state = session?.viewModel?.state?.collectAsState()?.value
     val color = state?.siteThemeColor.takeIf { state?.pageError == null } ?: surface
     val shot = session?.shot
@@ -1075,7 +1403,7 @@ private fun OpenPageShot(page: OpenPage, session: PageSession?, surface: Color) 
             Image(
                 bitmap = shot,
                 contentDescription = null,
-                contentScale = ContentScale.FillWidth,
+                contentScale = contentScale,
                 alignment = Alignment.TopCenter,
                 modifier = Modifier.fillMaxSize(),
             )

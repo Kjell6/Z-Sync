@@ -304,6 +304,12 @@ internal fun OpenPagesOverview(
     /** 0 with only the page on screen, 1 with the deck fully there. */
     reveal: () -> Float,
     /**
+     * The fog behind the cards. The deck's is its reveal; the grid brings its
+     * own, which holds at full strength while a sleeping page paints, so no
+     * empty view shows around the card that stays there.
+     */
+    gridBackdrop: () -> Float = reveal,
+    /**
      * Cards that lie on top of the page's own card wait until it has landed:
      * the page flies above the deck and could not pass under them.
      */
@@ -366,6 +372,7 @@ internal fun OpenPagesOverview(
             hiddenCardId = hiddenCardId,
             expandingCardId = expandingCardId,
             reveal = reveal,
+            backdrop = gridBackdrop,
             bottomBandPx = bottomBandPx,
             spaces = spaces,
             canPin = signedIn && spaces.isNotEmpty(),
@@ -894,6 +901,12 @@ private fun OpenPagesGrid(
     /** The tapped card: it stays in place, at full opacity, until the page shows. */
     expandingCardId: String?,
     reveal: () -> Float,
+    /**
+     * The fog alone. The cards fade with [reveal] while a sleeping page
+     * paints; the fog waits at full strength until it has, so the page's
+     * empty view never shows around the tapped card.
+     */
+    backdrop: () -> Float,
     /** The strip under the page, so the grid ends above the dock. */
     bottomBandPx: Float,
     spaces: List<ZenSpaces.ZenSpace>,
@@ -927,7 +940,7 @@ private fun OpenPagesGrid(
         NebelwaldBackground(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = reveal() },
+                .graphicsLayer { alpha = backdrop() },
             dark = zen.isDark,
         )
         if (cells.isEmpty()) {

@@ -408,6 +408,12 @@ fun MiniBrowserScreen(
     /** The card the page stands in for; it shows once the page lands. */
     var hiddenCardId by remember { mutableStateOf<String?>(null) }
     var expandingCardId by remember { mutableStateOf<String?>(null) }
+    /**
+     * A sleeping page opened from the grid: the fog holds at full strength
+     * until the page paints, so the empty view never shows around the card
+     * that stays there.
+     */
+    var gridBackdropHolds by remember { mutableStateOf(false) }
     /** A page that must not join the deck while it goes. */
     var excludedCardId by remember { mutableStateOf<String?>(null) }
     /** A new deck each time the page leaves for it, with the order fresh. */
@@ -737,9 +743,24 @@ fun MiniBrowserScreen(
                 if (wasAsleep && target != null) awaitFirstPaint(target, paintsBefore)
                 expanding.cancel()
             } else {
-                // Nothing covers the page but the fog: it waits for the paint.
-                overviewReveal.animateTo(0f, DeckOpenSpring)
-                if (wasAsleep && target != null) awaitFirstPaint(target, paintsBefore)
+                // The tapped cell stays where it is and the other cards fade.
+                // A sleeping page paints late, and until it does its empty
+                // view would show around the card: the fog holds at full
+                // strength meanwhile. Then fog and card go away together.
+                val others = launch { overviewReveal.animateTo(0f, DeckOpenSpring) }
+                if (wasAsleep && target != null) {
+                    gridBackdropHolds = true
+                    try {
+                        awaitFirstPaint(target, paintsBefore)
+                        // The fog waits for the cards' fade to end, so it
+                        // leaves in the same frame the card does.
+                        others.join()
+                    } finally {
+                        gridBackdropHolds = false
+                    }
+                } else {
+                    others.join()
+                }
             }
             showOverview = false
             expandingCardId = null
@@ -1002,6 +1023,7 @@ fun MiniBrowserScreen(
                         expansion = { cardExpansion.value },
                         excludedCardId = excludedCardId,
                         reveal = { overviewReveal.value },
+                        gridBackdrop = { if (gridBackdropHolds) 1f else overviewReveal.value },
                         aheadReveal = { aheadReveal.value },
                         topInsetPx = topBand,
                         bottomBandPx = bottomBand,

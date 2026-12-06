@@ -1038,10 +1038,13 @@ final class MiniBrowserModel {
 
     /// Brings a page back from the list with what was saved about it. The page
     /// keeps the zoom it was left at: the global Page zoom setting only starts
-    /// a new page, never overrides one that already exists.
-    func restore(title: String, zoom: Double? = nil) {
+    /// a new page, never overrides one that already exists. The same holds for
+    /// its desktop choice: the setting seeds new pages, and a page saved with
+    /// one of its own keeps it.
+    func restore(title: String, zoom: Double? = nil, desktop: Bool? = nil) {
         pageTitle = title
         if let zoom { pageZoom = MiniBrowserTools.plainZoom(zoom) }
+        if let desktop { requestsDesktopSite = desktop }
     }
 
     /// For a page kept from an earlier run: coming back to it is not a visit.
@@ -1543,6 +1546,9 @@ final class MiniBrowserModel {
     func toggleDesktopSite() {
         requestsDesktopSite.toggle()
         applyWebpagePreferences()
+        // The page keeps the choice: it is written with the page now, so a
+        // relaunch brings it back the way the reader left it.
+        host?.pageDidChange(self)
         haptics.selectionChanged()
         if webView?.url != nil {
             webView?.reload()

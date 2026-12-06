@@ -573,6 +573,22 @@ final class MiniBrowserModelTests: XCTestCase {
         XCTAssertEqual(older.pageZoom, 1.5, accuracy: 0.001)
     }
 
+    /// A page restored with its own desktop choice keeps it, and one saved
+    /// before pages kept a choice starts at the reader's setting.
+    func testRestoredPageKeepsItsOwnDesktopChoice() {
+        let preferences = FakePreferences()
+        let (fresh, _) = makeModel(initialURL: URL(string: "https://example.com"), preferences: preferences)
+        XCTAssertFalse(fresh.requestsDesktopSite)
+
+        fresh.restore(title: "Example", desktop: true)
+        XCTAssertTrue(fresh.requestsDesktopSite)
+
+        preferences.setBool(true, PreferenceKeys.requestDesktopSite, scope: .standard)
+        let (older, _) = makeModel(initialURL: URL(string: "https://example.com"), preferences: preferences)
+        older.restore(title: "Example")
+        XCTAssertTrue(older.requestsDesktopSite)
+    }
+
     func testDesktopSiteTogglesWithoutAWebView() {
         let (model, _) = makeModel(initialURL: URL(string: "https://example.com"))
         XCTAssertFalse(model.requestsDesktopSite)

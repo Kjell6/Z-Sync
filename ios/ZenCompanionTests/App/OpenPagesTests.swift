@@ -98,6 +98,56 @@ final class OpenPagesTests: XCTestCase {
         XCTAssertEqual(reopened.pages.first?.model.pageZoom ?? 0, 1.25, accuracy: 0.001)
     }
 
+    /// The desktop choice belongs to the page it was made on: a page kept as
+    /// mobile stays mobile however the reader sets the browser up later, and a
+    /// page switched to desktop comes back that way.
+    func testAPageKeepsItsDesktopChoiceAcrossARestart() {
+        let directory = tempDirectory()
+        let preferences = FakePreferences()
+        let pages = store(directory: directory, preferences: preferences)
+        let mobile = pages.open(url: a, title: "A")
+        pages.pageDidFinishLoading(mobile.model)
+        let desktop = pages.open(url: b, title: "B")
+        desktop.model.toggleDesktopSite()
+        pages.pageDidFinishLoading(desktop.model)
+
+        pages.endBrowserSession()
+        // Set up after the pages stayed: the setting only seeds new pages.
+        preferences.setBool(true, PreferenceKeys.requestDesktopSite, scope: .standard)
+
+        let reopened = store(directory: directory, preferences: preferences)
+        XCTAssertEqual(reopened.pages.first { $0.url == a }?.model.requestsDesktopSite, false)
+        XCTAssertEqual(reopened.pages.first { $0.url == b }?.model.requestsDesktopSite, true)
+    }
+
+    func testANewPageStartsFromTheDesktopSetting() {
+        let preferences = FakePreferences()
+        preferences.setBool(true, PreferenceKeys.requestDesktopSite, scope: .standard)
+
+        let pages = store(preferences: preferences)
+
+        XCTAssertTrue(pages.open(url: a).model.requestsDesktopSite)
+    }
+
+    /// A file from a build where pages kept no desktop choice of their own:
+    /// the page takes the reader's setting, as a new page does.
+    func testAPageWrittenWithoutADesktopChoiceTakesTheSetting() throws {
+        let directory = tempDirectory()
+        let preferences = FakePreferences()
+        preferences.setBool(true, PreferenceKeys.requestDesktopSite, scope: .standard)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = Date().timeIntervalSinceReferenceDate
+        let written = """
+        [{"id":"kept","url":"https://a.example/","title":"A","keptAt":\(now),"lastUsedAt":\(now),"zoom":1.25}]
+        """
+        try Data(written.utf8).write(to: directory.appendingPathComponent("pages.json"), options: .atomic)
+
+        let reopened = store(directory: directory, preferences: preferences)
+
+        XCTAssertEqual(reopened.pages.map(\.url), [a])
+        XCTAssertEqual(reopened.pages.first?.model.requestsDesktopSite, true)
+    }
+
     func testAnUntouchedTabFromASpaceDoesNotStay() {
         let pages = store()
         pages.open(url: a, openedFromSpace: true)

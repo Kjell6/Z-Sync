@@ -9,6 +9,11 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -24,6 +29,9 @@ import de.kjell.zencompanion.ui.theme.LocalZenColors
  */
 internal val SheetContentTopSpacing: Dp = 0.dp
 
+/** The dimmed screen left showing between the status bar and an open sheet. */
+internal val SheetTopClearance: Dp = 12.dp
+
 /** Bottom breathing room of a sheet page, above the navigation-bar inset. */
 internal val SheetContentBottomSpacing: Dp = 24.dp
 
@@ -35,9 +43,9 @@ internal val SheetContentBottomSpacing: Dp = 24.dp
  * the screen. Filling the height keeps every settings page full height, which
  * is also what iOS does.
  *
- * The modal sheet already applies the status-bar and navigation-bar insets to
- * its content column (`contentWindowInsets`), and the drag handle sits inside
- * that inset — so pages must not pad for the system bars again. Pages only add
+ * The sheet stops below the status bar ([ZenSheet]) and applies the
+ * navigation-bar inset to its content column (`contentWindowInsets`), so pages
+ * must not pad for the system bars again. Pages only add
  * [SheetContentTopSpacing] under the handle and [SheetContentBottomSpacing] at
  * the bottom.
  */
@@ -79,6 +87,13 @@ fun ZenSheet(
     )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        // Fully open, a sheet stops short of the status bar with a little of
+        // the dimmed screen showing above it, so it reads as a layer over the
+        // app, never as a new screen with its corners under the clock.
+        modifier = Modifier
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(top = SheetTopClearance),
+        contentWindowInsets = { WindowInsets.navigationBars },
         sheetState = state,
         shape = shape,
         containerColor = containerColor,
@@ -87,3 +102,4 @@ fun ZenSheet(
         content = { content() },
     )
 }
+

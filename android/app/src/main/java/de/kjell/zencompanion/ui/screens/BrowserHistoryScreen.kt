@@ -34,7 +34,6 @@ import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenEmptyState
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenListSectionLabel
-import de.kjell.zencompanion.ui.theme.ZenPageHeading
 import de.kjell.zencompanion.ui.theme.ZenSearchField
 import de.kjell.zencompanion.ui.theme.ZenSwipeToDelete
 import de.kjell.zencompanion.ui.theme.zenLazySegment
@@ -120,10 +119,7 @@ internal fun BrowserHistoryContent(
             .fillMaxSize()
             .background(zen.grouped),
     ) {
-        ZenPageHeading(
-            text = stringResource(R.string.archive_history),
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
+        // The sheet's bar names the page; no second heading under it.
         ZenSearchField(
             query = query,
             onQueryChange = { query = it },
@@ -190,18 +186,16 @@ internal fun ClosedTabsContent(
         val calendar = Calendar.getInstance()
         entries.groupBy { dayOf(it.closedAt, calendar) }.toList()
     }
-    val heading = stringResource(R.string.archive_closed_tabs)
     val deleteLabel = stringResource(R.string.history_delete)
 
     if (entries.isEmpty()) {
-        // The heading stays: an empty screen still says what it is empty of.
+        // The empty state says what is missing; the sheet's bar names the page.
         Column(
             modifier = modifier
                 .fillMaxSize()
                 .background(zen.grouped)
                 .padding(horizontal = 16.dp),
         ) {
-            ZenPageHeading(text = heading)
             ZenEmptyState(
                 title = stringResource(R.string.archive_empty_closed),
                 icon = Icons.Outlined.Inventory2,
@@ -214,9 +208,6 @@ internal fun ClosedTabsContent(
                 .background(zen.grouped),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
         ) {
-            item(key = CLOSED_HEADING_KEY) {
-                ZenPageHeading(text = heading)
-            }
             days.forEachIndexed { dayIndex, (day, group) ->
                 item(key = DAY_KEY + day) {
                     ZenListSectionLabel(text = dayHeader.textFor(day), spaced = dayIndex > 0)
@@ -286,4 +277,3 @@ private fun VisitItem(visit: BrowserVisit, time: String, onOpen: () -> Unit) {
 private const val DAY_KEY = "history-day-"
 
 /** The "Closed Tabs" heading is one list item, keyed apart from any day. */
-private const val CLOSED_HEADING_KEY = "archive-closed-tabs"

@@ -7,16 +7,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -25,9 +21,6 @@ import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.ClosedPage
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
-import de.kjell.zencompanion.ui.theme.ZenMenu
-import de.kjell.zencompanion.ui.theme.ZenMenuGroup
-import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSheetTopBar
 
 /** The sheet's two views: this phone's closed tabs, and its history behind them. */
@@ -36,7 +29,7 @@ private const val HISTORY_VIEW = 1
 
 /**
  * The browser's archive, this phone's own: the pages it closed, grouped by
- * day, and the pages it opened behind a "…" menu.
+ * day, and the pages it opened one button away.
  *
  * Closing tabs is what the sheet is for, so they own the first screen. The
  * history is a sub-view of the same sheet, with the back arrow and the system
@@ -58,7 +51,6 @@ internal fun BrowserArchiveSheet(
 ) {
     val zen = LocalZenColors.current
     var view by rememberSaveable { mutableIntStateOf(CLOSED_VIEW) }
-    var menuOpen by remember { mutableStateOf(false) }
     val showsHistory = view == HISTORY_VIEW
 
     // The sheet's own fill is the grouped ground: its shape stays the sheet's
@@ -69,44 +61,25 @@ internal fun BrowserArchiveSheet(
         // window level, so a handler composed outside it never sees the press.
         BackHandler(enabled = showsHistory) { view = CLOSED_VIEW }
         Column(modifier = Modifier.fillMaxSize()) {
-            // The bar keeps the sheet's own name on both views; the page
-            // heading below says which page is showing. History is a step
-            // away behind "…", never on the first screen.
+            // One bar, one title: the archive's closed tabs are its first
+            // page, and the history is one visible button away (as on iOS),
+            // pushed as a page of its own with a back arrow.
             ZenSheetTopBar(
-                title = stringResource(R.string.archive_title),
+                title = stringResource(
+                    if (showsHistory) R.string.archive_history else R.string.archive_title,
+                ),
                 onClose = onClose,
                 onBack = if (showsHistory) { { view = CLOSED_VIEW } } else null,
                 actions = {
                     if (!showsHistory) {
-                        Box {
-                            IconButton(
-                                onClick = { menuOpen = true },
-                                shapes = IconButtonDefaults.shapes(),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.MoreVert,
-                                    contentDescription = stringResource(R.string.browser_more),
-                                )
-                            }
-                            ZenMenu(
-                                expanded = menuOpen,
-                                onDismissRequest = { menuOpen = false },
-                            ) {
-                                ZenMenuGroup(index = 0, count = 1) {
-                                    ZenMenuItem(
-                                        text = { Text(stringResource(R.string.archive_history)) },
-                                        onClick = {
-                                            menuOpen = false
-                                            view = HISTORY_VIEW
-                                        },
-                                        index = 0,
-                                        count = 1,
-                                        leadingIcon = {
-                                            Icon(Icons.Outlined.History, contentDescription = null)
-                                        },
-                                    )
-                                }
-                            }
+                        IconButton(
+                            onClick = { view = HISTORY_VIEW },
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.History,
+                                contentDescription = stringResource(R.string.archive_history),
+                            )
                         }
                     }
                 },

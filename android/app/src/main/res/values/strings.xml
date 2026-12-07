@@ -502,7 +502,10 @@
     <string name="essentials_address_placeholder">Address</string>
     <string name="essentials_name_placeholder">Name (optional)</string>
     <string name="essentials_invalid_address">Can\'t Add This Address</string>
-    <string name="essentials_invalid_address_message">Enter a web address like example.com that isn\'t one of your essentials yet.</string>
+    <string name="essentials_invalid_address_message">Enter a web address like example.com.</string>
+    <string name="essentials_duplicate">Already an Essential</string>
+    <string name="essentials_duplicate_message">This address is already one of your essentials.</string>
+    <string name="essentials_rename_title">Rename Essential</string>
     <string name="essentials_move_left">Move Left</string>
     <string name="essentials_move_right">Move Right</string>
     <string name="essentials_remove">Remove from Essentials</string>

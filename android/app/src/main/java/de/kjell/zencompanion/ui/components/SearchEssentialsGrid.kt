@@ -1,5 +1,7 @@
 package de.kjell.zencompanion.ui.components
 
+import androidx.compose.ui.text.font.FontWeight
+import de.kjell.zencompanion.ui.theme.ZenType
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.SearchEssential
 import de.kjell.zencompanion.data.SearchEssentialsStore
-import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 
 /**
@@ -131,12 +132,24 @@ private fun EssentialTile(
                 .semantics { contentDescription = essential.title },
         ) {
             Box(contentAlignment = Alignment.Center) {
-                // A custom essential has no synced tab: the same icon view
-                // resolves its favicon from the address.
-                ZenTabIcon(
-                    tab = essential.tab ?: ZenSpaces.ZenTab(id = essential.id, url = essential.url, title = essential.title),
-                    size = 22.dp,
-                )
+                val tab = essential.tab
+                if (tab != null) {
+                    ZenTabIcon(tab = tab, size = 22.dp)
+                } else {
+                    // A custom essential resolves its favicon from the
+                    // address; without one, its first letter says what it is.
+                    Favicon(
+                        urlString = essential.url,
+                        size = 22.dp,
+                        fallback = {
+                            Text(
+                                text = essential.initial,
+                                style = ZenType.rounded(13, FontWeight.SemiBold),
+                                color = LocalZenColors.current.ink.copy(alpha = 0.55f),
+                            )
+                        },
+                    )
+                }
             }
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {

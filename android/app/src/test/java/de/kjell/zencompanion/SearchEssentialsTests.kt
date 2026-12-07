@@ -1,6 +1,7 @@
 package de.kjell.zencompanion
 
 import de.kjell.zencompanion.data.CustomEssential
+import de.kjell.zencompanion.data.SearchEssential
 import de.kjell.zencompanion.data.SearchEssentialsSource
 import de.kjell.zencompanion.data.SearchEssentialsState
 import de.kjell.zencompanion.data.SearchEssentialsStore
@@ -103,5 +104,11 @@ class SearchEssentialsTests {
     @Test
     fun aCustomEssentialWithoutNameShowsItsHost() {
         assertEquals("github.com", CustomEssential(url = "https://github.com", title = " ").displayTitle)
+    }
+
+    @Test
+    fun aTileWithoutIconShowsTheFirstLetter() {
+        assertEquals("W", SearchEssential.of(CustomEssential(url = "https://www.example.com", title = "wiki")).initial)
+        assertEquals("E", SearchEssential.of(CustomEssential(url = "https://www.example.com", title = "")).initial)
     }
 }

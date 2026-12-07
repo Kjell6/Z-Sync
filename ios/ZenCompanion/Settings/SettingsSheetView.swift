@@ -758,7 +758,8 @@ private struct EssentialsSettingsPage: View {
     @State private var isAdding = false
     @State private var newAddress = ""
     @State private var newName = ""
-    @State private var showsInvalidAddress = false
+    /// Why the last address could not be added: already there, or no address.
+    @State private var refusedAsDuplicate: Bool?
     @State private var renaming: SearchEssential?
     @State private var renameDraft = ""
 
@@ -803,17 +804,20 @@ private struct EssentialsSettingsPage: View {
             Button("common.cancel", role: .cancel) {}
             Button("essentials.add_confirm") {
                 if !store.addCustom(typed: newAddress, title: newName) {
-                    showsInvalidAddress = true
+                    refusedAsDuplicate = store.containsCustom(typed: newAddress)
                 }
             }
         }
-        .alert(String(localized: "essentials.invalid_address"), isPresented: $showsInvalidAddress) {
+        .alert(
+            String(localized: refusedAsDuplicate == true ? "essentials.duplicate" : "essentials.invalid_address"),
+            isPresented: Binding(get: { refusedAsDuplicate != nil }, set: { if !$0 { refusedAsDuplicate = nil } })
+        ) {
             Button("common.ok", role: .cancel) {}
         } message: {
-            Text("essentials.invalid_address.message")
+            Text(refusedAsDuplicate == true ? "essentials.duplicate.message" : "essentials.invalid_address.message")
         }
         .alert(
-            String(localized: "tabs.rename_title"),
+            String(localized: "essentials.rename_title"),
             isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
         ) {
             TextField(String(localized: "tabs.rename_placeholder"), text: $renameDraft)

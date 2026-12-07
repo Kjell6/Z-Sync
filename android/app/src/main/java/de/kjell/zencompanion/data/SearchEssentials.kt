@@ -51,6 +51,15 @@ data class SearchEssential(
 ) {
     val isCustom: Boolean get() = tab == null
 
+    /** The first letter of the name (or the host), for a tile with no icon. */
+    val initial: String
+        get() {
+            val host = runCatching { java.net.URI(url).host }.getOrNull().orEmpty().removePrefix("www.")
+            // A name that is only the address starts at the site, not at "www.".
+            val source = title.trim().removePrefix("www.").ifEmpty { host }
+            return source.firstOrNull()?.uppercase() ?: "?"
+        }
+
     /** The custom essential's own id, for removing it. */
     val customId: String? get() = if (isCustom) id.removePrefix(CUSTOM_PREFIX) else null
 
@@ -214,6 +223,13 @@ object SearchEssentialsStore {
         val url = typedUrl(text.trim()) ?: return false
         return addCustom(context, url, title)
     }
+
+    /**
+     * Whether what was typed is an address that is already one of the custom
+     * essentials: it is refused for that reason, not because it is no address.
+     */
+    fun containsCustomTyped(text: String): Boolean =
+        typedUrl(text.trim())?.let { state.value.containsCustom(it) } ?: false
 
     fun removeCustom(context: Context, id: String) =
         updateCustom(context) { list -> list.filterNot { it.id == id } }

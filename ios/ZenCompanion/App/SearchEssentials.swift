@@ -55,6 +55,17 @@ struct SearchEssential: Identifiable, Equatable {
         self.tab = tab
     }
 
+    /// The first letter of the name (or the host), for a tile whose page has
+    /// no icon to show.
+    var initial: String {
+        let host = URL(string: url)?.host()?.replacingOccurrences(of: "www.", with: "") ?? ""
+        // A name that is only the address starts at the site, not at "www.".
+        var name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.hasPrefix("www.") { name.removeFirst(4) }
+        let source = name.isEmpty ? host : name
+        return source.first.map { String($0).uppercased() } ?? "?"
+    }
+
     /// The custom essential's own id, for removing it.
     var customID: String? {
         guard isCustom else { return nil }
@@ -227,6 +238,13 @@ final class SearchEssentialsStore {
         custom.append(CustomEssential(url: url.absoluteString, title: title))
         persistCustom()
         return true
+    }
+
+    /// Whether what was typed on the settings page is an address that is
+    /// already one of the custom essentials: it is refused for that reason,
+    /// not because it is no address.
+    func containsCustom(typed text: String) -> Bool {
+        containsCustom(url: BrowserInput.typedURL(text.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
     /// Adds what was typed on the settings page: an address, with or without

@@ -1817,7 +1817,37 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter a web address like example.com that isn't one of your essentials yet."
+            "value": "Enter a web address like example.com."
+          }
+        }
+      }
+    },
+    "essentials.duplicate": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already an Essential"
+          }
+        }
+      }
+    },
+    "essentials.duplicate.message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This address is already one of your essentials."
+          }
+        }
+      }
+    },
+    "essentials.rename_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Essential"
           }
         }
       }

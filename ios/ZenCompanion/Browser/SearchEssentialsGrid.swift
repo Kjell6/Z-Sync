@@ -117,7 +117,7 @@ struct SearchEssentialsGrid: View {
         if let tab = essential.tab {
             ZenTabIcon(tab: tab, size: 22, scheme: scheme)
         } else {
-            Favicon(urlString: essential.url, size: 22)
+            Favicon(urlString: essential.url, size: 22, fallbackLetter: essential.initial)
         }
     }
 

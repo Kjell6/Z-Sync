@@ -70,7 +70,8 @@ internal fun SettingsEssentialsBody(
     val containers = remember(snapshot) { SearchEssentialsStore.containers(snapshot) }
 
     var adding by remember { mutableStateOf(false) }
-    var invalidAddress by remember { mutableStateOf(false) }
+    // Why the last address could not be added: already there, or no address.
+    var refusedAsDuplicate by remember { mutableStateOf<Boolean?>(null) }
     var renaming by remember { mutableStateOf<SearchEssential?>(null) }
 
     if (adding) {
@@ -78,17 +79,31 @@ internal fun SettingsEssentialsBody(
             onDismiss = { adding = false },
             onAdd = { address, name ->
                 adding = false
-                if (!SearchEssentialsStore.addCustomTyped(context, address, name)) invalidAddress = true
+                if (!SearchEssentialsStore.addCustomTyped(context, address, name)) {
+                    refusedAsDuplicate = SearchEssentialsStore.containsCustomTyped(address)
+                }
             },
         )
     }
-    if (invalidAddress) {
+    refusedAsDuplicate?.let { duplicate ->
         AlertDialog(
-            onDismissRequest = { invalidAddress = false },
-            title = { Text(stringResource(R.string.essentials_invalid_address)) },
-            text = { Text(stringResource(R.string.essentials_invalid_address_message)) },
+            onDismissRequest = { refusedAsDuplicate = null },
+            title = {
+                Text(
+                    stringResource(
+                        if (duplicate) R.string.essentials_duplicate else R.string.essentials_invalid_address,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        if (duplicate) R.string.essentials_duplicate_message else R.string.essentials_invalid_address_message,
+                    ),
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { invalidAddress = false }, shapes = ButtonDefaults.shapes()) {
+                TextButton(onClick = { refusedAsDuplicate = null }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(R.string.common_done))
                 }
             },
@@ -346,7 +361,7 @@ private fun RenameEssentialDialog(initial: String, onDismiss: () -> Unit, onRena
     var name by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.tabs_rename_title)) },
+        title = { Text(stringResource(R.string.essentials_rename_title)) },
         text = {
             OutlinedTextField(
                 value = name,

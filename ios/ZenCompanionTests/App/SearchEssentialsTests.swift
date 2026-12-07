@@ -99,6 +99,9 @@ final class SearchEssentialsTests: XCTestCase {
         let store = SearchEssentialsStore(preferences: FakePreferences())
         XCTAssertTrue(store.addCustom(typed: "  github.com ", title: ""))
         XCTAssertFalse(store.addCustom(typed: "not an address", title: ""))
+        // A refusal says why: the address is already there, or is no address.
+        XCTAssertTrue(store.containsCustom(typed: "https://github.com/"))
+        XCTAssertFalse(store.containsCustom(typed: "not an address"))
         XCTAssertEqual(store.custom.first?.url, "https://github.com")
         XCTAssertEqual(store.custom.first?.displayTitle, "github.com")
     }

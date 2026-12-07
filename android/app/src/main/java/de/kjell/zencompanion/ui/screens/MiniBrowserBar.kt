@@ -179,6 +179,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animateDpAsState
 import de.kjell.zencompanion.ui.theme.rowPressFeedback
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 
 /**
  * The bar sits on the page's own color, nudged away from it so the plate is
@@ -205,6 +206,8 @@ private val DockShape = CircleShape
  *  shrinks and the bar takes less of the page. */
 private val BarHeight = 36.dp
 private val PageDockSide = 40.dp
+/** The search field keeps M3's full 48: it is typed into, not glanced at. */
+private val ComposerHeight = 48.dp
 /** Glyphs in the page's slimmer rows: smaller than M3's 24, so they keep the
  *  air around them that the full-size buttons give theirs. */
 private val PageDockIcon = 20.dp
@@ -403,58 +406,6 @@ internal fun MiniBrowserBar(
     } else {
         MaterialTheme.colorScheme.surfaceContainerLow
     }
-    val barGlow = LocalBarGlow.current
-    // Under the open menu the bar takes on the sheet: its ground the sheet's
-    // colour without the rim, its buttons the white of the sheet's rows. While
-    // the address is edited the ground steps aside instead: the address panel
-    // is its own rounded surface over the backdrop.
-    if (barGlow != null) {
-        val menuGround = zen.grouped
-        val menuPane = zenListSegmentColor()
-        SideEffect {
-            barGlow.menuGround = menuGround
-            barGlow.menuPane = menuPane
-        }
-        val reduced = rememberReducedMotion()
-        LaunchedEffect(barGlow, state.menuExpanded) {
-            Animatable(barGlow.menu).animateTo(
-                targetValue = if (state.menuExpanded) 1f else 0f,
-                animationSpec = tween(if (reduced) 0 else MenuCoverMs),
-            ) { barGlow.menu = value }
-        }
-        LaunchedEffect(barGlow, state.isAddressFocused) {
-            Animatable(barGlow.away).animateTo(
-                targetValue = if (state.isAddressFocused) 1f else 0f,
-                animationSpec = tween(if (reduced) 0 else BarMorphMs),
-            ) { barGlow.away = value }
-        }
-    }
-    // In minimal mode the upper row's loading fill has no bar to live in: the
-    // same fill runs as a thin line along the top edge of the dock instead.
-    val dockFillWidth = remember { Animatable(0f) }
-    val dockFillAlpha = remember { Animatable(0f) }
-    val currentProgress by rememberUpdatedState(state.progress)
-    LaunchedEffect(hidesTopBar, state.isLoading) {
-        if (!hidesTopBar) return@LaunchedEffect
-        if (state.isLoading) {
-            dockFillWidth.snapTo(0f)
-            dockFillAlpha.snapTo(1f)
-            snapshotFlow { currentProgress }.collectLatest { next ->
-                if (next > dockFillWidth.value) dockFillWidth.animateTo(next, tween(250))
-            }
-        } else if (dockFillAlpha.value > 0f) {
-            dockFillWidth.animateTo(1f, tween(280))
-            dockFillAlpha.animateTo(0f, tween(300))
-            dockFillWidth.snapTo(0f)
-        }
-    }
-    // The sheet comes and goes with the composer rather than popping in
-    // under it.
-    val sheetAlpha by animateFloatAsState(
-        targetValue = if (state.isAddressFocused) 1f else 0f,
-        animationSpec = tween(if (rememberReducedMotion()) 0 else BarMorphMs),
-        label = "addressSheetAlpha",
-    )
     // A blank page has no address to morph from: its search sheet slides up
     // from below the screen with the field on it, like a system sheet, while
     // the dock fades where it stands. 0 is below the screen, 1 in place.
@@ -484,6 +435,66 @@ internal fun MiniBrowserBar(
     var columnHeight by remember { mutableIntStateOf(0) }
     val sheetInset = with(LocalDensity.current) { SuggestionSheetTopInset.toPx() }
     val riseOffset = { (1f - riseNow()) * (columnHeight + sheetInset) }
+    val barGlow = LocalBarGlow.current
+    // Under the open menu the bar takes on the sheet: its ground the sheet's
+    // colour without the rim, its buttons the white of the sheet's rows. While
+    // the address is edited the ground steps aside instead: the address panel
+    // is its own rounded surface over the backdrop.
+    if (barGlow != null) {
+        val menuGround = zen.grouped
+        val menuPane = zenListSegmentColor()
+        SideEffect {
+            barGlow.menuGround = menuGround
+            barGlow.menuPane = menuPane
+        }
+        val reduced = rememberReducedMotion()
+        LaunchedEffect(barGlow, state.menuExpanded) {
+            Animatable(barGlow.menu).animateTo(
+                targetValue = if (state.menuExpanded) 1f else 0f,
+                animationSpec = tween(if (reduced) 0 else MenuCoverMs),
+            ) { barGlow.menu = value }
+        }
+        LaunchedEffect(barGlow, state.isAddressFocused, rising, searchHeld) {
+            // A rising sheet slides over the bar's ground, which stays until
+            // it is covered: only the buttons on it fade. A page still flying
+            // in from the deck has no ground to show at all.
+            if (rising && !searchHeld) {
+                snapshotFlow { riseNow() }.first { it >= 0.999f }
+                barGlow.away = 1f
+                return@LaunchedEffect
+            }
+            Animatable(barGlow.away).animateTo(
+                targetValue = if (state.isAddressFocused) 1f else 0f,
+                animationSpec = tween(if (reduced || searchHeld) 0 else BarMorphMs),
+            ) { barGlow.away = value }
+        }
+    }
+    // In minimal mode the upper row's loading fill has no bar to live in: the
+    // same fill runs as a thin line along the top edge of the dock instead.
+    val dockFillWidth = remember { Animatable(0f) }
+    val dockFillAlpha = remember { Animatable(0f) }
+    val currentProgress by rememberUpdatedState(state.progress)
+    LaunchedEffect(hidesTopBar, state.isLoading) {
+        if (!hidesTopBar) return@LaunchedEffect
+        if (state.isLoading) {
+            dockFillWidth.snapTo(0f)
+            dockFillAlpha.snapTo(1f)
+            snapshotFlow { currentProgress }.collectLatest { next ->
+                if (next > dockFillWidth.value) dockFillWidth.animateTo(next, tween(250))
+            }
+        } else if (dockFillAlpha.value > 0f) {
+            dockFillWidth.animateTo(1f, tween(280))
+            dockFillAlpha.animateTo(0f, tween(300))
+            dockFillWidth.snapTo(0f)
+        }
+    }
+    // The sheet comes and goes with the composer rather than popping in
+    // under it.
+    val sheetAlpha by animateFloatAsState(
+        targetValue = if (state.isAddressFocused) 1f else 0f,
+        animationSpec = tween(if (rememberReducedMotion()) 0 else BarMorphMs),
+        label = "addressSheetAlpha",
+    )
     // On a tablet or an unfolded foldable the controls keep to a centred
     // column; the bar's background strip still runs from edge to edge.
     Column(
@@ -2034,7 +2045,7 @@ private fun ComposerBar(
             .fillMaxWidth()
             .pane(DockShape, barColor, onGlass = true)
             .padding(horizontal = 6.dp)
-            .height(BarHeight),
+            .height(ComposerHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Left: leave the field. Android browsers put the way back here, and

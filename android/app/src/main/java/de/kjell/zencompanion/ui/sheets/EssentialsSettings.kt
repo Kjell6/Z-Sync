@@ -1,17 +1,15 @@
 package de.kjell.zencompanion.ui.sheets
 
-import androidx.compose.foundation.background
+import de.kjell.zencompanion.ui.screens.SearchLayerPicture
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
@@ -50,7 +48,6 @@ import de.kjell.zencompanion.data.SearchEssentialsStore
 import de.kjell.zencompanion.data.ZenEssentialsContainer
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.components.SearchEssentialsGrid
-import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenListValue
@@ -177,8 +174,9 @@ internal fun SettingsEssentialsBody(
 }
 
 /**
- * The tiles as the search layer shows them, over a field like the address
- * bar's. The custom set adds the "+" tile and its long-press menu.
+ * The search layer itself, as it opens on a new page: the real sheet, field
+ * and tiles in the real proportions, scaled to the card. The custom set adds
+ * the "+" tile and its long-press menu.
  */
 @Composable
 private fun Preview(
@@ -189,26 +187,22 @@ private fun Preview(
     onRename: (SearchEssential) -> Unit,
 ) {
     val context = LocalContext.current
-    val zen = LocalZenColors.current
     ZenListGroup {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (!editable && tiles.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.essentials_zen_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 14.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-            } else {
+        if (!editable && tiles.isEmpty()) {
+            Text(
+                text = stringResource(R.string.essentials_zen_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 22.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        } else {
+            SearchLayerPicture(modifier = Modifier.padding(top = 18.dp)) { gridModifier ->
                 SearchEssentialsGrid(
                     essentials = tiles,
-                    tileHeight = 46.dp,
+                    tileHeight = 50.dp,
                     showsAddTile = editable && canAdd,
                     onAdd = onAdd,
                     onRemove = if (editable) {
@@ -224,29 +218,7 @@ private fun Preview(
                     } else {
                         null
                     },
-                )
-            }
-            // A stand-in for the address field the tiles sit above.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(32.dp)
-                    .background(zen.ink.copy(alpha = if (zen.isDark) 0.07f else 0.05f), CircleShape)
-                    .padding(horizontal = 12.dp),
-            ) {
-                Icon(
-                    Icons.Outlined.Search,
-                    contentDescription = null,
-                    tint = zen.ink.copy(alpha = 0.38f),
-                    modifier = Modifier.size(14.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.browser_search_placeholder),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = zen.ink.copy(alpha = 0.38f),
-                    maxLines = 1,
+                    modifier = gridModifier,
                 )
             }
         }

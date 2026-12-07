@@ -828,53 +828,44 @@ private struct EssentialsSettingsPage: View {
 
     // MARK: Preview
 
-    /// The tiles as the search layer shows them, over a field like the
-    /// address bar's. The custom set adds the "+" tile and its edit menu.
+    /// The search layer itself, as it opens on a new page: the same glass,
+    /// field and tiles in the real proportions, scaled to the card. The
+    /// custom set adds the "+" tile and its edit menu.
     private var preview: some View {
         let tiles = store.previewTiles(source: source, snapshot: snapshot)
-        return VStack(spacing: 10) {
+        return Group {
             if source == .zen, tiles.isEmpty {
                 Text("essentials.zen_empty")
                     .zenFont(13, design: .rounded)
                     .foregroundStyle(Palette.ink(scheme).opacity(0.5))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
+                    .padding(.vertical, 22)
+                    .padding(.horizontal, 12)
             } else {
-                SearchEssentialsGrid(
-                    essentials: tiles,
-                    tileHeight: 46,
-                    showsAddTile: source == .custom && store.custom.count < SearchEssentialsStore.customLimit,
-                    onAdd: beginAdding,
-                    onRemove: source == .custom ? { essential in
-                        if let id = essential.customID { store.removeCustom(id: id) }
-                    } : nil,
-                    onRename: source == .custom ? { essential in
-                        renameDraft = essential.title
-                        renaming = essential
-                    } : nil,
-                    onMove: source == .custom ? { essential, offset in
-                        if let id = essential.customID { store.moveCustom(id: id, by: offset) }
-                    } : nil
-                )
+                SearchLayerPreview {
+                    SearchEssentialsGrid(
+                        essentials: tiles,
+                        showsAddTile: source == .custom && store.custom.count < SearchEssentialsStore.customLimit,
+                        onAdd: beginAdding,
+                        onRemove: source == .custom ? { essential in
+                            if let id = essential.customID { store.removeCustom(id: id) }
+                        } : nil,
+                        onRename: source == .custom ? { essential in
+                            renameDraft = essential.title
+                            renaming = essential
+                        } : nil,
+                        onMove: source == .custom ? { essential, offset in
+                            if let id = essential.customID { store.moveCustom(id: id, by: offset) }
+                        } : nil
+                    )
+                }
+                .padding(.top, 18)
             }
-
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11, weight: .semibold))
-                Text("browser.search_placeholder")
-                    .zenFont(12, design: .rounded)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(Palette.ink(scheme).opacity(0.38))
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(Color.primary.opacity(scheme == .dark ? 0.07 : 0.05), in: Capsule())
-            .accessibilityHidden(true)
         }
-        .padding(12)
+        .frame(maxWidth: .infinity)
         .groupedCard(scheme)
+        .clipShape(RoundedRectangle(cornerRadius: Palette.groupedCornerRadius, style: .continuous))
     }
 
     private func beginAdding() {

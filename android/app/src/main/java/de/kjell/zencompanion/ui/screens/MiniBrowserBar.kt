@@ -1,5 +1,9 @@
 package de.kjell.zencompanion.ui.screens
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -537,7 +541,7 @@ internal fun MiniBrowserBar(
                     .widthIn(max = ZenLayout.MaxContentWidth + 32.dp)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 14.dp),
+                    .padding(EssentialsLayerPadding),
             )
         }
         AnimatedVisibility(
@@ -739,6 +743,86 @@ internal fun MiniBrowserBarPicture(
         )
     }
 }
+
+/**
+ * The search layer as it opens on a new page, drawn by the real sheet and
+ * [ComposerBar] with the field shut: the settings page's picture of the
+ * essentials is the layer itself. It is laid out at the screen's width and
+ * scaled into the space it gets, so the proportions stay the real ones. The
+ * [grid] gets the modifier that places it as in the layer.
+ */
+@Composable
+internal fun SearchLayerPicture(
+    modifier: Modifier = Modifier,
+    grid: @Composable (Modifier) -> Unit,
+) {
+    val zen = LocalZenColors.current
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    val layoutWidth = minOf(screenWidth, ZenLayout.MaxContentWidth + 32.dp)
+    val barColor = zen.background.nudgedForBar()
+    val sheetColor = zen.sheet
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val scale = (maxWidth / layoutWidth).coerceAtMost(1f)
+        Column(
+            modifier = Modifier
+                .layout { measurable, _ ->
+                    val placeable = measurable.measure(Constraints.fixedWidth(layoutWidth.roundToPx()))
+                    layout((placeable.width * scale).roundToInt(), (placeable.height * scale).roundToInt()) {
+                        placeable.placeWithLayer(0, 0) {
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0f, 0f)
+                        }
+                    }
+                }
+                .clipToBounds()
+                .drawBehind {
+                    // The sheet's round top; below, it runs on past the edge.
+                    drawRoundRect(
+                        color = sheetColor,
+                        size = Size(size.width, size.height + SuggestionSheetCornerOpen.toPx()),
+                        cornerRadius = CornerRadius(SuggestionSheetCornerOpen.toPx()),
+                    )
+                }
+                .padding(top = SuggestionSheetTopInset),
+        ) {
+            grid(Modifier.fillMaxWidth().padding(EssentialsLayerPadding))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = TopGap, bottom = 16.dp)
+                    .clearAndSetSemantics {},
+            ) {
+                ComposerBar(
+                    addressText = TextFieldValue(""),
+                    onAddressTextChange = {},
+                    focusRequester = remember { FocusRequester() },
+                    onAddressFocusedChange = {},
+                    onSubmitAddress = {},
+                    onCancel = {},
+                    barColor = barColor,
+                    isPrivate = false,
+                    onTogglePrivate = {},
+                )
+                // A picture: the field takes no focus and the buttons do nothing.
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent().changes.forEach { it.consume() }
+                                }
+                            }
+                        },
+                )
+            }
+        }
+    }
+}
+
+/** The essentials' place in the search layer, with the larger gap to the bar. */
+private val EssentialsLayerPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 14.dp)
 
 /** The menu grows out of its button, next to the reload at the bar's end. */
 private val MenuGrowOrigin = TransformOrigin(0.85f, 1f)

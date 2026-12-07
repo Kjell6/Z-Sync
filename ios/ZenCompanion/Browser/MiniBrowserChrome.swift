@@ -49,6 +49,10 @@ enum MiniBrowserChromeMetrics {
     /// open iPhone Duo held upright, so on iPad and the Duo it stays a bar
     /// rather than a strip across the screen.
     static let maxWidth: CGFloat = 560
+    /// Air above the first row of the search sheet, inside its glass.
+    static let searchSheetTopInset: CGFloat = 14
+    /// The search sheet's round top while it holds rows or essentials.
+    static let searchSheetCornerRadius: CGFloat = 44
     /// The page menu as a sheet on iPhone: the inset of its content from the
     /// sheet's sides, from its top edge, and above the navigation row.
     static let menuSheetSideInset: CGFloat = 16
@@ -307,7 +311,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// suggestions it folds down to the bar.
     private var showsSuggestions: Bool { addressEditing }
     /// Air above the first suggestion, inside the sheet.
-    static var suggestionTopInset: CGFloat { 14 }
+    static var suggestionTopInset: CGFloat { MiniBrowserChromeMetrics.searchSheetTopInset }
     /// How far the sheet runs on below the bar: past the keyboard and off the
     /// screen, so it never shows a bottom edge.
     static var sheetRunout: CGFloat { 700 }
@@ -315,7 +319,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// down to the bar it rounds less (concentric with the bar: its 22pt end
     /// plus the 14pt inset), and opens to the full curve in the same move as
     /// the list.
-    private var sheetCornerRadius: CGFloat { model.suggestionRows.isEmpty && !showsEssentials ? 36 : 44 }
+    private var sheetCornerRadius: CGFloat { model.suggestionRows.isEmpty && !showsEssentials ? 36 : MiniBrowserChromeMetrics.searchSheetCornerRadius }
 
     /// The essentials take the place of the suggestions while nothing has been
     /// typed: the field is empty, or still holds the page's own address. The
@@ -351,24 +355,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// The glass the suggestions and the bar sit on. The bar keeps its own
     /// glass on top.
     private var suggestionGlass: some View {
-        let shape = UnevenRoundedRectangle(
-            topLeadingRadius: sheetCornerRadius,
-            bottomLeadingRadius: 0,
-            bottomTrailingRadius: 0,
-            topTrailingRadius: sheetCornerRadius,
-            style: .continuous
-        )
-        return Group {
-            if #available(iOS 26.0, *) {
-                Color.clear
-                    .glassEffect(.regular, in: shape)
-                    .shadow(color: .black.opacity(0.16), radius: 18, y: -2)
-            } else {
-                shape.fill(.ultraThinMaterial)
-                    .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
-                    .shadow(color: .black.opacity(0.14), radius: 16, y: -2)
-            }
-        }
+        SearchSheetGlass(cornerRadius: sheetCornerRadius)
     }
 
     var body: some View {
@@ -617,9 +604,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 essentialsStore.removeCustom(id: id)
             }
         )
-        .padding(.horizontal, 2)
-        .padding(.top, 4)
-        .padding(.bottom, 14)
+        .searchEssentialsInsets()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("essentials.title"))
     }
@@ -1673,7 +1658,7 @@ private struct AddressPressStyle: ButtonStyle {
 
 /// Press feedback for a glass control: the whole pill answers the finger, not
 /// only the glyph printed on it. Same values as the app's other buttons.
-private struct GlassPressStyle: ButtonStyle {
+struct GlassPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
@@ -2599,16 +2584,7 @@ struct MiniBrowserTopBar: View {
 
     /// The way out of editing. Safari keeps it outside the field, as a circle.
     private var closeCircle: some View {
-        Button(action: onCancel) {
-            Image(systemName: "xmark")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(ink.opacity(0.8))
-                .frame(width: barHeight, height: barHeight)
-                .contentShape(Circle())
-                .floatingGlassCapsule()
-        }
-        .buttonStyle(GlassPressStyle())
-        .accessibilityLabel(Text("common.cancel"))
+        AddressCloseCircle(ink: ink, action: onCancel)
     }
 }
 

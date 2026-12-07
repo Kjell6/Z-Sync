@@ -492,9 +492,9 @@
     <string name="essentials_source_zen">Synced from Zen</string>
     <string name="essentials_container">Container</string>
     <string name="essentials_container_default">Default</string>
-    <string name="essentials_source_footer_custom">Custom essentials are the ones you pick yourself. They stay on this phone. Tap + above, or open a page\'s menu and tap Add Essential. Long-press a tile to rename, move or remove it.</string>
+    <string name="essentials_source_footer_custom">Custom essentials are the ones you pick yourself. They stay on this phone. Tap + above, or open a page\'s menu, tap Save and choose Add to Essentials. Long-press a tile to rename, move or remove it.</string>
     <string name="essentials_source_footer_zen">Shows the essentials from your Zen sidebar. Pick Custom to choose your own instead.</string>
-    <string name="essentials_source_footer_signed_out">Custom essentials are the ones you pick yourself. They stay on this phone. Tap + above, or open a page\'s menu and tap Add Essential. Sign in to Zen Sync to show your Zen essentials instead.</string>
+    <string name="essentials_source_footer_signed_out">Custom essentials are the ones you pick yourself. They stay on this phone. Tap + above, or open a page\'s menu, tap Save and choose Add to Essentials. Sign in to Zen Sync to show your Zen essentials instead.</string>
     <string name="essentials_zen_empty">No essentials in Zen yet.</string>
     <string name="essentials_add">Add Essential</string>
     <string name="essentials_add_title">Add Essential</string>
@@ -506,7 +506,5 @@
     <string name="essentials_move_left">Move Left</string>
     <string name="essentials_move_right">Move Right</string>
     <string name="essentials_remove">Remove from Essentials</string>
-    <string name="essentials_add_short">Add Essential</string>
-    <string name="essentials_added_short">Essential</string>
     <string name="essentials_add_page">Add to Essentials</string>
 </resources>

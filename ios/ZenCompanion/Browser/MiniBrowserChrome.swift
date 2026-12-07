@@ -948,8 +948,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
                         sheetBarLetGo = false
                         return
                     }
-                    // A system gesture took the finger: the page goes back.
-                    guard sheetBarPulling, !sheetBarLetGo else { return }
+                    // A system gesture took the finger: no `onEnded` comes,
+                    // so the address takes taps again and the page goes back.
+                    guard !sheetBarLetGo else { return }
+                    sheetBarDragging = false
+                    guard sheetBarPulling else { return }
                     endSheetBarPull(PagePullEnd(translation: .zero, velocity: 0, cancelled: true))
                 }
                 .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
@@ -1069,8 +1072,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     // lifted finger as a tap on itself.
                     DispatchQueue.main.async { sheetBarDragging = false }
                 }
-                guard sheetBarPulling else { return }
                 sheetBarLetGo = true
+                guard sheetBarPulling else { return }
                 endSheetBarPull(PagePullEnd(
                     translation: CGSize(
                         width: value.translation.width - sheetBarPullOrigin.width,

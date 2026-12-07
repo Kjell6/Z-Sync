@@ -414,6 +414,9 @@ struct MiniBrowserView: View {
                 onSwipeStart: beginSwipe,
                 onSwipeMove: { pageSwipe = $0 },
                 onSwipeEnd: finishSwipe,
+                onSheetPullStart: { beginPagePull(keepsMenu: true) },
+                onSheetPullChange: updatePagePull,
+                onSheetPullEnd: { endPagePull($0, closesMenu: true) },
                 navBar: {
                     MiniBrowserTopBar(
                         model: model,
@@ -435,9 +438,9 @@ struct MiniBrowserView: View {
                         onReturnToOpener: returnToOpener,
                         onSwipeStart: beginSwipe,
                         onSwipeEnd: finishSwipe,
-                        onPullStart: beginPagePull,
+                        onPullStart: { beginPagePull() },
                         onPullChange: updatePagePull,
-                        onPullEnd: endPagePull
+                        onPullEnd: { endPagePull($0) }
                     )
                 },
                 screenWidth: windowWidth > 0 ? windowWidth : paneWidth,
@@ -1175,7 +1178,10 @@ private extension MiniBrowserView {
 
     /// The finger took hold of the page: the deck goes in behind it right
     /// away, and the page's picture is taken while it is still the whole page.
-    private func beginPagePull() {
+    /// The menu sheet's address bar starts it with the menu still up: the
+    /// sheet only goes once the pull is let go on its way to the pages, and
+    /// stays if the page comes back.
+    private func beginPagePull(keepsMenu: Bool = false) {
         guard let page = pages.active, !committingPull else { return }
         transitionEpoch += 1
         // A flight cut short must not hold back the search of later new pages.
@@ -1189,7 +1195,9 @@ private extension MiniBrowserView {
         cardExpansion = 0
         openingCardID = nil
         overviewHoldsCards = false
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { model.collapseMenu() }
+        if !keepsMenu {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { model.collapseMenu() }
+        }
         hiddenCardID = page.id
         // Round from the first point on: the display's own curve, so nothing
         // changes where the page meets the screen's edge.
@@ -1234,12 +1242,14 @@ private extension MiniBrowserView {
 
     /// A pull past the point, or a throw upwards, goes on to the deck. A pull
     /// back down, or too short a one, gives the page back.
-    private func endPagePull(_ end: PagePullEnd) {
+    private func endPagePull(_ end: PagePullEnd, closesMenu: Bool = false) {
         guard pageFloats, !committingPull else { return }
         let progress = -end.translation.height / pullTravel
         let opens = !end.cancelled && end.velocity < 250
             && (progress > Self.pullCommitPoint || end.velocity < -350)
         if opens {
+            // The menu's sheet is already out of sight; it goes without a move.
+            if closesMenu { model.collapseMenu() }
             landOnCard(velocity: end.velocity)
         } else {
             returnPage()

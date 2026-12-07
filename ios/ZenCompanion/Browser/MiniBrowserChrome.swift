@@ -159,19 +159,6 @@ enum BrowserChromeGestures {
     static let minimumDistance: CGFloat = 10
     /// Sideways needs to lead clearly, or a slightly slanted tap becomes a swipe.
     static let sidewaysRatio: CGFloat = 1.2
-    /// The menu sheet's row can be pulled up to the pages: how far the finger
-    /// has to go before letting go opens them, how fast a shorter throw has to
-    /// be, and how far the row itself rises at most as it follows.
-    static let sheetPullDistance: CGFloat = 56
-    static let sheetPullVelocity: CGFloat = 350
-    static let sheetPullMaxLift: CGFloat = 64
-
-    /// The row follows the finger less and less the further it goes, like a
-    /// rubber band, so it rises but never runs off with the finger.
-    static func sheetLift(for translation: CGFloat) -> CGFloat {
-        let pulled = max(0, -translation)
-        return sheetPullMaxLift * (1 - exp(-pulled / sheetPullMaxLift))
-    }
 
     static func classify(_ translation: CGSize, allowsUp: Bool) -> BrowserChromeDrag {
         let width = abs(translation.width)
@@ -256,6 +243,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
     var onSwipeStart: () -> Void = {}
     var onSwipeMove: (CGFloat) -> Void = { _ in }
     var onSwipeEnd: (PageSwipeEnd) -> Void = { _ in }
+    /// A pull up on the menu sheet's address bar: the page follows the finger
+    /// as from the top bar, with the sheet out of sight but still up.
+    var onSheetPullStart: () -> Void = {}
+    var onSheetPullChange: (CGSize) -> Void = { _ in }
+    var onSheetPullEnd: (PagePullEnd) -> Void = { _ in }
     /// The navigation bar. It stays in place while the menu grows above it.
     @ViewBuilder var navBar: () -> NavBar
     /// The address sheet's width: the window's, so it reaches both edges even
@@ -302,17 +294,19 @@ struct MiniBrowserChrome<NavBar: View>: View {
     @State private var dockSwipeLetGo = false
     /// The dock's width: the threshold for a committed swipe.
     @State private var dockWidth: CGFloat = 0
-    /// The menu sheet's navigation row can be pulled up to the pages. How
-    /// far it has risen under the finger; it springs back by itself when the
-    /// finger goes, however the drag ends.
-    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.3, dampingFraction: 0.8)))
-    private var sheetBarLift: CGFloat = 0
-    /// The finger is dragging on the row, any way: the address under it must
-    /// not open when it lifts. A pull up is under way, and whether it has
-    /// passed the point where letting go opens the pages, for the tick.
+    /// The finger is dragging on the menu sheet's row, any way: the address
+    /// under it must not open when it lifts.
     @State private var sheetBarDragging = false
+    /// The row is pulling the page up to the pages. The sheet is out of
+    /// sight meanwhile, so the page under it is what the finger moves.
     @State private var sheetBarPulling = false
-    @State private var sheetBarPassed = false
+    /// Where the pull took over, so the page does not jump by the distance
+    /// the gesture needed to recognise itself.
+    @State private var sheetBarPullOrigin: CGSize = .zero
+    /// Resets however the drag ends: a system gesture or a call ends it
+    /// without `onEnded`, and the page must not stay where it was left.
+    @GestureState private var sheetBarFingerDown = false
+    @State private var sheetBarLetGo = false
 
     private var controlSide: CGFloat {
         overviewShown ? MiniBrowserChromeMetrics.overviewDockHeight : MiniBrowserChromeMetrics.dockHeight
@@ -945,12 +939,19 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: MiniBrowserChromeMetrics.menuSheetNavSpacing) {
             menuNavigationRow
-                // Grabbed and pulled up, the row rises with the finger the
-                // way the top bar does, and opens the pages when let go.
-                .scaleEffect(1 + 0.03 * sheetBarLift / BrowserChromeGestures.sheetPullMaxLift)
-                .offset(y: -sheetBarLift)
+                // The row stands in for the top bar: pulled up, it takes
+                // the page along to the pages.
                 .contentShape(Rectangle())
                 .simultaneousGesture(sheetBarGesture)
+                .onChange(of: sheetBarFingerDown) { _, down in
+                    guard !down else {
+                        sheetBarLetGo = false
+                        return
+                    }
+                    // A system gesture took the finger: the page goes back.
+                    guard sheetBarPulling, !sheetBarLetGo else { return }
+                    endSheetBarPull(PagePullEnd(translation: .zero, velocity: 0, cancelled: true))
+                }
                 .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
         }
         .environment(\.menuCardRadius, MiniBrowserChromeMetrics.menuSheetCardRadius)
@@ -959,6 +960,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
         // same appearance; otherwise a dark page's white ink and switches sat
         // on light glass.
         .preferredColorScheme(scheme)
+        // While the row pulls the page, the sheet and its dimming are out of
+        // sight but still up, so the finger keeps its hold on the row.
+        .background(SheetContainerFader(hidden: sheetBarPulling))
         .onChange(of: menuSheetHeight, initial: true) { old, new in
             resizeMenuSheet(from: old, to: new)
         }
@@ -1027,58 +1031,63 @@ struct MiniBrowserChrome<NavBar: View>: View {
     private func runAfterMenuSheet() {
         // The sheet can go while a finger is still on its row, and then the
         // row's gesture never ends: nothing of it may outlive the sheet.
+        if sheetBarPulling, !sheetBarLetGo {
+            onSheetPullEnd(PagePullEnd(translation: .zero, velocity: 0, cancelled: true))
+        }
         sheetBarDragging = false
         sheetBarPulling = false
-        sheetBarPassed = false
         let action = afterMenuSheet
         afterMenuSheet = nil
         action?()
     }
 
-    /// A pull up on the sheet's navigation row, the top bar's way to the
-    /// pages. The row rises under the finger; let go far enough up, or thrown
-    /// up, the sheet goes down and the page flies to the overview, as a tap on
-    /// the pages button would do it. Otherwise the row springs back. Sideways
-    /// means nothing here: the page switch stays with the bar and the dock.
+    /// A pull up on the sheet's navigation row, the top bar's own gesture:
+    /// the sheet goes out of sight and the page follows the finger from the
+    /// first point on, shrinking towards its card. Let go far enough up, the
+    /// page lands on its card and the sheet is gone; pulled back, the page
+    /// returns and the sheet with it. Sideways means nothing here: the page
+    /// switch stays with the bar and the dock.
     private var sheetBarGesture: some Gesture {
         DragGesture(minimumDistance: BrowserChromeGestures.minimumDistance, coordinateSpace: .global)
-            .updating($sheetBarLift) { value, lift, _ in
-                guard BrowserChromeGestures.classify(value.translation, allowsUp: true) == .up || lift > 0
-                else { return }
-                lift = BrowserChromeGestures.sheetLift(for: value.translation.height)
-            }
+            .updating($sheetBarFingerDown) { _, down, _ in down = true }
             .onChanged { value in
                 sheetBarDragging = true
                 if !sheetBarPulling {
                     guard BrowserChromeGestures.classify(value.translation, allowsUp: true) == .up else { return }
                     sheetBarPulling = true
+                    sheetBarPullOrigin = value.translation
+                    onSheetPullStart()
                 }
-                let passed = -value.translation.height > BrowserChromeGestures.sheetPullDistance
-                if passed != sheetBarPassed {
-                    sheetBarPassed = passed
-                    if passed { AppServices.haptics.selectionChanged() }
-                }
+                onSheetPullChange(CGSize(
+                    width: value.translation.width - sheetBarPullOrigin.width,
+                    height: value.translation.height - sheetBarPullOrigin.height
+                ))
             }
             .onEnded { value in
                 defer {
-                    // A beat later: the row moved with the finger, so the
-                    // address button may still take this as a tap on itself.
-                    DispatchQueue.main.async {
-                        sheetBarDragging = false
-                        sheetBarPulling = false
-                        sheetBarPassed = false
-                    }
+                    // A beat later: the address button may still take the
+                    // lifted finger as a tap on itself.
+                    DispatchQueue.main.async { sheetBarDragging = false }
                 }
                 guard sheetBarPulling else { return }
-                let far = -value.translation.height > BrowserChromeGestures.sheetPullDistance
-                let thrown = value.velocity.height < -BrowserChromeGestures.sheetPullVelocity
-                // Pulled back down before letting go keeps the menu.
-                guard far || thrown, value.velocity.height < BrowserChromeGestures.sheetPullVelocity
-                else { return }
-                // Opening the overview closes the menu, so the sheet goes down
-                // while the page flies to its card: one move, not two in a row.
-                onOpenPages()
+                sheetBarLetGo = true
+                endSheetBarPull(PagePullEnd(
+                    translation: CGSize(
+                        width: value.translation.width - sheetBarPullOrigin.width,
+                        height: value.translation.height - sheetBarPullOrigin.height
+                    ),
+                    velocity: value.velocity.height,
+                    cancelled: false
+                ))
             }
+    }
+
+    /// Hands the end of the pull to the page. If the page went to the pages
+    /// the menu is closed by now and its sheet goes unseen; if the page came
+    /// back, so does the sheet.
+    private func endSheetBarPull(_ end: PagePullEnd) {
+        onSheetPullEnd(end)
+        if model.menuExpanded { sheetBarPulling = false }
     }
 
     /// The page menu's last row in minimal mode: the same navigation row the
@@ -2837,5 +2846,73 @@ private struct MenuCard: ViewModifier {
                 in: shape
             )
             .clipShape(shape)
+    }
+}
+
+/// Hides a sheet, its dimming included, without dismissing it: the sheet's
+/// container fades out and back in, and so does the dimming the system lays
+/// over the screen under it. A finger already on the sheet keeps its hold,
+/// which a dismissal would take away.
+private struct SheetContainerFader: UIViewRepresentable {
+    var hidden: Bool
+
+    final class Coordinator {
+        /// What was faded out, to fade back in.
+        var faded: [UIView] = []
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        let coordinator = context.coordinator
+        if hidden {
+            guard coordinator.faded.isEmpty, let container = Self.container(of: view) else { return }
+            var views = [container]
+            if let window = container.window { views += Self.dimmingViews(in: window, depth: 3) }
+            coordinator.faded = views
+            UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                views.forEach { $0.alpha = 0 }
+            }
+        } else {
+            guard !coordinator.faded.isEmpty else { return }
+            let views = coordinator.faded
+            coordinator.faded = []
+            UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                views.forEach { $0.alpha = 1 }
+            }
+        }
+    }
+
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        // The sheet went while hidden. Its container goes with it, but the
+        // dimming under it belongs to the screen below and must come back.
+        coordinator.faded.forEach { $0.alpha = 1 }
+        coordinator.faded = []
+    }
+
+    /// The presentation's container: from the view, up to its view
+    /// controller, up to the one that was presented.
+    private static func container(of view: UIView) -> UIView? {
+        var responder: UIResponder? = view
+        while let next = responder?.next, !(next is UIViewController) { responder = next }
+        guard var controller = responder?.next as? UIViewController else { return nil }
+        while let parent = controller.parent { controller = parent }
+        return controller.presentationController?.containerView
+    }
+
+    /// The system's dimming layers near the top of the window: the sheet's
+    /// own and the one it lays over the screen it was presented from.
+    private static func dimmingViews(in view: UIView, depth: Int) -> [UIView] {
+        guard depth > 0 else { return [] }
+        return view.subviews.flatMap { sub -> [UIView] in
+            let dims = String(describing: type(of: sub)).hasSuffix("DimmingView")
+            return (dims ? [sub] : []) + dimmingViews(in: sub, depth: depth - 1)
+        }
     }
 }

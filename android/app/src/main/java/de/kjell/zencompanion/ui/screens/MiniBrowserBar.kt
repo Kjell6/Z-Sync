@@ -199,11 +199,11 @@ internal fun Color.nudgedForBar(amount: Float = 0.08f): Color {
  *  and tinted, under a dome and a gradient rim (see `GlassSurface.kt`). */
 private val DockShape = CircleShape
 
-/** The page's rows: iOS's 44, a touch under M3's 48dp touch target. Compose
+/** The page's rows: slimmer than iOS's 44 and M3's 48dp touch target. Compose
  *  still answers a finger within 48dp of a smaller button, so only the look
  *  shrinks and the bar takes less of the page. */
-private val BarHeight = 44.dp
-private val PageDockSide = 44.dp
+private val BarHeight = 40.dp
+private val PageDockSide = 40.dp
 /** The overview's buttons keep the full 48, as iOS's overview dock does. */
 private val DockSide = 48.dp
 private val CloseWidth = 88.dp
@@ -243,7 +243,7 @@ internal fun dockNavigationInset(): Dp {
 }
 /** Air above the first row, so the bar background does not end flush with it.
  *  Small on purpose: the band belongs to the page's last line, not to the bar. */
-private val TopGap = 4.dp
+private val TopGap = 6.dp
 /** Pulls the outer dock buttons inwards, like the iOS chrome. */
 private val DockInset = 7.dp
 

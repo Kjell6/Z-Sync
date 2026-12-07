@@ -213,7 +213,7 @@ private val OverviewPlusWidth = 96.dp
 private val OverviewPlusHeight = 48.dp
 private val RowGap = 8.dp
 /** Between the address row and the dock: a little tighter than [RowGap]. */
-private val BetweenRows = 6.dp
+private val BetweenRows = 4.dp
 
 /** The bar turning into the composer, and the dock fading as it does. */
 internal const val BarMorphMs = 160
@@ -1238,7 +1238,7 @@ private val MiniPillPadding = 14.dp
 /** The loading fill's tint over the bar, as light as iOS's. */
 private const val LoadingFillAlpha = 0.1f
 /** How much lower the pill sits than the dock it replaces. */
-private val MiniDrop = 4.dp
+private val MiniDrop = 2.dp
 private const val MiniTextScale = 13f / 16f
 
 /**

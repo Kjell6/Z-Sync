@@ -471,46 +471,54 @@ internal fun MiniBrowserBar(
                 // address opens the composer, which closes it itself.
                 minimalNav = if (hidesTopBar) {
                     {
-                        NavBar(
-                            canGoBack = state.canGoBack || canReturnToOpener,
-                            canGoForward = state.canGoForward,
-                            effectiveUrl = effectiveUrl,
-                            pageFailed = state.pageError != null,
-                            title = state.currentTitle,
-                            isLoading = state.isLoading,
-                            progress = state.progress,
-                            onBack = {
-                                viewModel.collapseMenu()
-                                if (state.canGoBack) onBack() else onReturnToOpener()
-                            },
-                            onForward = {
-                                viewModel.collapseMenu()
-                                onForward()
-                            },
-                            onReload = {
-                                viewModel.collapseMenu()
-                                onReload()
-                            },
-                            onStop = {
-                                viewModel.collapseMenu()
-                                onStop()
-                            },
-                            onHardReload = {
-                                viewModel.collapseMenu()
-                                onHardReload()
-                            },
-                            onReloadWithoutBlocking = if (canReloadWithoutBlocking) {
-                                {
+                        // The row stands in for the upper bar, so it takes the
+                        // bar's swipes too: sideways turns the page behind the
+                        // sheet, upwards opens the pages.
+                        SwipeTouchArea(
+                            swipe = sheetNavSwipe(swipe, onOpenPages, viewModel::collapseMenu),
+                            allowsUp = true,
+                        ) {
+                            NavBar(
+                                canGoBack = state.canGoBack || canReturnToOpener,
+                                canGoForward = state.canGoForward,
+                                effectiveUrl = effectiveUrl,
+                                pageFailed = state.pageError != null,
+                                title = state.currentTitle,
+                                isLoading = state.isLoading,
+                                progress = state.progress,
+                                onBack = {
                                     viewModel.collapseMenu()
-                                    onReloadWithoutBlocking()
-                                }
-                            } else {
-                                null
-                            },
-                            onBeginAddressEdit = onBeginAddressEdit,
-                            barColor = barColor,
-                            modifier = Modifier.padding(top = RowGap),
-                        )
+                                    if (state.canGoBack) onBack() else onReturnToOpener()
+                                },
+                                onForward = {
+                                    viewModel.collapseMenu()
+                                    onForward()
+                                },
+                                onReload = {
+                                    viewModel.collapseMenu()
+                                    onReload()
+                                },
+                                onStop = {
+                                    viewModel.collapseMenu()
+                                    onStop()
+                                },
+                                onHardReload = {
+                                    viewModel.collapseMenu()
+                                    onHardReload()
+                                },
+                                onReloadWithoutBlocking = if (canReloadWithoutBlocking) {
+                                    {
+                                        viewModel.collapseMenu()
+                                        onReloadWithoutBlocking()
+                                    }
+                                } else {
+                                    null
+                                },
+                                onBeginAddressEdit = onBeginAddressEdit,
+                                barColor = barColor,
+                                modifier = Modifier.padding(top = RowGap),
+                            )
+                        }
                     }
                 } else {
                     null
@@ -1015,6 +1023,52 @@ internal object ChromeSwipe {
         if (abs(dx) > abs(dy) * 1.2f) return Drag.Sideways
         return Drag.None
     }
+}
+
+/** How far up the menu sheet's row is pulled before the pages open, and how fast a shorter throw has to be. */
+private val SheetNavPullDistance = 32.dp
+private val SheetNavPullVelocity = 350.dp
+
+/**
+ * The page switch for the menu sheet's navigation row. Sideways it is the
+ * bar's own: the page behind the sheet follows, and the sheet goes down once
+ * the swipe turns the page. Upwards the page does not follow, as the sheet is
+ * over it: past a short pull, or on a throw, the sheet goes down and the pages
+ * open the way the dock's button opens them.
+ */
+@Composable
+private fun sheetNavSwipe(
+    swipe: PageSwipe,
+    onOpenPages: () -> Unit,
+    onCloseMenu: () -> Unit,
+): PageSwipe {
+    val density = LocalDensity.current
+    val pullDistance = with(density) { SheetNavPullDistance.toPx() }
+    val pullVelocity = with(density) { SheetNavPullVelocity.toPx() }
+    var opened by remember { mutableStateOf(false) }
+    fun openPages() {
+        if (opened) return
+        opened = true
+        onCloseMenu()
+        onOpenPages()
+    }
+    return PageSwipe(
+        offset = swipe.offset,
+        span = swipe.span,
+        previous = swipe.previous,
+        next = swipe.next,
+        onStart = swipe.onStart,
+        onDrag = swipe.onDrag,
+        onEnd = { velocity ->
+            val moved = swipe.offset()
+            val target = if (moved < 0f) swipe.next else swipe.previous
+            if (target != null && PageSwipeMotion.leaves(moved, velocity, swipe.span())) onCloseMenu()
+            swipe.onEnd(velocity)
+        },
+        onPullStart = {},
+        onPullChange = { moved -> if (-moved.y > pullDistance) openPages() },
+        onPullEnd = { end -> if (!end.cancelled && end.velocity < -pullVelocity) openPages() },
+    )
 }
 
 /** A neighbour's bar: what it shows when it is the real one. No address means the new page past the last one. */

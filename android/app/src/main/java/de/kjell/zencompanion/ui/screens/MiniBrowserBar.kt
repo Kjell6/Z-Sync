@@ -199,9 +199,12 @@ internal fun Color.nudgedForBar(amount: Float = 0.08f): Color {
  *  and tinted, under a dome and a gradient rim (see `GlassSurface.kt`). */
 private val DockShape = CircleShape
 
-/** M3's minimum touch target: rows as low as Material allows, so the bar
- *  takes as little of the page as it can. */
-private val BarHeight = 48.dp
+/** The page's rows: iOS's 44, a touch under M3's 48dp touch target. Compose
+ *  still answers a finger within 48dp of a smaller button, so only the look
+ *  shrinks and the bar takes less of the page. */
+private val BarHeight = 44.dp
+private val PageDockSide = 44.dp
+/** The overview's buttons keep the full 48, as iOS's overview dock does. */
 private val DockSide = 48.dp
 private val CloseWidth = 88.dp
 private val CloseHeight = 48.dp
@@ -209,6 +212,8 @@ private val CloseHeight = 48.dp
 private val OverviewPlusWidth = 96.dp
 private val OverviewPlusHeight = 48.dp
 private val RowGap = 8.dp
+/** Between the address row and the dock: a little tighter than [RowGap]. */
+private val BetweenRows = 6.dp
 
 /** The bar turning into the composer, and the dock fading as it does. */
 internal const val BarMorphMs = 160
@@ -238,7 +243,7 @@ internal fun dockNavigationInset(): Dp {
 }
 /** Air above the first row, so the bar background does not end flush with it.
  *  Small on purpose: the band belongs to the page's last line, not to the bar. */
-private val TopGap = 6.dp
+private val TopGap = 4.dp
 /** Pulls the outer dock buttons inwards, like the iOS chrome. */
 private val DockInset = 7.dp
 
@@ -595,7 +600,7 @@ internal fun MiniBrowserBar(
                 Crossfade(
                     targetState = state.isAddressFocused,
                     animationSpec = tween(BarMorphMs),
-                    modifier = Modifier.padding(bottom = RowGap),
+                    modifier = Modifier.padding(bottom = BetweenRows),
                     label = "addressBar",
                 ) { composing ->
                     if (composing) {
@@ -658,7 +663,7 @@ internal fun MiniBrowserBar(
                     // The dock stands as high as the overview's (a row gap over the
                     // bottom gap), and `collapsedBarHeight` reserves exactly this:
                     // any more and the controls would ride up over the page.
-                    val full = (DockSide + RowGap + barBottomGap(navigationInset)).roundToPx()
+                    val full = (PageDockSide + RowGap + barBottomGap(navigationInset)).roundToPx()
                     // Under the pill only the bottom gap stays, a little
                     // lower still: the pill sits just above the handle.
                     val folded = miniBottomGap(navigationInset).roundToPx()
@@ -676,7 +681,7 @@ internal fun MiniBrowserBar(
                                 // sinks a little as it goes.
                                 val fold = mini()
                                 alpha = dockAlpha * (1f - fold * 1.6f).coerceIn(0f, 1f)
-                                translationY = DockSide.toPx() * 0.35f * fold
+                                translationY = PageDockSide.toPx() * 0.35f * fold
                             },
                             ink = zen.ink,
                             pageCount = pageCount,
@@ -784,7 +789,7 @@ internal fun pageBottomBand(navigationInset: Dp, minimal: Boolean = false): Dp =
 
 /** The page's room under the pill, without the bottom gap: the pill with
  *  its air above and below, [MiniDrop] lower than the dock would sit. */
-internal fun minimizedBarHeight(): Dp = TopGap + MiniPillHeight + RowGap - MiniDrop
+internal fun minimizedBarHeight(): Dp = TopGap + MiniPillHeight + BetweenRows - MiniDrop
 
 /** Under the pill: the bottom gap, [MiniDrop] lower. */
 private fun miniBottomGap(navigationInset: Dp): Dp =
@@ -795,7 +800,7 @@ private fun miniBottomGap(navigationInset: Dp): Dp =
  * upper row and its gap normally, the dock alone in minimal mode.
  */
 internal fun collapsedBarHeight(minimal: Boolean): Dp =
-    if (minimal) TopGap + DockSide + RowGap else TopGap + BarHeight + RowGap + DockSide + RowGap
+    if (minimal) TopGap + PageDockSide + RowGap else TopGap + BarHeight + BetweenRows + PageDockSide + RowGap
 
 // MARK: - Swipe between pages
 
@@ -1233,7 +1238,7 @@ private val MiniPillPadding = 14.dp
 /** The loading fill's tint over the bar, as light as iOS's. */
 private const val LoadingFillAlpha = 0.1f
 /** How much lower the pill sits than the dock it replaces. */
-private val MiniDrop = 6.dp
+private val MiniDrop = 4.dp
 private const val MiniTextScale = 13f / 16f
 
 /**
@@ -1601,6 +1606,8 @@ private fun Dock(
             icon = Icons.Outlined.Add,
             description = pagesDescription,
             tint = ink,
+            width = PageDockSide,
+            height = PageDockSide,
             onClick = onOpenPages,
             modifier = Modifier.semantics { contentDescription = pagesDescription },
             face = { color -> PageCountBadge(count = pageCount, color = color) },
@@ -1617,12 +1624,12 @@ private fun Dock(
                 description = stringResource(R.string.kept_new_page),
                 tint = ink,
                 width = CloseWidth,
-                height = CloseHeight,
+                height = PageDockSide,
                 emphasized = true,
                 onClick = onNewPage,
             )
         } else {
-            LeaveBrowserButton(ink = ink, onClick = onClose)
+            LeaveBrowserButton(ink = ink, side = PageDockSide, onClick = onClose)
         }
 
         Spacer(Modifier.weight(1f))
@@ -1638,6 +1645,8 @@ private fun Dock(
                     if (menuOpen) R.string.browser_close_menu else R.string.browser_more,
                 ),
                 tint = ink,
+                width = PageDockSide,
+                height = PageDockSide,
                 onClick = onToggleMenu,
                 face = { color ->
                     Crossfade(targetState = menuOpen, animationSpec = tween(MenuCoverMs), label = "menuGlyph") { open ->
@@ -1650,18 +1659,20 @@ private fun Dock(
                 },
             )
         } else {
-            LeaveBrowserButton(ink = ink, onClick = onClose)
+            LeaveBrowserButton(ink = ink, side = PageDockSide, onClick = onClose)
         }
     }
 }
 
 /** The way out of the browser, under the right thumb. */
 @Composable
-private fun LeaveBrowserButton(ink: Color, onClick: () -> Unit) {
+private fun LeaveBrowserButton(ink: Color, side: Dp = DockSide, onClick: () -> Unit) {
     DockButton(
         icon = Icons.Outlined.Close,
         description = stringResource(R.string.browser_close),
         tint = ink,
+        width = side,
+        height = side,
         onClick = onClick,
     )
 }

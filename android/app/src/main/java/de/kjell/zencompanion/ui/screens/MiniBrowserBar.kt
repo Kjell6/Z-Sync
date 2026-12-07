@@ -211,7 +211,7 @@ private val DockShape = CircleShape
 /** The page's rows: slimmer than iOS's 44 and M3's 48dp touch target. Compose
  *  still answers a finger within 48dp of a smaller button, so only the look
  *  shrinks and the bar takes less of the page. */
-private val BarHeight = 36.dp
+private val BarHeight = 38.dp
 private val PageDockSide = 40.dp
 /** The search field keeps M3's full 48: it is typed into, not glanced at. */
 private val ComposerHeight = 48.dp

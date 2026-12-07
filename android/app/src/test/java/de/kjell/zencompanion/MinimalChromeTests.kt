@@ -14,8 +14,8 @@ import org.junit.Test
 class MinimalChromeTests {
     @Test
     fun theFullChromeIsTwoRows() {
-        // TopGap 6 + BarHeight 36 + BetweenRows 5 + PageDockSide 40 + RowGap 8 under the dock.
-        assertEquals(95.dp, collapsedBarHeight(minimal = false))
+        // TopGap 6 + BarHeight 38 + BetweenRows 5 + PageDockSide 40 + RowGap 8 under the dock.
+        assertEquals(97.dp, collapsedBarHeight(minimal = false))
     }
 
     @Test

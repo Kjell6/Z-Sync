@@ -709,30 +709,6 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 onShown = { peekShown = true },
                 onDismissing = { peekShown = false },
                 onClose = { pages.endPeek() },
-                signedIn = signedIn,
-                sendTabProvider = viewModel.sendTabProvider,
-                onOpenInNewPage = if (peekFromSpace) null else {
-                    {
-                        // The preview becomes a page of its own beside this
-                        // one. The page loads the link again, so it takes the
-                        // preview's spot along, as Open here does.
-                        val previewView = peek.webView
-                        peekScope.launch {
-                            val handover = previewView?.let { ScrollHandover.anchor(it) }
-                            val page = pages.openPeekAsPage() ?: return@launch
-                            if (handover == null) return@launch
-                            val start = android.os.SystemClock.elapsedRealtime()
-                            while (android.os.SystemClock.elapsedRealtime() - start < 8000) {
-                                val state = page.viewModel.state.value
-                                if (state.pageError != null) return@launch
-                                if (page.webView != null && !state.isLoading && state.progress > 0.7f) break
-                                delay(50)
-                            }
-                            delay(150)
-                            page.webView?.let { ScrollHandover.apply(it, handover) }
-                        }
-                    }
-                },
                 onOpen = {
                     if (peekFromSpace) {
                         // The card's tab becomes an open page: the drawer gets

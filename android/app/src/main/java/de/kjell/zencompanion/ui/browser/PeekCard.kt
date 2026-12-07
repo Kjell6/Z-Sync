@@ -48,12 +48,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.outlined.AddBox
-import androidx.compose.material.icons.outlined.AddToPhotos
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Devices
-import androidx.compose.material.icons.outlined.IndeterminateCheckBox
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Close
@@ -115,16 +110,10 @@ import de.kjell.zencompanion.ui.screens.shareUrl
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
-import de.kjell.zencompanion.ui.theme.ZenMenuGroupGap
-import de.kjell.zencompanion.data.BookmarksSaving
-import de.kjell.zencompanion.data.SearchEssentialsStore
-import de.kjell.zencompanion.sync.SendTabProvider
-import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
-import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
-import de.kjell.zencompanion.util.Haptics
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.liftBorder
+import de.kjell.zencompanion.util.Haptics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -219,15 +208,6 @@ fun SpacePeekOverlay(
     onClose: () -> Unit,
     /** The preview became a page; the drawer closes over it. */
     onOpen: () -> Unit,
-    /** Signed in: Send to Device and the custom essentials are on offer. */
-    signedIn: Boolean = false,
-    /** Where Send to Device sends; null offers no Send to Device. */
-    sendTabProvider: SendTabProvider? = null,
-    /**
-     * A link's preview becomes a page of its own beside the page it was
-     * pressed in. Null for a space's tab, whose main button already does.
-     */
-    onOpenInNewPage: (() -> Unit)? = null,
 ) {
     val reduceMotion = rememberReducedMotion()
     val scope = rememberCoroutineScope()
@@ -364,19 +344,6 @@ fun SpacePeekOverlay(
             launch { scale.animateTo(0.98f, tween(120)) }
             delay(120)
             onOpen()
-        }
-    }
-
-    /** Fades the card away, then hands the preview to [action] instead of ending it. */
-    fun closeThen(action: () -> Unit) {
-        if (exit != null) return
-        exit = PeekExit.CLOSE
-        onDismissing()
-        scope.launch {
-            launch { fade.animateTo(0f, tween(150, easing = LinearOutSlowInEasing)) }
-            launch { scale.animateTo(0.98f, tween(150)) }
-            delay(150)
-            action()
         }
     }
 
@@ -724,14 +691,10 @@ fun SpacePeekOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PeekMoreButton(
-                        peek = peek,
                         url = peek.webView?.url ?: state.currentUrl.ifEmpty { peek.startUrl }.ifEmpty { null },
                         title = state.currentTitle,
                         context = densityContext,
                         backdrop = controlBackdrop,
-                        signedIn = signedIn,
-                        sendTabProvider = sendTabProvider,
-                        onOpenInNewPage = onOpenInNewPage?.let { action -> { closeThen(action) } },
                     )
                     PeekDockButton(
                         icon = Icons.Rounded.OpenInFull,
@@ -839,42 +802,12 @@ private fun PeekDockButton(
 }
 
 /**
- * The preview's More menu: what to do with the link rather than how to show
- * it. Open it beside this page, keep it, send it on, share it. The page's view
- * tools stay in the page's own menu. Nothing is offered without an address.
+ * The preview's More menu, for its current address: copy, share, or hand it to
+ * the browser the reader chose. Nothing is offered for a page with no address.
  */
 @Composable
-private fun PeekMoreButton(
-    peek: PageSession,
-    url: String?,
-    title: String,
-    context: Context,
-    backdrop: Color,
-    signedIn: Boolean,
-    sendTabProvider: SendTabProvider?,
-    onOpenInNewPage: (() -> Unit)?,
-) {
+private fun PeekMoreButton(url: String?, title: String, context: Context, backdrop: Color) {
     var expanded by remember { mutableStateOf(false) }
-    var sendTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
-    val viewModel = peek.viewModel
-    val state by viewModel.state.collectAsState()
-    val essentialsState by SearchEssentialsStore.state.collectAsState()
-
-    // The preview's own bookmark state, read the way a page's Save tile reads it.
-    LaunchedEffect(viewModel) {
-        val appContext = context.applicationContext
-        viewModel.installBookmarks(
-            object : BookmarkStore {
-                override fun isBookmarked(url: String) = BookmarksSaving.isBookmarked(appContext, url)
-                override suspend fun save(url: String, title: String) =
-                    BookmarksSaving.save(appContext, url, title)
-                override suspend fun remove(url: String) = BookmarksSaving.remove(appContext, url)
-                override suspend fun refresh() = BookmarksSaving.refresh(appContext)
-            },
-        )
-        BookmarksSaving.changes.collect { viewModel.refreshBookmarkState() }
-    }
-
     Box {
         PeekDockButton(
             icon = Icons.Outlined.MoreHoriz,
@@ -883,131 +816,45 @@ private fun PeekMoreButton(
             onClick = { if (url != null) expanded = true },
         )
         if (url != null) {
-            val webPage = state.pageError == null &&
-                (url.startsWith("https://") || url.startsWith("http://"))
-            val canAddEssential = webPage && !peek.isPrivate &&
-                essentialsState.acceptsAdditions(signedIn)
-            val isEssential = essentialsState.containsCustom(url)
-            val canSend = sendTabProvider != null && SendToDeviceMenu.isVisible(
-                signedIn = signedIn,
-                isPrivate = peek.isPrivate,
-                url = url,
-            )
-            val bookmarkIcon = if (state.bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder
-            val keepCount = (if (webPage) 1 else 0) + (if (canAddEssential) 1 else 0) + (if (canSend) 1 else 0)
-            val groupCount = (if (onOpenInNewPage != null) 1 else 0) + (if (keepCount > 0) 1 else 0) + 1
-            var group = 0
             ZenMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                if (onOpenInNewPage != null) {
-                    ZenMenuGroup(index = group++, count = groupCount) {
-                        ZenMenuItem(
-                            text = { Text(stringResource(R.string.browser_open_in_new_page)) },
-                            onClick = {
-                                expanded = false
-                                onOpenInNewPage()
-                            },
-                            index = 0,
-                            count = 1,
-                            leadingIcon = {
-                                Icon(Icons.Outlined.AddToPhotos, contentDescription = null)
-                            },
-                        )
-                    }
-                    ZenMenuGroupGap()
-                }
-                if (keepCount > 0) {
-                    ZenMenuGroup(index = group++, count = groupCount) {
-                        var row = 0
-                        if (webPage) {
-                            ZenMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(
-                                            if (state.bookmarked) R.string.bookmark_remove else R.string.bookmark_add,
-                                        ),
-                                    )
-                                },
-                                onClick = {
-                                    expanded = false
-                                    viewModel.toggleBookmark()
-                                },
-                                index = row++,
-                                count = keepCount,
-                                leadingIcon = { Icon(bookmarkIcon, contentDescription = null) },
-                                enabled = viewModel.canBookmark && !state.bookmarkBusy,
-                            )
-                        }
-                        if (canAddEssential) {
-                            ZenMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(
-                                            if (isEssential) R.string.essentials_remove else R.string.essentials_add_page,
-                                        ),
-                                    )
-                                },
-                                onClick = {
-                                    expanded = false
-                                    Haptics.perform(context, Haptics.Kind.SELECTION)
-                                    if (isEssential) {
-                                        SearchEssentialsStore.removeCustomUrl(context, url)
-                                    } else {
-                                        SearchEssentialsStore.addCustom(context, url, title)
-                                    }
-                                },
-                                index = row++,
-                                count = keepCount,
-                                leadingIcon = {
-                                    Icon(
-                                        if (isEssential) Icons.Outlined.IndeterminateCheckBox else Icons.Outlined.AddBox,
-                                        contentDescription = null,
-                                    )
-                                },
-                                enabled = isEssential || !essentialsState.isFull,
-                            )
-                        }
-                        if (canSend) {
-                            ZenMenuItem(
-                                text = { Text(stringResource(R.string.send_tab_title)) },
-                                onClick = {
-                                    expanded = false
-                                    Haptics.perform(context, Haptics.Kind.SELECTION)
-                                    sendTarget = url to title
-                                },
-                                index = row++,
-                                count = keepCount,
-                                leadingIcon = { Icon(Icons.Outlined.Devices, contentDescription = null) },
-                            )
-                        }
-                    }
-                    ZenMenuGroupGap()
-                }
-                ZenMenuGroup(index = group, count = groupCount) {
+                ZenMenuGroup(index = 0, count = 1) {
+                    ZenMenuItem(
+                        text = { Text(stringResource(R.string.kept_copy_link)) },
+                        onClick = {
+                            expanded = false
+                            copyLink(context, url)
+                        },
+                        index = 0,
+                        count = 3,
+                        leadingIcon = {
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = null)
+                        },
+                    )
                     ZenMenuItem(
                         text = { Text(stringResource(R.string.browser_share)) },
                         onClick = {
                             expanded = false
                             shareUrl(context, url, title)
                         },
-                        index = 0,
-                        count = 1,
+                        index = 1,
+                        count = 3,
                         leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+                    )
+                    ZenMenuItem(
+                        text = { Text(stringResource(R.string.browser_open_in_browser)) },
+                        onClick = {
+                            expanded = false
+                            openURLExternally(context, Uri.parse(url))
+                        },
+                        index = 2,
+                        count = 3,
+                        leadingIcon = {
+                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null)
+                        },
                     )
                 }
             }
         }
-    }
-
-    val provider = sendTabProvider
-    val target = sendTarget
-    if (provider != null && target != null) {
-        SendToDeviceSheet(
-            provider = provider,
-            url = target.first,
-            title = target.second,
-            onDismiss = { sendTarget = null },
-            onSent = { sendTarget = null },
-        )
     }
 }
 

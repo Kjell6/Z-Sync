@@ -1326,6 +1326,93 @@ final class MiniBrowserModel {
         )
     }
 
+    // MARK: - Scroll handover
+
+    /// Where a link preview was read to, waiting for this page to load the
+    /// same link: the page then opens at that spot instead of at the top.
+    /// A JSON anchor from `scrollAnchor()`.
+    @ObservationIgnored var pendingScrollAnchor: String?
+    /// The offset the handover set, so the late re-apply after the load can
+    /// tell whether the reader has scrolled on since.
+    @ObservationIgnored private var handedOverScrollY: CGFloat?
+
+    /// The reader's spot in this page, kept so it survives a reflow at
+    /// another width: the element at the top edge (by its path from the
+    /// body) and how far into it, plus the share of the page as a fallback.
+    /// Nil at the top: nothing to carry over.
+    func scrollAnchor() async -> String? {
+        guard let webView else { return nil }
+        let result = try? await webView.evaluateJavaScript(Self.scrollAnchorScript)
+        return result as? String
+    }
+
+    /// Scrolls to `pendingScrollAnchor`. `final` is the last try, once the
+    /// page has finished; earlier tries keep the anchor for it. The final
+    /// one stays away if the reader has scrolled since.
+    func applyPendingScrollAnchor(final: Bool) async {
+        guard let anchor = pendingScrollAnchor, let webView else { return }
+        if final {
+            pendingScrollAnchor = nil
+            if let set = handedOverScrollY,
+               abs(webView.scrollView.contentOffset.y - set) > 2 {
+                handedOverScrollY = nil
+                return
+            }
+        }
+        _ = try? await webView.evaluateJavaScript(Self.applyScrollAnchorScript(anchor))
+        handedOverScrollY = final ? nil : webView.scrollView.contentOffset.y
+    }
+
+    private static let scrollAnchorScript = """
+    (() => {
+      const root = document.scrollingElement || document.documentElement;
+      const max = root.scrollHeight - innerHeight;
+      if (scrollY < 4 || max <= 0) return null;
+      const top = 8;
+      const el = document.elementFromPoint(innerWidth / 2, top);
+      const anchor = { ratio: scrollY / max, top: top, path: null, frac: 0 };
+      if (el && document.body && document.body.contains(el)) {
+        const path = [];
+        let n = el;
+        while (n && n !== document.body) {
+          const p = n.parentElement;
+          if (!p) break;
+          path.unshift(Array.prototype.indexOf.call(p.children, n));
+          n = p;
+        }
+        if (n === document.body) {
+          const r = el.getBoundingClientRect();
+          anchor.path = path;
+          anchor.frac = r.height > 0 ? (top - r.top) / r.height : 0;
+        }
+      }
+      return JSON.stringify(anchor);
+    })()
+    """
+
+    private static func applyScrollAnchorScript(_ anchor: String) -> String {
+        """
+        ((a) => {
+          const root = document.scrollingElement || document.documentElement;
+          const max = Math.max(0, root.scrollHeight - innerHeight);
+          let y = null;
+          if (a.path && document.body) {
+            let n = document.body;
+            for (const i of a.path) { n = n ? n.children[i] : null; }
+            if (n) {
+              const r = n.getBoundingClientRect();
+              if (r.width > 0 || r.height > 0) {
+                y = r.top + scrollY + a.frac * r.height - a.top;
+              }
+            }
+          }
+          if (y === null) y = a.ratio * max;
+          window.scrollTo(0, Math.max(0, Math.min(y, max)));
+          return scrollY;
+        })(\(anchor))
+        """
+    }
+
     func stopLoading() {
         webView?.stopLoading()
     }

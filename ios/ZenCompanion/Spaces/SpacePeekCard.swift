@@ -221,15 +221,22 @@ private struct LinkPeekLayer: View {
     private func openPeek() {
         // The browser's bar unfolds at once under its own fade (see
         // `MiniBrowserView`), not with the bar's spring.
+        // Where the reader is in the preview, asked before anything moves:
+        // the page opens there, not at the top.
+        let preview = peek
+        let anchor = Task { @MainActor in await preview.scrollAnchor() }
         var transaction = Transaction()
         transaction.disablesAnimations = true
         let opener = withTransaction(transaction) { pages.beginOpeningPeekInPlace() }
         guard let page = opener else {
+            anchor.cancel()
             reset()
             return
         }
         let url = peek.pageURL
         Task { @MainActor in
+            let handover = await anchor.value
+            page.pendingScrollAnchor = handover
             // The card's growth first, then the page underneath, for a while.
             try? await Task.sleep(for: .milliseconds(380))
             let start = ContinuousClock.now
@@ -240,6 +247,21 @@ private struct LinkPeekLayer: View {
                     break
                 }
                 try? await Task.sleep(for: .milliseconds(16))
+            }
+            // The page takes the preview's spot before the card lets go, so
+            // the dissolve shows no jump. A failed load has nothing to scroll.
+            if page.pageError != nil {
+                page.pendingScrollAnchor = nil
+            } else if PageTitle.sameDocument(page.currentURL, url) {
+                // A page that has already finished gets no later try.
+                await page.applyPendingScrollAnchor(final: !page.isLoading)
+            }
+            // The handover belongs to this load only: never to a later page.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(10))
+                if page.pendingScrollAnchor == handover {
+                    page.pendingScrollAnchor = nil
+                }
             }
             // A short dissolve, so the grown card (the page as the card had
             // it) melts into the page as the screen lays it out.

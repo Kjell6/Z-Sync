@@ -2200,7 +2200,11 @@ struct BrowserNavigationBar: View {
             pillPressed = false
             addressPressed = false
         }
-        .frame(maxWidth: .infinity)
+        // `minWidth: 0` makes the measured width the room the bar is given,
+        // never the full bar's last width: without it, a bar laid out wide
+        // (an iPhone held sideways) keeps that width when the room shrinks
+        // (turned upright) and runs off both edges, the dock beside it too.
+        .frame(minWidth: 0, maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
             fullWidth = $0
             width = $0

@@ -786,8 +786,11 @@ fun MiniBrowserScreen(
     fun openNewPage() {
         pages.releaseSwitchingOrder()
         val arriving = pages.open(null)
-        // Not under the deck: the field and the keyboard come once it is nearly here.
+        // In its search from the start, so the flight shows no bar; the
+        // keyboard and the sheet come once it has landed.
         arriving.opensWithSearch = false
+        arriving.holdsSearch = true
+        arriving.viewModel.beginAddressEdit()
         // The deck stays as it was while it goes: no card joins it on the way out.
         excludedCardId = arriving.id
         overviewControls = false
@@ -820,11 +823,12 @@ fun MiniBrowserScreen(
             showOverview = false
             excludedCardId = null
             // Only now: the keyboard would stop the move dead in the middle.
-            // A blank page's bar is its field from the first frame on, so the
-            // chrome can come at once.
-            arriving.viewModel.beginAddressEdit()
-            chromeAlpha.animateTo(1f, tween(200))
+            // The sheet is still below the screen; it rises from there.
+            arriving.holdsSearch = false
+            chromeAlpha.snap(1f)
         }
+        // A flight cut short by another move must not leave the field waiting.
+        move[0]?.invokeOnCompletion { arriving.holdsSearch = false }
     }
 
     /** From home the overview fades in over the spaces; a recreated screen just comes back. */
@@ -1451,8 +1455,8 @@ private fun BrowserPageScreen(
     // The composer is only composed while the address is being edited, so the
     // focus request has to wait for it: a request made before the field exists
     // is an unattached FocusRequester and leaves the bar dead under the finger.
-    LaunchedEffect(state.isAddressFocused) {
-        if (state.isAddressFocused) {
+    LaunchedEffect(state.isAddressFocused, session.holdsSearch) {
+        if (state.isAddressFocused && !session.holdsSearch) {
             focusRequester.requestFocus()
         }
     }
@@ -2284,6 +2288,7 @@ private fun BrowserPageScreen(
                 ZenTheme(darkTheme = chromeIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
                     CompositionLocalProvider(LocalBarGlow provides barGlow) {
                     MiniBrowserBar(
+                        searchHeld = session.holdsSearch,
                         minimized = barMinimized,
                         onExpand = {
                             barHidden = false

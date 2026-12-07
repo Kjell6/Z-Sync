@@ -1,6 +1,7 @@
 package de.kjell.zencompanion.ui.screens
 
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -317,6 +318,8 @@ internal fun MiniBrowserBar(
      */
     minimized: Boolean = false,
     onExpand: () -> Unit = {},
+    /** A new page still flying in: its search sheet waits below the screen. */
+    searchHeld: Boolean = false,
     /** The page's answers: a private page's never reach the phone's. */
     permissions: SitePermissionStore = SitePermissions,
     /** The page's translation rules: a private page's never reach the phone's. */
@@ -452,18 +455,51 @@ internal fun MiniBrowserBar(
         animationSpec = tween(if (rememberReducedMotion()) 0 else BarMorphMs),
         label = "addressSheetAlpha",
     )
+    // A blank page has no address to morph from: its search sheet slides up
+    // from below the screen with the field on it, like a system sheet, while
+    // the dock fades where it stands. 0 is below the screen, 1 in place.
+    val blank = effectiveUrl.isEmpty()
+    val rise = remember { Animatable(if (state.isAddressFocused && blank) 0f else 1f) }
+    val riseSpec = if (rememberReducedMotion()) snap() else spring<Float>(dampingRatio = 0.9f, stiffness = 260f)
+    // The focus the rise last saw: a field that just opened starts below.
+    var riseSawFocus by remember { mutableStateOf(state.isAddressFocused) }
+    LaunchedEffect(state.isAddressFocused, searchHeld, blank) {
+        val opening = state.isAddressFocused && !riseSawFocus
+        riseSawFocus = state.isAddressFocused
+        when {
+            !state.isAddressFocused || !blank -> rise.snapTo(1f)
+            searchHeld -> rise.snapTo(0f)
+            else -> {
+                if (opening) rise.snapTo(0f)
+                rise.animateTo(1f, riseSpec)
+            }
+        }
+    }
+    val rising = state.isAddressFocused && blank
+    // Read while drawing: the frame the field opens is already below, before
+    // the effect above has run.
+    val riseNow = {
+        if (rising && (searchHeld || !riseSawFocus)) 0f else rise.value
+    }
+    var columnHeight by remember { mutableIntStateOf(0) }
+    val sheetInset = with(LocalDensity.current) { SuggestionSheetTopInset.toPx() }
+    val riseOffset = { (1f - riseNow()) * (columnHeight + sheetInset) }
     // On a tablet or an unfolded foldable the controls keep to a centred
     // column; the bar's background strip still runs from edge to edge.
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .onSizeChanged { columnHeight = it.height }
             .drawBehind {
-                if (sheetAlpha <= 0f) return@drawBehind
-                val top = -SuggestionSheetTopInset.toPx()
+                // Rising, the sheet is whole from the start: the motion is
+                // what brings it, not a fade.
+                val alpha = if (rising) 1f else sheetAlpha
+                if (alpha <= 0f) return@drawBehind
+                val top = -SuggestionSheetTopInset.toPx() + riseOffset()
                 // Down past the bar and off the screen: the sheet never shows
                 // a bottom edge.
                 drawRoundRect(
-                    color = sheetColor.copy(alpha = sheetColor.alpha * sheetAlpha),
+                    color = sheetColor.copy(alpha = sheetColor.alpha * alpha),
                     topLeft = Offset(0f, top),
                     size = Size(
                         width = size.width,
@@ -604,18 +640,14 @@ internal fun MiniBrowserBar(
             ) {
                 // The row gap goes and comes with the row, so the hidden row
                 // leaves no gap above the dock.
-                // A blank page has no address to morph from: its field comes
-                // in with the sheet in one fade, and the empty bar it replaces
-                // is never seen on the way.
-                val blank = effectiveUrl.isEmpty()
+                // A blank page's field rides up on its sheet; the empty bar it
+                // replaces is never seen on the way.
                 Crossfade(
                     targetState = state.isAddressFocused,
                     animationSpec = if (blank) snap() else tween(BarMorphMs),
                     modifier = Modifier
                         .padding(bottom = BetweenRows)
-                        .graphicsLayer {
-                            alpha = if (blank && state.isAddressFocused) sheetAlpha else 1f
-                        },
+                        .graphicsLayer { translationY = riseOffset() },
                     label = "addressBar",
                 ) { composing ->
                     if (composing) {

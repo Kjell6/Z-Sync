@@ -210,6 +210,12 @@ class PageSession(
     var deferredStartUrl: String? = null
     /** A new page goes straight into the address field, once. */
     var opensWithSearch = false
+    /**
+     * A new page flying in from the deck is in its search already, but the
+     * keyboard and the sheet wait until it has landed: the keyboard would stop
+     * the flight dead.
+     */
+    var holdsSearch by mutableStateOf(false)
     /** Private: see [OpenPage.privateProfile]. */
     var privateProfile by mutableStateOf<String?>(null)
         private set

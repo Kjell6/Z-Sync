@@ -314,13 +314,18 @@ object ZenBookmarksCache {
 data class BookmarkPostResult(
     val success: Set<String>,
     val failed: Map<String, String>,
-) {
     /**
-     * True when this client's POST did not store [id]. The ids passed here are
-     * always ones that POST carried: the edit id, `mobile`, or a parent folder
-     * that still lists the target.
+     * The ids that POST carried. When known, an id outside it never counts as
+     * failed, so recovery cannot rewrite a folder the first POST did not
+     * target. Null (fixtures without it) falls back to "not in success".
      */
-    fun isFailed(id: String): Boolean = id in failed || id !in success
+    val requested: Set<String>? = null,
+) {
+    /** True when this client's POST carried [id] and did not store it. */
+    fun isFailed(id: String): Boolean {
+        if (requested != null && id !in requested) return false
+        return id in failed || id !in success
+    }
 }
 
 /** The single POST a bookmark edit sends, or why nothing is sent (SPEC §7.6). */

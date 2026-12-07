@@ -56,17 +56,29 @@ object BookmarksSyncService {
     /** The visible tree from the server (demo: the bundled catalog). */
     suspend fun fetchTree(context: Context): List<BookmarkNode> {
         if (AccountStore.isDemo(context)) return DemoCatalog.bookmarks.tree()
-        return AccountStore.withClient(context) { client -> fetchTree(client, context) }
+        // Session ownership is captured before the client is acquired: a
+        // sign-out (and a new sign-in) while credentials are being fetched
+        // must not let the old account's tree be cached under the new one.
+        val generation = cacheGeneration.get()
+        val account = accountUid(context)
+        return AccountStore.withClient(context) { client ->
+            fetchTree(client, context, generation, account)
+        }
     }
 
-    suspend fun fetchTree(client: SyncClient, context: Context? = null): List<BookmarkNode> =
+    suspend fun fetchTree(
+        client: SyncClient,
+        context: Context? = null,
+        capturedGeneration: Long? = null,
+        capturedAccount: String? = null,
+    ): List<BookmarkNode> =
         withContext(Dispatchers.IO) {
             // Captured before the network: a sign-out clears the cache while this
             // fetch is in flight, and its tree must not land after that. The
             // generation is checked again inside the publication lock, together
             // with the file replacement.
-            val generation = cacheGeneration.get()
-            val account = context?.let(::accountUid)
+            val generation = capturedGeneration ?: cacheGeneration.get()
+            val account = capturedAccount ?: context?.let(::accountUid)
             val read = client.getCollectionWithMetadata(COLLECTION)
             val cleartexts = read.records.mapNotNull { record ->
                 runCatching { client.decryptRecord(COLLECTION, record) }.getOrNull()
@@ -291,7 +303,11 @@ object BookmarksSyncService {
         val failed = linkedMapOf<String, String>()
         failed.putAll(outcome.failed)
         for (id in outcome.missingIds) failed.putIfAbsent(id, "missing")
-        return BookmarkPostResult(success = outcome.success, failed = failed)
+        return BookmarkPostResult(
+            success = outcome.success,
+            failed = failed,
+            requested = outcome.success + failed.keys,
+        )
     }
 
     /**

@@ -18,50 +18,50 @@ final class LocalBookmarksStoreTests: XCTestCase {
 
     // MARK: - Adding
 
-    func testBookmarksKeepTheirOrderAndTheSameAddressIsNotAddedTwice() {
+    func testBookmarksKeepTheirOrderAndTheSameAddressIsNotAddedTwice() throws {
         let store = makeStore()
-        let first = store.addBookmark(url: "https://a.example", title: "A")
-        let second = store.addBookmark(url: "https://b.example", title: "B")
+        let first = try store.addBookmark(url: "https://a.example", title: "A")
+        let second = try store.addBookmark(url: "https://b.example", title: "B")
 
-        let again = store.addBookmark(url: "  https://a.example  ", title: "A again")
+        let again = try store.addBookmark(url: "  https://a.example  ", title: "A again")
 
         XCTAssertEqual(again, first)
         XCTAssertEqual(store.children(of: nil).map(\.id), [first.id, second.id])
         XCTAssertEqual(store.children(of: nil).map(\.title), ["A", "B"])
     }
 
-    func testAnEmptyTitleBecomesTheAddressHost() {
+    func testAnEmptyTitleBecomesTheAddressHost() throws {
         let store = makeStore()
-        let item = store.addBookmark(url: "https://www.example.com/page", title: "   ")
+        let item = try store.addBookmark(url: "https://www.example.com/page", title: "   ")
         XCTAssertEqual(item.title, "www.example.com")
     }
 
-    func testNewItemsGoToTheEndOfTheirFolder() {
+    func testNewItemsGoToTheEndOfTheirFolder() throws {
         let store = makeStore()
-        let folder = store.addFolder(title: "Reading")
-        let one = store.addBookmark(url: "https://one.example", title: "One", parentId: folder.id)
-        let two = store.addBookmark(url: "https://two.example", title: "Two", parentId: folder.id)
+        let folder = try store.addFolder(title: "Reading")
+        let one = try store.addBookmark(url: "https://one.example", title: "One", parentId: folder.id)
+        let two = try store.addBookmark(url: "https://two.example", title: "Two", parentId: folder.id)
 
         XCTAssertEqual(store.children(of: folder.id).map(\.id), [one.id, two.id])
         XCTAssertEqual(store.children(of: nil).map(\.id), [folder.id])
     }
 
-    func testTheSameAddressIsNotAddedTwiceInAnotherFolder() {
+    func testTheSameAddressIsNotAddedTwiceInAnotherFolder() throws {
         let store = makeStore()
-        let folder = store.addFolder(title: "Reading")
-        let top = store.addBookmark(url: "https://a.example", title: "A")
+        let folder = try store.addFolder(title: "Reading")
+        let top = try store.addBookmark(url: "https://a.example", title: "A")
 
-        let inside = store.addBookmark(url: "https://a.example", title: "A", parentId: folder.id)
+        let inside = try store.addBookmark(url: "https://a.example", title: "A", parentId: folder.id)
 
         XCTAssertEqual(inside.id, top.id)
         XCTAssertTrue(store.children(of: folder.id).isEmpty)
         XCTAssertEqual(store.children(of: nil).map(\.id), [folder.id, top.id])
     }
 
-    func testAFolderIsAddedWithItsKindAndShowsUpInItsParent() {
+    func testAFolderIsAddedWithItsKindAndShowsUpInItsParent() throws {
         let store = makeStore()
-        let outer = store.addFolder(title: "Outer")
-        let inner = store.addFolder(title: "Inner", parentId: outer.id)
+        let outer = try store.addFolder(title: "Outer")
+        let inner = try store.addFolder(title: "Inner", parentId: outer.id)
 
         XCTAssertEqual(inner.kind, .folder)
         XCTAssertNil(inner.url)
@@ -71,11 +71,11 @@ final class LocalBookmarksStoreTests: XCTestCase {
 
     // MARK: - Rename and move
 
-    func testRenameChangesOnlyTheTitle() {
+    func testRenameChangesOnlyTheTitle() throws {
         let store = makeStore()
-        let item = store.addBookmark(url: "https://a.example", title: "A")
+        let item = try store.addBookmark(url: "https://a.example", title: "A")
 
-        store.rename(id: item.id, title: "  New name  ")
+        try store.rename(id: item.id, title: "  New name  ")
 
         let renamed = store.children(of: nil).first
         XCTAssertEqual(renamed?.title, "New name")
@@ -83,38 +83,38 @@ final class LocalBookmarksStoreTests: XCTestCase {
         XCTAssertEqual(renamed?.dateAdded, item.dateAdded)
     }
 
-    func testAnEmptyRenameIsIgnored() {
+    func testAnEmptyRenameIsIgnored() throws {
         let store = makeStore()
-        let item = store.addBookmark(url: "https://a.example", title: "A")
+        let item = try store.addBookmark(url: "https://a.example", title: "A")
 
-        store.rename(id: item.id, title: "   ")
+        try store.rename(id: item.id, title: "   ")
 
         XCTAssertEqual(store.children(of: nil).first?.title, "A")
     }
 
-    func testMovePutsAnItemIntoAnotherFolderAndBackToTheTop() {
+    func testMovePutsAnItemIntoAnotherFolderAndBackToTheTop() throws {
         let store = makeStore()
-        let folder = store.addFolder(title: "Reading")
-        let item = store.addBookmark(url: "https://a.example", title: "A")
+        let folder = try store.addFolder(title: "Reading")
+        let item = try store.addBookmark(url: "https://a.example", title: "A")
 
-        store.move(id: item.id, toParent: folder.id)
+        try store.move(id: item.id, toParent: folder.id)
         XCTAssertEqual(store.children(of: folder.id).map(\.id), [item.id])
         XCTAssertEqual(store.children(of: nil).map(\.id), [folder.id])
 
-        store.move(id: item.id, toParent: nil)
+        try store.move(id: item.id, toParent: nil)
         XCTAssertEqual(store.children(of: nil).map(\.id), [folder.id, item.id])
         XCTAssertTrue(store.children(of: folder.id).isEmpty)
     }
 
-    func testAFolderCannotMoveIntoItselfOrItsOwnDescendant() {
+    func testAFolderCannotMoveIntoItselfOrItsOwnDescendant() throws {
         let store = makeStore()
-        let outer = store.addFolder(title: "Outer")
-        let inner = store.addFolder(title: "Inner", parentId: outer.id)
-        let deepest = store.addFolder(title: "Deepest", parentId: inner.id)
+        let outer = try store.addFolder(title: "Outer")
+        let inner = try store.addFolder(title: "Inner", parentId: outer.id)
+        let deepest = try store.addFolder(title: "Deepest", parentId: inner.id)
 
-        store.move(id: outer.id, toParent: outer.id)
-        store.move(id: outer.id, toParent: inner.id)
-        store.move(id: outer.id, toParent: deepest.id)
+        try store.move(id: outer.id, toParent: outer.id)
+        try store.move(id: outer.id, toParent: inner.id)
+        try store.move(id: outer.id, toParent: deepest.id)
 
         XCTAssertNil(outer.parentId)
         XCTAssertEqual(store.children(of: nil).map(\.id), [outer.id])
@@ -122,38 +122,70 @@ final class LocalBookmarksStoreTests: XCTestCase {
         XCTAssertEqual(store.children(of: inner.id).map(\.id), [deepest.id])
     }
 
-    func testAMoveToAMissingFolderLeavesTheItemAtTheTop() {
+    func testAMoveToAMissingFolderLeavesTheItemAtTheTop() throws {
         let store = makeStore()
-        let folder = store.addFolder(title: "Reading")
-        let item = store.addBookmark(url: "https://a.example", title: "A", parentId: folder.id)
+        let folder = try store.addFolder(title: "Reading")
+        let item = try store.addBookmark(url: "https://a.example", title: "A", parentId: folder.id)
 
-        store.move(id: item.id, toParent: "not-a-folder")
+        try store.move(id: item.id, toParent: "not-a-folder")
 
         XCTAssertEqual(store.children(of: nil).map(\.id), [folder.id, item.id])
         XCTAssertTrue(store.children(of: folder.id).isEmpty)
     }
 
+    /// A moved entry lands at the end of its destination, not in the array
+    /// slot it held before (A precedes B in the file, so it follows B).
+    func testAMoveAppendsTheEntryToTheDestination() throws {
+        let store = makeStore()
+        let a = try store.addBookmark(url: "https://a.example", title: "A")
+        let folder = try store.addFolder(title: "Reading")
+        let b = try store.addBookmark(url: "https://b.example", title: "B", parentId: folder.id)
+
+        try store.move(id: a.id, toParent: folder.id)
+
+        XCTAssertEqual(store.children(of: folder.id).map(\.id), [b.id, a.id])
+        XCTAssertEqual(store.children(of: nil).map(\.id), [folder.id])
+    }
+
+    /// A write that cannot land reports it; nothing claims a save that did
+    /// not happen.
+    func testAFailedWriteThrows() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        // A file where the store needs a directory: creating it and writing
+        // the file both fail.
+        let blocker = directory.appendingPathComponent("blocker")
+        try Data("not a directory".utf8).write(to: blocker)
+        let store = LocalBookmarksStore(fileURL: blocker.appendingPathComponent("bookmarks.json"))
+
+        XCTAssertThrowsError(try store.addBookmark(url: "https://a.example", title: "A"))
+        XCTAssertThrowsError(try store.addFolder(title: "Reading"))
+        XCTAssertTrue(store.children(of: nil).isEmpty)
+    }
+
     // MARK: - Deleting
 
-    func testDeletingAFolderTakesEveryDescendant() {
+    func testDeletingAFolderTakesEveryDescendant() throws {
         let store = makeStore()
-        let outer = store.addFolder(title: "Outer")
-        let inner = store.addFolder(title: "Inner", parentId: outer.id)
-        store.addBookmark(url: "https://a.example", title: "A", parentId: inner.id)
-        let other = store.addBookmark(url: "https://b.example", title: "B")
+        let outer = try store.addFolder(title: "Outer")
+        let inner = try store.addFolder(title: "Inner", parentId: outer.id)
+        try store.addBookmark(url: "https://a.example", title: "A", parentId: inner.id)
+        let other = try store.addBookmark(url: "https://b.example", title: "B")
 
-        store.delete(id: outer.id)
+        try store.delete(id: outer.id)
 
         XCTAssertEqual(store.children(of: nil).map(\.id), [other.id])
         XCTAssertTrue(store.children(of: inner.id).isEmpty)
     }
 
-    func testDeletingABookmarkKeepsTheFolder() {
+    func testDeletingABookmarkKeepsTheFolder() throws {
         let store = makeStore()
-        let folder = store.addFolder(title: "Reading")
-        let item = store.addBookmark(url: "https://a.example", title: "A", parentId: folder.id)
+        let folder = try store.addFolder(title: "Reading")
+        let item = try store.addBookmark(url: "https://a.example", title: "A", parentId: folder.id)
 
-        store.delete(id: item.id)
+        try store.delete(id: item.id)
 
         XCTAssertEqual(store.children(of: nil).map(\.id), [folder.id])
         XCTAssertTrue(store.children(of: folder.id).isEmpty)
@@ -161,18 +193,18 @@ final class LocalBookmarksStoreTests: XCTestCase {
 
     // MARK: - File
 
-    func testTwoStoresOnOneFileReadItBeforeWriting() {
+    func testTwoStoresOnOneFileReadItBeforeWriting() throws {
         let file = makeFile()
         let app = LocalBookmarksStore(fileURL: file)
         let extensionStore = LocalBookmarksStore(fileURL: file)
 
-        let fromApp = app.addBookmark(url: "https://a.example", title: "A")
-        let fromExtension = extensionStore.addBookmark(url: "https://b.example", title: "B")
+        let fromApp = try app.addBookmark(url: "https://a.example", title: "A")
+        let fromExtension = try extensionStore.addBookmark(url: "https://b.example", title: "B")
 
         XCTAssertEqual(app.children(of: nil).map(\.id), [fromApp.id, fromExtension.id])
     }
 
-    func testACorruptedFileReadsAsEmptyAndCanBeWrittenAgain() {
+    func testACorruptedFileReadsAsEmptyAndCanBeWrittenAgain() throws {
         let file = makeFile()
         try? FileManager.default.createDirectory(
             at: file.deletingLastPathComponent(),
@@ -183,7 +215,7 @@ final class LocalBookmarksStoreTests: XCTestCase {
 
         XCTAssertTrue(store.children(of: nil).isEmpty)
 
-        let item = store.addBookmark(url: "https://a.example", title: "A")
+        let item = try store.addBookmark(url: "https://a.example", title: "A")
         XCTAssertEqual(store.children(of: nil).map(\.id), [item.id])
     }
 
@@ -216,10 +248,10 @@ final class LocalBookmarksStoreTests: XCTestCase {
         XCTAssertEqual(store.bookmark(forURL: "https://d.example")?.parentId, nil)
     }
 
-    func testBookmarkForURLIgnoresFoldersAndWhitespace() {
+    func testBookmarkForURLIgnoresFoldersAndWhitespace() throws {
         let store = makeStore()
-        let item = store.addBookmark(url: "https://a.example", title: "A")
-        store.addFolder(title: "Reading")
+        let item = try store.addBookmark(url: "https://a.example", title: "A")
+        try store.addFolder(title: "Reading")
 
         XCTAssertEqual(store.bookmark(forURL: " https://a.example ")?.id, item.id)
         XCTAssertTrue(store.isBookmarked(url: "https://a.example"))

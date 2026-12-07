@@ -109,17 +109,38 @@ final class SyncTransportTests: XCTestCase {
         XCTAssertTrue(transport.requests[1].url.absoluteString.contains("offset=1700000200"))
     }
 
-    /// A page with a next-offset token but no content stops pagination.
-    func testGetRecordsStopsOnEmptyPage() async throws {
+    /// An empty page with a next-offset token does not end the collection: the
+    /// read follows the offset (SPEC §7.5 rule 2, §7.6 rule 2) so a write never
+    /// plans from a read that stopped early. A terminal empty page ends it.
+    func testGetRecordsFollowsEmptyPageWithNextOffset() async throws {
         let page1 = HTTPFixtures.response("http-get-pagination-page1")
         let transport = FakeSyncTransport()
-        transport.stubs = [stub(page1, body: listBody([]))]
+        transport.stubs = [
+            stub(page1, body: listBody([])),
+            .init(status: 200, body: listBody([["id": "b"]])),
+        ]
+        let client = makeClient(transport: transport)
+
+        let records = try await client.getRecords(collection: "spaces")
+
+        XCTAssertEqual(records.compactMap { $0["id"] as? String }, ["b"])
+        XCTAssertEqual(transport.requests.count, 2, "an empty page with a next offset is followed")
+        XCTAssertTrue(
+            transport.requests[1].url.absoluteString.contains("offset=1700000200"),
+            "the follow-up request must carry the next offset"
+        )
+    }
+
+    /// An empty page without a next offset completes the read.
+    func testGetRecordsStopsOnTerminalEmptyPage() async throws {
+        let transport = FakeSyncTransport()
+        transport.stubs = [.init(status: 200, body: listBody([]))]
         let client = makeClient(transport: transport)
 
         let records = try await client.getRecords(collection: "spaces")
 
         XCTAssertTrue(records.isEmpty)
-        XCTAssertEqual(transport.requests.count, 1, "empty page must not be followed")
+        XCTAssertEqual(transport.requests.count, 1, "a terminal empty page ends the read")
     }
 
     /// Hard cap: never fetch more than 50 pages even if the server always

@@ -237,10 +237,14 @@ actor SyncClient {
                 throw SyncError.network("malformed \(collection) page")
             }
             records += page
-            // Stop unless the server both signals a next page AND delivered
-            // content this round; an unchanged token means it is stuck.
+            // Follow the server's offset even when this page was empty: an
+            // empty page does not end the collection while a next offset is
+            // advertised (SPEC §7.5 rule 2, §7.6 rule 2), so a write never
+            // plans from a read that stopped early. Only the absence of a
+            // next offset completes the read; an unchanged token means the
+            // server is stuck, which leaves `complete` false.
             let nextOffset = http.header("X-Weave-Next-Offset")
-            guard let nextOffset, !nextOffset.isEmpty, !page.isEmpty else {
+            guard let nextOffset, !nextOffset.isEmpty else {
                 complete = true
                 break
             }

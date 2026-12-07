@@ -66,13 +66,18 @@ enum BookmarksSaving {
     }
 
     /// Saves a page to the active source. `.alreadySaved` means the address
-    /// was already there and nothing was written.
+    /// was already there and nothing was written. Throws when the write or a
+    /// local file write failed, so no caller reports a save that did not land.
     static func save(url: String, title: String) async throws -> BookmarkSaveResult {
         let source = activeSource()
         let result = try await saveWithoutNotifying(url: url, title: title, source: source)
-        if result == .saved {
-            if source == .zen, !runsInShareExtension { await refreshZenCache() }
-            notifyChanged()
+        if result == .saved || result == .alreadySaved {
+            // `.alreadySaved` refreshes too: the server holds the page but
+            // this cache may not, and the Save tile reads the cache.
+            if source == .zen, !runsInShareExtension {
+                await refreshZenCache(pending: url)
+            }
+            if result == .saved { notifyChanged() }
         }
         return result
     }
@@ -83,7 +88,7 @@ enum BookmarksSaving {
         let source = activeSource()
         let removed = try await removeWithoutNotifying(url: url, source: source)
         if removed {
-            if source == .zen, !runsInShareExtension { await refreshZenCache() }
+            if source == .zen, !runsInShareExtension { await refreshZenCache(pending: nil) }
             notifyChanged()
         }
         return removed
@@ -101,16 +106,24 @@ enum BookmarksSaving {
     /// Re-reads the active source after a write. The Zen tree lives in a cache
     /// that a write's re-read can miss, so this is what brings the new entry
     /// (or its removal) into `isBookmarked`.
+    ///
+    /// This is the single owner of the post-write refresh: the sync service's
+    /// write paths do not fetch the collection themselves.
     static func refresh() async {
-        if activeSource() == .zen { await refreshZenCache() }
+        if activeSource() == .zen { await refreshZenCache(pending: nil) }
     }
 
     /// A bookmark write's failure, as the browser toast and the sheet show it.
     static func errorText(_ error: Error) -> String {
         if let bookmarksError = error as? BookmarksSyncError {
-            return bookmarksError == .readOnly
-                ? String(localized: "bookmark.zen_read_only")
-                : bookmarksError.localizedDescription
+            switch bookmarksError {
+            case .readOnly: return String(localized: "bookmark.zen_read_only")
+            default: return bookmarksError.localizedDescription
+            }
+        }
+        // A local file write that failed (a full disk, a read-only container).
+        if error is CocoaError {
+            return String(localized: "error.storage_unavailable")
         }
         return error.zenUserMessage
     }
@@ -120,6 +133,26 @@ enum BookmarksSaving {
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .bookmarksDidChange, object: nil)
         }
+    }
+
+    /// Addresses this process wrote to the Zen source whose post-write refresh
+    /// failed. The cache does not hold them yet, so `isBookmarked` answers
+    /// from here until a refresh confirms the tree (a failed refresh must not
+    /// flip the Save tile back to "Add Bookmark").
+    private static let pendingLock = NSLock()
+    private static var pendingZenURLs: Set<String> = []
+
+    /// Test seam and sign-out hook: forgets the unconfirmed writes.
+    static func forgetPendingZenSaves() {
+        pendingLock.lock()
+        pendingZenURLs.removeAll()
+        pendingLock.unlock()
+    }
+
+    private static func isPendingZenSave(_ url: String) -> Bool {
+        pendingLock.lock()
+        defer { pendingLock.unlock() }
+        return pendingZenURLs.contains(url)
     }
 
     private static func saveWithoutNotifying(
@@ -132,7 +165,7 @@ enum BookmarksSaving {
             if LocalBookmarksStore.shared.bookmark(forURL: url) != nil {
                 return .alreadySaved
             }
-            LocalBookmarksStore.shared.addBookmark(url: url, title: title)
+            try LocalBookmarksStore.shared.addBookmark(url: url, title: title)
             return .saved
         case .zen:
             return try await BookmarksSyncService.add(url: url, title: title)
@@ -143,27 +176,60 @@ enum BookmarksSaving {
         switch source {
         case .local:
             guard let item = LocalBookmarksStore.shared.bookmark(forURL: url) else { return false }
-            LocalBookmarksStore.shared.delete(id: item.id)
+            try LocalBookmarksStore.shared.delete(id: item.id)
             return true
         case .zen:
             // The cached tree names the record to tombstone; without a cache
-            // the tree is fetched first (this read caches what it sees).
+            // the tree is fetched first (this read caches what it sees). The
+            // address itself is passed along so a record renamed on another
+            // device is not deleted by mistake (§7.6 rule 6).
+            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
             let tree: [BookmarkNode]
             if let cached = BookmarksSyncService.cachedTree() {
                 tree = cached
             } else {
                 tree = try await BookmarksSyncService.fetchTree()
             }
-            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let id = bookmarkID(in: tree, url: trimmed) else { return false }
-            try await BookmarksSyncService.delete(id: id)
-            return true
+            if let id = bookmarkID(in: tree, url: trimmed) {
+                return try await deleteZenBookmark(id: id, url: trimmed)
+            }
+            // A write whose post-write refresh failed left the cache without
+            // the address; read the collection once before saying it is gone.
+            guard isPendingZenSave(trimmed) || tree.isEmpty else { return false }
+            guard let fresh = try? await BookmarksSyncService.fetchTree(),
+                  let id = bookmarkID(in: fresh, url: trimmed)
+            else { return false }
+            return try await deleteZenBookmark(id: id, url: trimmed)
         }
     }
 
-    private static func refreshZenCache() async {
-        guard let tree = try? await BookmarksSyncService.fetchTree() else { return }
-        BookmarksSyncService.cache(tree)
+    /// Deletes the record, reporting `false` (the page is not bookmarked
+    /// here any more) when the record turned out to hold another address.
+    private static func deleteZenBookmark(id: String, url: String) async throws -> Bool {
+        do {
+            try await BookmarksSyncService.delete(id: id, expectedBmkUri: url)
+            return true
+        } catch BookmarksSyncError.changed {
+            return false
+        }
+    }
+
+    /// Fetches and caches the Zen tree. When the fetch fails and this write
+    /// created `pending`, the address stays bookmarked in memory so the Save
+    /// tile does not contradict the confirmation it just showed.
+    private static func refreshZenCache(pending url: String?) async {
+        do {
+            let tree = try await BookmarksSyncService.fetchTree()
+            BookmarksSyncService.cache(tree)
+            forgetPendingZenSaves()
+        } catch {
+            guard let url else { return }
+            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            pendingLock.lock()
+            pendingZenURLs.insert(trimmed)
+            pendingLock.unlock()
+        }
     }
 
     /// The first bookmark node for `url`, its children included.
@@ -182,9 +248,12 @@ enum BookmarksSaving {
         case .local:
             return LocalBookmarksStore.shared.isBookmarked(url: url)
         case .zen:
-            guard let tree = BookmarksSyncService.cachedTree() else { return false }
             let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-            return tree.contains { $0.containsBookmark(url: trimmed) }
+            if let tree = BookmarksSyncService.cachedTree(),
+               tree.contains(where: { $0.containsBookmark(url: trimmed) }) {
+                return true
+            }
+            return isPendingZenSave(trimmed)
         }
     }
 }

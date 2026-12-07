@@ -112,7 +112,7 @@ enum ZenBookmarksDecoder {
 
     static func decode(_ cleartext: [String: Any]) -> Outcome {
         // 1. A JSON boolean `true` is a tombstone; the string "true" is not.
-        if (cleartext["deleted"] as? Bool) == true { return .dropped(.tombstone) }
+        if isTombstone(cleartext) { return .dropped(.tombstone) }
 
         // 2. id: non-empty string.
         guard let id = cleartext["id"] as? String, !id.isEmpty else {
@@ -152,7 +152,7 @@ enum ZenBookmarksDecoder {
         // 5. Optional fields (§3.1): title defaults to "", dateAdded is a
         //    number of milliseconds.
         let title = cleartext["title"] as? String ?? ""
-        let dateAdded = number(cleartext["dateAdded"]).map { Int64($0.doubleValue) }
+        let dateAdded = milliseconds(cleartext["dateAdded"])
 
         return .record(ZenBookmarkRecord(
             id: id,
@@ -166,6 +166,16 @@ enum ZenBookmarksDecoder {
         ))
     }
 
+    /// Only the exact JSON boolean `true` is a tombstone (SPEC §7.6). The
+    /// numeric `1` and the string `"true"` decode as ordinary records, so this
+    /// cannot be `as? Bool`: Foundation bridges `NSNumber(1)` to `true`.
+    static func isTombstone(_ cleartext: [String: Any]) -> Bool {
+        guard let raw = cleartext["deleted"] as? NSNumber,
+              CFGetTypeID(raw) == CFBooleanGetTypeID()
+        else { return false }
+        return raw.boolValue
+    }
+
     /// String entries of a raw JSON list, in order; other entries are dropped
     /// (§3.1, §7.5).
     static func stringEntries(_ raw: Any?) -> [String] {
@@ -176,6 +186,15 @@ enum ZenBookmarksDecoder {
     static func number(_ raw: Any?) -> NSNumber? {
         guard let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
         return n
+    }
+
+    /// Milliseconds from a JSON number without trapping: `Int64(_:)` on a
+    /// Double outside its range (a synced `1e20`) would terminate the app, so
+    /// an unrepresentable value reads as absent (§7.6 step 5). The raw
+    /// cleartext keeps the original value for rewrites.
+    static func milliseconds(_ raw: Any?) -> Int64? {
+        guard let number = number(raw) else { return nil }
+        return Int64(exactly: number.doubleValue)
     }
 }
 
@@ -207,27 +226,41 @@ enum ZenBookmarksTree {
     static func build(kept: [String: ZenBookmarkRecord]) -> [BookmarkNode] {
         let folderIDs = Set(kept.values.filter { $0.kind == .folder }.map(\.id))
 
+        // One index by parent, built once: a folder's unlisted children are
+        // that folder's own bucket, sorted, instead of a scan of every record
+        // per visited folder. Reserved ids are never child edges (§7.6), so
+        // they stay out of the index entirely.
+        var childrenByParent: [String: [ZenBookmarkRecord]] = [:]
+        for record in kept.values {
+            guard let parentid = record.parentid, !allRootIDs.contains(record.id) else { continue }
+            childrenByParent[parentid, default: []].append(record)
+        }
+        for parentid in childrenByParent.keys {
+            childrenByParent[parentid]?.sort(by: siblingOrder)
+        }
+
         // A kept record whose parent is not a kept folder is an orphan and
         // lands at the end of `unfiled`. Roots are never orphans: their
         // parent is contractual, even when `places` is missing from a read.
-        let orphans = kept.values.filter { record in
-            guard let parentid = record.parentid else { return false }
-            return !folderIDs.contains(parentid) && !allRootIDs.contains(record.id)
-        }.sorted(by: siblingOrder)
+        let orphanIDs = childrenByParent
+            .filter { !folderIDs.contains($0.key) }
+            .values
+            .flatMap { $0 }
+            .sorted(by: siblingOrder)
+            .map(\.id)
 
         func childIDs(of folderID: String) -> [String] {
             var ids: [String] = []
             var listed = Set<String>()
             for id in kept[folderID]?.children ?? [] where kept[id] != nil {
+                guard !allRootIDs.contains(id) else { continue }
                 if listed.insert(id).inserted { ids.append(id) }
             }
             // Kept children missing from the array follow, by dateAdded then id.
-            let unlisted = kept.values
-                .filter { $0.parentid == folderID && !listed.contains($0.id) }
-                .sorted(by: siblingOrder)
+            let unlisted = (childrenByParent[folderID] ?? []).filter { !listed.contains($0.id) }
             ids += unlisted.map(\.id)
             if folderID == "unfiled" {
-                ids += orphans.map(\.id)
+                ids += orphanIDs
             }
             return ids
         }
@@ -271,9 +304,26 @@ enum ZenBookmarksTree {
         var visited = Set<String>()
         var top: [BookmarkNode] = []
         for id in rootOrder {
-            guard kept[id]?.kind == .folder else { continue }
-            guard let folder = node(id, visited: &visited), !folder.children.isEmpty else { continue }
-            top.append(folder)
+            if kept[id]?.kind == .folder {
+                guard let folder = node(id, visited: &visited), !folder.children.isEmpty else { continue }
+                top.append(folder)
+                continue
+            }
+            // No kept `unfiled` folder but orphans to show: a display-only
+            // root holds them. It is never written (§7.6 tree rule 3).
+            guard id == "unfiled", !orphanIDs.isEmpty else { continue }
+            var children: [BookmarkNode] = []
+            for childID in orphanIDs {
+                if let child = node(childID, visited: &visited) { children.append(child) }
+            }
+            guard !children.isEmpty else { continue }
+            top.append(BookmarkNode(
+                id: "unfiled",
+                kind: .folder,
+                title: rootTitles["unfiled"] ?? "Other Bookmarks",
+                children: children,
+                isRoot: true
+            ))
         }
         return top
     }
@@ -286,16 +336,35 @@ enum ZenBookmarksTree {
     }
 }
 
+/// This client's immediately previous per-record POST outcome for the same
+/// action (SPEC §7.6 `input.previous`). It drives the recovery rules: the ids
+/// the server stored, and the ids it rejected.
+struct BookmarkWriteResponse: Equatable {
+    let success: [String]
+    let failed: [String: String]
+}
+
 /// The single POST a bookmark edit needs, or why nothing is written.
 enum BookmarkWritePlan {
-    /// Cleartext records for one atomic `POST /storage/bookmarks`, in order.
+    /// Cleartext records for one conditional `POST /storage/bookmarks`, in
+    /// order. A 200 can still store only some of them (§7.2).
     case post([[String: Any]])
     /// The same address is already saved; nothing is sent.
     case alreadySaved
+    /// A retry finds its own edit already applied; nothing is sent, and the
+    /// action still reports success (`saved`).
+    case nothingToDo
     /// meta/global does not positively declare `engines.bookmarks.version == 2`.
     case readOnly
-    /// The target record is gone or not of a type this edit may touch.
+    /// The target record is gone (and no earlier POST of ours stored it).
     case notFound
+    /// `mobile` is occupied by a record that cannot hold children; never
+    /// overwrite it.
+    case mobileOccupied
+    /// The target is reserved, or not a bookmark or separator.
+    case invalidTarget
+    /// The freshly read record's URL differs from the caller's expected URL.
+    case changed
 }
 
 /// Plans bookmark writes from the conflict-safe collection read (SPEC §7.6).
@@ -320,6 +389,9 @@ enum ZenBookmarksWriter {
 
     /// Add: the new bookmark, then the rewritten `mobile` folder (or a fresh
     /// one under `places`). An address already saved anywhere is a no-op.
+    /// `previous` is this client's last POST for the same add, if any: a
+    /// bookmark that was stored while `mobile` was rejected is completed by
+    /// rewriting only the folder, never by re-sending the bookmark.
     static func planAdd(
         collection: [[String: Any]],
         metaGlobal: [String: Any]?,
@@ -327,12 +399,30 @@ enum ZenBookmarksWriter {
         bmkUri: String,
         title: String,
         dateAdded: Int64,
-        ignoreDuplicate: Bool = false
+        previous: BookmarkWriteResponse? = nil
     ) -> BookmarkWritePlan {
         guard allowsWrites(metaGlobal: metaGlobal) else { return .readOnly }
         let kept = keptRecords(collection)
-        if !ignoreDuplicate,
-           kept.values.contains(where: { $0.kind == .bookmark && $0.url == bmkUri }) {
+
+        // §7.6 rule 4 (recovery), evaluated before the duplicate no-op: a half
+        // applied add must be finished even though its own bookmark now
+        // matches the URI. When the bookmark survives under `mobile` and the
+        // folder does not list it, only the folder is sent; a bookmark that
+        // moved, or is already listed, needs nothing.
+        if let previous,
+           previous.success.contains(id),
+           previous.failed["mobile"] != nil,
+           let bookmark = kept[id] {
+            guard bookmark.kind == .bookmark,
+                  bookmark.parentid == "mobile",
+                  let mobile = kept["mobile"],
+                  mobile.kind == .folder,
+                  !mobile.children.contains(id)
+            else { return .nothingToDo }
+            return .post([appending(id, to: mobile)])
+        }
+
+        if kept.values.contains(where: { $0.kind == .bookmark && $0.url == bmkUri }) {
             return .alreadySaved
         }
 
@@ -347,14 +437,17 @@ enum ZenBookmarksWriter {
             "tags": [] as [String],
         ]
 
-        if let mobile = kept["mobile"], mobile.kind == .folder {
-            var rewritten = mobile.cleartext
-            // §7.5 rule 5: keep string entries in order, drop the rest. The
-            // union check keeps a retry idempotent (§7.2).
-            var children = ZenBookmarksDecoder.stringEntries(rewritten["children"])
-            if !children.contains(id) { children.append(id) }
-            rewritten["children"] = children
-            return .post([bookmark, rewritten])
+        if let mobile = kept["mobile"] {
+            // A kept record under `mobile` that is not a folder cannot hold
+            // children: refuse instead of overwriting it (§7.6 rule 3).
+            guard mobile.kind == .folder else { return .mobileOccupied }
+            return .post([bookmark, appending(id, to: mobile)])
+        }
+        // A record under `mobile` that the decoder dropped (an unsupported
+        // type, a missing parentid, …) occupies the id just as much as a
+        // kept bookmark does. A tombstone is an absent record, not a value.
+        if collection.contains(where: { ($0["id"] as? String) == "mobile" && !ZenBookmarksDecoder.isTombstone($0) }) {
+            return .mobileOccupied
         }
 
         let mobile: [String: Any] = [
@@ -385,22 +478,48 @@ enum ZenBookmarksWriter {
         return .post([rewritten])
     }
 
-    /// Delete: the tombstone, then the parent folder with the id removed from
-    /// `children`. Only bookmarks and separators may be deleted.
+    /// Delete: the tombstone, then the folder named by the target's
+    /// `parentid` with the id removed from `children`. Only that folder is
+    /// rewritten, and only bookmarks and separators may be deleted.
+    ///
+    /// `expectedBmkUri` guards a URL-based removal (§7.6 rule 6): a record
+    /// whose URL changed since the caller read it is not tombstoned.
+    /// `previous` carries this client's last POST for the same delete: when
+    /// the tombstone was stored but the parent rewrite was rejected, the retry
+    /// repairs only that parent (§7.6 rule 7) and never re-sends the tombstone.
     static func planDelete(
         collection: [[String: Any]],
         metaGlobal: [String: Any]?,
-        id: String
+        id: String,
+        expectedBmkUri: String? = nil,
+        previous: BookmarkWriteResponse? = nil
     ) -> BookmarkWritePlan {
         guard allowsWrites(metaGlobal: metaGlobal) else { return .readOnly }
+        // A root is never renamed, moved or deleted (§7.6 Reserved ids).
+        guard !ZenBookmarksTree.allRootIDs.contains(id) else { return .invalidTarget }
         let kept = keptRecords(collection)
-        guard let record = kept[id], record.kind == .bookmark || record.kind == .separator else {
-            return .notFound
+
+        // Rule 7: our tombstone is already stored. Only the parent this POST
+        // failed to rewrite is repaired from the fresh read.
+        if let previous, previous.success.contains(id) {
+            let rewrites = failedParentRewrites(
+                kept: kept,
+                removing: id,
+                failedIDs: Set(previous.failed.keys)
+            )
+            return rewrites.isEmpty ? .nothingToDo : .post(rewrites)
         }
+
+        guard let record = kept[id] else { return .notFound }
+        guard record.kind == .bookmark || record.kind == .separator else {
+            return .invalidTarget
+        }
+        if let expectedBmkUri, record.url != expectedBmkUri { return .changed }
         var writes: [[String: Any]] = [["id": id, "deleted": true]]
         if let parentid = record.parentid,
            let parent = kept[parentid],
-           parent.kind == .folder {
+           parent.kind == .folder,
+           parent.children.contains(id) {
             var rewritten = parent.cleartext
             rewritten["children"] = ZenBookmarksDecoder.stringEntries(rewritten["children"])
                 .filter { $0 != id }
@@ -409,19 +528,34 @@ enum ZenBookmarksWriter {
         return .post(writes)
     }
 
-    /// Every folder still listing `id` in `children`, with it removed.
-    /// Completes a delete whose tombstone was stored but whose parent rewrite
-    /// was rejected (§7.2): the retry no longer sees the record, so `planDelete`
-    /// cannot find it, and the parent would keep the dead id forever.
-    static func planRemoveFromParents(collection: [[String: Any]], id: String) -> [[String: Any]] {
-        keptRecords(collection).values
-            .filter { $0.kind == .folder && $0.children.contains(id) }
-            .map { folder in
-                var rewritten = folder.cleartext
-                rewritten["children"] = ZenBookmarksDecoder.stringEntries(rewritten["children"])
-                    .filter { $0 != id }
-                return rewritten
-            }
+    /// The `mobile` folder rewritten with `id` appended (once), every other
+    /// field unchanged (§7.5 rule 5): a retry stays idempotent (§7.2).
+    private static func appending(_ id: String, to folder: ZenBookmarkRecord) -> [String: Any] {
+        var rewritten = folder.cleartext
+        var children = ZenBookmarksDecoder.stringEntries(rewritten["children"])
+        if !children.contains(id) { children.append(id) }
+        rewritten["children"] = children
+        return rewritten
+    }
+
+    /// Folders named in `failedIDs` that still list `id`, rewritten without
+    /// it. Only a parent this client's last POST targeted is repaired.
+    private static func failedParentRewrites(
+        kept: [String: ZenBookmarkRecord],
+        removing id: String,
+        failedIDs: Set<String>
+    ) -> [[String: Any]] {
+        failedIDs.sorted().compactMap { failedID in
+            guard failedID != id,
+                  let folder = kept[failedID],
+                  folder.kind == .folder,
+                  folder.children.contains(id)
+            else { return nil }
+            var rewritten = folder.cleartext
+            rewritten["children"] = ZenBookmarksDecoder.stringEntries(rewritten["children"])
+                .filter { $0 != id }
+            return rewritten
+        }
     }
 
     private static func keptRecords(_ collection: [[String: Any]]) -> [String: ZenBookmarkRecord] {

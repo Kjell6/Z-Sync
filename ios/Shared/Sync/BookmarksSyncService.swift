@@ -8,12 +8,24 @@ enum BookmarksSyncError: LocalizedError, Equatable {
     case readOnly
     case notFound
     case notDeletable
+    /// A URL-based removal found the record under another address: nothing
+    /// was deleted (SPEC §7.6 rule 6).
+    case changed
+    /// A kept record holds `mobile` without being a folder; an add refuses
+    /// instead of overwriting it.
+    case mobileOccupied
+    /// The account ended while this fetch was in flight: its result belongs
+    /// to the previous session and must not be cached or shown.
+    case sessionEnded
 
     var errorDescription: String? {
         switch self {
         case .readOnly: "Zen bookmarks are read-only for this account."
         case .notFound: "That bookmark is no longer there."
         case .notDeletable: "That item cannot be deleted."
+        case .changed: "That bookmark has changed since it was read."
+        case .mobileOccupied: "The Mobile Bookmarks folder is in an unexpected state."
+        case .sessionEnded: "You were signed out."
         }
     }
 }
@@ -34,8 +46,12 @@ enum BookmarksSyncService {
 
     private static let cacheVersion = 1
 
+    /// Test seam: a cache file of the test's own instead of the App Group's,
+    /// so a suite never reads or deletes the installed app's tree.
+    static var cacheURLOverride: URL?
+
     static var cacheURL: URL {
-        AppGroup.container.appendingPathComponent("bookmarks-sync-cache.json")
+        cacheURLOverride ?? AppGroup.container.appendingPathComponent("bookmarks-sync-cache.json")
     }
 
     private struct CachedTree: Codable {
@@ -60,6 +76,9 @@ enum BookmarksSyncService {
             at: cacheURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
+        // `options: .atomic` writes to a unique temporary file next to the
+        // cache and renames it into place, so two concurrent refreshes never
+        // share one inode: the later rename publishes a whole snapshot.
         try? data.write(to: cacheURL, options: [.atomic, .completeFileProtection])
     }
 
@@ -78,11 +97,17 @@ enum BookmarksSyncService {
     }
 
     static func fetchTree(client: SyncClient) async throws -> [BookmarkNode] {
+        // The cache belongs to the account that started this read. Capture its
+        // generation first: a fetch that finishes after a sign-out (or after a
+        // different account signs in) must not publish the old tree
+        // (`LiveSessionSigningOut.endAccount` clears the cache once).
+        let generation = AccountStore.currentGeneration
         // The conflict-safe collection read, like every write path and like
         // Android's `fetchTree`: one consistent server state, never two
         // spliced together by a writer active during pagination.
         let (records, _) = try await client.getCollectionWithMetadata(collection: collection)
         let cleartexts = try await decrypt(records, client: client, strict: false)
+        guard AccountStore.isCurrent(generation) else { throw BookmarksSyncError.sessionEnded }
         let tree = ZenBookmarksTree.build(cleartexts)
         cache(tree)
         return tree
@@ -107,55 +132,51 @@ enum BookmarksSyncService {
         // Both stay stable across the retry so the write is idempotent (§7.2).
         let newID = randomBookmarkID()
         let now = Self.nowMilliseconds
+        // The previous POST's per-record outcome, when part of it applied: it
+        // tells the recovery rules which record is still missing (§7.6 rule 4).
+        var previous: BookmarkWriteResponse?
 
         for attempt in 0..<2 {
             let (records, lastModified) = try await client.getCollectionWithMetadata(collection: collection)
             let cleartexts = try await decrypt(records, client: client, strict: true)
             let meta = try await metaGlobal(client: client)
 
-            var plan = ZenBookmarksWriter.planAdd(
+            let plan = ZenBookmarksWriter.planAdd(
                 collection: cleartexts,
                 metaGlobal: meta,
                 id: newID,
                 bmkUri: bmkUri,
                 title: title,
-                dateAdded: now
+                dateAdded: now,
+                previous: previous
             )
-            if case .alreadySaved = plan {
-                // §7.2: a retry that finds its own edit half-applied must
-                // complete the missing records. Another device's duplicate
-                // still wins and stays a no-op.
-                let oursIsStored = cleartexts.contains {
-                    ($0["id"] as? String) == newID && ($0["bmkUri"] as? String) == bmkUri
-                }
-                if attempt > 0, oursIsStored {
-                    plan = ZenBookmarksWriter.planAdd(
-                        collection: cleartexts,
-                        metaGlobal: meta,
-                        id: newID,
-                        bmkUri: bmkUri,
-                        title: title,
-                        dateAdded: now,
-                        ignoreDuplicate: true
-                    )
-                } else {
-                    return .alreadySaved
-                }
-            }
 
             switch plan {
             case .alreadySaved:
                 return .alreadySaved
+            case .nothingToDo:
+                // A retry completed an add whose bookmark was already stored.
+                return .saved
             case .readOnly:
                 throw BookmarksSyncError.readOnly
             case .notFound:
                 throw BookmarksSyncError.notFound
+            case .invalidTarget:
+                throw BookmarksSyncError.notDeletable
+            case .changed:
+                throw BookmarksSyncError.changed
+            case .mobileOccupied:
+                throw BookmarksSyncError.mobileOccupied
             case .post(let objects):
                 switch try await post(objects, client: client, ifUnmodifiedSince: lastModified) {
                 case .applied:
-                    _ = try? await fetchTree(client: client)
                     return .saved
-                case .retry:
+                case .conflict:
+                    // A 412 stored nothing: the next read plans from scratch.
+                    previous = nil
+                    if attempt == 1 { throw SyncError.conflict }
+                case .partial(let response):
+                    previous = response
                     if attempt == 1 { throw SyncError.conflict }
                 }
             }
@@ -174,77 +195,95 @@ enum BookmarksSyncService {
     }
 
     static func rename(client: SyncClient, id: String, title: String) async throws {
-        try await conditionalWrite(client: client) { records, meta in
-            ZenBookmarksWriter.planRename(
-                collection: records,
-                metaGlobal: meta,
-                id: id,
-                title: title
-            )
-        }
-    }
-
-    static func delete(id: String) async throws {
-        if AccountStore.isDemo {
-            demoDelete(id: id)
-            return
-        }
-        try await AccountStore.withClient { client in
-            try await delete(client: client, id: id)
-        }
-    }
-
-    static func delete(client: SyncClient, id: String) async throws {
-        try await conditionalWrite(client: client, removingID: id) { records, meta in
-            ZenBookmarksWriter.planDelete(collection: records, metaGlobal: meta, id: id)
-        }
-    }
-
-    /// Rename/delete share one shape: read with metadata, plan, one conditional
-    /// POST, single retry on 412 or a partial outcome (§7.2).
-    ///
-    /// `removingID` is the record a delete tombstones: when the retry's read no
-    /// longer has it (our own tombstone was stored, the parent rewrite was
-    /// not), the folders that still list it are rewritten instead, so the
-    /// delete completes rather than reporting a false "no longer there".
-    private static func conditionalWrite(
-        client: SyncClient,
-        removingID: String? = nil,
-        _ plan: ([[String: Any]], [String: Any]?) -> BookmarkWritePlan
-    ) async throws {
         for attempt in 0..<2 {
             let (records, lastModified) = try await client.getCollectionWithMetadata(collection: collection)
             let cleartexts = try await decrypt(records, client: client, strict: true)
             let meta = try await metaGlobal(client: client)
 
-            switch plan(cleartexts, meta) {
-            case .alreadySaved:
+            switch ZenBookmarksWriter.planRename(
+                collection: cleartexts,
+                metaGlobal: meta,
+                id: id,
+                title: title
+            ) {
+            case .readOnly:
+                throw BookmarksSyncError.readOnly
+            case .notFound:
+                throw BookmarksSyncError.notFound
+            case .invalidTarget, .changed, .mobileOccupied:
+                throw BookmarksSyncError.notDeletable
+            case .alreadySaved, .nothingToDo:
+                return
+            case .post(let objects):
+                switch try await post(objects, client: client, ifUnmodifiedSince: lastModified) {
+                case .applied:
+                    return
+                case .conflict, .partial:
+                    if attempt == 1 { throw SyncError.conflict }
+                }
+            }
+        }
+        throw SyncError.conflict
+    }
+
+    /// `id` is a bookmark selected by its id (a list row). The browser menu
+    /// removes by URL and passes `expectedBmkUri` so a record that changed on
+    /// another device is not tombstoned by mistake (§7.6 rule 6).
+    static func delete(id: String, expectedBmkUri: String? = nil) async throws {
+        if AccountStore.isDemo {
+            demoDelete(id: id)
+            return
+        }
+        try await AccountStore.withClient { client in
+            try await delete(client: client, id: id, expectedBmkUri: expectedBmkUri)
+        }
+    }
+
+    static func delete(
+        client: SyncClient,
+        id: String,
+        expectedBmkUri: String? = nil
+    ) async throws {
+        // The previous POST's per-record outcome: a 200 that stored the
+        // tombstone but rejected the parent folder is completed by rewriting
+        // only that folder (§7.6 rule 7).
+        var previous: BookmarkWriteResponse?
+
+        for attempt in 0..<2 {
+            let (records, lastModified) = try await client.getCollectionWithMetadata(collection: collection)
+            let cleartexts = try await decrypt(records, client: client, strict: true)
+            let meta = try await metaGlobal(client: client)
+
+            switch ZenBookmarksWriter.planDelete(
+                collection: cleartexts,
+                metaGlobal: meta,
+                id: id,
+                expectedBmkUri: expectedBmkUri,
+                previous: previous
+            ) {
+            case .alreadySaved, .nothingToDo:
                 return
             case .readOnly:
                 throw BookmarksSyncError.readOnly
             case .notFound:
-                // The first read still had the record; a retry no longer
-                // does because our own tombstone was stored. Finish any
-                // parent rewrite the server rejected (§7.2).
-                guard attempt > 0, let removingID else { throw BookmarksSyncError.notFound }
-                let cleanup = ZenBookmarksWriter.planRemoveFromParents(
-                    collection: cleartexts,
-                    id: removingID
-                )
-                if cleanup.isEmpty { return }
-                switch try await post(cleanup, client: client, ifUnmodifiedSince: lastModified) {
-                case .applied:
-                    _ = try? await fetchTree(client: client)
-                    return
-                case .retry:
-                    if attempt == 1 { throw SyncError.conflict }
-                }
+                throw BookmarksSyncError.notFound
+            case .invalidTarget:
+                throw BookmarksSyncError.notDeletable
+            case .changed:
+                throw BookmarksSyncError.changed
+            case .mobileOccupied:
+                throw BookmarksSyncError.mobileOccupied
             case .post(let objects):
                 switch try await post(objects, client: client, ifUnmodifiedSince: lastModified) {
                 case .applied:
-                    _ = try? await fetchTree(client: client)
                     return
-                case .retry:
+                case .conflict:
+                    // A 412 alone is not evidence that this call stored the
+                    // tombstone, so the recovery path starts over.
+                    previous = nil
+                    if attempt == 1 { throw SyncError.conflict }
+                case .partial(let response):
+                    previous = response
                     if attempt == 1 { throw SyncError.conflict }
                 }
             }
@@ -254,7 +293,10 @@ enum BookmarksSyncService {
 
     private enum PostResult {
         case applied
-        case retry
+        /// 412: nothing of this POST was stored.
+        case conflict
+        /// 2xx with records the server rejected: they are the recovery input.
+        case partial(BookmarkWriteResponse)
     }
 
     private static func post(
@@ -273,8 +315,10 @@ enum BookmarksSyncService {
         switch outcome {
         case .applied:
             return .applied
-        case .preconditionFailed, .partialFailure:
-            return .retry
+        case .preconditionFailed:
+            return .conflict
+        case .partialFailure(let succeeded, let failed):
+            return .partial(BookmarkWriteResponse(success: succeeded, failed: failed))
         }
     }
 
@@ -287,8 +331,16 @@ enum BookmarksSyncService {
     ) async throws -> [[String: Any]] {
         var cleartexts: [[String: Any]] = []
         for record in records {
+            // A record with no payload decrypts to an empty dictionary in
+            // `SyncClient.decryptRecord`; a write must never plan from that
+            // (SPEC §7.6 rule 2). A bookmark always carries at least its id.
+            if strict, !(record["payload"] is String) {
+                throw SyncError.incompleteRead
+            }
             do {
-                cleartexts.append(try await client.decryptRecord(collection: collection, record: record))
+                let cleartext = try await client.decryptRecord(collection: collection, record: record)
+                if strict, cleartext.isEmpty { throw SyncError.incompleteRead }
+                cleartexts.append(cleartext)
             } catch {
                 let id = record["id"] as? String ?? "?"
                 log.error("bookmarks sync: decrypt failed for \(id, privacy: .public)")

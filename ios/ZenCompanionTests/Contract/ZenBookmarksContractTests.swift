@@ -11,7 +11,9 @@ final class ZenBookmarksContractTests: XCTestCase {
     // MARK: - Decode table
 
     func testDecodeTable() throws {
-        for testCase in ContractFixtures.cases("bookmarks-decode-table") {
+        let cases = ContractFixtures.cases("bookmarks-decode-table")
+        XCTAssertFalse(cases.isEmpty, "the decode table must carry cases")
+        for testCase in cases {
             let name = try XCTUnwrap(testCase["id"] as? String)
             let input = try XCTUnwrap(testCase["input"] as? [String: Any])
             let expect = try XCTUnwrap(testCase["expect"] as? [String: Any])
@@ -64,14 +66,16 @@ final class ZenBookmarksContractTests: XCTestCase {
     // MARK: - Tree
 
     func testTree() throws {
-        let fixture = ContractFixtures.json("bookmarks-tree")
-        let input = try XCTUnwrap(fixture["input"] as? [String: Any])
-        let records = try XCTUnwrap(input["records"] as? [[String: Any]])
-        let expect = try XCTUnwrap(fixture["expect"] as? [String: Any])
-        let top = try XCTUnwrap(expect["top"] as? [[String: Any]])
+        for testCase in ContractFixtures.cases("bookmarks-tree") {
+            let name = try XCTUnwrap(testCase["id"] as? String)
+            let input = try XCTUnwrap(testCase["input"] as? [String: Any])
+            let records = try XCTUnwrap(input["records"] as? [[String: Any]])
+            let expect = try XCTUnwrap(testCase["expect"] as? [String: Any])
+            let top = try XCTUnwrap(expect["top"] as? [[String: Any]])
 
-        let tree = ZenBookmarksTree.build(records)
-        assertNodes(tree, top, path: "top")
+            let tree = ZenBookmarksTree.build(records)
+            assertNodes(tree, top, path: "bookmarks-tree/\(name)")
+        }
     }
 
     // MARK: - Writes
@@ -80,8 +84,11 @@ final class ZenBookmarksContractTests: XCTestCase {
         let singleCase = [
             "bookmarks-write-add",
             "bookmarks-write-add-duplicate",
+            "bookmarks-write-add-mobile-occupied",
             "bookmarks-write-add-no-mobile",
             "bookmarks-write-delete",
+            "bookmarks-write-delete-parent-only",
+            "bookmarks-write-delete-url-changed",
             "bookmarks-write-rename",
         ]
         for name in singleCase {
@@ -91,11 +98,20 @@ final class ZenBookmarksContractTests: XCTestCase {
             assertWrite(input: input, expect: expect, name: name)
         }
 
-        for testCase in ContractFixtures.cases("bookmarks-write-readonly") {
-            let name = "bookmarks-write-readonly/\(testCase["id"] as? String ?? "?")"
-            let input = try XCTUnwrap(testCase["input"] as? [String: Any])
-            let expect = try XCTUnwrap(testCase["expect"] as? [String: Any])
-            assertWrite(input: input, expect: expect, name: name)
+        for name in [
+            "bookmarks-write-readonly",
+            "bookmarks-write-delete-reserved",
+            "bookmarks-write-add-recovery",
+            "bookmarks-write-delete-recovery",
+        ] {
+            let cases = ContractFixtures.cases(name)
+            XCTAssertFalse(cases.isEmpty, "\(name) must carry at least one case")
+            for testCase in cases {
+                let caseName = "\(name)/\(testCase["id"] as? String ?? "?")"
+                let input = try XCTUnwrap(testCase["input"] as? [String: Any])
+                let expect = try XCTUnwrap(testCase["expect"] as? [String: Any])
+                assertWrite(input: input, expect: expect, name: caseName)
+            }
         }
     }
 
@@ -112,6 +128,7 @@ final class ZenBookmarksContractTests: XCTestCase {
             XCTFail("\(name): malformed fixture")
             return
         }
+        let previous = writeResponse(input["previous"])
 
         let plan: BookmarkWritePlan
         switch type {
@@ -122,7 +139,8 @@ final class ZenBookmarksContractTests: XCTestCase {
                 id: action["id"] as? String ?? "",
                 bmkUri: action["bmkUri"] as? String ?? "",
                 title: action["title"] as? String ?? "",
-                dateAdded: (action["dateAdded"] as? NSNumber)?.int64Value ?? 0
+                dateAdded: (action["dateAdded"] as? NSNumber)?.int64Value ?? 0,
+                previous: previous
             )
         case "rename":
             plan = ZenBookmarksWriter.planRename(
@@ -135,7 +153,9 @@ final class ZenBookmarksContractTests: XCTestCase {
             plan = ZenBookmarksWriter.planDelete(
                 collection: collection,
                 metaGlobal: metaGlobal,
-                id: action["id"] as? String ?? ""
+                id: action["id"] as? String ?? "",
+                expectedBmkUri: action["expectedBmkUri"] as? String,
+                previous: previous
             )
         default:
             XCTFail("\(name): unknown action \(type)")
@@ -143,8 +163,7 @@ final class ZenBookmarksContractTests: XCTestCase {
         }
 
         let expectedPost = expect["post"] as? [[String: Any]]
-        switch plan {
-        case .post(let records):
+        if case .post(let records) = plan {
             guard let expectedPost else {
                 XCTFail("\(name): expected no POST, got \(records.count) records")
                 return
@@ -157,24 +176,39 @@ final class ZenBookmarksContractTests: XCTestCase {
                     "\(name): post[\(index)]"
                 )
             }
-            XCTAssertEqual(expectedOutcome, outcomeName(for: type), name)
-        case .alreadySaved:
+        } else {
             XCTAssertNil(expectedPost, "\(name): nothing may be posted")
-            XCTAssertEqual(expectedOutcome, "alreadySaved", name)
-        case .readOnly:
-            XCTAssertNil(expectedPost, "\(name): nothing may be posted")
-            XCTAssertEqual(expectedOutcome, "readOnly", name)
-        case .notFound:
-            XCTFail("\(name): unexpected notFound")
         }
+        XCTAssertEqual(outcomeLabel(for: plan, action: type), expectedOutcome, name)
     }
 
-    private func outcomeName(for actionType: String) -> String {
-        switch actionType {
-        case "add": "saved"
-        case "rename": "renamed"
-        case "delete": "deleted"
-        default: actionType
+    /// The per-record body of this client's previous POST, when the fixture
+    /// has one (`null` or absent means none).
+    private func writeResponse(_ raw: Any?) -> BookmarkWriteResponse? {
+        guard let object = raw as? [String: Any] else { return nil }
+        return BookmarkWriteResponse(
+            success: object["success"] as? [String] ?? [],
+            failed: object["failed"] as? [String: String] ?? [:]
+        )
+    }
+
+    /// The `expect.outcome` name of a plan. A POST's own verb depends on the
+    /// action it completes.
+    private func outcomeLabel(for plan: BookmarkWritePlan, action: String) -> String {
+        switch plan {
+        case .post:
+            switch action {
+            case "add": return "saved"
+            case "rename": return "renamed"
+            default: return "deleted"
+            }
+        case .alreadySaved: return "alreadySaved"
+        case .nothingToDo: return "saved"
+        case .readOnly: return "readOnly"
+        case .notFound: return "notFound"
+        case .mobileOccupied: return "mobileOccupied"
+        case .invalidTarget: return "invalidTarget"
+        case .changed: return "changed"
         }
     }
 
@@ -233,16 +267,33 @@ final class ZenBookmarksSyncTests: XCTestCase {
         encryptionKey: Data(repeating: 0x11, count: 32),
         hmacKey: Data(repeating: 0x22, count: 32)
     )
+    /// The suite's own account stores and cache location: it must never sign
+    /// the installed app out or delete its bookmark cache (the tests use
+    /// explicit clients, keys and transports).
+    private var previousSecureStore: AccountSecureStore!
+    private var previousFileStore: AccountFileStore!
+    private var cacheDirectory: URL!
 
     override func setUp() {
         super.setUp()
+        previousSecureStore = AccountStore.secureStore
+        previousFileStore = AccountStore.fileStore
+        AccountStore.secureStore = ZenBookmarkTestSecureStore()
+        AccountStore.fileStore = ZenBookmarkTestFileStore()
         AccountStore.clear()
+        cacheDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ZenBookmarksSyncTests-\(UUID().uuidString)", isDirectory: true)
+        BookmarksSyncService.cacheURLOverride = cacheDirectory.appendingPathComponent("cache.json")
         BookmarksSyncService.clearCache()
     }
 
     override func tearDown() {
         AccountStore.clear()
         BookmarksSyncService.clearCache()
+        BookmarksSyncService.cacheURLOverride = nil
+        AccountStore.secureStore = previousSecureStore
+        AccountStore.fileStore = previousFileStore
+        if let cacheDirectory { try? FileManager.default.removeItem(at: cacheDirectory) }
         super.tearDown()
     }
 
@@ -421,4 +472,27 @@ final class ZenBookmarksSyncTests: XCTestCase {
         let data = try SyncCrypto.decryptBSO(payloadJSON: payload, keys: keys)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
+}
+
+/// In-memory Keychain stand-in for the bookmark sync suite.
+private final class ZenBookmarkTestSecureStore: AccountSecureStore {
+    private var stored: Data?
+    var lastReadWasTransientFailure = false
+
+    func read() -> Data? { stored }
+    func write(_ data: Data) -> Bool {
+        stored = data
+        return true
+    }
+    func delete() { stored = nil }
+}
+
+/// In-memory plaintext store stand-in: the suite never touches the App Group.
+private final class ZenBookmarkTestFileStore: AccountFileStore {
+    private var files: [URL: Data] = [:]
+
+    func read(_ url: URL) -> Data? { files[url] }
+    func write(_ data: Data, to url: URL) throws { files[url] = data }
+    func remove(_ url: URL) { files[url] = nil }
+    func exists(_ url: URL) -> Bool { files[url] != nil }
 }

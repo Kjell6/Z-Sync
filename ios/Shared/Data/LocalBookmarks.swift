@@ -71,10 +71,13 @@ final class LocalBookmarksStore {
     /// Saves a page at the end of its folder. An address already saved
     /// anywhere is returned as it is, so no duplicate is made. An empty title
     /// becomes the address's host.
+    ///
+    /// Throws when the file could not be written: callers must not report a
+    /// save that did not land.
     @discardableResult
-    func addBookmark(url: String, title: String, parentId: String? = nil) -> BookmarkItem {
+    func addBookmark(url: String, title: String, parentId: String? = nil) throws -> BookmarkItem {
         let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        return coordinateWrite { fileURL in
+        return try coordinateWrite { fileURL in
             var items = load(from: fileURL)
             if let existing = items.first(where: { $0.kind == .bookmark && $0.url == trimmedURL }) {
                 return existing
@@ -89,15 +92,15 @@ final class LocalBookmarksStore {
                 dateAdded: Self.now
             )
             items.append(item)
-            save(items, to: fileURL)
+            try save(items, to: fileURL)
             return item
         }
     }
 
     /// Saves an empty folder at the end of its parent.
     @discardableResult
-    func addFolder(title: String, parentId: String? = nil) -> BookmarkItem {
-        coordinateWrite { fileURL in
+    func addFolder(title: String, parentId: String? = nil) throws -> BookmarkItem {
+        try coordinateWrite { fileURL in
             var items = load(from: fileURL)
             let item = BookmarkItem(
                 id: UUID().uuidString,
@@ -108,29 +111,29 @@ final class LocalBookmarksStore {
                 dateAdded: Self.now
             )
             items.append(item)
-            save(items, to: fileURL)
+            try save(items, to: fileURL)
             return item
         }
     }
 
     /// Renames an entry. An empty title is ignored.
-    func rename(id: String, title: String) {
+    func rename(id: String, title: String) throws {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        coordinateWrite { fileURL in
+        try coordinateWrite { fileURL in
             var items = load(from: fileURL)
             guard let index = items.firstIndex(where: { $0.id == id }) else { return }
             guard items[index].title != trimmed else { return }
             items[index].title = trimmed
-            save(items, to: fileURL)
+            try save(items, to: fileURL)
         }
     }
 
     /// Moves an entry to the end of `parentId`. A folder cannot go into
     /// itself or one of its own descendants. An unknown target means the top
     /// level.
-    func move(id: String, toParent parentId: String?) {
-        coordinateWrite { fileURL in
+    func move(id: String, toParent parentId: String?) throws {
+        try coordinateWrite { fileURL in
             var items = load(from: fileURL)
             guard let index = items.firstIndex(where: { $0.id == id }) else { return }
             let target = resolvedParent(parentId, in: items)
@@ -138,14 +141,18 @@ final class LocalBookmarksStore {
                 guard target != id else { return }
                 guard !Self.descendantIDs(of: id, in: items).contains(target) else { return }
             }
-            items[index].parentId = target
-            save(items, to: fileURL)
+            // The moved entry lands at the end of its destination, not in the
+            // array slot it happened to hold before.
+            var moved = items.remove(at: index)
+            moved.parentId = target
+            items.append(moved)
+            try save(items, to: fileURL)
         }
     }
 
     /// Deletes an entry; a folder takes everything under it along.
-    func delete(id: String) {
-        coordinateWrite { fileURL in
+    func delete(id: String) throws {
+        try coordinateWrite { fileURL in
             var items = load(from: fileURL)
             guard items.contains(where: { $0.id == id }) else { return }
             var removed: Set<String> = []
@@ -157,7 +164,7 @@ final class LocalBookmarksStore {
                 }
             }
             items.removeAll { removed.contains($0.id) }
-            save(items, to: fileURL)
+            try save(items, to: fileURL)
         }
     }
 
@@ -169,19 +176,26 @@ final class LocalBookmarksStore {
     /// which is exactly what the two processes share.
     ///
     /// A failed coordination (it reports why) still lets the write happen:
-    /// losing coordination is better than losing the user's bookmark.
-    private func coordinateWrite<T>(_ body: (URL) -> T) -> T {
+    /// losing coordination is better than losing the user's bookmark. A
+    /// failure from the body itself always propagates.
+    private func coordinateWrite<T>(_ body: (URL) throws -> T) throws -> T {
         var result: T?
+        var thrown: Error?
         var coordinationError: NSError?
         NSFileCoordinator(filePresenter: nil).coordinate(
             writingItemAt: fileURL,
             options: .forMerging,
             error: &coordinationError
         ) { url in
-            result = body(url)
+            do {
+                result = try body(url)
+            } catch {
+                thrown = error
+            }
         }
+        if let thrown { throw thrown }
         if let result { return result }
-        return body(fileURL)
+        return try body(fileURL)
     }
 
     // MARK: - File
@@ -216,14 +230,14 @@ final class LocalBookmarksStore {
         }
     }
 
-    private func save(_ items: [BookmarkItem], to fileURL: URL) {
+    private func save(_ items: [BookmarkItem], to fileURL: URL) throws {
         let file: [String: Any] = ["version": Self.version, "items": items.map(\.jsonObject)]
-        guard let data = try? JSONSerialization.data(withJSONObject: file, options: [.sortedKeys]) else { return }
-        try? FileManager.default.createDirectory(
+        let data = try JSONSerialization.data(withJSONObject: file, options: [.sortedKeys])
+        try FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        try? data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+        try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
     }
 
     /// A parent id only counts when it names a folder that is still there;

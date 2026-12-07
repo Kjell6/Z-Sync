@@ -387,17 +387,17 @@ final class SpaceSwipeState {
             moved = Double(fallback)
         }
         let next = min(max(moved, first), last)
-        let blend = SpaceBackgroundBlend.at(
-            position: max(next, 0),
-            spaces: spaces,
-            systemScheme: systemScheme,
-            darkenDots: darkenDots
-        )
         // Only write on a real change: an idle pager repeats the same offsets,
         // and every write invalidates the views reading it.
         if position != next { position = next }
-        let tone = next < 0 ? systemScheme : blend?.scheme
-        if let tone, scheme != tone { scheme = tone }
+        if let newTone = tone(
+            at: next,
+            spaces: spaces,
+            systemScheme: systemScheme,
+            darkenDots: darkenDots
+        ), scheme != newTone {
+            scheme = newTone
+        }
     }
 
     /// Works the tone out again where the pager stands, for a change that is
@@ -406,18 +406,49 @@ final class SpaceSwipeState {
     /// swipe.
     func retone(spaces: [ZenSpace], systemScheme: ColorScheme, darkenDots: Bool) {
         guard !spaces.isEmpty else { return }
-        guard position >= 0 else {
-            // The bookmarks page is the neutral paper: it follows the system.
-            if scheme != systemScheme { scheme = systemScheme }
-            return
-        }
-        let at = min(max(position, 0), Double(spaces.count - 1))
-        let blend = SpaceBackgroundBlend.at(
-            position: at,
+        guard let newTone = tone(
+            at: position,
             spaces: spaces,
             systemScheme: systemScheme,
             darkenDots: darkenDots
+        ) else { return }
+        if scheme != newTone { scheme = newTone }
+    }
+
+    /// The tone the content reads against at a continuous pager position.
+    ///
+    /// Before the first space (the bookmarks page, positions below 0) this is
+    /// the same blend the background draws there: the app's neutral page
+    /// melting into the first space's theme. Using the system tone across that
+    /// whole interval would leave light text over a nearly light background
+    /// (or the reverse) until the swipe finished at 0.
+    private func tone(
+        at position: Double,
+        spaces: [ZenSpace],
+        systemScheme: ColorScheme,
+        darkenDots: Bool
+    ) -> ColorScheme? {
+        guard !spaces.isEmpty else { return nil }
+        guard position < 0, let first = spaces.first else {
+            return SpaceBackgroundBlend.at(
+                position: max(position, 0),
+                spaces: spaces,
+                systemScheme: systemScheme,
+                darkenDots: darkenDots
+            )?.scheme
+        }
+        let neutral = SpaceBackgroundSide(
+            theme: nil,
+            scheme: systemScheme,
+            darkenDots: darkenDots,
+            paper: Palette.backgroundValue(systemScheme)
         )
-        if let tone = blend?.scheme, scheme != tone { scheme = tone }
+        let side = SpaceBackgroundSide(
+            theme: first.theme,
+            scheme: SpaceBackgroundBlend.tone(of: first, system: systemScheme),
+            darkenDots: darkenDots
+        )
+        let fraction = min(max(position + 1, 0), 1)
+        return SpaceBackgroundBlend.between(neutral, side, fraction: fraction).scheme
     }
 }

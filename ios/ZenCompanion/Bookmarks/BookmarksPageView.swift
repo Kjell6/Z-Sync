@@ -195,6 +195,14 @@ struct BookmarksPageView: View {
                             .frame(height: 1)
                             .padding(.vertical, 8)
                             .padding(.horizontal, 20)
+                            .contentShape(Rectangle())
+                            // A separator is a kept record §7.6 allows deleting;
+                            // it has no rename, open or move action.
+                            .contextMenu { menu(for: row) }
+                            .accessibilityElement()
+                            .accessibilityLabel(Text(row.title.isEmpty
+                                ? String(localized: "bookmarks.untitled")
+                                : row.title))
                     } else {
                         rowView(row)
                         if row.id != model.rows.last?.id {
@@ -237,7 +245,9 @@ struct BookmarksPageView: View {
         }
         .buttonStyle(PressedButtonStyle())
         .contextMenu { menu(for: row) }
-        .accessibilityLabel(Text(row.title))
+        .accessibilityLabel(Text(row.title.isEmpty
+            ? String(localized: "bookmarks.untitled")
+            : row.title))
         .accessibilityHint(Text(row.url ?? ""))
     }
 
@@ -299,12 +309,15 @@ struct BookmarksPageView: View {
                     Label(String(localized: "bookmarks.move"), systemImage: "folder")
                 }
             }
-            if !row.isRoot && editable {
-                Button(role: .destructive) {
-                    Task { await model.delete(id: row.id) }
-                } label: {
-                    Label(String(localized: "bookmarks.delete"), systemImage: "trash")
-                }
+        }
+        // §7.6 rule 6: a kept bookmark or separator may be deleted; roots and
+        // folders never can.
+        let deletable = !row.isRoot && (row.isFolder ? model.isLocal : true)
+        if deletable {
+            Button(role: .destructive) {
+                Task { await model.delete(id: row.id) }
+            } label: {
+                Label(String(localized: "bookmarks.delete"), systemImage: "trash")
             }
         }
     }

@@ -57,11 +57,17 @@ struct ShareSheetView: View {
                     runSecondary: { Task { await model.saveBookmark() } }
                 )
             case .failed:
+                // Local bookmark saving needs no spaces: keep it reachable
+                // when the spaces refresh failed or came back empty. The
+                // space-save error stays visible above it.
                 status(
                     title: String(localized: "share.failed.title"),
                     detail: model.error ?? "Unknown error",
                     action: String(localized: "common.done"),
-                    run: finish
+                    run: finish,
+                    secondary: model.canBookmark ? String(localized: "bookmark.add_to") : nil,
+                    runSecondary: { Task { await model.saveBookmark() } },
+                    secondaryEnabled: model.canBookmark
                 )
             case .bookmarkSaving:
                 ProgressView()
@@ -359,7 +365,8 @@ struct ShareSheetView: View {
         run: @escaping () -> Void,
         /// A quieter second action under the main one, such as Add to Bookmarks.
         secondary: String? = nil,
-        runSecondary: @escaping () -> Void = {}
+        runSecondary: @escaping () -> Void = {},
+        secondaryEnabled: Bool = true
     ) -> some View {
         VStack(spacing: 12) {
             Spacer()
@@ -403,6 +410,7 @@ struct ShareSheetView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PressedButtonStyle())
+                .disabled(!secondaryEnabled)
                 .padding(.horizontal, 24)
             }
             Spacer()

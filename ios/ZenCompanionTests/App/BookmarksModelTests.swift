@@ -27,10 +27,10 @@ final class BookmarksModelTests: XCTestCase {
         BookmarksModel(store: store, source: { source }, zen: zen)
     }
 
-    func testLoadShowsTheTopLevelInSavedOrder() async {
-        store.addFolder(title: "Reading", parentId: nil)
-        store.addBookmark(url: "https://a.example", title: "A")
-        store.addBookmark(url: "https://b.example", title: "B")
+    func testLoadShowsTheTopLevelInSavedOrder() async throws {
+        try store.addFolder(title: "Reading", parentId: nil)
+        try store.addBookmark(url: "https://a.example", title: "A")
+        try store.addBookmark(url: "https://b.example", title: "B")
         let model = makeModel()
 
         await model.load()
@@ -43,10 +43,10 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertEqual(model.sourceCaption, String(localized: "bookmarks.source_caption.local"))
     }
 
-    func testEnteringAFolderShowsItsChildrenAndGoBackReturns() async {
-        let folder = store.addFolder(title: "Reading", parentId: nil)
-        store.addBookmark(url: "https://inside.example", title: "Inside", parentId: folder.id)
-        store.addBookmark(url: "https://outside.example", title: "Outside")
+    func testEnteringAFolderShowsItsChildrenAndGoBackReturns() async throws {
+        let folder = try store.addFolder(title: "Reading", parentId: nil)
+        try store.addBookmark(url: "https://inside.example", title: "Inside", parentId: folder.id)
+        try store.addBookmark(url: "https://outside.example", title: "Outside")
         let model = makeModel()
         await model.load()
 
@@ -63,8 +63,8 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertEqual(model.rows.map(\.title), ["Reading", "Outside"])
     }
 
-    func testRenameWritesThroughToTheFile() async {
-        let item = store.addBookmark(url: "https://a.example", title: "A")
+    func testRenameWritesThroughToTheFile() async throws {
+        let item = try store.addBookmark(url: "https://a.example", title: "A")
         let model = makeModel()
         await model.load()
 
@@ -74,9 +74,9 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertEqual(store.children(of: nil).first?.title, "Renamed")
     }
 
-    func testDeletingAFolderTakesItsContents() async {
-        let folder = store.addFolder(title: "Gone", parentId: nil)
-        store.addBookmark(url: "https://inside.example", title: "Inside", parentId: folder.id)
+    func testDeletingAFolderTakesItsContents() async throws {
+        let folder = try store.addFolder(title: "Gone", parentId: nil)
+        try store.addBookmark(url: "https://inside.example", title: "Inside", parentId: folder.id)
         let model = makeModel()
         await model.load()
 
@@ -87,9 +87,9 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertTrue(model.showsEmptyState)
     }
 
-    func testMovingABookmarkIntoAFolder() async {
-        let folder = store.addFolder(title: "Reading", parentId: nil)
-        let item = store.addBookmark(url: "https://a.example", title: "A")
+    func testMovingABookmarkIntoAFolder() async throws {
+        let folder = try store.addFolder(title: "Reading", parentId: nil)
+        let item = try store.addBookmark(url: "https://a.example", title: "A")
         let model = makeModel()
         await model.load()
 
@@ -99,10 +99,10 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertEqual(store.children(of: folder.id).map(\.title), ["A"])
     }
 
-    func testMoveDestinationsOfferTopLevelAndSkipTheMovedFolder() async {
-        let outer = store.addFolder(title: "Outer", parentId: nil)
-        let inner = store.addFolder(title: "Inner", parentId: outer.id)
-        store.addBookmark(url: "https://a.example", title: "A")
+    func testMoveDestinationsOfferTopLevelAndSkipTheMovedFolder() async throws {
+        let outer = try store.addFolder(title: "Outer", parentId: nil)
+        let inner = try store.addFolder(title: "Inner", parentId: outer.id)
+        try store.addBookmark(url: "https://a.example", title: "A")
         let model = makeModel()
         await model.load()
 
@@ -117,8 +117,8 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertTrue(forBookmark.contains { $0.id == inner.id })
     }
 
-    func testNewFolderLandsInsideTheOpenFolder() async {
-        let folder = store.addFolder(title: "Reading", parentId: nil)
+    func testNewFolderLandsInsideTheOpenFolder() async throws {
+        let folder = try store.addFolder(title: "Reading", parentId: nil)
         let model = makeModel()
         await model.load()
         model.enter(model.rows[0])
@@ -129,14 +129,14 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertEqual(store.children(of: folder.id).map(\.title), ["Later"])
     }
 
-    func testASecondProcessWritingShowsUpOnTheNextLoad() async {
-        store.addBookmark(url: "https://a.example", title: "A")
+    func testASecondProcessWritingShowsUpOnTheNextLoad() async throws {
+        try store.addBookmark(url: "https://a.example", title: "A")
         let model = makeModel()
         await model.load()
         XCTAssertEqual(model.rows.count, 1)
 
         // The Share Extension is another process writing the same file.
-        ZenCompanion.LocalBookmarksStore(fileURL: directory.appendingPathComponent("bookmarks.json"))
+        try ZenCompanion.LocalBookmarksStore(fileURL: directory.appendingPathComponent("bookmarks.json"))
             .addBookmark(url: "https://b.example", title: "B")
         await model.load()
 
@@ -189,6 +189,54 @@ final class BookmarksModelTests: XCTestCase {
         await model.bookmarksChanged()
         XCTAssertEqual(zen.fetches, 2, "on screen, a write refreshes at once")
     }
+
+    /// A folder renamed elsewhere updates the trail's title even though the
+    /// trail's depth did not change.
+    func testARenamedFolderUpdatesTheTrailTitle() async {
+        let zen = RenameableZenBookmarks(tree: [
+            ZenCompanion.BookmarkNode(
+                id: "f1",
+                kind: .folder,
+                title: "Old Name",
+                children: [
+                    ZenCompanion.BookmarkNode(id: "b1", kind: .bookmark, title: "One", url: "https://one.example"),
+                ]
+            ),
+        ])
+        let model = makeModel(source: .zen, zen: zen)
+        await model.load()
+        model.enter(model.rows[0])
+        XCTAssertEqual(model.folderTitle, "Old Name")
+
+        zen.tree = [
+            ZenCompanion.BookmarkNode(
+                id: "f1",
+                kind: .folder,
+                title: "New Name",
+                children: [
+                    ZenCompanion.BookmarkNode(id: "b1", kind: .bookmark, title: "One", url: "https://one.example"),
+                ]
+            ),
+        ]
+        await model.refresh()
+
+        XCTAssertEqual(model.folderTitle, "New Name")
+        XCTAssertEqual(model.rows.map(\.title), ["One"])
+    }
+}
+
+/// A Zen stub whose tree the test can change between reads.
+private final class RenameableZenBookmarks: ZenCompanion.ZenBookmarksProviding {
+    var tree: [ZenCompanion.BookmarkNode]
+
+    init(tree: [ZenCompanion.BookmarkNode]) {
+        self.tree = tree
+    }
+
+    func cachedTree() -> [ZenCompanion.BookmarkNode]? { tree }
+    func fetchTree() async throws -> [ZenCompanion.BookmarkNode] { tree }
+    func rename(id: String, title: String) async throws {}
+    func delete(id: String) async throws {}
 }
 
 /// A Zen bookmarks stub: no network, no App Group cache.

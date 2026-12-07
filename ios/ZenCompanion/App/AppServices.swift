@@ -338,9 +338,12 @@ struct LiveSessionSigningOut: SessionSigningOut {
         SpacesSyncService.deleteCachedSnapshot()
         // The bookmarks tree belongs to the account (the demo tree is that
         // account's too): drop it so the next sign-in starts from its own
-        // server state, and a fresh demo starts from the sample data.
+        // server state, and a fresh demo starts from the sample data. A
+        // fetch that is still running is invalidated by the account
+        // generation it captured (see `BookmarksSyncService.fetchTree`).
         BookmarksSyncService.clearCache()
         BookmarksSyncService.resetDemoTree()
+        BookmarksSaving.forgetPendingZenSaves()
     }
 }
 

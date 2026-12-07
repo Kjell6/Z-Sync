@@ -61,11 +61,17 @@ final class BookmarksModel {
     /// the model goes, without touching actor state from `deinit`.
     private final class ChangeObserver {
         var token: NSObjectProtocol?
+        var signedOutToken: NSObjectProtocol?
         deinit {
             if let token { NotificationCenter.default.removeObserver(token) }
+            if let signedOutToken { NotificationCenter.default.removeObserver(signedOutToken) }
         }
     }
     private let changeObserver = ChangeObserver()
+
+    /// Bumped by every Zen refresh: a completion that is no longer the newest
+    /// one must not publish its tree, error or loading state.
+    private var refreshGeneration = 0
 
     /// The source in effect right now (a stored `zen` while signed out reads
     /// as local, see `BookmarksSource.effective`).
@@ -108,6 +114,16 @@ final class BookmarksModel {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in await self?.bookmarksChanged() }
+        }
+        // Signing out (or a session expiring) changes the effective source:
+        // a Zen sheet that is open must switch to local at once, not keep
+        // showing the departed account's rows until it is closed.
+        changeObserver.signedOutToken = NotificationCenter.default.addObserver(
+            forName: .zenCompanionSignedOut,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.sessionChanged() }
         }
     }
 
@@ -206,6 +222,18 @@ final class BookmarksModel {
         await load()
     }
 
+    /// The account ended somewhere in the app. Re-resolve the source right
+    /// away; a stored `zen` now reads as local, and the sheet shows this
+    /// phone's own bookmarks instead of the departed account's tree.
+    private func sessionChanged() async {
+        let active = sourceProvider()
+        guard active != source else { return }
+        source = active
+        trail = []
+        error = nil
+        await load()
+    }
+
     /// Pull-to-refresh for the Zen source. Local bookmarks have no server to
     /// ask, so a pull only reads the file again.
     func refresh() async {
@@ -218,13 +246,22 @@ final class BookmarksModel {
     }
 
     private func refreshZen() async {
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        // The source that asked for this read: a completion after switching to
+        // local must not apply the Zen tree or the trail cleanup.
+        let capturedSource = source
         loading = zenTree.isEmpty && zenRows.isEmpty
         error = nil
         do {
-            zenTree = try await zen.fetchTree()
+            let tree = try await zen.fetchTree()
+            guard generation == refreshGeneration, source == capturedSource else { return }
+            zenTree = tree
         } catch {
+            guard generation == refreshGeneration, source == capturedSource else { return }
             self.error = error.zenUserMessage
         }
+        guard generation == refreshGeneration, source == capturedSource else { return }
         loading = false
         reloadZen()
         trimTrailToExistingFolders()
@@ -255,7 +292,9 @@ final class BookmarksModel {
 
     /// A folder may have been renamed or deleted elsewhere: keep the trail but
     /// drop the folders that are no longer in the tree, so the page never
-    /// shows a folder that does not exist.
+    /// shows a folder that does not exist. Comparing the whole trail (not its
+    /// count) also picks up a folder that was renamed without its depth
+    /// changing.
     private func trimTrailToExistingFolders() {
         guard !trail.isEmpty else { return }
         var valid: [BookmarkRow] = []
@@ -269,7 +308,7 @@ final class BookmarksModel {
                 isRoot: node.isRoot
             ))
         }
-        if valid.count != trail.count {
+        if valid != trail {
             trail = valid
             reloadZen()
         }
@@ -293,7 +332,7 @@ final class BookmarksModel {
             ))
             parent = item.id
         }
-        if valid.count != trail.count {
+        if valid != trail {
             trail = valid
         }
     }
@@ -332,43 +371,57 @@ final class BookmarksModel {
     func rename(id: String, title: String) async {
         switch source {
         case .local:
-            store.rename(id: id, title: title)
-            reloadLocal()
-            BookmarksSaving.notifyChanged()
+            do {
+                try store.rename(id: id, title: title)
+                reloadLocal()
+                BookmarksSaving.notifyChanged()
+            } catch {
+                // A failed write stays visible: the error is set and no
+                // change notification reloads it away.
+                self.error = BookmarksSaving.errorText(error)
+            }
         case .zen:
             do {
                 try await zen.rename(id: id, title: title)
                 await refreshZen()
+                BookmarksSaving.notifyChanged()
             } catch {
-                self.error = error.zenUserMessage
+                self.error = BookmarksSaving.errorText(error)
             }
-            BookmarksSaving.notifyChanged()
         }
     }
 
     func delete(id: String) async {
         switch source {
         case .local:
-            store.delete(id: id)
-            reloadLocal()
-            BookmarksSaving.notifyChanged()
+            do {
+                try store.delete(id: id)
+                reloadLocal()
+                BookmarksSaving.notifyChanged()
+            } catch {
+                self.error = BookmarksSaving.errorText(error)
+            }
         case .zen:
             do {
                 try await zen.delete(id: id)
                 await refreshZen()
+                BookmarksSaving.notifyChanged()
             } catch {
-                self.error = error.zenUserMessage
+                self.error = BookmarksSaving.errorText(error)
             }
-            BookmarksSaving.notifyChanged()
         }
     }
 
     /// Local only: the Zen source is read-only apart from rename and delete.
     func move(id: String, toParent parentId: String?) {
         guard source == .local else { return }
-        store.move(id: id, toParent: parentId)
-        reloadLocal()
-        BookmarksSaving.notifyChanged()
+        do {
+            try store.move(id: id, toParent: parentId)
+            reloadLocal()
+            BookmarksSaving.notifyChanged()
+        } catch {
+            self.error = BookmarksSaving.errorText(error)
+        }
     }
 
     /// Local only: a new folder inside the folder the reader has open.
@@ -376,9 +429,13 @@ final class BookmarksModel {
         guard source == .local else { return }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        store.addFolder(title: trimmed, parentId: trail.last?.id)
-        reloadLocal()
-        BookmarksSaving.notifyChanged()
+        do {
+            try store.addFolder(title: trimmed, parentId: trail.last?.id)
+            reloadLocal()
+            BookmarksSaving.notifyChanged()
+        } catch {
+            self.error = BookmarksSaving.errorText(error)
+        }
     }
 
     // MARK: - Move destinations

@@ -49,15 +49,24 @@ final class DemoCatalogTests: XCTestCase {
     }
 
     /// Demo mode serves the same tree with in-memory mutations: add, duplicate,
-    /// rename and delete, without touching the network.
+    /// rename and delete, without touching the network. The cache is the
+    /// suite's own file, seeded with the sample tree: the test must not read
+    /// or write the installed app's App Group cache.
     func testDemoBookmarksMutateInMemory() async throws {
+        let cacheDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DemoCatalogTests-\(UUID().uuidString)", isDirectory: true)
+        BookmarksSyncService.cacheURLOverride = cacheDirectory.appendingPathComponent("cache.json")
+        BookmarksSyncService.resetDemoTree()
+        BookmarksSyncService.cache(DemoCatalog.bookmarks)
         AccountStore.secureStore = DemoBookmarkSecureStore()
         AccountStore.clear()
-        BookmarksSyncService.resetDemoTree()
         defer {
             AccountStore.clear()
             AccountStore.secureStore = KeychainSecureStore()
             BookmarksSyncService.resetDemoTree()
+            BookmarksSyncService.clearCache()
+            BookmarksSyncService.cacheURLOverride = nil
+            try? FileManager.default.removeItem(at: cacheDirectory)
         }
         try AccountStore.save(DemoCatalog.account)
         XCTAssertTrue(AccountStore.isDemo)

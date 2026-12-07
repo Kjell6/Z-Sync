@@ -101,9 +101,17 @@ struct SpaceSwitcher: View {
                     }
                 }
                 .onChange(of: isShowingBookmarks) { _, bookmarks in
-                    guard bookmarks else { return }
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        proxy.scrollTo(Self.bookmarksItemID, anchor: .center)
+                    // Leaving the bookmarks page for the selected space: the
+                    // switcher may have scrolled to the leading glyph, so the
+                    // selected space has to be brought back into view.
+                    if bookmarks {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            proxy.scrollTo(Self.bookmarksItemID, anchor: .center)
+                        }
+                    } else if spaces.indices.contains(selectedIndex) {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            proxy.scrollTo(spaces[selectedIndex].id, anchor: .center)
+                        }
                     }
                 }
                 .onAppear {

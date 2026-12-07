@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
@@ -66,6 +67,7 @@ import androidx.webkit.WebViewFeature
 import com.google.mlkit.nl.translate.TranslateLanguage
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BrowserSettings
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.ForceDarkSchedule
@@ -704,6 +706,78 @@ internal fun SettingsEssentialsColumnsRow(
 }
 
 /**
+ * "Bookmarks": where the list comes from. The app's own bookmarks are always
+ * there; Zen needs an account, so that choice is disabled signed out.
+ *
+ * The footer belongs to the block, not to the sheet around it: the menu is
+ * anchored under it, so opening the picker never hides the explanation.
+ */
+@Composable
+internal fun SettingsBookmarksSourceRow(
+    source: BookmarksSource,
+    signedIn: Boolean,
+    footer: String,
+    onSetBookmarksSource: (BookmarksSource) -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    // Signed out the stored choice is ignored: the list shown is this app's.
+    val displayed = BookmarksSource.effective(source, isSignedIn = signedIn, isDemo = false)
+    // A short list, but it still keeps the row as its anchor instead of
+    // centring itself in the window.
+    val positionProvider = rememberAnchoredMenuPositionProvider()
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Column {
+            // The card, then its explanation outside it — the Settings page's
+            // own footer look, not a line on the white block.
+            ZenListGroup(modifier = Modifier.fillMaxWidth()) {
+                SettingsMenuRow(
+                    title = stringResource(R.string.settings_bookmarks),
+                    value = stringResource(displayed.labelRes()),
+                    icon = Icons.Outlined.BookmarkBorder,
+                    onClick = { menuExpanded = true },
+                )
+            }
+            Text(
+                text = footer,
+                style = ZenType.rounded(12, FontWeight.Normal),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp),
+            )
+        }
+        Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+            ZenMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                positionProvider = positionProvider,
+            ) {
+                ZenMenuGroup(index = 0, count = 1) {
+                    BookmarksSource.entries.forEachIndexed { index, option ->
+                        ZenSelectableMenuItem(
+                            selected = option == displayed,
+                            onClick = {
+                                onSetBookmarksSource(option)
+                                menuExpanded = false
+                            },
+                            text = { Text(stringResource(option.labelRes())) },
+                            index = index,
+                            count = BookmarksSource.entries.size,
+                            enabled = option == BookmarksSource.LOCAL || signedIn,
+                            selectedLeadingIcon = { ZenMenuCheck() },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun BookmarksSource.labelRes(): Int = when (this) {
+    BookmarksSource.LOCAL -> R.string.settings_bookmarks_local
+    BookmarksSource.ZEN -> R.string.settings_bookmarks_zen
+}
+
+/**
  * Controls: the title in row type, then two phone silhouettes. Standard shows
  * two bars at the bottom; Minimal keeps only the lower dock. The choice is a
  * radio: a check dot under the selected phone.
@@ -938,7 +1012,9 @@ private fun SettingsMenuRow(
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ZenListValue(value)
-                Spacer(Modifier.width(4.dp))
+                // Breathing room before the caret: the value must not touch it,
+                // at a larger font size or with a longer source name.
+                Spacer(Modifier.width(8.dp))
                 Icon(
                     imageVector = Icons.Outlined.ArrowDropDown,
                     contentDescription = null,

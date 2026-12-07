@@ -200,6 +200,23 @@ enum AccountStore {
         }
     }
 
+    /// Like `withClient`, but a 401 is *not* recovered by re-running the
+    /// closure. The caller renews credentials per request itself, so the work
+    /// it does — a bookmark edit's id, its partial POST result, its retry
+    /// budget — survives a credential renewal instead of starting over. A
+    /// second 401 is then final, and session-invalid reporting is unchanged.
+    static func withClientWithoutRestart<T>(
+        _ operation: (SyncClient) async throws -> T
+    ) async throws -> T {
+        let generation = currentGeneration
+        do {
+            return try await operation(try await connect())
+        } catch {
+            reportIfSessionInvalid(error, generation: generation)
+            throw error
+        }
+    }
+
     /// A rejection only counts for the sign-in that made the request. Signing
     /// out revokes the session itself, so a request still in flight can come
     /// back rejected after the user left or signed in again.

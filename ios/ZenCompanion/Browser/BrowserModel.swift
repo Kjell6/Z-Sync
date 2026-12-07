@@ -26,6 +26,12 @@ final class BrowserModel {
         }
     }
     private var storedSelectedIndex = 0
+    /// The pager's leading page is the bookmarks page, before the first
+    /// space. `selectedIndex` keeps meaning a space index throughout, so every
+    /// `spaces[selectedIndex]` site stays valid; this flag says which of the
+    /// two the pager is on. It is never persisted: a launch still restores the
+    /// last space.
+    private(set) var isShowingBookmarks = false
     /// A tick is owed the next time the pager comes to rest.
     private var selectionTickArmed = false
     /// The space the last tick was given for: a tap ticks at once, and the
@@ -166,6 +172,53 @@ final class BrowserModel {
         selectedIndex = index
     }
 
+    // MARK: - Bookmarks page
+
+    /// The pager's scroll position: the bookmarks page is -1, a space is its
+    /// index. The pager binds this instead of `selectedIndex` so the page
+    /// before the first space has a home without renumbering the spaces.
+    var pagerPosition: Int {
+        get { isShowingBookmarks ? BrowserModel.bookmarksPage : selectedIndex }
+        set { pagerMoved(to: newValue) }
+    }
+
+    /// The pager's leading page id. Spaces keep their index as their id.
+    static let bookmarksPage = -1
+
+    /// One tick when the reader moves between the bookmarks page and a space,
+    /// at once for a programmatic jump (the drawer row, the switcher), like a
+    /// switcher tap. Settling on the bookmarks page leaves `selectedIndex`
+    /// alone, so the space behind it is still the one the pager returns to.
+    func pagerMoved(to position: Int) {
+        if position < 0 {
+            guard !isShowingBookmarks else { return }
+            isShowingBookmarks = true
+            selectionTickArmed = false
+            haptics.selectionChanged()
+            return
+        }
+        let cameFromBookmarks = isShowingBookmarks
+        isShowingBookmarks = false
+        if position != storedSelectedIndex {
+            // The usual path: the write arms the tick and the view's
+            // `onChange(of: selectedIndex)` persists and follows it.
+            selectedIndex = position
+        } else if cameFromBookmarks {
+            // Landing back on the space that was already selected changes no
+            // index, so nothing else would tick or restore the dock.
+            selectionTickArmed = false
+            restedIndex = position
+            haptics.selectionChanged()
+        }
+    }
+
+    /// The drawer row and the switcher's bookmark glyph: jumps the pager to
+    /// the bookmarks page. Only exists while there is a pager to jump in.
+    func showBookmarks() {
+        guard !snapshot.spaces.isEmpty else { return }
+        pagerMoved(to: BrowserModel.bookmarksPage)
+    }
+
     /// Moves to a space without treating it as the reader's choice: the launch
     /// restore, a reload that keeps the same space, sign-out. Nothing ticks.
     private func restoreSelection(_ index: Int) {
@@ -263,6 +316,7 @@ final class BrowserModel {
     private func resetForSignedOut() {
         snapshot = .empty
         restoreSelection(0)
+        isShowingBookmarks = false
         displayedIndex = 0
         loading = false
         reloading = false
@@ -279,7 +333,6 @@ final class BrowserModel {
     }
 
     // MARK: - Loading
-
     func initialLoad() async {
         considerLaunchDestination()
         // Signed out there is no account to read: no cached spaces and no
@@ -358,6 +411,7 @@ final class BrowserModel {
                 // likely not enabled on the desktop yet. Dedicated help view.
                 loadError = nil
                 zeroSpaces = true
+                isShowingBookmarks = false
                 snapshot = fresh
                 reloading = false
                 loading = false

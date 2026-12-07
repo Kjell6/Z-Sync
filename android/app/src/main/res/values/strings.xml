@@ -318,6 +318,52 @@
     <string name="browser_pin_short">Pin</string>
     <string name="browser_save_short">Save</string>
 
+    <!-- Bookmarks: the browser's Save tile and the share sheet's menu. -->
+    <string name="bookmark_add">Add Bookmark</string>
+    <string name="bookmark_remove">Remove Bookmark</string>
+    <string name="bookmark_save_to_zen">Save to Zen…</string>
+    <string name="bookmark_add_to">Add to Bookmarks</string>
+    <string name="bookmark_saved_notice">Saved to Bookmarks</string>
+    <string name="bookmark_removed_notice">Removed from Bookmarks</string>
+    <string name="bookmark_already_notice">Already in Bookmarks</string>
+    <string name="bookmark_saved_title">Saved to Bookmarks</string>
+    <string name="bookmark_already_title">Already in Bookmarks</string>
+    <string name="bookmark_save_failed">Couldn\'t bookmark this page.</string>
+    <string name="bookmark_remove_failed">Couldn\'t remove this bookmark.</string>
+    <string name="bookmark_zen_read_only">Zen bookmarks are read-only for this account.</string>
+
+    <!-- Bookmarks page: the list before the first space. -->
+    <string name="bookmarks_title">Bookmarks</string>
+    <string name="bookmarks_source_this_app">In This App</string>
+    <string name="bookmarks_source_zen">Zen</string>
+    <string name="bookmarks_empty_title">No Bookmarks Yet</string>
+    <string name="bookmarks_empty_detail">Save a page from the browser menu or the share sheet.</string>
+    <string name="bookmarks_folder_empty_title">This Folder Is Empty</string>
+    <string name="bookmarks_folder_empty_detail">Bookmarks you save into this folder show up here.</string>
+    <string name="bookmarks_open">Open</string>
+    <string name="bookmarks_copy_link">Copy Link</string>
+    <string name="bookmarks_rename">Rename</string>
+    <string name="bookmarks_rename_bookmark_title">Rename Bookmark</string>
+    <string name="bookmarks_rename_folder_title">Rename Folder</string>
+    <string name="bookmarks_rename_placeholder">Name</string>
+    <string name="bookmarks_move">Move to…</string>
+    <string name="bookmarks_move_title">Move to Folder</string>
+    <string name="bookmarks_move_confirm">Move</string>
+    <string name="bookmarks_delete">Delete</string>
+    <string name="bookmarks_delete_folder_title">Delete Folder?</string>
+    <string name="bookmarks_delete_folder_body">Everything inside it is deleted too.</string>
+    <string name="bookmarks_new_folder">New Folder</string>
+    <string name="bookmarks_new_folder_title">New Folder</string>
+    <string name="bookmarks_new_folder_placeholder">Folder name</string>
+    <string name="bookmarks_new_folder_create">Create</string>
+    <string name="bookmarks_folder_fallback">Folder</string>
+
+    <!-- Settings: where bookmarks come from. -->
+    <string name="settings_bookmarks">Bookmarks</string>
+    <string name="settings_bookmarks_local">In This App</string>
+    <string name="settings_bookmarks_zen">Zen (Firefox Sync)</string>
+    <string name="settings_bookmarks_footer">Zen bookmarks sync with Firefox Sync. App bookmarks stay on this device.</string>
+
     <string name="onboarding_skip">Skip</string>
     <string name="onboarding_continue">Continue</string>
     <string name="onboarding_start">Get started</string>

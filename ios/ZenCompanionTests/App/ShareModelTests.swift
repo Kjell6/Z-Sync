@@ -556,6 +556,54 @@ final class ShareModelTests: XCTestCase {
         XCTAssertEqual(session.refreshCount, 0)
         XCTAssertTrue(model.spaces.isEmpty)
     }
+
+    // MARK: - Bookmarks
+
+    /// Signed out, "Add to Bookmarks" still works: it needs no account and no
+    /// space, and it closes the sheet on the same beat as a save.
+    func testBookmarkSaveWorksSignedOutAndCloses() async {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        let model = makeModel(
+            session: session,
+            url: URL(string: "https://example.com/page"),
+            pageTitle: "Page"
+        )
+
+        await model.saveBookmark()
+
+        XCTAssertEqual(model.phase, .saved)
+        XCTAssertTrue(model.bookmarkSaved)
+        XCTAssertFalse(model.bookmarkAlreadySaved)
+        XCTAssertEqual(session.bookmarked.map(\.url), ["https://example.com/page"])
+        XCTAssertEqual(session.bookmarked.map(\.title), ["Page"])
+        XCTAssertTrue(model.didFinish)
+    }
+
+    func testAlreadyBookmarkedPageSaysSo() async {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.bookmarkResult = .alreadySaved
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+
+        await model.saveBookmark()
+
+        XCTAssertEqual(model.phase, .saved)
+        XCTAssertTrue(model.bookmarkSaved)
+        XCTAssertTrue(model.bookmarkAlreadySaved)
+        XCTAssertTrue(model.didFinish)
+    }
+
+    func testBookmarkFailureShowsTheSheetsError() async {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.failBookmark = true
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+
+        await model.saveBookmark()
+
+        XCTAssertEqual(model.phase, .failed)
+        XCTAssertEqual(model.error, "no bookmark")
+        XCTAssertFalse(model.bookmarkSaved)
+        XCTAssertFalse(model.didFinish)
+    }
 }
 
 @MainActor
@@ -624,4 +672,20 @@ private final class FakeShareSession: ZenCompanion.ShareSessioning {
     func errorText(_ error: Error) -> String { error.localizedDescription }
     func noSpacesErrorText() -> String { "no spaces" }
     func saveKind() -> ZenCompanion.SaveKind { saveKindValue }
+
+    struct Bookmarked: Equatable {
+        let url: String
+        let title: String
+    }
+    var bookmarkResult: ZenCompanion.BookmarkSaveResult = .saved
+    var failBookmark = false
+    private(set) var bookmarked: [Bookmarked] = []
+
+    func saveBookmark(url: URL, title: String) async throws -> ZenCompanion.BookmarkSaveResult {
+        if failBookmark { throw ZenCompanion.BookmarksSyncError.readOnly }
+        bookmarked.append(Bookmarked(url: url.absoluteString, title: title))
+        return bookmarkResult
+    }
+
+    func bookmarkErrorText(_ error: Error) -> String { "no bookmark" }
 }

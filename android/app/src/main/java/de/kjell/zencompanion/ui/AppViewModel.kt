@@ -10,6 +10,8 @@ import de.kjell.zencompanion.data.AccountStore
 import de.kjell.zencompanion.data.AppEvents
 import de.kjell.zencompanion.data.AndroidWhatsNewRepository
 import de.kjell.zencompanion.data.BrowserSettings
+import de.kjell.zencompanion.data.BookmarksSaving
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.DemoCatalog
@@ -29,6 +31,7 @@ import de.kjell.zencompanion.data.WhatsNewRepository
 import de.kjell.zencompanion.favicon.FaviconLoader
 import de.kjell.zencompanion.sync.FxAClient
 import de.kjell.zencompanion.sync.FxACrypto
+import de.kjell.zencompanion.sync.BookmarksSyncService
 import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.sync.SendTabProviders
 import de.kjell.zencompanion.sync.sendTabSessionHash
@@ -63,6 +66,13 @@ import kotlinx.coroutines.withContext
 data class BrowserState(
     val snapshot: ZenSpaces.ZenSnapshot = ZenSpaces.ZenSnapshot.empty,
     val selectedIndex: Int = 0,
+    /**
+     * The bookmarks page (page 0 of the pager, before the first space) is
+     * showing. [selectedIndex] keeps meaning "space" either way, so it is
+     * never touched while bookmarks are up. Never persisted: a launch restores
+     * the last space.
+     */
+    val showingBookmarks: Boolean = false,
     val loading: Boolean = false,
     val loadErrorRes: Int? = null,
     val zeroSpaces: Boolean = false,
@@ -185,6 +195,8 @@ data class PreferencesState(
     val essentialsColumns: EssentialsColumns = EssentialsColumns.AUTOMATIC,
     /** Pinned (default) or normal tab for tabs saved from share/mini browser. */
     val saveKind: SaveKind = SaveKind.PINNED,
+    /** Where bookmarks come from: this app (default) or Zen via Firefox Sync. */
+    val bookmarksSource: BookmarksSource = BookmarksSource.LOCAL,
     /** What a cold start opens: the tab switcher (default), search, last tab or spaces. */
     val launchDestination: LaunchDestination = LaunchDestination.TABS,
     /** The spaces open over the whole width, with a handle at the start edge to go back. */
@@ -220,6 +232,7 @@ interface PreferencesRepository {
     fun setOpenSpaceLinksExternally(enabled: Boolean)
     fun setEssentialsColumns(columns: EssentialsColumns)
     fun setSaveKind(kind: SaveKind)
+    fun setBookmarksSource(source: BookmarksSource)
     fun setLaunchDestination(destination: LaunchDestination)
     fun setSpacesFullScreen(enabled: Boolean)
     fun setPeekSpaceTabs(enabled: Boolean)
@@ -249,6 +262,7 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         openSpaceLinksExternally = BrowserSettings.getOpenSpaceLinksExternally(context),
         essentialsColumns = BrowserSettings.getEssentialsColumns(context),
         saveKind = BrowserSettings.getSaveKind(context),
+        bookmarksSource = BrowserSettings.getBookmarksSource(context),
         launchDestination = BrowserSettings.getLaunchDestination(context),
         spacesFullScreen = BrowserSettings.getSpacesFullScreen(context),
         peekSpaceTabs = BrowserSettings.getPeekSpaceTabs(context),
@@ -274,6 +288,9 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         BrowserSettings.setEssentialsColumns(context, columns)
 
     override fun setSaveKind(kind: SaveKind) = BrowserSettings.setSaveKind(context, kind)
+
+    override fun setBookmarksSource(source: BookmarksSource) =
+        BrowserSettings.setBookmarksSource(context, source)
 
     override fun setLaunchDestination(destination: LaunchDestination) =
         BrowserSettings.setLaunchDestination(context, destination)
@@ -512,6 +529,9 @@ class AppViewModel(
         _session.value = snapshot
         _sessionNotice.value = null
         initialLoad()
+        // An open bookmarks page must re-resolve its source: the account just
+        // changed, so a stored "Zen" choice is live again.
+        BookmarksSaving.notifyChanged()
         // Best effort: publishing this device now means Zen lists it at once.
         if (!snapshot.isDemo) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -578,6 +598,9 @@ class AppViewModel(
         }
         SnapshotCache.deleteCachedSnapshot(appContext)
         SnapshotCache.invalidateMemory()
+        // The Zen bookmark tree is this account's data too: a fetch that is
+        // still running is invalidated, and the next account starts empty.
+        runCatching { BookmarksSyncService.clearCache(appContext) }
         FaviconLoader.clear()
         // Only the account goes. The mini-browser belongs to this phone, so its
         // open pages, history, website data and site permissions all stay, and
@@ -639,8 +662,18 @@ class AppViewModel(
 
     fun selectSpace(index: Int) {
         val space = _browser.value.snapshot.spaces.getOrNull(index) ?: return
-        _browser.value = _browser.value.copy(selectedIndex = index)
+        _browser.value = _browser.value.copy(selectedIndex = index, showingBookmarks = false)
         browserRepository.setLastSpaceId(space.id)
+    }
+
+    /** Goes to the bookmarks page without changing (or persisting) the space. */
+    fun showBookmarks() {
+        _browser.value = _browser.value.copy(showingBookmarks = true)
+    }
+
+    /** Leaves the bookmarks page for the space that was selected before it. */
+    fun hideBookmarks() {
+        _browser.value = _browser.value.copy(showingBookmarks = false)
     }
 
     fun initialLoad() {
@@ -708,10 +741,13 @@ class AppViewModel(
             if (fresh.spaces.isEmpty()) {
                 // Sync worked but the account has no spaces: Zen Sync is
                 // likely not enabled on the desktop yet. Dedicated help state.
+                // The bookmarks page has no space to sit in front of, and iOS
+                // drops back to the space list here too.
                 _browser.value = _browser.value.copy(
                     loading = false,
                     loadErrorRes = null,
                     zeroSpaces = true,
+                    showingBookmarks = false,
                     snapshot = fresh,
                 )
                 return
@@ -964,6 +1000,13 @@ class AppViewModel(
     fun setSaveKind(kind: SaveKind) {
         preferencesRepository.setSaveKind(kind)
         _preferences.value = _preferences.value.copy(saveKind = kind)
+    }
+
+    fun setBookmarksSource(source: BookmarksSource) {
+        preferencesRepository.setBookmarksSource(source)
+        _preferences.value = _preferences.value.copy(bookmarksSource = source)
+        // An open bookmarks page re-reads the source it should show now.
+        BookmarksSaving.notifyChanged()
     }
 
     fun setLaunchDestination(destination: LaunchDestination) {

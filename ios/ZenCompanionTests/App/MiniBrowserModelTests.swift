@@ -15,6 +15,7 @@ final class MiniBrowserModelTests: XCTestCase {
         writer: FakePinWriter = FakePinWriter(),
         preferences: FakePreferences? = nil,
         allowsNormalTabs: Bool = false,
+        bookmarks: FakeBookmarks = FakeBookmarks(),
         suggestions: RecordingSuggestionClient = RecordingSuggestionClient(),
         suggestionDebounce: Duration = .zero,
         history: BrowserHistoryStore = .shared,
@@ -28,6 +29,7 @@ final class MiniBrowserModelTests: XCTestCase {
             searchEngine: engine,
             haptics: FakeHaptics(),
             preferences: preferences ?? FakePreferences(),
+            bookmarks: bookmarks,
             allowsNormalTabs: allowsNormalTabs,
             suggestionClient: suggestions,
             suggestionDebounce: suggestionDebounce,
@@ -1391,9 +1393,103 @@ final class MiniBrowserModelTests: XCTestCase {
 
         XCTAssertTrue(client.requested.isEmpty)
     }
+
+    // MARK: - Bookmarks
+
+    /// The Save tile's state: off for a blank page, on after a save, and back
+    /// off once the bookmark is removed again.
+    func testSaveTileTogglesTheBookmarkInTheActiveSource() async {
+        let bookmarks = FakeBookmarks()
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/page")!,
+            bookmarks: bookmarks
+        )
+        model.refreshBookmarkState()
+        XCTAssertTrue(model.canBookmarkPage)
+        XCTAssertFalse(model.isBookmarked)
+
+        model.toggleBookmark()
+        await waitUntil("the bookmark save") { !model.bookmarkBusy }
+        XCTAssertTrue(model.isBookmarked)
+        XCTAssertEqual(bookmarks.saved, ["https://example.com/page"])
+        XCTAssertEqual(model.pinNotice, String(localized: "bookmark.saved"))
+
+        model.toggleBookmark()
+        await waitUntil("the bookmark removal") { !model.bookmarkBusy }
+        XCTAssertFalse(model.isBookmarked)
+        XCTAssertEqual(bookmarks.removed, ["https://example.com/page"])
+        XCTAssertEqual(model.pinNotice, String(localized: "bookmark.removed"))
+    }
+
+    func testAnAlreadySavedPageSaysSo() async {
+        let bookmarks = FakeBookmarks()
+        bookmarks.isMarked = true
+        bookmarks.saveResult = .alreadySaved
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/page")!,
+            bookmarks: bookmarks
+        )
+
+        model.addBookmark()
+        await waitUntil("the bookmark save") { !model.bookmarkBusy }
+
+        XCTAssertTrue(model.isBookmarked)
+        XCTAssertEqual(model.pinNotice, String(localized: "bookmark.already"))
+    }
+
+    func testABookmarkFailureShowsTheErrorAndLeavesTheTileOff() async {
+        let bookmarks = FakeBookmarks()
+        bookmarks.failSave = true
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/page")!,
+            bookmarks: bookmarks
+        )
+
+        model.addBookmark()
+        await waitUntil("the failed bookmark save") { !model.bookmarkBusy }
+
+        XCTAssertFalse(model.isBookmarked)
+        XCTAssertEqual(model.pinNotice, String(localized: "bookmark.zen_read_only"))
+    }
+
+    /// A page that is not http(s), or one that failed to load, has nothing the
+    /// bookmark actions could act on.
+    func testTheSaveTileIsOffForANonWebPage() {
+        let (model, _) = makeModel(initialURL: URL(string: "about:blank")!)
+        XCTAssertFalse(model.canBookmarkPage)
+    }
 }
 
 // MARK: - Fakes
+
+@MainActor
+private final class FakeBookmarks: ZenCompanion.BrowserBookmarksProviding {
+    nonisolated init() {}
+
+    var isMarked = false
+    var saveResult: ZenCompanion.BookmarkSaveResult = .saved
+    var failSave = false
+    var failRemove = false
+    private(set) var saved: [String] = []
+    private(set) var removed: [String] = []
+
+    func isBookmarked(url: String) -> Bool { isMarked }
+
+    func save(url: String, title: String) async throws -> ZenCompanion.BookmarkSaveResult {
+        if failSave { throw ZenCompanion.BookmarksSyncError.readOnly }
+        saved.append(url)
+        isMarked = true
+        return saveResult
+    }
+
+    func remove(url: String) async throws -> Bool {
+        if failRemove { throw ZenCompanion.BookmarksSyncError.readOnly }
+        guard isMarked else { return false }
+        removed.append(url)
+        isMarked = false
+        return true
+    }
+}
 
 @MainActor
 private final class FakePinWriter: PinWriting {

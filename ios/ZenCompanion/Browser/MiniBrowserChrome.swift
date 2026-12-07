@@ -337,11 +337,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
     }
 
-
-    /// The kind the next save will use: the setting, unless this account cannot
-    /// write normal tabs.
-    private var effectiveSaveKind: SaveKind { model.allowsNormalTabs ? model.saveKind : .pinned }
-
     var body: some View {
         VStack(spacing: MiniBrowserChromeMetrics.rowSpacing) {
             if menuOpen, !MiniBrowserChromeMetrics.menuInSheet {
@@ -1114,8 +1109,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
     }
 
-    /// Bottom row, trailing edge first for the thumb: Pin sits on the right.
-    /// Left to right: Find, Share, Pin.
+    /// Bottom row, trailing edge first for the thumb: Save sits on the right.
+    /// Left to right: Find, Share, Save.
     private var actionRow: some View {
         HStack(spacing: 8) {
             tile(
@@ -1126,21 +1121,57 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 closeMenu(then: model.presentFindOnPage)
             }
             shareTile
-            if canSave {
-                tile(
-                    systemName: "pin",
-                    // Without the capability the save lands as a pin, whatever the
-                    // setting says.
-                    title: effectiveSaveKind == .normal ? "browser.save_short" : "browser.pin_short",
-                    accessibility: effectiveSaveKind == .normal ? "browser.save_short" : "browser.pin_to_space",
-                    // A page that failed to load has nothing worth pinning.
-                    enabled: model.pageError == nil
-                ) {
-                    // Stay open. The saved-to row grows the sheet instead of a banner.
-                    model.triggerPinBanner(spaces: allSpaces, fallbackSpace: space)
-                }
-            }
+            saveTile
         }
+    }
+
+    /// The one Save tile: a bookmark icon filled when the page is in the
+    /// active source. With a place to pin to it opens a menu (bookmark, and
+    /// the existing Zen save); otherwise a tap toggles the bookmark straight
+    /// away. A page that failed to load has nothing worth saving.
+    @ViewBuilder
+    private var saveTile: some View {
+        if canSave {
+            Menu {
+                Button {
+                    model.toggleBookmark()
+                } label: {
+                    Label(
+                        model.isBookmarked ? "bookmark.remove" : "bookmark.add",
+                        systemImage: model.isBookmarked ? "bookmark.slash" : "bookmark"
+                    )
+                }
+                .disabled(model.bookmarkBusy)
+
+                Button {
+                    model.triggerPinBanner(spaces: allSpaces, fallbackSpace: space)
+                } label: {
+                    Label("bookmark.save_to_zen", systemImage: "pin")
+                }
+            } label: {
+                saveTileLabel
+            }
+            .disabled(!model.canBookmarkPage)
+            .accessibilityLabel(Text("browser.save_short"))
+        } else {
+            Button {
+                model.toggleBookmark()
+            } label: {
+                saveTileLabel
+            }
+            .buttonStyle(TilePressStyle())
+            .disabled(!model.canBookmarkPage)
+            .accessibilityLabel(Text("browser.save_short"))
+        }
+    }
+
+    private var saveTileLabel: some View {
+        tileLabel(
+            systemName: model.isBookmarked ? "bookmark.fill" : "bookmark",
+            title: "browser.save_short"
+        )
+        // A page with nothing to save reads dimmed, like Share without a link.
+        .opacity(model.canBookmarkPage ? 1 : 0.4)
     }
 
     /// Where the page was saved, and the control that changes that place.

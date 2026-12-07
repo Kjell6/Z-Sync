@@ -154,4 +154,49 @@ enum DemoCatalog {
     private static func tab(_ id: String, _ url: String, _ title: String) -> ZenTab {
         ZenTab(id: id, url: url, title: title)
     }
+
+    // MARK: Bookmarks
+
+    /// What the Zen bookmark source shows in demo mode: the Bookmarks Toolbar
+    /// with three bookmarks and one nested folder, and Mobile Bookmarks with
+    /// two. Ids and roots match Firefox Sync (SPEC §7.6); mutations live in
+    /// `BookmarksSyncService` for the lifetime of the process.
+    static var bookmarks: [BookmarkNode] {
+        [
+            BookmarkNode(
+                id: "toolbar",
+                kind: .folder,
+                title: "Bookmarks Toolbar",
+                children: [
+                    bookmark("demo-bm-zen", "https://zen-browser.app", "Zen Browser"),
+                    bookmark("demo-bm-mdn", "https://developer.mozilla.org", "MDN Web Docs"),
+                    bookmark("demo-bm-firefox", "https://www.mozilla.org/firefox/", "Firefox"),
+                    BookmarkNode(
+                        id: "demo-bm-folder-reading",
+                        kind: .folder,
+                        title: "Reading List",
+                        children: [
+                            bookmark("demo-bm-article", "https://blog.mozilla.org", "Mozilla Blog"),
+                            bookmark("demo-bm-wikipedia", "https://en.wikipedia.org/wiki/World_Wide_Web", "World Wide Web")
+                        ]
+                    )
+                ],
+                isRoot: true
+            ),
+            BookmarkNode(
+                id: "mobile",
+                kind: .folder,
+                title: "Mobile Bookmarks",
+                children: [
+                    bookmark("demo-bm-mobile-hn", "https://news.ycombinator.com", "Hacker News"),
+                    bookmark("demo-bm-mobile-github", "https://github.com/trending", "Trending on GitHub")
+                ],
+                isRoot: true
+            )
+        ]
+    }
+
+    private static func bookmark(_ id: String, _ url: String, _ title: String) -> BookmarkNode {
+        BookmarkNode(id: id, kind: .bookmark, title: title, url: url)
+    }
 }

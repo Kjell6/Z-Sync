@@ -6,10 +6,14 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.AccountStore
+import de.kjell.zencompanion.data.BookmarksSaving
 import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SnapshotCache
+import de.kjell.zencompanion.sync.BookmarkSaveResult
+import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.SpacesSyncService
+import de.kjell.zencompanion.sync.ZEN_BOOKMARKS_READ_ONLY_MESSAGE
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.components.PinDestination
 import de.kjell.zencompanion.ui.components.PinDestinationModel
@@ -50,6 +54,11 @@ interface ShareRepository {
     fun noSpacesErrorText(): String
     /** Global pinned/normal choice for newly saved tabs. */
     fun saveKind(): SaveKind
+    /** Saves [url] as a bookmark in the source the user chose (Zen falls back to local). */
+    suspend fun saveBookmark(url: String, title: String): BookmarkSaveResult
+    /** A bookmark write's failure, as the sheet shows it. */
+    fun bookmarkErrorText(error: Exception): String =
+        if (error is BookmarksReadOnlyException) ZEN_BOOKMARKS_READ_ONLY_MESSAGE else errorText(error)
 }
 
 internal class AndroidShareRepository(context: Context) : ShareRepository {
@@ -72,6 +81,14 @@ internal class AndroidShareRepository(context: Context) : ShareRepository {
         appContext.getString(FriendlyError.messageRes(error))
     override fun noSpacesErrorText(): String = appContext.getString(R.string.share_no_spaces)
     override fun saveKind(): SaveKind = BrowserSettings.getSaveKind(appContext)
+    override suspend fun saveBookmark(url: String, title: String): BookmarkSaveResult =
+        BookmarksSaving.save(appContext, url, title)
+    override fun bookmarkErrorText(error: Exception): String =
+        if (error is BookmarksReadOnlyException) {
+            appContext.getString(R.string.bookmark_zen_read_only)
+        } else {
+            errorText(error)
+        }
 }
 
 /**
@@ -107,6 +124,10 @@ class ShareViewModel(
         val normalTabsCapability: ZenSpaces.NormalTabsCapability = ZenSpaces.NormalTabsCapability.ABSENT,
         /** True when the requested normal save fell back to a pinned record. */
         val savedAsPinnedFallback: Boolean = false,
+        /** The last save was a bookmark, not a tab: the confirmation says so. */
+        val bookmarkSaved: Boolean = false,
+        /** That bookmark was already there. */
+        val bookmarkAlreadySaved: Boolean = false,
     ) {
         /** Normal saves always target the space root, so folders are hidden. */
         val hideFolders: Boolean get() = saveKind == SaveKind.NORMAL
@@ -223,6 +244,15 @@ class ShareViewModel(
         viewModelScope.launch { performSave() }
     }
 
+    /**
+     * The sheet's "Add to Bookmarks": no destination and no space involved, so
+     * it works signed out too. The confirmation is the same one a tab save
+     * shows, and it closes the sheet on the same beat.
+     */
+    fun saveBookmark() {
+        viewModelScope.launch { performBookmarkSave() }
+    }
+
     fun cancel() {
         _events.trySend(Event.Finished)
     }
@@ -297,6 +327,7 @@ class ShareViewModel(
                     phase = if (
                         it.phase == SharePhase.saved ||
                         it.phase == SharePhase.saving ||
+                        it.phase == SharePhase.bookmarkSaving ||
                         it.phase == SharePhase.failed
                     ) {
                         it.phase
@@ -332,7 +363,13 @@ class ShareViewModel(
     /** Port of `save()` — saved state, then auto-close after 480ms. */
     private suspend fun performSave() {
         val current = _state.value
-        if (current.phase == SharePhase.saving || current.phase == SharePhase.saved) return
+        if (
+            current.phase == SharePhase.saving ||
+            current.phase == SharePhase.bookmarkSaving ||
+            current.phase == SharePhase.saved
+        ) {
+            return
+        }
         val currentUrl = current.url ?: return
         // No spaces to attach the pin to: refuse rather than write an
         // unattached record.
@@ -375,6 +412,54 @@ class ShareViewModel(
             _state.update {
                 it.copy(
                     errorText = repository.errorText(e),
+                    phase = SharePhase.failed,
+                )
+            }
+        }
+    }
+
+    /** Saves the link as a bookmark; saved state, then the same 480ms close. */
+    private suspend fun performBookmarkSave() {
+        val current = _state.value
+        if (
+            current.phase == SharePhase.saving ||
+            current.phase == SharePhase.bookmarkSaving ||
+            current.phase == SharePhase.saved
+        ) {
+            return
+        }
+        val currentUrl = current.url ?: return
+        _state.update {
+            it.copy(
+                phase = SharePhase.bookmarkSaving,
+                errorText = null,
+                bookmarkSaved = false,
+                bookmarkAlreadySaved = false,
+            )
+        }
+        ensureTitleResolution()
+        resolveJob?.join()
+        val title = headlineTitle(_state.value.pageTitle, currentUrl)
+        try {
+            // Leaving the sheet mid-write must not abort it halfway.
+            val result = withContext(NonCancellable) { repository.saveBookmark(currentUrl, title) }
+            _state.update {
+                it.copy(
+                    phase = SharePhase.saved,
+                    bookmarkSaved = true,
+                    bookmarkAlreadySaved = result == BookmarkSaveResult.ALREADY_SAVED,
+                    savedAsPinnedFallback = false,
+                )
+            }
+            // The confirmation is the whole point of staying open: a 480 ms
+            // flash was easy to miss, so the bookmark's "Saved to Bookmarks"
+            // (or "Already in Bookmarks") gets long enough to be read.
+            delay(1_200)
+            _events.send(Event.Finished)
+        } catch (e: Exception) {
+            _state.update {
+                it.copy(
+                    errorText = repository.bookmarkErrorText(e),
                     phase = SharePhase.failed,
                 )
             }

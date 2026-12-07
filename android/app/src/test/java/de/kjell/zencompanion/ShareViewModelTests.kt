@@ -4,8 +4,11 @@ import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.share.SharePhase
 import de.kjell.zencompanion.share.ShareRepository
 import de.kjell.zencompanion.share.ShareViewModel
+import de.kjell.zencompanion.sync.BookmarkSaveResult
+import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.SyncError
+import de.kjell.zencompanion.sync.ZEN_BOOKMARKS_READ_ONLY_MESSAGE
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.components.PinDestination
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -483,6 +486,107 @@ class ShareViewModelTests {
         assertTrue(repository.added.isEmpty())
         assertNull(repository.lastSpace)
     }
+
+    @Test
+    fun bookmarkSaveConfirmsThenCloses() = runTest(mainDispatcherRule.testDispatcher) {
+        val space = testSpace("s1")
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(space)),
+            fresh = ZenSpaces.ZenSnapshot(listOf(space)),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        val events = mutableListOf<ShareViewModel.Event>()
+        backgroundScope.launch { vm.events.collect { events += it } }
+
+        vm.saveBookmark()
+        runCurrent()
+
+        assertEquals(listOf("https://example.com/page" to "Page"), repository.bookmarked)
+        assertEquals(SharePhase.saved, vm.state.value.phase)
+        assertTrue(vm.state.value.bookmarkSaved)
+        assertFalse(vm.state.value.bookmarkAlreadySaved)
+        assertTrue(repository.added.isEmpty())
+        assertTrue(events.isEmpty())
+
+        advanceUntilIdle()
+        assertEquals(listOf(ShareViewModel.Event.Finished), events)
+    }
+
+    @Test
+    fun aBookmarkThatWasAlreadySavedSaysSo() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+            fresh = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+        )
+        repository.bookmarkResult = BookmarkSaveResult.ALREADY_SAVED
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+
+        vm.saveBookmark()
+        runCurrent()
+
+        assertEquals(SharePhase.saved, vm.state.value.phase)
+        assertTrue(vm.state.value.bookmarkSaved)
+        assertTrue(vm.state.value.bookmarkAlreadySaved)
+        advanceUntilIdle()
+    }
+
+    /** A bookmark is the app's own list: it works signed out, where save cannot. */
+    @Test
+    fun bookmarkSaveWorksSignedOut() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = false,
+            cached = null,
+            fresh = ZenSpaces.ZenSnapshot(emptyList()),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+        assertEquals(SharePhase.signedOut, vm.state.value.phase)
+
+        vm.saveBookmark()
+        runCurrent()
+
+        assertEquals(1, repository.bookmarked.size)
+        assertEquals(SharePhase.saved, vm.state.value.phase)
+        assertTrue(vm.state.value.bookmarkSaved)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun aFailedBookmarkSaveShowsTheMessage() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+            fresh = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+        )
+        repository.bookmarkFailure = BookmarksReadOnlyException()
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+
+        vm.saveBookmark()
+        runCurrent()
+
+        assertEquals(SharePhase.failed, vm.state.value.phase)
+        assertEquals(ZEN_BOOKMARKS_READ_ONLY_MESSAGE, vm.state.value.errorText)
+        assertFalse(vm.state.value.bookmarkSaved)
+        advanceUntilIdle()
+    }
 }
 
 private fun testSpace(id: String, folderId: String? = null): ZenSpaces.ZenSpace = ZenSpaces.ZenSpace(
@@ -577,4 +681,16 @@ private class FakeShareRepository(
     override fun noSpacesErrorText(): String = "no spaces"
 
     override fun saveKind(): SaveKind = saveKind
+
+    /** What [saveBookmark] answers; tests can flip either one. */
+    var bookmarkResult: BookmarkSaveResult = BookmarkSaveResult.SAVED
+    var bookmarkFailure: Exception? = null
+
+    val bookmarked = mutableListOf<Pair<String, String>>()
+
+    override suspend fun saveBookmark(url: String, title: String): BookmarkSaveResult {
+        bookmarkFailure?.let { throw it }
+        bookmarked += url to title
+        return bookmarkResult
+    }
 }

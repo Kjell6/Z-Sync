@@ -170,6 +170,21 @@ final class SettingsModel {
         }
     }
 
+    /// Which bookmarks the bookmarks page shows: `local` (default) or `zen`.
+    /// Written to both stores so the Share Extension reads the same choice.
+    /// The stored choice is kept on sign-out; only the effective source falls
+    /// back to local (see `BookmarksSource.effective`).
+    var bookmarksSource: BookmarksSource {
+        didSet {
+            guard bookmarksSource != oldValue else { return }
+            preferences.setString(bookmarksSource.rawValue, PreferenceKeys.bookmarksSource, scope: .appGroup)
+            preferences.setString(bookmarksSource.rawValue, PreferenceKeys.bookmarksSource, scope: .standard)
+            // Open bookmark lists (and the browser's own bookmark state)
+            // switch to the new source at once.
+            BookmarksSaving.notifyChanged()
+        }
+    }
+
     /// What a cold start shows. `.tabs` by default; read by `BrowserModel`
     /// once per process launch. The old "Open into search" toggle is folded
     /// into this on first read.
@@ -305,6 +320,7 @@ final class SettingsModel {
         self.customSearchEngines = searchEngine.custom
         self.openSpaceLinksExternally = Self.storedOpenSpaceLinks(in: preferences)
         self.saveKind = Self.loadSaveKind(preferences)
+        self.bookmarksSource = Self.loadBookmarksSource(preferences)
         self.peekSpaceTabs = preferences.bool(PreferenceKeys.peekSpaceTabs, scope: .standard)
         self.launchDestination = LaunchDestination.stored(in: preferences)
         self.askBeforeOpeningApps = preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
@@ -378,6 +394,18 @@ final class SettingsModel {
             return value
         }
         return .pinned
+    }
+
+    /// AppGroup first, standard defaults fallback, `.local` default.
+    private static func loadBookmarksSource(_ preferences: PreferencesStoring) -> BookmarksSource {
+        let key = PreferenceKeys.bookmarksSource
+        if let raw = preferences.string(key, scope: .appGroup), let value = BookmarksSource(rawValue: raw) {
+            return value
+        }
+        if let raw = preferences.string(key, scope: .standard), let value = BookmarksSource(rawValue: raw) {
+            return value
+        }
+        return .local
     }
 
     /// Validates and appends a custom engine, selecting it on success.

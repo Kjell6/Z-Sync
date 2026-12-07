@@ -11,18 +11,28 @@ struct SpaceSwitcher: View {
     let spaces: [ZenSpace]
     @Binding var selectedIndex: Int
     let scheme: ColorScheme
+    /// The pager rests on the bookmarks page before the first space.
+    var isShowingBookmarks: Bool = false
+    /// The bookmark glyph's tap: jump the pager to the bookmarks page.
+    var onSelectBookmarks: () -> Void = {}
+
+    /// The leading glyph's scroll id: a string no space id can be.
+    private static let bookmarksItemID = "zen.bookmarks.page"
+
+    /// One extra item: the bookmarks page before the first space.
+    private var itemCount: Int { spaces.count + 1 }
 
     /// Shrink the touch targets slightly as the count grows so more
     /// spaces fit without scrolling; beyond that we scroll.
     private var itemSize: CGFloat {
-        if spaces.count <= 5 { return 40 }
-        if spaces.count <= 8 { return 36 }
+        if itemCount <= 5 { return 40 }
+        if itemCount <= 8 { return 36 }
         return 32
     }
 
     private var itemSpacing: CGFloat {
-        if spaces.count <= 5 { return 22 }
-        if spaces.count <= 8 { return 14 }
+        if itemCount <= 5 { return 22 }
+        if itemCount <= 8 { return 14 }
         return 10
     }
 
@@ -41,16 +51,28 @@ struct SpaceSwitcher: View {
         GeometryReader { geo in
             let available = geo.size.width
             // Content width including the side padding used inside the scroll view.
-            let contentWidth = CGFloat(spaces.count) * itemSize
-                + CGFloat(max(0, spaces.count - 1)) * itemSpacing
+            let contentWidth = CGFloat(itemCount) * itemSize
+                + CGFloat(max(0, itemCount - 1)) * itemSpacing
                 + 40 // leading + trailing padding
             let needsScroll = contentWidth > available
 
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: itemSpacing) {
+                        Button(action: onSelectBookmarks) {
+                            Image(systemName: "bookmark")
+                                .font(.system(size: iconSize * 0.82, weight: .semibold))
+                                .foregroundStyle(Palette.ink(scheme).opacity(isShowingBookmarks ? 1 : 0.35))
+                                .frame(width: itemSize, height: rowHeight)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(LiquidPressButtonStyle())
+                        .id(Self.bookmarksItemID)
+                        .accessibilityLabel(Text("bookmarks.title"))
+                        .accessibilityAddTraits(isShowingBookmarks ? [.isSelected] : [])
+
                         ForEach(Array(spaces.enumerated()), id: \.element.id) { index, space in
-                            let isSelected = (index == selectedIndex)
+                            let isSelected = (index == selectedIndex) && !isShowingBookmarks
                             Button {
                                 withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                                     selectedIndex = index
@@ -73,15 +95,32 @@ struct SpaceSwitcher: View {
                 }
                 .scrollDisabled(!needsScroll)
                 .onChange(of: selectedIndex) { _, newIndex in
-                    guard spaces.indices.contains(newIndex) else { return }
+                    guard !isShowingBookmarks, spaces.indices.contains(newIndex) else { return }
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                         proxy.scrollTo(spaces[newIndex].id, anchor: .center)
                     }
                 }
+                .onChange(of: isShowingBookmarks) { _, bookmarks in
+                    // Leaving the bookmarks page for the selected space: the
+                    // switcher may have scrolled to the leading glyph, so the
+                    // selected space has to be brought back into view.
+                    if bookmarks {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            proxy.scrollTo(Self.bookmarksItemID, anchor: .center)
+                        }
+                    } else if spaces.indices.contains(selectedIndex) {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            proxy.scrollTo(spaces[selectedIndex].id, anchor: .center)
+                        }
+                    }
+                }
                 .onAppear {
                     // Ensure a restored selection (e.g. index 7 of 8) starts visible.
-                    guard spaces.indices.contains(selectedIndex) else { return }
-                    proxy.scrollTo(spaces[selectedIndex].id, anchor: .center)
+                    if isShowingBookmarks {
+                        proxy.scrollTo(Self.bookmarksItemID, anchor: .center)
+                    } else if spaces.indices.contains(selectedIndex) {
+                        proxy.scrollTo(spaces[selectedIndex].id, anchor: .center)
+                    }
                 }
             }
         }

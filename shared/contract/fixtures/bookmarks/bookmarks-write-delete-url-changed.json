@@ -1,0 +1,51 @@
+{
+  "contract": 1,
+  "id": "bookmarks-write-delete-url-changed",
+  "purpose": "Deleting with an expected URL: when the freshly read record's bmkUri differs from the action's expectedBmkUri, the action reports changed and nothing is POSTed.",
+  "input": {
+    "collection": [
+      {
+        "id": "places",
+        "type": "folder",
+        "title": "root",
+        "children": ["mobile"],
+        "dateAdded": 0
+      },
+      {
+        "id": "mobile",
+        "type": "folder",
+        "parentid": "places",
+        "parentName": "",
+        "title": "mobile",
+        "children": ["b-1"],
+        "dateAdded": 30
+      },
+      {
+        "id": "b-1",
+        "type": "bookmark",
+        "parentid": "mobile",
+        "parentName": "mobile",
+        "title": "Now Something Else",
+        "bmkUri": "https://new-target.example/",
+        "dateAdded": 40,
+        "tags": []
+      }
+    ],
+    "metaGlobal": {
+      "storageVersion": 5,
+      "engines": {
+        "spaces": { "version": 3 },
+        "bookmarks": { "version": 2 }
+      }
+    },
+    "action": {
+      "type": "delete",
+      "id": "b-1",
+      "expectedBmkUri": "https://old-target.example/"
+    }
+  },
+  "expect": {
+    "post": null,
+    "outcome": "changed"
+  }
+}

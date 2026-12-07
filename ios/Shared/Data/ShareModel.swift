@@ -19,6 +19,23 @@ protocol ShareSessioning {
     func errorText(_ error: Error) -> String
     func noSpacesErrorText() -> String
     func saveKind() -> SaveKind
+    /// Saves the link as a bookmark in the source the settings choose.
+    func saveBookmark(url: URL, title: String) async throws -> BookmarkSaveResult
+    /// A bookmark write's failure, as the sheet shows it.
+    func bookmarkErrorText(_ error: Error) -> String
+}
+
+extension ShareSessioning {
+    /// The read-only Zen case says what it is; the rest is the usual friendly
+    /// message.
+    func bookmarkErrorText(_ error: Error) -> String {
+        if let bookmarksError = error as? BookmarksSyncError {
+            return bookmarksError == .readOnly
+                ? String(localized: "bookmark.zen_read_only")
+                : bookmarksError.localizedDescription
+        }
+        return error.zenUserMessage
+    }
 }
 
 struct LiveShareSession: ShareSessioning {
@@ -74,6 +91,12 @@ struct LiveShareSession: ShareSessioning {
             return value
         }
         return .pinned
+    }
+
+    /// The extension shares the App Group, so the local file is the same one
+    /// the app writes; Zen falls back to local while signed out, as in the app.
+    func saveBookmark(url: URL, title: String) async throws -> BookmarkSaveResult {
+        try await BookmarksSaving.save(url: url.absoluteString, title: title)
     }
 }
 
@@ -173,7 +196,7 @@ enum ShareLink {
 @Observable
 final class ShareModel {
     enum Phase: Equatable {
-        case loading, pick, saving, saved, failed, signedOut
+        case loading, pick, saving, saved, failed, signedOut, bookmarkSaving
     }
 
     var url: URL?
@@ -186,6 +209,10 @@ final class ShareModel {
     /// is only changed by the user in this sheet; it is never written back.
     var saveKind: SaveKind = .pinned
     var savedAsPinnedFallback = false
+    /// The last save was a bookmark, not a tab: the confirmation says so.
+    var bookmarkSaved = false
+    /// That bookmark was already there.
+    var bookmarkAlreadySaved = false
     /// The synced browser's normal-tabs capability. Normal is impossible
     /// unless this is `.enabled` (SPEC §7), so the per-share choice is hidden
     /// until the browser proves it can write normal records.
@@ -202,7 +229,12 @@ final class ShareModel {
     }
 
     var canSave: Bool {
-        !destination.spaceId.isEmpty && url != nil && phase != .saving
+        !destination.spaceId.isEmpty && url != nil && phase != .saving && phase != .bookmarkSaving
+    }
+
+    /// "Add to Bookmarks" needs only the link: no account, no space.
+    var canBookmark: Bool {
+        url != nil && phase != .saving && phase != .bookmarkSaving && phase != .saved
     }
 
     var savedDestinationName: String {
@@ -342,7 +374,7 @@ final class ShareModel {
             }
             // A refresh that lands mid-save must not re-enable the button,
             // and one that lands after a failed write must not hide the error.
-            if phase != .saved && phase != .saving && phase != .failed {
+            if phase != .saved && phase != .saving && phase != .bookmarkSaving && phase != .failed {
                 phase = .pick
             }
         } catch {
@@ -354,7 +386,7 @@ final class ShareModel {
     }
 
     func save() async {
-        guard let url, phase != .saving, phase != .saved else { return }
+        guard let url, phase != .saving, phase != .bookmarkSaving, phase != .saved else { return }
         if spaces.isEmpty {
             error = session.noSpacesErrorText()
             phase = .failed
@@ -383,6 +415,32 @@ final class ShareModel {
             onFinished?()
         } catch {
             self.error = session.errorText(error)
+            phase = .failed
+        }
+    }
+
+    /// Saves the link as a bookmark. No destination and no space involved, so
+    /// it works signed out too. The confirmation is the same one a tab save
+    /// shows, and it closes the sheet on the same beat.
+    func saveBookmark() async {
+        guard let url, phase != .saving, phase != .bookmarkSaving, phase != .saved else { return }
+        phase = .bookmarkSaving
+        error = nil
+        bookmarkSaved = false
+        bookmarkAlreadySaved = false
+        await resolveSharedTitle()
+        let title = headlineTitle
+        do {
+            let result = try await session.saveBookmark(url: url, title: title)
+            savedAsPinnedFallback = false
+            bookmarkSaved = true
+            bookmarkAlreadySaved = result == .alreadySaved
+            phase = .saved
+            await sleep(.milliseconds(480))
+            didFinish = true
+            onFinished?()
+        } catch {
+            self.error = session.bookmarkErrorText(error)
             phase = .failed
         }
     }

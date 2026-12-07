@@ -51,25 +51,48 @@ struct ShareSheetView: View {
                     title: String(localized: "share.signed_out.title"),
                     detail: String(localized: "share.signed_out.detail"),
                     action: String(localized: "common.done"),
-                    run: finish
+                    run: finish,
+                    // A bookmark is the app's own: it needs no account.
+                    secondary: String(localized: "bookmark.add_to"),
+                    runSecondary: { Task { await model.saveBookmark() } }
                 )
             case .failed:
+                // Local bookmark saving needs no spaces: keep it reachable
+                // when the spaces refresh failed or came back empty. The
+                // space-save error stays visible above it.
                 status(
                     title: String(localized: "share.failed.title"),
                     detail: model.error ?? "Unknown error",
                     action: String(localized: "common.done"),
-                    run: finish
+                    run: finish,
+                    secondary: model.canBookmark ? String(localized: "bookmark.add_to") : nil,
+                    runSecondary: { Task { await model.saveBookmark() } },
+                    secondaryEnabled: model.canBookmark
                 )
+            case .bookmarkSaving:
+                ProgressView()
+                    .tint(Palette.coral(effectiveScheme))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .saved:
-                status(
-                    title: String(localized: "share.saved.title"),
-                    detail: model.savedAsPinnedFallback
-                        ? String(localized: "share.saved.fallback_pinned")
-                        : String(localized: "share.saved.detail \(model.savedDestinationName)"),
-                    systemImage: "checkmark",
-                    action: nil,
-                    run: {}
-                )
+                if model.bookmarkSaved {
+                    status(
+                        title: String(localized: model.bookmarkAlreadySaved ? "bookmark.already" : "bookmark.saved"),
+                        detail: model.headlineTitle,
+                        systemImage: "checkmark",
+                        action: nil,
+                        run: {}
+                    )
+                } else {
+                    status(
+                        title: String(localized: "share.saved.title"),
+                        detail: model.savedAsPinnedFallback
+                            ? String(localized: "share.saved.fallback_pinned")
+                            : String(localized: "share.saved.detail \(model.savedDestinationName)"),
+                        systemImage: "checkmark",
+                        action: nil,
+                        run: {}
+                    )
+                }
             case .pick, .saving:
                 if let deviceModel {
                     sendToDevice(deviceModel)
@@ -122,10 +145,10 @@ struct ShareSheetView: View {
             pickerContent
             ScrollView { pickerContent }
         }
-        // The device list has its own corner, out of Pin's way.
+        // The actions menu has its own corner, out of Pin's way.
         .overlay(alignment: .topTrailing) {
             if model.url != nil {
-                sendToDeviceIcon
+                moreActions
                     .padding(.top, 20)
                     .padding(.trailing, 24)
             }
@@ -237,21 +260,40 @@ struct ShareSheetView: View {
         }
     }
 
-    /// The way into the device list, beside the page and out of Pin's way: a
-    /// small round chip in the sheet's corner, filled like the destination
-    /// pill. It opens the same list the page menu does, inside the extension.
-    private var sendToDeviceIcon: some View {
-        SendToDeviceIconButton(
-            inkScheme: effectiveScheme,
-            isEnabled: model.phase != .saving
-        ) {
-            guard let url = model.url else { return }
-            deviceModel = SendToDeviceModel(
-                provider: SendTabProviders.current(),
-                url: url,
-                title: model.pageTitle
-            )
+    /// The sheet's corner chip: one menu for what it can do besides a save.
+    /// "Add to Bookmarks" always, "Send to Device" where a tab may go. Small
+    /// and round, filled like the destination pill.
+    private var moreActions: some View {
+        Menu {
+            Button {
+                Task { await model.saveBookmark() }
+            } label: {
+                Label("bookmark.add_to", systemImage: "bookmark")
+            }
+            .disabled(!model.canBookmark)
+
+            Button {
+                guard let url = model.url else { return }
+                deviceModel = SendToDeviceModel(
+                    provider: SendTabProviders.current(),
+                    url: url,
+                    title: model.pageTitle
+                )
+            } label: {
+                Label("send_tab.title", systemImage: "laptopcomputer.and.iphone")
+            }
+            .disabled(model.phase == .saving || model.phase == .bookmarkSaving)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Palette.ink(effectiveScheme))
+                .frame(width: 40, height: 40)
+                .modifier(DomedFill(shape: Circle(), scheme: effectiveScheme))
+                .glassRimCapsule()
+                .contentShape(Circle())
         }
+        .disabled(model.phase == .saving || model.phase == .bookmarkSaving)
+        .accessibilityLabel(Text("browser.more"))
     }
 
     /// The device list with the share sheet's own chrome: back to Pin, the
@@ -315,7 +357,17 @@ struct ShareSheetView: View {
         .onAppear { deviceModel.onFinished = finish }
     }
 
-    private func status(title: String, detail: String, systemImage: String? = nil, action: String?, run: @escaping () -> Void) -> some View {
+    private func status(
+        title: String,
+        detail: String,
+        systemImage: String? = nil,
+        action: String?,
+        run: @escaping () -> Void,
+        /// A quieter second action under the main one, such as Add to Bookmarks.
+        secondary: String? = nil,
+        runSecondary: @escaping () -> Void = {},
+        secondaryEnabled: Bool = true
+    ) -> some View {
         VStack(spacing: 12) {
             Spacer()
             if let systemImage {
@@ -347,6 +399,19 @@ struct ShareSheetView: View {
                 .buttonStyle(LiquidPressButtonStyle())
                 .padding(.horizontal, 24)
                 .padding(.top, 8)
+            }
+            if let secondary {
+                Button(action: runSecondary) {
+                    Text(secondary)
+                        .zenFont(16, weight: .medium, design: .rounded)
+                        .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.7))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressedButtonStyle())
+                .disabled(!secondaryEnabled)
+                .padding(.horizontal, 24)
             }
             Spacer()
         }

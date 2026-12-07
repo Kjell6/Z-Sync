@@ -752,6 +752,12 @@ final class MiniBrowserModel {
     /// link again, however long the finger stays down.
     @ObservationIgnored var peekingLink: URL?
 
+    // MARK: Bookmarks
+    /// The page is in the active bookmark source: the Save tile reads filled.
+    private(set) var isBookmarked = false
+    /// A bookmark write is running: the Save tile's bookmark row stays quiet.
+    private(set) var bookmarkBusy = false
+
     // MARK: Page translation
     /// This page's translation, on the device. Nothing it keeps leaves memory:
     /// a private page translates like any other and writes nothing down.
@@ -823,6 +829,18 @@ final class MiniBrowserModel {
     /// The address last put in the history.
     @ObservationIgnored private var lastRecordedVisit: String?
     private let suggestionDebounce: Duration
+    /// The active bookmark source, read through a seam so tests stay off disk.
+    private let bookmarks: BrowserBookmarksProviding
+    @ObservationIgnored private var bookmarkTask: Task<Void, Never>?
+    /// Holds the bookmarks-change observer, so it is removed with the model
+    /// without touching actor state from `deinit`.
+    private final class BookmarkChangeObserver {
+        var token: NSObjectProtocol?
+        deinit {
+            if let token { NotificationCenter.default.removeObserver(token) }
+        }
+    }
+    @ObservationIgnored private let bookmarkChangeObserver = BookmarkChangeObserver()
 
     init(
         initialURL: URL?,
@@ -831,6 +849,7 @@ final class MiniBrowserModel {
         searchEngine: SearchEngineProviding = AppServices.searchEngine,
         haptics: HapticsPlaying = AppServices.haptics,
         preferences: PreferencesStoring = AppServices.preferences,
+        bookmarks: BrowserBookmarksProviding = LiveBrowserBookmarks(),
         allowsNormalTabs: Bool = false,
         suggestionClient: SearchSuggestionFetching = LiveSearchSuggestionClient(),
         suggestionDebounce: Duration = SearchSuggestions.debounce,
@@ -856,6 +875,7 @@ final class MiniBrowserModel {
         self.searchEngine = searchEngine
         self.haptics = haptics
         self.preferences = preferences
+        self.bookmarks = bookmarks
         self.allowsNormalTabs = allowsNormalTabs
         self.suggestionClient = suggestionClient
         self.suggestionDebounce = suggestionDebounce
@@ -880,6 +900,15 @@ final class MiniBrowserModel {
         // changes either for this page alone.
         pageZoom = PageZoomSetting.stored(in: preferences)
         requestsDesktopSite = preferences.bool(PreferenceKeys.requestDesktopSite, scope: .standard)
+        // A bookmark written anywhere in the app (the menu, the share
+        // extension's own process excepted) lands in the open menu too.
+        bookmarkChangeObserver.token = NotificationCenter.default.addObserver(
+            forName: .bookmarksDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refreshBookmarkState() }
+        }
     }
 
     /// The persisted "save shared tabs as" choice. AppGroup first, standard
@@ -1327,6 +1356,75 @@ final class MiniBrowserModel {
         }
     }
 
+    // MARK: - Bookmarks
+
+    /// The page the bookmark actions act on: a live http(s) page, not an
+    /// error panel and not a blank tab.
+    var canBookmarkPage: Bool {
+        guard pageError == nil, let url = effectiveURL else { return false }
+        return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+    }
+
+    /// Re-reads whether the page is in the active source. Cheap: the Zen
+    /// source answers from its cached tree, nothing is fetched.
+    func refreshBookmarkState() {
+        let marked: Bool
+        if canBookmarkPage, let url = effectiveURL {
+            marked = bookmarks.isBookmarked(url: url.absoluteString)
+        } else {
+            marked = false
+        }
+        if isBookmarked != marked { isBookmarked = marked }
+    }
+
+    func toggleBookmark() {
+        if isBookmarked { removeBookmark() } else { addBookmark() }
+    }
+
+    func addBookmark() {
+        guard canBookmarkPage, let url = effectiveURL, !bookmarkBusy else { return }
+        bookmarkBusy = true
+        haptics.selectionChanged()
+        let title = pageTitle
+        bookmarkTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await bookmarks.save(url: url.absoluteString, title: title)
+                isBookmarked = true
+                showNotice(
+                    result == .saved
+                        ? String(localized: "bookmark.saved")
+                        : String(localized: "bookmark.already"),
+                    symbol: "bookmark.fill"
+                )
+            } catch {
+                showNotice(BookmarksSaving.errorText(error), symbol: "bookmark.slash")
+            }
+            bookmarkBusy = false
+            // The Zen tree only learns of the write on its next read.
+            refreshBookmarkState()
+        }
+    }
+
+    func removeBookmark() {
+        guard canBookmarkPage, let url = effectiveURL, !bookmarkBusy else { return }
+        bookmarkBusy = true
+        haptics.selectionChanged()
+        bookmarkTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                if try await bookmarks.remove(url: url.absoluteString) {
+                    isBookmarked = false
+                    showNotice(String(localized: "bookmark.removed"), symbol: "bookmark.slash")
+                }
+            } catch {
+                showNotice(BookmarksSaving.errorText(error), symbol: "bookmark.slash")
+            }
+            bookmarkBusy = false
+            refreshBookmarkState()
+        }
+    }
+
     // MARK: - Page menu
 
     /// Opens the page menu only when there is a page to act on. Closing is
@@ -1337,6 +1435,9 @@ final class MiniBrowserModel {
             return
         }
         guard effectiveURL != nil else { return }
+        // Opening the menu re-reads the active source: the setting, the file
+        // or the Zen tree may have changed since the page loaded.
+        refreshBookmarkState()
         menuExpanded = true
         haptics.selectionChanged()
     }
@@ -1886,7 +1987,10 @@ final class MiniBrowserModel {
             readerArticle = nil
             readerLoading = false
         }
+        let movedToAnotherAddress = currentURL != url
         currentURL = url
+        // The Save tile asks the new page's source only when the page changed.
+        if movedToAnotherAddress { refreshBookmarkState() }
         if url != nil { host?.pageDidChange(self) }
         // A single-page site changes its address without loading anything. The
         // web view is asked too: WebKit publishes its new address and its

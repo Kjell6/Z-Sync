@@ -20,7 +20,7 @@ final class ContractFixtureTests: XCTestCase {
     /// every fixture must declare contract 1 (the loader fatalErrors loudly
     /// on drift; the explicit asserts below double-check).
     func testEveryFixtureDeclaresContractVersion1() {
-        XCTAssertEqual(ContractFixtures.all.count, 33, "fixture list must track shared/contract/fixtures")
+        XCTAssertEqual(ContractFixtures.all.count, 48, "fixture list must track shared/contract/fixtures")
         for name in ContractFixtures.all {
             let obj = ContractFixtures.json(name)
             XCTAssertEqual(obj["contract"] as? Int, 1, name)

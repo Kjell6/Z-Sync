@@ -719,6 +719,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                         val previewView = peek.webView
                         peekScope.launch {
                             val handover = previewView?.let { ScrollHandover.anchor(it) }
+                            // Another preview may have come up meanwhile: this
+                            // action belongs to the one it was chosen in.
+                            if (pages.peek !== peek) return@launch
                             val page = pages.openPeekAsPage(inNewTab = true) ?: return@launch
                             if (handover == null) return@launch
                             val start = android.os.SystemClock.elapsedRealtime()
@@ -738,7 +741,10 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                             // Only on the tab still in front, and only while
                             // the reader has not scrolled it on their own.
                             val view = page.webView ?: return@launch
-                            if (pages.active?.id == page.id && view.scrollY == 0) {
+                            val state = page.viewModel.state.value
+                            if (pages.active?.id == page.id && view.scrollY == 0 &&
+                                state.pageError == null && !state.isLoading
+                            ) {
                                 ScrollHandover.apply(view, handover)
                             }
                         }

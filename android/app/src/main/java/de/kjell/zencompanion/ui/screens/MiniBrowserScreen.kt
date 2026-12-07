@@ -1975,9 +1975,9 @@ private fun BrowserPageScreen(
             Haptics.perform(context, Haptics.Kind.SELECTION)
             pageSwipe.animateTo(-(paneWidth + pageGapPx), PageSpring)
             colorJumps = true
+            // No frame between these, as with a swipe to a neighbour: the tab
+            // is already composed where it belongs.
             pages.activate(id)
-            while (shownSession.id != id) withFrameNanos { }
-            withFrameNanos { }
             pageSwipe.snap(0f)
             withFrameNanos { }
             withFrameNanos { }

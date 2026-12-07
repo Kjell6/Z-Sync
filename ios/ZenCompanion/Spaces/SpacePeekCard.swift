@@ -282,10 +282,11 @@ private struct LinkPeekLayer: View {
         reset()
     }
 
-    /// The preview becomes a page of its own beside this one, with its live
-    /// web view: nothing reloads and it stays where it was read to.
+    /// The preview becomes a tab of its own beside this one, with its live
+    /// web view: nothing reloads and it stays where it was read to. The
+    /// browser then slides over to it, as a swipe on the bar would.
     private func openPeekInNewPage() {
-        pages.openPeekAsPage()
+        pages.openPeekInNewTab()
         reset()
     }
 

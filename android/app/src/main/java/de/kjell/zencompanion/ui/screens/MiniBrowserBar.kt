@@ -151,6 +151,8 @@ import de.kjell.zencompanion.data.SiteTranslationRulesStore
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.ui.browser.AddressSuggestion
+import de.kjell.zencompanion.data.SearchEssential
+import de.kjell.zencompanion.ui.components.SearchEssentialsGrid
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
@@ -316,9 +318,30 @@ internal fun MiniBrowserBar(
     onTranslationRuleChange: (SiteTranslationRule) -> Unit = {},
     /** The page's own color, nudged: the profile for the bar's picture of it. */
     barColor: Color,
+    /**
+     * The essentials row of the search layer, already resolved from its
+     * source. Empty when the row is off or the source has none.
+     */
+    essentials: List<SearchEssential> = emptyList(),
+    /** A tapped essential opens like a typed address. */
+    onOpenEssential: (String) -> Unit = {},
+    /** Long press on a custom tile in the search layer. */
+    onRemoveEssential: (SearchEssential) -> Unit = {},
+    /** The page menu offers "Add to Essentials" for this page. */
+    canAddEssential: Boolean = false,
+    /** The page is one of the custom essentials already. */
+    isEssential: Boolean = false,
+    /** The custom set is full: nothing more can be added. */
+    essentialsFull: Boolean = false,
+    onToggleEssential: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
+    // The essentials take the place of the suggestions while nothing has been
+    // typed: the field is empty, or still holds the page's own address. The
+    // first keystroke hands the space to the suggestions.
+    val addressUntyped = addressText.text.trim().let { it.isEmpty() || it == effectiveUrl }
+    val showsEssentials = state.isAddressFocused && essentials.isNotEmpty() && addressUntyped
     // The temporary bypass only exists where blocking actually runs for the
     // site: with both switches off for it, there is nothing to show original.
     val canReloadWithoutBlocking = state.pageError == null &&
@@ -336,7 +359,7 @@ internal fun MiniBrowserBar(
     // list floating above them. Without suggestions it folds down to just
     // behind the bar, and opens its top corners as the list arrives.
     val sheetCorner by animateDpAsState(
-        targetValue = if (state.suggestionRows.isEmpty()) {
+        targetValue = if (state.suggestionRows.isEmpty() && !showsEssentials) {
             SuggestionSheetCornerFolded
         } else {
             SuggestionSheetCornerOpen
@@ -430,6 +453,10 @@ internal fun MiniBrowserBar(
                 onShare = onShare,
                 onOpenDownloads = onOpenDownloads,
                 onPin = onPin,
+                canAddEssential = canAddEssential,
+                isEssential = isEssential,
+                essentialsFull = essentialsFull,
+                onToggleEssential = onToggleEssential,
                 translation = translation,
                 onTranslateRow = onTranslateRow,
                 onDismiss = viewModel::collapseMenu,
@@ -492,8 +519,29 @@ internal fun MiniBrowserBar(
         // row's identity, so an answer that arrives only adds rows to what is
         // already on screen.
         val suggestionMs = if (rememberReducedMotion()) 0 else SuggestionMs
+        // The essentials, above the field until something is typed.
         AnimatedVisibility(
-            visible = state.isAddressFocused && state.suggestionRows.isNotEmpty(),
+            visible = showsEssentials,
+            modifier = Modifier.weight(1f, fill = false),
+            enter = fadeIn(animationSpec = motion.fastEffectsSpec()) +
+                expandVertically(animationSpec = tween(suggestionMs), expandFrom = Alignment.Bottom),
+            exit = fadeOut(animationSpec = motion.fastEffectsSpec()) +
+                shrinkVertically(animationSpec = tween(suggestionMs), shrinkTowards = Alignment.Bottom),
+        ) {
+            SearchEssentialsGrid(
+                essentials = essentials,
+                tileHeight = 50.dp,
+                onOpen = { onOpenEssential(it.url) },
+                onRemove = onRemoveEssential,
+                modifier = Modifier
+                    .widthIn(max = ZenLayout.MaxContentWidth + 32.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 6.dp),
+            )
+        }
+        AnimatedVisibility(
+            visible = state.isAddressFocused && state.suggestionRows.isNotEmpty() && !showsEssentials,
             modifier = Modifier.weight(1f, fill = false),
             enter = fadeIn(animationSpec = motion.fastEffectsSpec()) +
                 expandVertically(

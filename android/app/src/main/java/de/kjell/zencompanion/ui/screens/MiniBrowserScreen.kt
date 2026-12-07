@@ -1,5 +1,7 @@
 package de.kjell.zencompanion.ui.screens
 
+import de.kjell.zencompanion.data.SearchEssential
+import de.kjell.zencompanion.data.SearchEssentialsStore
 import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.browser.PeekOrigin
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
@@ -286,6 +288,8 @@ fun MiniBrowserScreen(
     linkPreviews: Boolean = true,
     /** Sends the current page to another device of this account. */
     sendTabProvider: SendTabProvider,
+    /** The essentials row of the search layer, resolved from its source. */
+    essentials: List<SearchEssential> = emptyList(),
     /** The browser goes with nothing left on screen. */
     onDismiss: () -> Unit,
     /** The deck's Settings button; nil on screens without a settings sheet. */
@@ -983,6 +987,7 @@ fun MiniBrowserScreen(
                     minimalChrome = minimalChrome,
                     linkPreviews = linkPreviews,
                     sendTabProvider = sendTabProvider,
+                    essentials = essentials,
                     chromeAlpha = { chromeAlpha.value },
                     // A new page flies in on its own color, not on its way there.
                     colorArrives = excludedCardId != null,
@@ -1294,6 +1299,8 @@ private fun BrowserPageScreen(
     linkPreviews: Boolean,
     /** Sends the current page to another device of this account. */
     sendTabProvider: SendTabProvider,
+    /** The essentials row of the search layer, resolved from its source. */
+    essentials: List<SearchEssential>,
     /** The bar's opacity: it goes as the page becomes a card. */
     chromeAlpha: () -> Float,
     /** The page's color is there at once, with no blend from the page before. */
@@ -1577,6 +1584,7 @@ private fun BrowserPageScreen(
         }
     }
 
+    val essentialsState by SearchEssentialsStore.state.collectAsState()
     val effectiveUrl = state.failedUrl.takeIf { state.pageError != null && it.isNotEmpty() }
         ?: webView?.url
         ?: state.currentUrl.ifEmpty { session.startUrl }
@@ -2386,6 +2394,30 @@ private fun BrowserPageScreen(
                             addressSubmitted = target.isNotEmpty()
                             openAddressTarget(target)
                             finishAddressEdit()
+                        },
+                        essentials = essentials,
+                        onOpenEssential = { url ->
+                            val target = viewModel.submitAddress(url)
+                            addressSubmitted = target.isNotEmpty()
+                            openAddressTarget(target)
+                            finishAddressEdit()
+                        },
+                        onRemoveEssential = { essential ->
+                            essential.customId?.let { SearchEssentialsStore.removeCustom(context, it) }
+                        },
+                        canAddEssential = essentialsState.acceptsAdditions(signedIn) &&
+                            !session.isPrivate &&
+                            state.pageError == null &&
+                            (effectiveUrl.startsWith("https://") || effectiveUrl.startsWith("http://")),
+                        isEssential = essentialsState.containsCustom(effectiveUrl),
+                        essentialsFull = essentialsState.isFull,
+                        onToggleEssential = {
+                            Haptics.perform(context, Haptics.Kind.SELECTION)
+                            if (essentialsState.containsCustom(effectiveUrl)) {
+                                SearchEssentialsStore.removeCustomUrl(context, effectiveUrl)
+                            } else {
+                                SearchEssentialsStore.addCustom(context, effectiveUrl, state.currentTitle)
+                            }
                         },
                         // A page that failed to load has nothing worth pinning.
                         canPin = signedIn && allSpaces.isNotEmpty() && state.pageError == null,

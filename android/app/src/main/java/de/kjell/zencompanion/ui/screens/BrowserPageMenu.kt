@@ -22,7 +22,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.IndeterminateCheckBox
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
@@ -140,6 +142,11 @@ internal fun BrowserPageMenu(
     onShare: () -> Unit,
     onOpenDownloads: () -> Unit,
     onPin: () -> Unit,
+    /** "Add to Essentials": the row is on and shows the custom set. */
+    canAddEssential: Boolean = false,
+    isEssential: Boolean = false,
+    essentialsFull: Boolean = false,
+    onToggleEssential: () -> Unit = {},
     translation: PageTranslationState,
     onTranslateRow: () -> Unit,
     onDismiss: () -> Unit,
@@ -205,6 +212,10 @@ internal fun BrowserPageMenu(
                             onOpenSiteSettings = onOpenSiteSettings,
                             canOpenSiteSettings = host != null,
                             onPin = onPin,
+                            canAddEssential = canAddEssential,
+                            isEssential = isEssential,
+                            essentialsFull = essentialsFull,
+                            onToggleEssential = onToggleEssential,
                             translation = translation,
                             canTranslatePage = canTranslatePage,
                             onTranslateRow = onTranslateRow,
@@ -234,6 +245,11 @@ private fun MenuPage(
     onOpenSiteSettings: () -> Unit,
     canOpenSiteSettings: Boolean,
     onPin: () -> Unit,
+    /** "Add to Essentials": the row is on and shows the custom set. */
+    canAddEssential: Boolean = false,
+    isEssential: Boolean = false,
+    essentialsFull: Boolean = false,
+    onToggleEssential: () -> Unit = {},
     translation: PageTranslationState,
     canTranslatePage: Boolean,
     onTranslateRow: () -> Unit,
@@ -351,7 +367,7 @@ private fun MenuPage(
             }
         }
 
-        // Three equal tiles, one width each.
+        // Equal tiles, one width each. Left to right: Find, Share, Save.
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -366,7 +382,17 @@ private fun MenuPage(
                 title = stringResource(R.string.browser_share),
                 onClick = onShare,
             )
-            SaveTile(state = state, viewModel = viewModel, canPin = canPin, onPin = onPin, signedIn = signedIn)
+            SaveTile(
+                state = state,
+                viewModel = viewModel,
+                canPin = canPin,
+                onPin = onPin,
+                signedIn = signedIn,
+                canAddEssential = canAddEssential,
+                isEssential = isEssential,
+                essentialsFull = essentialsFull,
+                onToggleEssential = onToggleEssential,
+            )
         }
 
         minimalNav?.invoke()
@@ -712,9 +738,9 @@ private fun RowScope.MenuTile(
 
 /**
  * The third quick action: everything that saves the page. One tile, a
- * bookmark icon filled when the page is in the active source; it opens the
- * Zen save as a second row when there is an account to save to, and otherwise
- * toggles the bookmark straight away.
+ * bookmark icon filled when the page is in the active source. With more than
+ * one place to save to it opens a menu (bookmark, the custom essentials, the
+ * Zen save); otherwise a tap toggles the bookmark straight away.
  */
 @Composable
 private fun RowScope.SaveTile(
@@ -723,9 +749,13 @@ private fun RowScope.SaveTile(
     signedIn: Boolean,
     canPin: Boolean,
     onPin: () -> Unit,
+    canAddEssential: Boolean,
+    isEssential: Boolean,
+    essentialsFull: Boolean,
+    onToggleEssential: () -> Unit,
 ) {
     // No account and no bookmark store (a preview): nothing to save with.
-    if (!signedIn && !viewModel.canBookmark) return
+    if (!signedIn && !viewModel.canBookmark && !canAddEssential) return
     val hasPage = state.pageError == null &&
         (state.currentUrl.startsWith("http://") || state.currentUrl.startsWith("https://"))
     val bookmarkIcon = if (state.bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder
@@ -738,8 +768,8 @@ private fun RowScope.SaveTile(
             title = stringResource(R.string.browser_save_short),
             enabled = hasPage,
             onClick = {
-                // Signed out there is no second choice: tap saves the bookmark.
-                if (canPin) menuOpen = true else viewModel.toggleBookmark()
+                // With no second choice the tap saves the bookmark.
+                if (canPin || canAddEssential) menuOpen = true else viewModel.toggleBookmark()
             },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -763,10 +793,35 @@ private fun RowScope.SaveTile(
                         viewModel.toggleBookmark()
                     },
                     index = 0,
-                    count = 1,
+                    count = if (canAddEssential) 2 else 1,
                     leadingIcon = { Icon(bookmarkIcon, contentDescription = null) },
                     enabled = viewModel.canBookmark && !state.bookmarkBusy,
                 )
+                if (canAddEssential) {
+                    // Only while the search shows the custom set.
+                    ZenMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (isEssential) R.string.essentials_remove else R.string.essentials_add_page,
+                                ),
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onToggleEssential()
+                        },
+                        index = 1,
+                        count = 2,
+                        leadingIcon = {
+                            Icon(
+                                if (isEssential) Icons.Outlined.IndeterminateCheckBox else Icons.Outlined.AddBox,
+                                contentDescription = null,
+                            )
+                        },
+                        enabled = isEssential || !essentialsFull,
+                    )
+                }
             }
             if (canPin) {
                 ZenMenuGroupGap()

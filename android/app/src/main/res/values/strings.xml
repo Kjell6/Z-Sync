@@ -480,4 +480,33 @@
     <string name="archive_history">History</string>
     <string name="archive_empty_closed">No closed tabs</string>
     <string name="archive_closed_automatically">Closed automatically</string>
+
+    <!-- Essentials in the search layer -->
+    <string name="essentials_title">Essentials</string>
+    <string name="essentials_show_in_search">Show in Search</string>
+    <string name="essentials_show_in_search_footer">Your essentials sit above the address field when you start a search. They make way for suggestions as soon as you type.</string>
+    <string name="essentials_edit">Edit</string>
+    <string name="essentials_preview">Preview</string>
+    <string name="essentials_source">Source</string>
+    <string name="essentials_source_custom">Custom</string>
+    <string name="essentials_source_zen">Synced from Zen</string>
+    <string name="essentials_container">Container</string>
+    <string name="essentials_container_default">Default</string>
+    <string name="essentials_source_footer_custom">Custom essentials are the ones you pick yourself. They stay on this phone. Tap + above, or open a page\'s menu and tap Add Essential. Long-press a tile to rename, move or remove it.</string>
+    <string name="essentials_source_footer_zen">Shows the essentials from your Zen sidebar. Pick Custom to choose your own instead.</string>
+    <string name="essentials_source_footer_signed_out">Custom essentials are the ones you pick yourself. They stay on this phone. Tap + above, or open a page\'s menu and tap Add Essential. Sign in to Zen Sync to show your Zen essentials instead.</string>
+    <string name="essentials_zen_empty">No essentials in Zen yet.</string>
+    <string name="essentials_add">Add Essential</string>
+    <string name="essentials_add_title">Add Essential</string>
+    <string name="essentials_add_confirm">Add</string>
+    <string name="essentials_address_placeholder">Address</string>
+    <string name="essentials_name_placeholder">Name (optional)</string>
+    <string name="essentials_invalid_address">Can\'t Add This Address</string>
+    <string name="essentials_invalid_address_message">Enter a web address like example.com that isn\'t one of your essentials yet.</string>
+    <string name="essentials_move_left">Move Left</string>
+    <string name="essentials_move_right">Move Right</string>
+    <string name="essentials_remove">Remove from Essentials</string>
+    <string name="essentials_add_short">Add Essential</string>
+    <string name="essentials_added_short">Essential</string>
+    <string name="essentials_add_page">Add to Essentials</string>
 </resources>

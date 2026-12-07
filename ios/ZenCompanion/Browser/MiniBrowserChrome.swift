@@ -241,6 +241,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// The address sheet's width: the window's, so it reaches both edges even
     /// where the bar sits inside the safe area's side insets.
     var screenWidth: CGFloat = 0
+    /// The essentials row of the search layer, already resolved from its
+    /// source. Empty when the row is off or the source has none.
+    var essentials: [SearchEssential] = []
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.browserInk) private var inkOverride
@@ -312,7 +315,38 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// down to the bar it rounds less (concentric with the bar: its 22pt end
     /// plus the 14pt inset), and opens to the full curve in the same move as
     /// the list.
-    private var sheetCornerRadius: CGFloat { model.suggestionRows.isEmpty ? 36 : 44 }
+    private var sheetCornerRadius: CGFloat { model.suggestionRows.isEmpty && !showsEssentials ? 36 : 44 }
+
+    /// The essentials take the place of the suggestions while nothing has been
+    /// typed: the field is empty, or still holds the page's own address. The
+    /// first keystroke hands the space to the suggestions.
+    private var showsEssentials: Bool {
+        addressEditing && !essentials.isEmpty && addressUntyped
+    }
+
+    private var addressUntyped: Bool {
+        let text = model.addressText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return true }
+        return text == model.pageURL?.absoluteString || text == model.failedURL?.absoluteString
+    }
+
+    /// The essentials store, read here so the menu's tile and the search
+    /// layer follow the settings page live.
+    private var essentialsStore: SearchEssentialsStore { .shared }
+
+    /// The page menu offers "Add to Essentials": the row is on and shows the
+    /// custom set, and this is a normal page with a web address.
+    private var offersAddToEssentials: Bool {
+        essentialsStore.acceptsAdditions(signedIn: canSave)
+            && !model.isPrivate
+            && model.pageError == nil
+            && isWebAddress(model.pageURL)
+    }
+
+    private func isWebAddress(_ url: URL?) -> Bool {
+        guard let scheme = url?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
 
     /// The glass the suggestions and the bar sit on. The bar keeps its own
     /// glass on top.
@@ -365,7 +399,14 @@ struct MiniBrowserChrome<NavBar: View>: View {
             // field never loses the keyboard.
             if !hidesTopBar {
                 VStack(spacing: 4) {
-                    if addressEditing, !model.suggestionRows.isEmpty {
+                    if showsEssentials {
+                        ScrollsWhenTall(anchor: .bottom) {
+                            essentialsRow
+                                .frame(maxWidth: .infinity)
+                        }
+                        .scrollDismissesKeyboard(.never)
+                        .transition(.opacity)
+                    } else if addressEditing, !model.suggestionRows.isEmpty {
                         // The best match is the top row: a list that has to scroll
                         // shows it first, and scrolling never drops the keyboard.
                         // On an iPhone held sideways the screen is shorter than the
@@ -428,6 +469,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
         // The list arrives on its own, so its own motion is what carries it:
         // the column's height and the rows' opacity together.
         .animation(suggestionMotion, value: model.suggestionRows)
+        .animation(suggestionMotion, value: showsEssentials)
         // Chrome, not content: the rows have fixed 44pt metrics, so type stops
         // at the first accessibility size instead of overflowing the bar.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -560,6 +602,27 @@ struct MiniBrowserChrome<NavBar: View>: View {
             }
     }
 
+
+    // MARK: - Essentials
+
+    /// The essentials in the search layer: tiles above the field, opened like
+    /// a typed address. A custom tile can be removed with a long press.
+    private var essentialsRow: some View {
+        SearchEssentialsGrid(
+            essentials: essentials,
+            tileHeight: 50,
+            onOpen: { onPickAddress($0.url) },
+            onRemove: { essential in
+                guard let id = essential.customID else { return }
+                essentialsStore.removeCustom(id: id)
+            }
+        )
+        .padding(.horizontal, 2)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("essentials.title"))
+    }
 
     // MARK: - Suggestions
 
@@ -1126,12 +1189,13 @@ struct MiniBrowserChrome<NavBar: View>: View {
     }
 
     /// The one Save tile: a bookmark icon filled when the page is in the
-    /// active source. With a place to pin to it opens a menu (bookmark, and
-    /// the existing Zen save); otherwise a tap toggles the bookmark straight
-    /// away. A page that failed to load has nothing worth saving.
+    /// active source. With more than one thing to save to it opens a menu
+    /// (bookmark, the custom essentials, the existing Zen save); otherwise a
+    /// tap toggles the bookmark straight away. A page that failed to load has
+    /// nothing worth saving.
     @ViewBuilder
     private var saveTile: some View {
-        if canSave {
+        if canSave || offersAddToEssentials {
             Menu {
                 Button {
                     model.toggleBookmark()
@@ -1143,10 +1207,16 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 }
                 .disabled(model.bookmarkBusy)
 
-                Button {
-                    model.triggerPinBanner(spaces: allSpaces, fallbackSpace: space)
-                } label: {
-                    Label("bookmark.save_to_zen", systemImage: "pin")
+                if offersAddToEssentials {
+                    essentialMenuButton
+                }
+
+                if canSave {
+                    Button {
+                        model.triggerPinBanner(spaces: allSpaces, fallbackSpace: space)
+                    } label: {
+                        Label("bookmark.save_to_zen", systemImage: "pin")
+                    }
                 }
             } label: {
                 saveTileLabel
@@ -1163,6 +1233,28 @@ struct MiniBrowserChrome<NavBar: View>: View {
             .disabled(!model.canBookmarkPage)
             .accessibilityLabel(Text("browser.save_short"))
         }
+    }
+
+    /// Adds the page to the custom essentials, or takes it out again. Shown
+    /// in the Save menu only while the custom set is what the search shows.
+    private var essentialMenuButton: some View {
+        let added = essentialsStore.containsCustom(url: model.pageURL)
+        let full = essentialsStore.custom.count >= SearchEssentialsStore.customLimit
+        return Button {
+            guard let url = model.pageURL else { return }
+            if added {
+                essentialsStore.removeCustom(url: url)
+            } else {
+                essentialsStore.addCustom(url: url, title: model.pageTitle)
+            }
+            AppServices.haptics.selectionChanged()
+        } label: {
+            Label(
+                added ? "essentials.remove" : "essentials.add_page",
+                systemImage: added ? "minus.square" : "plus.square"
+            )
+        }
+        .disabled(!added && full)
     }
 
     private var saveTileLabel: some View {

@@ -1,5 +1,6 @@
 package de.kjell.zencompanion
 
+import de.kjell.zencompanion.data.SearchEssentialsStore
 import android.app.PictureInPictureParams
 import android.app.Activity
 import android.content.Intent
@@ -217,6 +218,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     val browser by viewModel.browser.collectAsState()
+    // Read once, before the first frame needs the search layer's essentials.
+    SearchEssentialsStore.load(LocalContext.current)
+    val searchEssentials by SearchEssentialsStore.state.collectAsState()
     val session by viewModel.session.collectAsState()
     val preferences by viewModel.preferences.collectAsState()
     val activityState by viewModel.activity.collectAsState()
@@ -615,6 +619,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 tabLayout = preferences.tabLayout,
                 linkPreviews = preferences.linkPreviews,
                 sendTabProvider = viewModel.sendTabProvider,
+                essentials = searchEssentials.tiles(browser.snapshot, signedIn),
                 onDismiss = {},
                 onOpenSettings = { showSettings = true },
                 zenArchive = zenArchive,
@@ -758,6 +763,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             isDemo = session?.isDemo == true,
             preferences = preferences,
             normalTabsCapability = browser.snapshot.normalTabsCapability,
+            snapshot = browser.snapshot,
             onSignIn = {
                 showSettings = false
                 showSignIn = true

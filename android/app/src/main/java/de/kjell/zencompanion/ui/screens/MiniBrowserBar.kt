@@ -120,7 +120,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
@@ -174,7 +173,6 @@ import de.kjell.zencompanion.ui.browser.barPane
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -1143,6 +1141,7 @@ private fun NavBar(
     // only then fades away.
     val fillWidth = remember { Animatable(0f) }
     val fillAlpha = remember { Animatable(0f) }
+    val fillTint = MaterialTheme.colorScheme.onSurface.copy(alpha = LoadingFillAlpha)
     val currentProgress by rememberUpdatedState(progress)
     LaunchedEffect(isLoading) {
         if (isLoading) {
@@ -1177,7 +1176,17 @@ private fun NavBar(
                 val placeable = measurable.measure(Constraints.fixed(w, h))
                 layout(fullW, h) { placeable.place((fullW - w) / 2, 0) }
             }
-            .pane(DockShape, barColor),
+            .pane(DockShape, barColor)
+            // Loading fills the whole bar from its left edge, as on iOS: a
+            // line inside would never sit right against the capsule's curve.
+            .drawBehind {
+                val a = fillAlpha.value
+                if (a > 0f) drawRect(
+                    fillTint,
+                    size = Size(size.width * fillWidth.value, size.height),
+                    alpha = a,
+                )
+            },
     ) {
         Box(
             Modifier.layout { measurable, constraints ->
@@ -1190,24 +1199,6 @@ private fun NavBar(
                 }
             },
         ) {
-        // Loading: a plain line with round ends along the bar's foot. Only
-        // composed while it shows.
-        if (fillAlpha.value > 0f) {
-            LinearProgressIndicator(
-                progress = { fillWidth.value },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 28.dp, vertical = 4.dp)
-                    .height(3.dp)
-                    .graphicsLayer { alpha = fillAlpha.value },
-                color = MaterialTheme.colorScheme.onSurface,
-                trackColor = Color.Transparent,
-                strokeCap = StrokeCap.Round,
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-            )
-        }
         NavControls(
             canGoBack = canGoBack,
             canGoForward = canGoForward,
@@ -1236,9 +1227,11 @@ private fun NavBar(
     }
 }
 
-/** The pill: as tall as iOS's, the domain at 13 of the bar's 16. */
-private val MiniPillHeight = 36.dp
-private val MiniPillPadding = 16.dp
+/** The pill: a touch slimmer than iOS's, the domain at 13 of the bar's 16. */
+private val MiniPillHeight = 32.dp
+private val MiniPillPadding = 14.dp
+/** The loading fill's tint over the bar, as light as iOS's. */
+private const val LoadingFillAlpha = 0.1f
 /** How much lower the pill sits than the dock it replaces. */
 private val MiniDrop = 6.dp
 private const val MiniTextScale = 13f / 16f

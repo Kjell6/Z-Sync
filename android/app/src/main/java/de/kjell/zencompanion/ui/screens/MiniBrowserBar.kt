@@ -1166,40 +1166,60 @@ private fun SwipeTouchArea(
                         velocity.addPosition(first.uptimeMillis, origin)
                         current.onPullStart()
                         var last = Offset.Zero
-                        while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                            if (change == null) {
-                                current.onPullEnd(PagePullEnd(last, 0f, cancelled = true))
-                                break
+                        var ended = false
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                if (change == null) {
+                                    ended = true
+                                    current.onPullEnd(PagePullEnd(last, 0f, cancelled = true))
+                                    break
+                                }
+                                if (!change.pressed) {
+                                    ended = true
+                                    current.onPullEnd(PagePullEnd(last, velocity.calculateVelocity().y, cancelled = false))
+                                    break
+                                }
+                                change.consume()
+                                val here = inWindow(change.position)
+                                velocity.addPosition(change.uptimeMillis, here)
+                                last = here - origin
+                                current.onPullChange(last)
                             }
-                            if (!change.pressed) {
-                                current.onPullEnd(PagePullEnd(last, velocity.calculateVelocity().y, cancelled = false))
-                                break
-                            }
-                            change.consume()
-                            val here = inWindow(change.position)
-                            velocity.addPosition(change.uptimeMillis, here)
-                            last = here - origin
-                            current.onPullChange(last)
+                        } finally {
+                            // The bar left the screen under the finger (the
+                            // menu sheet's row, say): the page must not stay
+                            // where the pull left it.
+                            if (!ended) current.onPullEnd(PagePullEnd(last, 0f, cancelled = true))
                         }
                     } else {
                         velocity.addPosition(first.uptimeMillis, first.position)
                         current.onStart()
                         current.onDrag(moved.x * current.span() / (width + gap).coerceAtLeast(1f))
-                        while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                            if (change == null) {
-                                current.onEnd(0f)
-                                break
+                        var ended = false
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                if (change == null) {
+                                    ended = true
+                                    current.onEnd(0f)
+                                    break
+                                }
+                                if (!change.pressed) {
+                                    ended = true
+                                    current.onEnd(velocity.calculateVelocity().x)
+                                    break
+                                }
+                                val amount = change.positionChange().x
+                                change.consume()
+                                velocity.addPosition(change.uptimeMillis, change.position)
+                                current.onDrag(amount * current.span() / (width + gap).coerceAtLeast(1f))
                             }
-                            if (!change.pressed) {
-                                current.onEnd(velocity.calculateVelocity().x)
-                                break
-                            }
-                            val amount = change.positionChange().x
-                            change.consume()
-                            velocity.addPosition(change.uptimeMillis, change.position)
-                            current.onDrag(amount * current.span() / (width + gap).coerceAtLeast(1f))
+                        } finally {
+                            // The bar left the screen under the finger (the
+                            // menu sheet's row closing, say): the page settles
+                            // as on a release instead of staying half turned.
+                            if (!ended) current.onEnd(0f)
                         }
                     }
                 }

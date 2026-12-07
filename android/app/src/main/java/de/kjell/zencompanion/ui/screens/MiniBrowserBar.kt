@@ -88,6 +88,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -100,6 +101,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import de.kjell.zencompanion.ui.theme.zenListSegmentColor
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -363,6 +368,23 @@ internal fun MiniBrowserBar(
     )
     val sheetColor = zen.sheet
     val barGlow = LocalBarGlow.current
+    // Under the open menu the bar takes on the sheet: its ground the sheet's
+    // colour without the rim, its buttons the white of the sheet's rows.
+    if (barGlow != null) {
+        val menuGround = zen.grouped
+        val menuPane = zenListSegmentColor()
+        SideEffect {
+            barGlow.menuGround = menuGround
+            barGlow.menuPane = menuPane
+        }
+        val reduced = rememberReducedMotion()
+        LaunchedEffect(barGlow, state.menuExpanded) {
+            Animatable(barGlow.menu).animateTo(
+                targetValue = if (state.menuExpanded) 1f else 0f,
+                animationSpec = tween(if (reduced) 0 else MenuCoverMs),
+            ) { barGlow.menu = value }
+        }
+    }
     // In minimal mode the upper row's loading fill has no bar to live in: the
     // same fill runs as a thin line along the top edge of the dock instead.
     val dockFillWidth = remember { Animatable(0f) }
@@ -423,24 +445,14 @@ internal fun MiniBrowserBar(
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // The open menu is a Material sheet that rests on the bars, as on
-        // iOS: the address bar and the dock stay below it and keep working.
-        // It grows up out of them; Site Settings is its second page.
+        // The open menu is a sheet that slides up out of the bar and rests on
+        // it: the bar's own buttons stay below it, unchanged and usable. It
+        // shows only above the bar's top edge, never over the buttons.
         AnimatedVisibility(
             visible = state.menuExpanded,
-            modifier = Modifier.weight(1f, fill = false).padding(bottom = RowGap),
-            enter = fadeIn(animationSpec = motion.fastEffectsSpec()) +
-                scaleIn(
-                    initialScale = 0.9f,
-                    transformOrigin = TransformOrigin(0.5f, 1f),
-                    animationSpec = motion.fastSpatialSpec(),
-                ),
-            exit = fadeOut(animationSpec = motion.fastEffectsSpec()) +
-                scaleOut(
-                    targetScale = 0.95f,
-                    transformOrigin = TransformOrigin(0.5f, 1f),
-                    animationSpec = motion.fastEffectsSpec(),
-                ),
+            modifier = Modifier.weight(1f, fill = false).clipToBounds(),
+            enter = slideInVertically(motion.defaultSpatialSpec()) { it },
+            exit = slideOutVertically(motion.fastSpatialSpec()) { it },
         ) {
             BrowserPageMenu(
                 state = state,
@@ -469,55 +481,6 @@ internal fun MiniBrowserBar(
                 onDismiss = viewModel::collapseMenu,
                 onOpenSiteSettings = viewModel::openSiteSettings,
                 onBackToMenu = viewModel::closeSiteSettings,
-                // Minimal controls: the upper row's navigation, last and nearest the
-                // bar. Back, forward and reload act and close the menu; the
-                // address opens the composer, which closes it itself.
-                minimalNav = if (hidesTopBar) {
-                    {
-                        NavBar(
-                            canGoBack = state.canGoBack || canReturnToOpener,
-                            canGoForward = state.canGoForward,
-                            effectiveUrl = effectiveUrl,
-                            pageFailed = state.pageError != null,
-                            title = state.currentTitle,
-                            isLoading = state.isLoading,
-                            progress = state.progress,
-                            onBack = {
-                                viewModel.collapseMenu()
-                                if (state.canGoBack) onBack() else onReturnToOpener()
-                            },
-                            onForward = {
-                                viewModel.collapseMenu()
-                                onForward()
-                            },
-                            onReload = {
-                                viewModel.collapseMenu()
-                                onReload()
-                            },
-                            onStop = {
-                                viewModel.collapseMenu()
-                                onStop()
-                            },
-                            onHardReload = {
-                                viewModel.collapseMenu()
-                                onHardReload()
-                            },
-                            onReloadWithoutBlocking = if (canReloadWithoutBlocking) {
-                                {
-                                    viewModel.collapseMenu()
-                                    onReloadWithoutBlocking()
-                                }
-                            } else {
-                                null
-                            },
-                            onBeginAddressEdit = onBeginAddressEdit,
-                            barColor = barColor,
-                            modifier = Modifier.padding(top = RowGap),
-                        )
-                    }
-                } else {
-                    null
-                },
             )
         }
 
@@ -565,6 +528,12 @@ internal fun MiniBrowserBar(
                     // On the browser's own bar the ground under the strip
                     // (`barGround`) shows through instead.
                     if (fade > 0f && barGlow == null) drawRect(zen.background, alpha = fade)
+                    // Minimal controls under the open menu: the upper row stands
+                    // over the page, above the ground, so it gets the sheet's
+                    // colour itself.
+                    if (hidesTopBar && barGlow != null && barGlow.menu > 0f) {
+                        drawRect(barGlow.menuGround, alpha = barGlow.menu)
+                    }
                     // Minimal controls: the loading fill above the dock, with the
                     // same progress as the upper row's. A 2dp line needs a
                     // stronger ink than the bar's wide fill to be seen at all.
@@ -583,14 +552,24 @@ internal fun MiniBrowserBar(
                 // hard against it.
                 .padding(start = 16.dp, end = 16.dp, top = TopGap)
                 .onGloballyPositioned { onControlsTop(it.boundsInWindow().top) },
-            verticalArrangement = Arrangement.spacedBy(RowGap),
         ) {
             // The bar turns into the composer in place. In minimal mode the
-            // upper slot only comes back while the address is edited.
-            if (!hidesTopBar) {
+            // upper slot comes back while the address is edited, and while the
+            // menu is open: the bar then reads as in standard mode, over the
+            // page rather than taking room from it.
+            AnimatedVisibility(
+                visible = !hidesTopBar || state.menuExpanded,
+                enter = fadeIn(motion.fastEffectsSpec()) +
+                    expandVertically(motion.defaultSpatialSpec(), expandFrom = Alignment.Bottom),
+                exit = fadeOut(motion.fastEffectsSpec()) +
+                    shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = Alignment.Bottom),
+            ) {
+                // The row gap goes and comes with the row, so the hidden row
+                // leaves no gap above the dock.
                 Crossfade(
                     targetState = state.isAddressFocused,
                     animationSpec = tween(BarMorphMs),
+                    modifier = Modifier.padding(bottom = RowGap),
                     label = "addressBar",
                 ) { composing ->
                     if (composing) {
@@ -1193,7 +1172,11 @@ private fun NavBar(
             fillWidth.snapTo(0f)
         }
     }
-    Box(modifier = modifier.fillMaxWidth().pane(DockShape, barColor)) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .pane(DockShape, barColor),
+    ) {
         // Loading: a plain line with round ends along the bar's foot. Only
         // composed while it shows.
         if (fillAlpha.value > 0f) {
@@ -1539,6 +1522,9 @@ private fun NavGlyph(
     }
 }
 
+/** How long the bar takes to turn into the open menu's colours and back. */
+private const val MenuCoverMs = 220
+
 // MARK: - Dock
 
 @Composable
@@ -1597,13 +1583,23 @@ private fun Dock(
         // hands the ellipsis over so the address gets the room. A browser
         // without the spaces behind it still ends on its way out.
         if (leavesToSpaces) {
+            // Open, it closes the menu: the ellipsis turns into a cross.
             DockButton(
-                icon = Icons.Outlined.MoreVert,
+                icon = if (menuOpen) Icons.Outlined.Close else Icons.Outlined.MoreVert,
                 description = stringResource(
                     if (menuOpen) R.string.browser_close_menu else R.string.browser_more,
                 ),
                 tint = ink,
                 onClick = onToggleMenu,
+                face = { color ->
+                    Crossfade(targetState = menuOpen, animationSpec = tween(MenuCoverMs), label = "menuGlyph") { open ->
+                        Icon(
+                            imageVector = if (open) Icons.Outlined.Close else Icons.Outlined.MoreVert,
+                            contentDescription = null,
+                            tint = color,
+                        )
+                    }
+                },
             )
         } else {
             LeaveBrowserButton(ink = ink, onClick = onClose)

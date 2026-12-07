@@ -1,7 +1,13 @@
 package de.kjell.zencompanion.ui.screens
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -111,8 +117,8 @@ import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
 import de.kjell.zencompanion.ui.theme.ZenLayout
 
-/** How long the menu's two pages take to cross-fade. */
-private const val MenuPageFadeMs = 160
+/** How long Site Settings takes to push in or out, and the sheet to follow. */
+private const val MenuPushMs = 280
 
 private val MenuGroupGap = 16.dp
 
@@ -120,10 +126,11 @@ private val MenuGroupGap = 16.dp
 private val AdsAndTrackers = listOf(BlockCategory.ADS, BlockCategory.TRACKERS)
 
 /**
- * The page menu, as a native Material 3 modal sheet: one surface with the
- * tools, and Site Settings as its second page. Every row is a Material
- * `ListItem`, every picker a `DropdownMenu`; the app's own theme colors and
- * shapes carry over, the custom glass menu chrome does not.
+ * The page menu: a Material 3 sheet that slides up out of the browser's bar
+ * and rests on it. The bar's own buttons stay below, unchanged and usable; the
+ * page above is dimmed (see the screen). Drag the handle down, tap the page or
+ * press Back to close it. Site Settings pushes in from the side and the sheet
+ * grows or shrinks to it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -154,21 +161,25 @@ internal fun BrowserPageMenu(
     onDismiss: () -> Unit,
     onOpenSiteSettings: () -> Unit,
     onBackToMenu: () -> Unit,
-    /** Minimal mode: the upper row's navigation, last and nearest the bar. */
-    minimalNav: (@Composable () -> Unit)? = null,
+    /**
+     * Minimal mode: the hidden upper row's address and navigation, last and
+     * nearest the dock.
+     */
+    addressRow: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
-    // A sheet that sits on the browser's own bars instead of covering them,
-    // as on iOS: the address bar and the dock stay below it, unchanged and
-    // usable. Drag the handle down, tap outside or press Back to close it.
     val density = LocalDensity.current
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val dismissDistance = with(density) { 96.dp.toPx() }
+    val showsSiteSettings = state.menuSiteSettings && host != null
     Surface(
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = MaterialTheme.shapes.extraLarge.copy(
+            bottomStart = CornerSize(0.dp),
+            bottomEnd = CornerSize(0.dp),
+        ),
         color = LocalZenColors.current.grouped,
-        shadowElevation = 6.dp,
-        modifier = Modifier
-            .padding(horizontal = 8.dp)
+        modifier = modifier
+            .widthIn(max = BottomSheetDefaults.SheetMaxWidth)
             .fillMaxWidth()
             .graphicsLayer { translationY = dragOffset }
             .draggable(
@@ -181,69 +192,73 @@ internal fun BrowserPageMenu(
                 },
             ),
     ) {
-      Column {
-        BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
-        BackHandler(enabled = state.menuSiteSettings && host != null) {
-            onBackToMenu()
-        }
-        // Inside the sheet there is no page to sample: the minimal-mode row is
-        // lift on the sheet, never glass on glass.
-        CompositionLocalProvider(
-            LocalChromeGlass provides LocalChromeGlass.current?.copy(backdrop = null),
-        ) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = ZenLayout.MaxContentWidth + 32.dp)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 8.dp, end = 8.dp, top = 0.dp, bottom = 8.dp),
+        Column {
+            BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
+            // Inside the sheet there is no page to sample: the address row is
+            // lift on the sheet, never glass on glass.
+            CompositionLocalProvider(
+                LocalChromeGlass provides LocalChromeGlass.current?.copy(backdrop = null),
             ) {
-                Crossfade(
-                    targetState = state.menuSiteSettings && host != null,
-                    animationSpec = tween(MenuPageFadeMs),
+                AnimatedContent(
+                    targetState = showsSiteSettings,
+                    transitionSpec = {
+                        // Forward pushes in from the end, back returns from the start.
+                        val dir = if (targetState) 1 else -1
+                        (slideInHorizontally(tween(MenuPushMs)) { it * dir } + fadeIn(tween(MenuPushMs)))
+                            .togetherWith(
+                                slideOutHorizontally(tween(MenuPushMs)) { -it * dir / 3 } +
+                                    fadeOut(tween(MenuPushMs / 2)),
+                            )
+                            .using(SizeTransform(clip = true) { _, _ -> tween(MenuPushMs) })
+                    },
+                    contentAlignment = Alignment.BottomCenter,
                     label = "menuPage",
-                ) { showSiteSettings ->
-                    if (showSiteSettings && host != null) {
-                        SiteSettingsPage(
-                            host = host,
-                            blockedCount = state.blockedCount,
-                            settings = blockingSettings,
-                            onAdsTrackersChange = onAdsTrackersChange,
-                            onCookieBannersChange = onCookieBannersChange,
-                            permissions = permissions,
-                            translationRules = translationRules,
-                            showsTranslation = canTranslatePage,
-                            onTranslationRuleChange = onTranslationRuleChange,
-                            onBack = onBackToMenu,
-                        )
-                    } else {
-                        MenuPage(
-                            state = state,
-                            viewModel = viewModel,
-                            signedIn = signedIn,
-                            canSendToDevice = canSendToDevice,
-                            onSendToDevice = onSendToDevice,
-                            canPin = canPin,
-                            onCopyLink = onCopyLink,
-                            onFind = onFind,
-                            onShare = onShare,
-                            onOpenDownloads = onOpenDownloads,
-                            onOpenSiteSettings = onOpenSiteSettings,
-                            canOpenSiteSettings = host != null,
-                            onPin = onPin,
-                            translation = translation,
-                            canTranslatePage = canTranslatePage,
-                            onTranslateRow = onTranslateRow,
-                            onDismiss = onDismiss,
-                            minimalNav = minimalNav,
-                        )
+                ) { siteSettings ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    ) {
+                        if (siteSettings && host != null) {
+                            SiteSettingsPage(
+                                host = host,
+                                blockedCount = state.blockedCount,
+                                settings = blockingSettings,
+                                onAdsTrackersChange = onAdsTrackersChange,
+                                onCookieBannersChange = onCookieBannersChange,
+                                permissions = permissions,
+                                translationRules = translationRules,
+                                showsTranslation = canTranslatePage,
+                                onTranslationRuleChange = onTranslationRuleChange,
+                                onBack = onBackToMenu,
+                            )
+                        } else {
+                            MenuPage(
+                                state = state,
+                                viewModel = viewModel,
+                                signedIn = signedIn,
+                                canSendToDevice = canSendToDevice,
+                                onSendToDevice = onSendToDevice,
+                                canPin = canPin,
+                                onCopyLink = onCopyLink,
+                                onFind = onFind,
+                                onShare = onShare,
+                                onOpenDownloads = onOpenDownloads,
+                                onOpenSiteSettings = onOpenSiteSettings,
+                                canOpenSiteSettings = host != null,
+                                onPin = onPin,
+                                translation = translation,
+                                canTranslatePage = canTranslatePage,
+                                onTranslateRow = onTranslateRow,
+                                onDismiss = onDismiss,
+                                addressRow = addressRow,
+                            )
+                        }
                     }
                 }
             }
         }
-        }
-      }
     }
 }
 
@@ -266,7 +281,7 @@ private fun MenuPage(
     canTranslatePage: Boolean,
     onTranslateRow: () -> Unit,
     onDismiss: () -> Unit,
-    minimalNav: (@Composable () -> Unit)?,
+    addressRow: (@Composable () -> Unit)?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(MenuGroupGap)) {
         // Destinations: the lists the sheet and its pages open.
@@ -383,7 +398,7 @@ private fun MenuPage(
         }
         ZenTileRow(tiles)
 
-        minimalNav?.invoke()
+        addressRow?.invoke()
     }
 }
 

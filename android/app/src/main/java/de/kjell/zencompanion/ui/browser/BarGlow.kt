@@ -9,7 +9,11 @@ import android.view.Window
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +59,15 @@ internal class BarGlow {
     private val frame = mutableIntStateOf(0)
 
     private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    /**
+     * 0 to 1 while the page menu opens: the bar takes on the sheet resting on
+     * it. The ground turns [menuGround] and loses its rim, the panes turn
+     * [menuPane] like the sheet's rows. Read in the draw phase only.
+     */
+    var menu by mutableFloatStateOf(0f)
+    var menuGround by mutableStateOf(Color.Transparent)
+    var menuPane by mutableStateOf(Color.Transparent)
 
     /** The window x range the readings cover, for placing them under a pane. */
     var sourceLeft = 0f
@@ -198,6 +211,8 @@ internal fun Modifier.barGround(glow: BarGlow, dark: Boolean): Modifier {
             glow.brush(BarGlowLook.rim(dark), BarGlowLook.rimAmount(dark), span[0], span[1], size.width),
             size = Size(size.width, hair),
         )
+        val menu = glow.menu
+        if (menu > 0f) drawRect(glow.menuGround, alpha = menu)
     }
 }
 
@@ -207,10 +222,16 @@ internal fun Modifier.barGround(glow: BarGlow, dark: Boolean): Modifier {
  * through the ground beneath it. Clipped to [shape], so a ripple stays inside.
  */
 @Composable
-internal fun Modifier.barPane(shape: () -> Shape, dark: Boolean): Modifier =
-    drawBehind {
-        drawOutline(shape().createOutline(size, layoutDirection, this), BarGlowLook.pane(dark))
+internal fun Modifier.barPane(shape: () -> Shape, dark: Boolean): Modifier {
+    val glow = LocalBarGlow.current
+    return drawBehind {
+        val outline = shape().createOutline(size, layoutDirection, this)
+        drawOutline(outline, BarGlowLook.pane(dark))
+        // Under the open menu: the solid fill of the sheet's rows.
+        val menu = glow?.menu ?: 0f
+        if (menu > 0f) drawOutline(outline, glow!!.menuPane, alpha = menu)
     }.clip(shape())
+}
 
 /**
  * Reads the page's last visible rows off the screen for [BarGlow].

@@ -1493,8 +1493,8 @@ private fun BrowserPageScreen(
         when {
             state.findVisible -> viewModel.closeFind()
             state.readerArticle != null -> viewModel.closeReader()
-            // The site's switches are a page inside the menu: back returns to
-            // the menu's own page, not out of the browser.
+            // Site Settings is a page inside the menu: back returns to the
+            // menu's own page, not out of the browser.
             state.menuSiteSettings -> viewModel.closeSiteSettings()
             state.menuExpanded -> viewModel.collapseMenu()
             else -> when (viewModel.onBackPressed(webView?.canGoBack() == true)) {
@@ -2174,7 +2174,7 @@ private fun BrowserPageScreen(
                 )
             }
 
-            // The open menu owns the screen, as on iOS: the page behind it takes
+            // The open menu owns the screen, the page behind it takes
             // no touches, and a touch anywhere outside the bar closes the menu.
             // The sheet's scrim dims the page only: the bars sit above it,
             // untouched, as when the menu is closed.

@@ -4031,6 +4031,16 @@
         }
       }
     },
+    "browser.open_in_new_tab": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in New Tab"
+          }
+        }
+      }
+    },
     "kept.close_all": {
       "localizations": {
         "en": {

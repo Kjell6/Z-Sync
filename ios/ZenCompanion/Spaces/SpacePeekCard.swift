@@ -538,7 +538,7 @@ private struct SpacePeekCard: View {
                     openInNewPage(onOpenInNewPage)
                 } label: {
                     Label {
-                        Text("browser.open_in_new_page")
+                        Text("browser.open_in_new_tab")
                     } icon: {
                         Image(systemName: "plus.square.on.square")
                     }

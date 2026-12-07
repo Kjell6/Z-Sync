@@ -901,7 +901,7 @@ private fun PeekMoreButton(
                 if (onOpenInNewPage != null) {
                     ZenMenuGroup(index = group++, count = groupCount) {
                         ZenMenuItem(
-                            text = { Text(stringResource(R.string.browser_open_in_new_page)) },
+                            text = { Text(stringResource(R.string.browser_open_in_new_tab)) },
                             onClick = {
                                 expanded = false
                                 onOpenInNewPage()

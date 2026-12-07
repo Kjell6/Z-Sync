@@ -207,6 +207,9 @@ private val PageDockSide = 40.dp
 /** Glyphs in the page's slimmer rows: smaller than M3's 24, so they keep the
  *  air around them that the full-size buttons give theirs. */
 private val PageDockIcon = 20.dp
+/** The dock's wide plus: a touch lower than the round buttons beside it, so
+ *  its broad shape does not read heavier than the address bar above. */
+private val PagePlusHeight = 38.dp
 private val NavIcon = 22.dp
 /** The overview's buttons keep the full 48, as iOS's overview dock does. */
 private val DockSide = 48.dp
@@ -1237,9 +1240,9 @@ private fun NavBar(
     }
 }
 
-/** The pill: a touch slimmer than iOS's, the domain at 13 of the bar's 16. */
-private val MiniPillHeight = 32.dp
-private val MiniPillPadding = 14.dp
+/** The pill: slimmer than iOS's, the domain at 13 of the bar's 16. */
+private val MiniPillHeight = 28.dp
+private val MiniPillPadding = 12.dp
 /** The loading fill's tint over the bar, as light as iOS's. */
 private const val LoadingFillAlpha = 0.1f
 /** How much lower the pill sits than the dock it replaces. */
@@ -1631,7 +1634,7 @@ private fun Dock(
                 description = stringResource(R.string.kept_new_page),
                 tint = ink,
                 width = CloseWidth,
-                height = PageDockSide,
+                height = PagePlusHeight,
                 iconSize = PageDockIcon,
                 emphasized = true,
                 onClick = onNewPage,

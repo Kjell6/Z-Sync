@@ -26,8 +26,8 @@ class MinimalChromeTests {
 
     @Test
     fun theScrolledAwayBarKeepsAStripForItsPill() {
-        // TopGap 6 + pill 32 + BetweenRows 4, sitting 2 lower than the dock would.
-        assertEquals(40.dp, minimizedBarHeight())
+        // TopGap 6 + pill 28 + BetweenRows 4, sitting 2 lower than the dock would.
+        assertEquals(36.dp, minimizedBarHeight())
     }
 
     private fun classify(dx: Float, dy: Float, allowsUp: Boolean = true) =

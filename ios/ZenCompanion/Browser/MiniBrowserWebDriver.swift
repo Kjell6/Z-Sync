@@ -70,7 +70,7 @@ enum PrivateBrowsing {
 /// image ("Save to Photos", "Copy Subject", "Show Text", "Look Up Image").
 /// The previews-off link menu takes the place of that menu, so it keeps these
 /// alongside its own, and nothing else: the link actions would only repeat
-/// "Open in New Page", "Copy Link" and "Share". Matched by identifier, never
+/// "Open in New Tab", "Copy Link" and "Share". Matched by identifier, never
 /// by title, so the menu reads the same whatever the phone's language; the
 /// raw values are WebKit's (`_WKElementAction.mm`).
 enum BrowserImageMenuActions {
@@ -326,7 +326,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             completionHandler(
                 UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { suggested in
                     let open = UIAction(
-                        title: String(localized: "browser.open_in_new_page"),
+                        title: String(localized: "browser.open_in_new_tab"),
                         image: UIImage(systemName: "plus.square.on.square")
                     ) { _ in
                         MainActor.assumeIsolated {

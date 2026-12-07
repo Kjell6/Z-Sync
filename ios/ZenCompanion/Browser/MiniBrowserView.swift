@@ -761,6 +761,10 @@ struct MiniBrowserView: View {
             .onChange(of: pageSwipe) { _, offset in
                 if offset < 0, pages.neighbours.next == nil, !revealingNewPage { revealingNewPage = true }
             }
+            .onChange(of: pages.slideTarget) { _, id in
+                guard let id else { return }
+                slideToNewTab(id)
+            }
             .onChange(of: pages.activeID) { _, id in
                 guard id != nil else {
                     // The overview stays up empty, like Safari's; its Done goes.
@@ -1695,6 +1699,38 @@ private extension MiniBrowserView {
                 revealingNewPage = false
                 pageSwipe = 0
             }
+        }
+        AppServices.haptics.selectionChanged()
+    }
+
+    /// A link's preview opened in a new tab: the page slides off to the left
+    /// and the tab comes in from the right, the same as swiping the bar to
+    /// it, so it is plain that the link is in a tab of its own.
+    private func slideToNewTab(_ id: String) {
+        pages.slideTarget = nil
+        guard !reduceMotion, pages.neighbours.next?.id == id else {
+            pages.activate(id)
+            pages.finishSwitching()
+            return
+        }
+        transitionEpoch += 1
+        let epoch = transitionEpoch
+        pages.prepareNeighbours()
+        peeking = true
+        let span = paneWidth + PageHostView.pageGap
+        withAnimation(.spring(duration: 0.38, bounce: 0), completionCriteria: .logicallyComplete) {
+            pageSwipe = -span
+        } completion: {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                // Another transition took over meanwhile: the tab stays open
+                // where it is, and the page on screen keeps its place.
+                if epoch == transitionEpoch { pages.activate(id) }
+                peeking = false
+                pageSwipe = 0
+            }
+            pages.finishSwitching()
         }
         AppServices.haptics.selectionChanged()
     }

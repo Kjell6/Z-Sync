@@ -204,7 +204,12 @@ final class OpenPagesStore: MiniBrowserPageHost {
     /// Whether saving into a space is offered. Follows the signed-in state:
     /// signed out, every page's pin control is off.
     @ObservationIgnored var canSave = true {
-        didSet { pages.forEach { $0.model.canSave = canSave } }
+        didSet {
+            pages.forEach { $0.model.canSave = canSave }
+            // An open preview follows too, so its menu drops the signed-in
+            // actions on sign-out as the page menu does.
+            peek?.canSave = canSave
+        }
     }
 
     @ObservationIgnored private let directory: URL
@@ -388,19 +393,64 @@ final class OpenPagesStore: MiniBrowserPageHost {
     @discardableResult
     func openPeekAsPage() -> OpenPage? {
         guard let model = peek else { return nil }
+        // A link's preview becomes a page beside the one it was pressed in,
+        // as a link opened in a new page does: Back returns there.
+        var opener: OpenPage?
+        if case .link(let from) = peekOrigin {
+            opener = pages.first { $0.model === from }
+        }
         released(peekOrigin)
         peek = nil
         peekOrigin = nil
         peekAnchor = nil
         peekOpening = false
         let page = insert(
-            OpenPage(model: model, openedFromSpace: false, lastUsedAt: now()),
-            after: nil
+            OpenPage(model: model, openedFromSpace: false, openerID: opener?.id, lastUsedAt: now()),
+            after: opener
         )
         // It is a page now: no press is pending on it, and the address it was
         // showing counts as a visit.
         model.peekingLink = nil
         model.recordVisitOnceAsPage()
+        return page
+    }
+
+    /// A page the browser slides to from the one on screen, the way the
+    /// bar's swipe does. Set when a preview opens in a new tab; the browser
+    /// takes it and runs the slide.
+    var slideTarget: String?
+
+    /// Opens a link's preview as a new tab right of the page it was pressed
+    /// in, without showing it yet: the browser slides over to it (see
+    /// `slideTarget`), so it reads as a tab of its own. Anything else opens
+    /// the plain way.
+    @discardableResult
+    func openPeekInNewTab() -> OpenPage? {
+        guard case .link(let from) = peekOrigin, let model = peek,
+              let opener = pages.first(where: { $0.model === from }), opener.id == activeID else {
+            return openPeekAsPage()
+        }
+        released(peekOrigin)
+        peek = nil
+        peekOrigin = nil
+        peekAnchor = nil
+        peekOpening = false
+        // The order holds still for the slide, with the new tab as the page's
+        // right neighbour: where the bar's swipe finds the next page.
+        beginSwitching()
+        let page = insert(
+            OpenPage(model: model, openedFromSpace: false, openerID: opener.id, lastUsedAt: now()),
+            after: opener,
+            activates: false
+        )
+        if var order = switchingOrder, let index = order.firstIndex(of: opener.id) {
+            order.removeAll { $0 == page.id }
+            order.insert(page.id, at: index + 1)
+            switchingOrder = order
+        }
+        model.peekingLink = nil
+        model.recordVisitOnceAsPage()
+        slideTarget = page.id
         return page
     }
 
@@ -448,7 +498,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         page.model.load(url: url)
     }
 
-    private func insert(_ page: OpenPage, after opener: OpenPage?) -> OpenPage {
+    private func insert(_ page: OpenPage, after opener: OpenPage?, activates: Bool = true) -> OpenPage {
         page.model.host = self
         page.model.allowsNormalTabs = allowsNormalTabs
         page.model.canSave = canSave
@@ -457,7 +507,11 @@ final class OpenPagesStore: MiniBrowserPageHost {
         } else {
             pages.append(page)
         }
-        activate(page.id)
+        if activates {
+            activate(page.id)
+        } else {
+            persist()
+        }
         return page
     }
 

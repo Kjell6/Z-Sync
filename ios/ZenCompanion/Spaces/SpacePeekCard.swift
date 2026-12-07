@@ -61,6 +61,9 @@ struct SpacePeekOverlay: View {
     var onClose: () -> Void
     /// Opens the preview as a real page.
     var onOpen: () -> Void
+    /// Opens a link's preview as a page of its own, beside the page it was
+    /// pressed in. Nil for a space's tab, whose main button already does.
+    var onOpenInNewPage: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 0 where the card sat, 1 over the whole screen, while it opens.
@@ -126,7 +129,8 @@ struct SpacePeekOverlay: View {
                 exit: $exit,
                 closeRequest: closeRequest,
                 onClose: onClose,
-                onOpen: onOpen
+                onOpen: onOpen,
+                onOpenInNewPage: onOpenInNewPage
             )
             .frame(width: cardWidth, height: frameHeight)
             .mask(alignment: .top) {
@@ -198,7 +202,8 @@ private struct LinkPeekLayer: View {
                 exit: $exit,
                 closeRequest: closeRequests,
                 onClose: { closePeek() },
-                onOpen: { openPeek() }
+                onOpen: { openPeek() },
+                onOpenInNewPage: { openPeekInNewPage() }
             )
             .opacity(coverFading ? 0 : 1)
         }
@@ -277,6 +282,14 @@ private struct LinkPeekLayer: View {
         reset()
     }
 
+    /// The preview becomes a tab of its own beside this one, with its live
+    /// web view: nothing reloads and it stays where it was read to. The
+    /// browser then slides over to it, as a swipe on the bar would.
+    private func openPeekInNewPage() {
+        pages.openPeekInNewTab()
+        reset()
+    }
+
     private func reset() {
         shown = false
         exit = nil
@@ -302,9 +315,12 @@ private struct SpacePeekCard: View {
     var closeRequest: Int
     var onClose: () -> Void
     var onOpen: () -> Void
+    var onOpenInNewPage: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragY: CGFloat = 0
+    /// The link handed to Send to Device, while its sheet is up.
+    @State private var sendTarget: PeekSendTarget?
 
     /// The chrome's own round button size and glyph.
     private static let buttonSide: CGFloat = MiniBrowserChromeMetrics.dockHeight
@@ -513,37 +529,48 @@ private struct SpacePeekCard: View {
         .accessibilityLabel(label)
     }
 
-    /// The link's controls, for either origin: copy, share, or hand it to the
-    /// browser the reader chose.
+    /// What to do with the link rather than how to show it: open it beside
+    /// this page, keep it, send it on. The page's view tools (zoom, reader,
+    /// translation) stay in the page's own menu.
     private var moreButton: some View {
         Menu {
-            if let url = peek.pageURL ?? peek.initialURL {
+            if let onOpenInNewPage {
                 Button {
-                    UIPasteboard.general.url = url
-                    AppServices.haptics.selectionChanged()
+                    openInNewPage(onOpenInNewPage)
                 } label: {
                     Label {
-                        Text("browser.copy_link")
+                        Text("browser.open_in_new_tab")
                     } icon: {
-                        Image(systemName: "link")
+                        Image(systemName: "plus.square.on.square")
                     }
                 }
+                Divider()
+            }
 
+            if peek.canBookmarkPage {
+                saveMenu
+            }
+
+            if let url = peek.effectiveURL,
+               SendToDeviceMenu.isVisible(signedIn: peek.canSave, isPrivate: peek.isPrivate, url: url) {
+                Button {
+                    sendTarget = PeekSendTarget(url: url, title: peek.pageTitle)
+                } label: {
+                    Label {
+                        Text("send_tab.title")
+                    } icon: {
+                        Image(systemName: "laptopcomputer.and.iphone")
+                    }
+                }
+            }
+
+            if let url = peek.pageURL ?? peek.initialURL {
+                Divider()
                 SwiftUI.ShareLink(item: url) {
                     Label {
                         Text("browser.share")
                     } icon: {
                         Image(systemName: "square.and.arrow.up")
-                    }
-                }
-
-                Button {
-                    ExternalBrowser.open(url)
-                } label: {
-                    Label {
-                        Text("browser.open_in_browser")
-                    } icon: {
-                        Image(systemName: "safari")
                     }
                 }
             }
@@ -559,7 +586,85 @@ private struct SpacePeekCard: View {
         // and closes, and a glass label got a square backing in that flight.
         .floatingGlassCapsule()
         .accessibilityLabel(Text("More"))
+        .sheet(item: $sendTarget) { target in
+            SendToDeviceSheet(
+                provider: SendTabProviders.current(),
+                url: target.url,
+                title: target.title
+            ) {
+                sendTarget = nil
+            }
+        }
     }
+
+    /// The page menu's Save, for the link: its bookmark, and the custom
+    /// essentials while the search shows them.
+    private var saveMenu: some View {
+        Menu {
+            Button {
+                peek.toggleBookmark()
+            } label: {
+                Label(
+                    peek.isBookmarked ? "bookmark.remove" : "bookmark.add",
+                    systemImage: peek.isBookmarked ? "bookmark.slash" : "bookmark"
+                )
+            }
+            .disabled(peek.bookmarkBusy)
+
+            if offersAddToEssentials, let url = peek.pageURL {
+                let store = SearchEssentialsStore.shared
+                let added = store.containsCustom(url: url)
+                let full = store.custom.count >= SearchEssentialsStore.customLimit
+                Button {
+                    if added {
+                        store.removeCustom(url: url)
+                    } else {
+                        _ = store.addCustom(url: url, title: peek.pageTitle)
+                    }
+                    AppServices.haptics.selectionChanged()
+                } label: {
+                    Label(
+                        added ? "essentials.remove" : "essentials.add_page",
+                        systemImage: added ? "minus.square" : "plus.square"
+                    )
+                }
+                .disabled(!added && full)
+            }
+        } label: {
+            Label {
+                Text("browser.save_short")
+            } icon: {
+                Image(systemName: peek.isBookmarked ? "bookmark.fill" : "bookmark")
+            }
+        }
+    }
+
+    /// The same rule as the page menu's Add to Essentials.
+    private var offersAddToEssentials: Bool {
+        guard let scheme = peek.pageURL?.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return false }
+        return SearchEssentialsStore.shared.acceptsAdditions(signedIn: peek.canSave)
+            && !peek.isPrivate
+            && peek.pageError == nil
+    }
+
+    /// Fades the card away, then hands the preview over as a page of its own.
+    private func openInNewPage(_ action: @escaping () -> Void) {
+        guard exit == nil, shown else { return }
+        Task { @MainActor in
+            // The menu first folds back into its button. Fading the card
+            // during that flight left the button bouncing on its own, so the
+            // card waits for it and then goes with all its buttons at once.
+            try? await Task.sleep(for: Self.menuFoldBack)
+            guard exit == nil else { return }
+            withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.15)) { exit = .close }
+            try? await Task.sleep(for: .milliseconds(reduceMotion ? 120 : 150))
+            action()
+        }
+    }
+
+    /// How long a closing menu takes to settle back into its button.
+    private static let menuFoldBack: Duration = .milliseconds(420)
 
     // MARK: - Gestures
 
@@ -617,4 +722,11 @@ private struct SpacePeekCard: View {
             onOpen()
         }
     }
+}
+
+/// The link Send to Device is asked for from a preview.
+private struct PeekSendTarget: Identifiable {
+    let id = UUID()
+    let url: URL
+    let title: String
 }

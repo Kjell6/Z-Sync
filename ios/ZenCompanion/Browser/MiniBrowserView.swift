@@ -714,6 +714,10 @@ struct MiniBrowserView: View {
             }
             .ignoresSafeArea(edges: .bottom)
             .ignoresSafeArea(.keyboard)
+            // The pill sits right above the home indicator. As in Safari, a
+            // touch there goes to the pill first; the system's own gestures
+            // (going home, Siri on a tap) need the swipe again.
+            .defersSystemGestures(on: barMinimized ? .bottom : [])
             .modifier(DrawerAccessibility(drawer: spacesDrawer, shownWhenOpen: false))
             .presentationBackground(pages.active == nil ? Palette.background(scheme) : barBackground)
             .modifier(BrowserDialogPresenter(model: model))

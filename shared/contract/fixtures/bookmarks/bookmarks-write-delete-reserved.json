@@ -1,0 +1,102 @@
+{
+  "contract": 1,
+  "id": "bookmarks-write-delete-reserved",
+  "purpose": "A delete may only target a kept bookmark or separator whose id is not reserved. A reserved root id and a folder id both fail as invalidTarget with nothing POSTed.",
+  "cases": [
+    {
+      "id": "reserved-root",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": ["mobile"],
+            "dateAdded": 0
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": ["b-1"],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Keep Me",
+            "bmkUri": "https://keep.example/",
+            "dateAdded": 40,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": { "version": 3 },
+            "bookmarks": { "version": 2 }
+          }
+        },
+        "action": {
+          "type": "delete",
+          "id": "mobile"
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "invalidTarget"
+      }
+    },
+    {
+      "id": "folder-target",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": ["mobile", "f-dev"],
+            "dateAdded": 0
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [],
+            "dateAdded": 30
+          },
+          {
+            "id": "f-dev",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Dev",
+            "children": [],
+            "dateAdded": 40
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": { "version": 3 },
+            "bookmarks": { "version": 2 }
+          }
+        },
+        "action": {
+          "type": "delete",
+          "id": "f-dev"
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "invalidTarget"
+      }
+    }
+  ]
+}

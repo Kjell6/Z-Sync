@@ -145,6 +145,48 @@
       }
     },
     {
+      "id": "deleted-number",
+      "input": {
+        "id": "t-num",
+        "type": "bookmark",
+        "parentid": "menu",
+        "title": "Deleted One",
+        "bmkUri": "https://one.example/",
+        "dateAdded": 1700000000011,
+        "deleted": 1
+      },
+      "expect": {
+        "dropped": false,
+        "kind": "bookmark",
+        "id": "t-num",
+        "parentid": "menu",
+        "title": "Deleted One",
+        "bmkUri": "https://one.example/",
+        "dateAdded": 1700000000011
+      }
+    },
+    {
+      "id": "deleted-string",
+      "input": {
+        "id": "t-str",
+        "type": "bookmark",
+        "parentid": "menu",
+        "title": "Deleted True String",
+        "bmkUri": "https://string.example/",
+        "dateAdded": 1700000000012,
+        "deleted": "true"
+      },
+      "expect": {
+        "dropped": false,
+        "kind": "bookmark",
+        "id": "t-str",
+        "parentid": "menu",
+        "title": "Deleted True String",
+        "bmkUri": "https://string.example/",
+        "dateAdded": 1700000000012
+      }
+    },
+    {
       "id": "missing-id",
       "input": {
         "type": "bookmark",

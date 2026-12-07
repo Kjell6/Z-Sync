@@ -1,272 +1,542 @@
 {
   "contract": 1,
   "id": "bookmarks-tree",
-  "purpose": "Tree building: folder children follow the children array, listed ids without a record are skipped, unlisted children are appended by dateAdded then id, an orphan lands at the end of unfiled, a folder cycle is cut at the first encounter, an empty root is hidden, and root display names override server titles.",
-  "input": {
-    "records": [
-      {
-        "id": "places",
-        "type": "folder",
-        "title": "server root title",
-        "children": ["toolbar", "menu", "mobile", "unfiled"],
-        "dateAdded": 0
-      },
-      {
-        "id": "toolbar",
-        "type": "folder",
-        "parentid": "places",
-        "parentName": "",
-        "title": "Server Toolbar",
-        "children": ["bm-b", "bm-a", "ghost"],
-        "dateAdded": 10
-      },
-      {
-        "id": "bm-b",
-        "type": "bookmark",
-        "parentid": "toolbar",
-        "parentName": "toolbar",
-        "title": "B Bookmark",
-        "bmkUri": "https://b.example/",
-        "dateAdded": 200
-      },
-      {
-        "id": "bm-a",
-        "type": "bookmark",
-        "parentid": "toolbar",
-        "parentName": "toolbar",
-        "title": "A Bookmark",
-        "bmkUri": "https://a.example/",
-        "dateAdded": 100
-      },
-      {
-        "id": "bm-c",
-        "type": "bookmark",
-        "parentid": "toolbar",
-        "parentName": "toolbar",
-        "title": "C Bookmark",
-        "bmkUri": "https://c.example/",
-        "dateAdded": 300
-      },
-      {
-        "id": "bm-d",
-        "type": "bookmark",
-        "parentid": "toolbar",
-        "parentName": "toolbar",
-        "title": "D Bookmark",
-        "bmkUri": "https://d.example/",
-        "dateAdded": 400
-      },
-      {
-        "id": "bm-e",
-        "type": "bookmark",
-        "parentid": "toolbar",
-        "parentName": "toolbar",
-        "title": "E Bookmark",
-        "bmkUri": "https://e.example/",
-        "dateAdded": 500
-      },
-      {
-        "id": "bm-f",
-        "type": "bookmark",
-        "parentid": "toolbar",
-        "parentName": "toolbar",
-        "title": "F Bookmark",
-        "bmkUri": "https://f.example/",
-        "dateAdded": 500
-      },
-      {
-        "id": "menu",
-        "type": "folder",
-        "parentid": "places",
-        "parentName": "",
-        "title": "Server Menu",
-        "children": ["f-dev"],
-        "dateAdded": 20
-      },
-      {
-        "id": "f-dev",
-        "type": "folder",
-        "parentid": "menu",
-        "parentName": "menu",
-        "title": "Dev",
-        "children": ["bm-nested", "cyc-a"],
-        "dateAdded": 30
-      },
-      {
-        "id": "bm-nested",
-        "type": "bookmark",
-        "parentid": "f-dev",
-        "parentName": "f-dev",
-        "title": "Nested Bookmark",
-        "bmkUri": "https://nested.example/",
-        "dateAdded": 40
-      },
-      {
-        "id": "cyc-a",
-        "type": "folder",
-        "parentid": "f-dev",
-        "parentName": "f-dev",
-        "title": "Cycle A",
-        "children": ["cyc-b"],
-        "dateAdded": 50
-      },
-      {
-        "id": "cyc-b",
-        "type": "folder",
-        "parentid": "cyc-a",
-        "parentName": "cyc-a",
-        "title": "Cycle B",
-        "children": ["cyc-a"],
-        "dateAdded": 60
-      },
-      {
-        "id": "sep-1",
-        "type": "separator",
-        "parentid": "menu",
-        "parentName": "menu",
-        "dateAdded": 5
-      },
-      {
-        "id": "mobile",
-        "type": "folder",
-        "parentid": "places",
-        "parentName": "",
-        "title": "Server Mobile",
-        "children": [],
-        "dateAdded": 70
-      },
-      {
-        "id": "unfiled",
-        "type": "folder",
-        "parentid": "places",
-        "parentName": "",
-        "title": "Server Unfiled",
-        "children": ["bm-unfiled"],
-        "dateAdded": 80
-      },
-      {
-        "id": "bm-unfiled",
-        "type": "bookmark",
-        "parentid": "unfiled",
-        "parentName": "unfiled",
-        "title": "Unfiled Bookmark",
-        "bmkUri": "https://unfiled.example/",
-        "dateAdded": 900
-      },
-      {
-        "id": "bm-orphan",
-        "type": "bookmark",
-        "parentid": "gone-folder",
-        "parentName": "gone-folder",
-        "title": "Orphan Bookmark",
-        "bmkUri": "https://orphan.example/",
-        "dateAdded": 50
-      }
-    ]
-  },
-  "expect": {
-    "top": [
-      {
-        "id": "toolbar",
-        "title": "Bookmarks Toolbar",
-        "kind": "folder",
-        "children": [
+  "purpose": "Tree building, one case per collection. The full vector pins folder children following the children array, listed ids without a record being skipped, unlisted children appended by dateAdded then id, an orphan at the end of unfiled, a folder cycle cut at the first encounter, an empty root hidden, and root display names overriding server titles. reserved-child-ids pins that reserved ids are skipped on listed and unlisted child edges while the roots stay top level. orphan-synthetic-unfiled pins the display-only unfiled root created for orphans when the collection has no unfiled record.",
+  "cases": [
+    {
+      "id": "full",
+      "input": {
+        "records": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "server root title",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile",
+              "unfiled"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Toolbar",
+            "children": [
+              "bm-b",
+              "bm-a",
+              "ghost"
+            ],
+            "dateAdded": 10
+          },
           {
             "id": "bm-b",
+            "type": "bookmark",
+            "parentid": "toolbar",
+            "parentName": "toolbar",
             "title": "B Bookmark",
-            "kind": "bookmark",
-            "children": []
+            "bmkUri": "https://b.example/",
+            "dateAdded": 200
           },
           {
             "id": "bm-a",
+            "type": "bookmark",
+            "parentid": "toolbar",
+            "parentName": "toolbar",
             "title": "A Bookmark",
-            "kind": "bookmark",
-            "children": []
+            "bmkUri": "https://a.example/",
+            "dateAdded": 100
           },
           {
             "id": "bm-c",
+            "type": "bookmark",
+            "parentid": "toolbar",
+            "parentName": "toolbar",
             "title": "C Bookmark",
-            "kind": "bookmark",
-            "children": []
+            "bmkUri": "https://c.example/",
+            "dateAdded": 300
           },
           {
             "id": "bm-d",
+            "type": "bookmark",
+            "parentid": "toolbar",
+            "parentName": "toolbar",
             "title": "D Bookmark",
-            "kind": "bookmark",
-            "children": []
+            "bmkUri": "https://d.example/",
+            "dateAdded": 400
           },
           {
             "id": "bm-e",
+            "type": "bookmark",
+            "parentid": "toolbar",
+            "parentName": "toolbar",
             "title": "E Bookmark",
-            "kind": "bookmark",
-            "children": []
+            "bmkUri": "https://e.example/",
+            "dateAdded": 500
           },
           {
             "id": "bm-f",
+            "type": "bookmark",
+            "parentid": "toolbar",
+            "parentName": "toolbar",
             "title": "F Bookmark",
-            "kind": "bookmark",
-            "children": []
+            "bmkUri": "https://f.example/",
+            "dateAdded": 500
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Menu",
+            "children": [
+              "f-dev"
+            ],
+            "dateAdded": 20
+          },
+          {
+            "id": "f-dev",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Dev",
+            "children": [
+              "bm-nested",
+              "cyc-a"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "bm-nested",
+            "type": "bookmark",
+            "parentid": "f-dev",
+            "parentName": "f-dev",
+            "title": "Nested Bookmark",
+            "bmkUri": "https://nested.example/",
+            "dateAdded": 40
+          },
+          {
+            "id": "cyc-a",
+            "type": "folder",
+            "parentid": "f-dev",
+            "parentName": "f-dev",
+            "title": "Cycle A",
+            "children": [
+              "cyc-b"
+            ],
+            "dateAdded": 50
+          },
+          {
+            "id": "cyc-b",
+            "type": "folder",
+            "parentid": "cyc-a",
+            "parentName": "cyc-a",
+            "title": "Cycle B",
+            "children": [
+              "cyc-a"
+            ],
+            "dateAdded": 60
+          },
+          {
+            "id": "sep-1",
+            "type": "separator",
+            "parentid": "menu",
+            "parentName": "menu",
+            "dateAdded": 5
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Mobile",
+            "children": [],
+            "dateAdded": 70
+          },
+          {
+            "id": "unfiled",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Unfiled",
+            "children": [
+              "bm-unfiled"
+            ],
+            "dateAdded": 80
+          },
+          {
+            "id": "bm-unfiled",
+            "type": "bookmark",
+            "parentid": "unfiled",
+            "parentName": "unfiled",
+            "title": "Unfiled Bookmark",
+            "bmkUri": "https://unfiled.example/",
+            "dateAdded": 900
+          },
+          {
+            "id": "bm-orphan",
+            "type": "bookmark",
+            "parentid": "gone-folder",
+            "parentName": "gone-folder",
+            "title": "Orphan Bookmark",
+            "bmkUri": "https://orphan.example/",
+            "dateAdded": 50
           }
         ]
       },
-      {
-        "id": "menu",
-        "title": "Bookmarks Menu",
-        "kind": "folder",
-        "children": [
+      "expect": {
+        "top": [
           {
-            "id": "f-dev",
-            "title": "Dev",
+            "id": "toolbar",
+            "title": "Bookmarks Toolbar",
             "kind": "folder",
             "children": [
               {
-                "id": "bm-nested",
-                "title": "Nested Bookmark",
+                "id": "bm-b",
+                "title": "B Bookmark",
                 "kind": "bookmark",
                 "children": []
               },
               {
-                "id": "cyc-a",
-                "title": "Cycle A",
-                "kind": "folder",
-                "children": [
-                  {
-                    "id": "cyc-b",
-                    "title": "Cycle B",
-                    "kind": "folder",
-                    "children": []
-                  }
-                ]
+                "id": "bm-a",
+                "title": "A Bookmark",
+                "kind": "bookmark",
+                "children": []
+              },
+              {
+                "id": "bm-c",
+                "title": "C Bookmark",
+                "kind": "bookmark",
+                "children": []
+              },
+              {
+                "id": "bm-d",
+                "title": "D Bookmark",
+                "kind": "bookmark",
+                "children": []
+              },
+              {
+                "id": "bm-e",
+                "title": "E Bookmark",
+                "kind": "bookmark",
+                "children": []
+              },
+              {
+                "id": "bm-f",
+                "title": "F Bookmark",
+                "kind": "bookmark",
+                "children": []
               }
             ]
           },
           {
-            "id": "sep-1",
-            "title": "",
-            "kind": "separator",
-            "children": []
-          }
-        ]
-      },
-      {
-        "id": "unfiled",
-        "title": "Other Bookmarks",
-        "kind": "folder",
-        "children": [
-          {
-            "id": "bm-unfiled",
-            "title": "Unfiled Bookmark",
-            "kind": "bookmark",
-            "children": []
+            "id": "menu",
+            "title": "Bookmarks Menu",
+            "kind": "folder",
+            "children": [
+              {
+                "id": "f-dev",
+                "title": "Dev",
+                "kind": "folder",
+                "children": [
+                  {
+                    "id": "bm-nested",
+                    "title": "Nested Bookmark",
+                    "kind": "bookmark",
+                    "children": []
+                  },
+                  {
+                    "id": "cyc-a",
+                    "title": "Cycle A",
+                    "kind": "folder",
+                    "children": [
+                      {
+                        "id": "cyc-b",
+                        "title": "Cycle B",
+                        "kind": "folder",
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "sep-1",
+                "title": "",
+                "kind": "separator",
+                "children": []
+              }
+            ]
           },
           {
-            "id": "bm-orphan",
-            "title": "Orphan Bookmark",
-            "kind": "bookmark",
-            "children": []
+            "id": "unfiled",
+            "title": "Other Bookmarks",
+            "kind": "folder",
+            "children": [
+              {
+                "id": "bm-unfiled",
+                "title": "Unfiled Bookmark",
+                "kind": "bookmark",
+                "children": []
+              },
+              {
+                "id": "bm-orphan",
+                "title": "Orphan Bookmark",
+                "kind": "bookmark",
+                "children": []
+              }
+            ]
           }
         ]
       }
-    ]
-  }
+    },
+    {
+      "id": "reserved-child-ids",
+      "input": {
+        "records": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "server root title",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile",
+              "unfiled"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Toolbar",
+            "children": [
+              "places",
+              "bm-1",
+              "mobile",
+              "menu",
+              "unfiled"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "bm-1",
+            "type": "bookmark",
+            "parentid": "toolbar",
+            "parentName": "toolbar",
+            "title": "Toolbar Bookmark",
+            "bmkUri": "https://tb.example/",
+            "dateAdded": 100
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "toolbar",
+            "parentName": "toolbar",
+            "title": "Server Mobile",
+            "children": [
+              "m-1"
+            ],
+            "dateAdded": 20
+          },
+          {
+            "id": "m-1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Mobile Bookmark",
+            "bmkUri": "https://mobile.example/",
+            "dateAdded": 200
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Menu",
+            "children": [],
+            "dateAdded": 30
+          },
+          {
+            "id": "unfiled",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Unfiled",
+            "children": [
+              "u-1"
+            ],
+            "dateAdded": 40
+          },
+          {
+            "id": "u-1",
+            "type": "bookmark",
+            "parentid": "unfiled",
+            "parentName": "unfiled",
+            "title": "Unfiled Bookmark",
+            "bmkUri": "https://unfiled.example/",
+            "dateAdded": 300
+          }
+        ]
+      },
+      "expect": {
+        "top": [
+          {
+            "id": "toolbar",
+            "title": "Bookmarks Toolbar",
+            "kind": "folder",
+            "children": [
+              {
+                "id": "bm-1",
+                "title": "Toolbar Bookmark",
+                "kind": "bookmark",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "mobile",
+            "title": "Mobile Bookmarks",
+            "kind": "folder",
+            "children": [
+              {
+                "id": "m-1",
+                "title": "Mobile Bookmark",
+                "kind": "bookmark",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "unfiled",
+            "title": "Other Bookmarks",
+            "kind": "folder",
+            "children": [
+              {
+                "id": "u-1",
+                "title": "Unfiled Bookmark",
+                "kind": "bookmark",
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "orphan-synthetic-unfiled",
+      "input": {
+        "records": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "server root title",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Toolbar",
+            "children": [
+              "bm-1"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "bm-1",
+            "type": "bookmark",
+            "parentid": "toolbar",
+            "parentName": "toolbar",
+            "title": "Toolbar Bookmark",
+            "bmkUri": "https://tb.example/",
+            "dateAdded": 100
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Menu",
+            "children": [],
+            "dateAdded": 20
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Mobile",
+            "children": [],
+            "dateAdded": 30
+          },
+          {
+            "id": "orphan-folder",
+            "type": "folder",
+            "parentid": "gone-folder",
+            "parentName": "gone-folder",
+            "title": "Orphan Folder",
+            "children": [],
+            "dateAdded": 400
+          },
+          {
+            "id": "orphan-bm",
+            "type": "bookmark",
+            "parentid": "gone-folder",
+            "parentName": "gone-folder",
+            "title": "Orphan Bookmark",
+            "bmkUri": "https://orphan.example/",
+            "dateAdded": 500
+          }
+        ]
+      },
+      "expect": {
+        "top": [
+          {
+            "id": "toolbar",
+            "title": "Bookmarks Toolbar",
+            "kind": "folder",
+            "children": [
+              {
+                "id": "bm-1",
+                "title": "Toolbar Bookmark",
+                "kind": "bookmark",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "unfiled",
+            "title": "Other Bookmarks",
+            "kind": "folder",
+            "children": [
+              {
+                "id": "orphan-folder",
+                "title": "Orphan Folder",
+                "kind": "folder",
+                "children": []
+              },
+              {
+                "id": "orphan-bm",
+                "title": "Orphan Bookmark",
+                "kind": "bookmark",
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }

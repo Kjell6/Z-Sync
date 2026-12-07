@@ -99,7 +99,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
@@ -112,6 +111,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -210,6 +210,7 @@ import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenTheme
+import de.kjell.zencompanion.ui.theme.Nebelwald
 import de.kjell.zencompanion.ui.theme.nebelwaldBackground
 import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
@@ -1654,10 +1655,17 @@ private fun BrowserPageScreen(
             state.pageError != null
         )
 
+    // Scrolled away in standard mode the bar does not leave: it shrinks into
+    // the pill (see `MiniBrowserBar`'s `minimized`). Minimal mode, the find
+    // bar and a link's peek card still put it away outright.
+    val barMinimized = !barVisible && !linkPeekShowing && !hidesTopBar &&
+        !state.findVisible && effectiveUrl.isNotEmpty()
+    val chromeShown = barVisible || barMinimized
+
     // The page right above the bar is read while it is the page: not while
     // the bar is away, nor under the menu's scrim or the receded address
     // card. A private page's pixels never reach the bar.
-    val glowReads = barVisible && !session.isPrivate && !state.menuExpanded && !state.isAddressFocused
+    val glowReads = chromeShown && !session.isPrivate && !state.menuExpanded && !state.isAddressFocused
     LaunchedEffect(glowReads, session.isPrivate) {
         glowSampler.enabled = glowReads
         if (session.isPrivate) barGlow.set(null)
@@ -1759,13 +1767,18 @@ private fun BrowserPageScreen(
     }
 
     val navigationBarInset = dockNavigationInset()
-    val reservedHeight = collapsedBarHeight(hidesTopBar) + barBottomGap(navigationBarInset)
+    val reservedHeight = if (barMinimized) {
+        minimizedBarHeight() + barBottomGap(navigationBarInset)
+    } else {
+        collapsedBarHeight(hidesTopBar) + barBottomGap(navigationBarInset)
+    }
     val reservedBottom by animateDpAsState(
-        targetValue = if (barVisible) reservedHeight else 0.dp,
+        targetValue = if (chromeShown) reservedHeight else 0.dp,
         // When the bar tucks away the page must take the space in one step.
         // Animating it made the web view grow in slices, with a band of empty
-        // bar background left over below it the whole time.
-        animationSpec = if (barVisible) tween(durationMillis = 180) else snap(),
+        // bar background left over below it the whole time. Into and out of
+        // the pill the ground shrinks with the bar, on the bar's own spring.
+        animationSpec = if (chromeShown) MaterialTheme.motionScheme.defaultSpatialSpec() else snap(),
         label = "barReserve",
     )
 
@@ -1889,17 +1902,16 @@ private fun BrowserPageScreen(
     // Behind the page: the tab switcher's fog while a new page is still
     // empty, and while a loaded page steps back for the address. Otherwise it
     // is fully transparent and the page's own plate shows.
-    // Where the bar's controls and the page pane begin in the window: the
-    // receded card ends above the address panel.
-    var controlsTopPx by remember { mutableFloatStateOf(Float.NaN) }
-    var paneTopPx by remember { mutableFloatStateOf(0f) }
     val recededBackdrop = Modifier
-        .nebelwaldBackground(alpha = { if (showsEmptyPage) 1f else recede })
-        // The page steps back into the dark: the backdrop, status bar
-        // included, goes down a few steps so the card and the address panel
-        // both stand off it.
+        .nebelwaldBackground(alpha = { if (showsEmptyPage) 1f else 0f })
+        // The page steps back into the dark: one flat ground behind the card,
+        // status bar included, so the area above the card, beside it and
+        // beside the address panel are all the same colour.
         .drawBehind {
-            if (recede > 0f) drawRect(Color.Black, alpha = recededBackdropScrim(chromeIsDark) * recede)
+            if (recede > 0f) {
+                drawRect(Nebelwald.base(chromeIsDark), alpha = recede)
+                drawRect(Color.Black, alpha = recededBackdropScrim(chromeIsDark) * recede)
+            }
         }
 
     Surface(
@@ -1941,8 +1953,8 @@ private fun BrowserPageScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .onSizeChanged { paneWidth = it.width }
-                    .onGloballyPositioned { paneTopPx = it.boundsInWindow().top }
-                    .clipToBounds(),
+                    // The receded card runs on below the pane.
+                    .then(if (recede > 0f) Modifier else Modifier.clipToBounds()),
             ) {
                 // While the address is edited the page steps back: a dimmed
                 // card with round corners, the app's own background behind it.
@@ -1962,30 +1974,20 @@ private fun BrowserPageScreen(
                                 }
                                 translationY = 6.dp.toPx() * recede
                             }
-                            // The card ends above the address panel, with
-                            // round corners at its foot too, however high the
-                            // keyboard has lifted the panel.
-                            val corner = 40.dp.toPx() * recede
-                            val panelTop = controlsTopPx - RecededPanelInset.toPx()
-                            val footLimit = if (recede > 0f && !controlsTopPx.isNaN() && scaleY > 0f) {
-                                ((panelTop - paneTopPx - translationY) / scaleY)
-                                    .coerceIn(corner * 2f, size.height)
-                            } else {
-                                size.height
+                        }
+                        // The page ends where the bar begins; while it stands
+                        // back its plate runs on below it, behind the address
+                        // panel and off the screen, so the card never shows a
+                        // bottom edge.
+                        .drawBehind {
+                            if (recede > 0f) {
+                                val plate = Rect(0f, size.height - 1f, size.width, size.height * 2f)
+                                drawRect(livePageColor(), plate.topLeft, plate.size)
+                                drawRect(Color.Black.copy(alpha = RecededCardDim * recede), plate.topLeft, plate.size)
                             }
-                            // Eases from the full height into the fitted one.
-                            val foot = size.height - (size.height - footLimit) * recede
-                            shape = object : Shape {
-                                override fun createOutline(
-                                    size: Size,
-                                    layoutDirection: LayoutDirection,
-                                    density: Density,
-                                ) = Outline.Rounded(
-                                    RoundRect(0f, 0f, size.width, foot, CornerRadius(corner)),
-                                )
-                            }
-                            clip = recede > 0f
-                        },
+                        }
+                        // Round corners at the top only.
+                        .clip(RoundedCornerShape(topStart = 40.dp * recede, topEnd = 40.dp * recede)),
                 ) {
                     PageStack(
                         pages = pages,
@@ -2261,7 +2263,7 @@ private fun BrowserPageScreen(
             }
 
             AnimatedVisibility(
-                visible = barVisible,
+                visible = chromeShown,
                 enter = slideInVertically(initialOffsetY = { it }),
                 exit = slideOutVertically(targetOffsetY = { it }),
                 modifier = Modifier
@@ -2274,6 +2276,11 @@ private fun BrowserPageScreen(
                 ZenTheme(darkTheme = chromeIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
                     CompositionLocalProvider(LocalBarGlow provides barGlow) {
                     MiniBrowserBar(
+                        minimized = barMinimized,
+                        onExpand = {
+                            barHidden = false
+                            scroll.downRun = 0
+                        },
                         state = state,
                         viewModel = viewModel,
                         signedIn = signedIn,
@@ -2441,10 +2448,7 @@ private fun BrowserPageScreen(
                             }
                         },
                         barColor = barColor,
-                        onControlsTop = { top ->
-                            glowSampler.setControlsTop(top)
-                            controlsTopPx = top
-                        },
+                        onControlsTop = glowSampler::setControlsTop,
                     )
                     }
                 }
@@ -3363,9 +3367,6 @@ internal fun shareUrl(context: Context, url: String, title: String) {
     }
     runCatching { context.startActivity(Intent.createChooser(intent, null)) }
 }
-
-/** From the controls' top up to the address panel's edge, plus a gap. */
-private val RecededPanelInset = 14.dp + 12.dp
 
 /** How dark the page card goes while it stands back for the address. */
 private const val RecededCardDim = 0.42f

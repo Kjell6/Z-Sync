@@ -31,18 +31,19 @@ enum MiniBrowserChromeMetrics {
     static let overviewDockLift: CGFloat = 16
     /// The pill the address bar shrinks into while the page scrolls down
     /// (two-row layout only): just the domain, small, as in Safari.
-    static let minimizedBarHeight: CGFloat = 30
+    static let minimizedBarHeight: CGFloat = 36
     /// Air on each side of the domain inside that pill.
-    static let minimizedBarPadding: CGFloat = 14
+    static let minimizedBarPadding: CGFloat = 16
     /// How far the pill's touch area reaches past its glass on each side
-    /// (three quarters of it above and below): 30pt of pill becomes a 54pt
+    /// (three quarters of it above and below): 36pt of pill becomes a 60pt
     /// target.
     static let minimizedHitOutset: CGFloat = 16
 
     /// The minimized pill sits lower than the full chrome, just above the
-    /// home indicator.
+    /// home indicator: it reaches into the safe area, leaving the indicator
+    /// its own strip.
     static func minimizedBottomPadding(safeBottom: CGFloat) -> CGFloat {
-        max(10, safeBottom - 16)
+        max(10, safeBottom - 17)
     }
 
     /// The widest the chrome gets. Wider than any iPhone, narrower than the

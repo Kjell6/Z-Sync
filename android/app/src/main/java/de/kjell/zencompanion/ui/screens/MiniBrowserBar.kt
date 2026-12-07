@@ -1,5 +1,9 @@
 package de.kjell.zencompanion.ui.screens
 
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -296,6 +300,13 @@ internal fun MiniBrowserBar(
      */
     isPrivate: Boolean? = null,
     onTogglePrivate: () -> Unit = {},
+    /**
+     * Scrolled away in standard mode: the dock folds down and the address bar
+     * shrinks into a small pill with the domain, low on the screen. A tap on
+     * the pill calls [onExpand].
+     */
+    minimized: Boolean = false,
+    onExpand: () -> Unit = {},
     /** The page's answers: a private page's never reach the phone's. */
     permissions: SitePermissionStore = SitePermissions,
     /** The page's translation rules: a private page's never reach the phone's. */
@@ -349,6 +360,15 @@ internal fun MiniBrowserBar(
             blockingSettings.isOn(BlockCategory.TRACKERS, blockingHost))
 
     val motion = MaterialTheme.motionScheme
+    // 0 with the full bar, 1 with the pill. One spring drives the pill's
+    // size, the label's scale, the glyphs' fade and the dock folding away, so
+    // they move as one piece and a tap halfway turns it around smoothly.
+    val miniProgress = remember { Animatable(if (minimized) 1f else 0f) }
+    val miniSpec = if (rememberReducedMotion()) snap() else motion.defaultSpatialSpec<Float>()
+    LaunchedEffect(minimized) { miniProgress.animateTo(if (minimized) 1f else 0f, miniSpec) }
+    val mini = { miniProgress.value }
+    val dockGone by remember { derivedStateOf { miniProgress.value >= 0.999f } }
+    val barFull by remember { derivedStateOf { miniProgress.value <= 0.001f } }
     // The suggestions and the bar sit on one sheet that is up for as long as
     // the address is edited: it runs from edge to edge and on under the
     // keyboard, so the keys sit in it like in a system sheet instead of the
@@ -430,18 +450,6 @@ internal fun MiniBrowserBar(
             .drawBehind {
                 if (sheetAlpha <= 0f) return@drawBehind
                 val top = -SuggestionSheetTopInset.toPx()
-                val shadow = SuggestionSheetShadow.toPx()
-                // A soft shadow above the edge: the sheet lifts off the page.
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0f),
-                        1f to Color.Black.copy(alpha = 0.16f * sheetAlpha),
-                        startY = top - shadow,
-                        endY = top,
-                    ),
-                    topLeft = Offset(0f, top - shadow),
-                    size = Size(size.width, shadow),
-                )
                 // Down past the bar and off the screen: the sheet never shows
                 // a bottom edge.
                 drawRoundRect(
@@ -596,7 +604,7 @@ internal fun MiniBrowserBar(
                             onTogglePrivate = onTogglePrivate,
                         )
                     } else {
-                        SwipeableNavBar(swipe = swipe) {
+                        SwipeableNavBar(swipe = swipe, peeks = barFull, swipes = !minimized) {
                             NavBar(
                                 canGoBack = state.canGoBack || canReturnToOpener,
                                 canGoForward = state.canGoForward,
@@ -617,6 +625,9 @@ internal fun MiniBrowserBar(
                                 },
                                 onBeginAddressEdit = onBeginAddressEdit,
                                 barColor = barColor,
+                                mini = mini,
+                                minimized = minimized,
+                                onExpand = onExpand,
                             )
                         }
                     }
@@ -640,16 +651,26 @@ internal fun MiniBrowserBar(
                     // The dock stands as high as the overview's (a row gap over the
                     // bottom gap), and `collapsedBarHeight` reserves exactly this:
                     // any more and the controls would ride up over the page.
-                    val resting = (DockSide + RowGap + barBottomGap(navigationInset)).roundToPx()
+                    val full = (DockSide + RowGap + barBottomGap(navigationInset)).roundToPx()
+                    // Under the pill only the bottom gap stays, a little
+                    // lower still: the pill sits just above the handle.
+                    val folded = miniBottomGap(navigationInset).roundToPx()
+                    val resting = (full + (folded - full) * mini()).roundToInt()
                     val lifted = if (ridesKeyboard) keyboard.getBottom(this) else 0
                     val height = if (lifted > 0) maxOf(resting - lifted, 8.dp.roundToPx()) else resting
                     layout(constraints.maxWidth, height) { placeable.place(0, 0) }
                 },
             ) {
-                if (dockAlpha > 0f) {
+                if (dockAlpha > 0f && !dockGone) {
                     val dock: @Composable () -> Unit = {
                         Dock(
-                            modifier = Modifier.graphicsLayer { alpha = dockAlpha },
+                            modifier = Modifier.graphicsLayer {
+                                // Fades out in the first part of the fold, and
+                                // sinks a little as it goes.
+                                val fold = mini()
+                                alpha = dockAlpha * (1f - fold * 1.6f).coerceIn(0f, 1f)
+                                translationY = DockSide.toPx() * 0.35f * fold
+                            },
                             ink = zen.ink,
                             pageCount = pageCount,
                             onOpenPages = onOpenPages,
@@ -736,8 +757,6 @@ private val SuggestionSheetCornerOpen = 44.dp
 private val SuggestionSheetTopInset = 14.dp
 /** How far the sheet runs on below the bar: past the keyboard, off the screen. */
 private val SuggestionSheetRunout = 700.dp
-/** Reach of the soft shadow above the sheet's edge. */
-private val SuggestionSheetShadow = 18.dp
 
 /**
  * A pane in the bar: the glass the dock buttons wear too, with no shadow.
@@ -760,6 +779,13 @@ internal fun pageBottomBand(navigationInset: Dp, minimal: Boolean = false): Dp =
  * Height of the browser's chrome at rest, without the air below the dock: the
  * upper row and its gap normally, the dock alone in minimal mode.
  */
+/** The page's room under the pill: the pill and a row gap above the bottom gap. */
+internal fun minimizedBarHeight(): Dp = TopGap + MiniPillHeight + RowGap - MiniDrop
+
+/** Under the pill: the bottom gap, [MiniDrop] lower. */
+private fun miniBottomGap(navigationInset: Dp): Dp =
+    (barBottomGap(navigationInset) - MiniDrop).coerceAtLeast(0.dp)
+
 internal fun collapsedBarHeight(minimal: Boolean): Dp =
     if (minimal) TopGap + DockSide + RowGap else TopGap + BarHeight + RowGap + DockSide + RowGap
 
@@ -847,7 +873,16 @@ internal data class PeekBar(
 
 /** The bars beside this one wait off the edges and follow the finger. */
 @Composable
-private fun SwipeableNavBar(swipe: PageSwipe, bar: @Composable () -> Unit) {
+private fun SwipeableNavBar(
+    swipe: PageSwipe,
+    /** Only the full bar swipes between pages; the pill and the way to it
+     *  carry no neighbours, which would hold the row at the full height. */
+    peeks: Boolean = true,
+    /** False for the pill: the row is as wide as the screen, and the page
+     *  beside the pill must keep its touches (a banner's buttons). */
+    swipes: Boolean = true,
+    bar: @Composable () -> Unit,
+) {
     val current by rememberUpdatedState(swipe)
     var barWidth by remember { mutableIntStateOf(0) }
     val gap = with(LocalDensity.current) { BarPeekGap.toPx() }
@@ -858,9 +893,10 @@ private fun SwipeableNavBar(swipe: PageSwipe, bar: @Composable () -> Unit) {
     SwipeTouchArea(
         swipe = swipe,
         allowsUp = true,
+        enabled = swipes,
         modifier = Modifier.onSizeChanged { barWidth = it.width },
     ) {
-        swipe.previous?.let { peek ->
+        if (peeks) swipe.previous?.let { peek ->
             PeekNavBar(
                 peek,
                 Modifier.graphicsLayer {
@@ -869,7 +905,7 @@ private fun SwipeableNavBar(swipe: PageSwipe, bar: @Composable () -> Unit) {
                 },
             )
         }
-        swipe.next?.let { peek ->
+        if (peeks) swipe.next?.let { peek ->
             if (peek.url == null) {
                 NewPagePill(
                     width = { (-barOffset() - gap).coerceAtLeast(0f) },
@@ -901,6 +937,7 @@ private fun SwipeTouchArea(
     swipe: PageSwipe,
     allowsUp: Boolean,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val current by rememberUpdatedState(swipe)
@@ -914,7 +951,7 @@ private fun SwipeTouchArea(
             .fillMaxWidth()
             .onSizeChanged { width = it.width }
             .onGloballyPositioned { coordinates[0] = it }
-            .pointerInput(allowsUp) {
+            .then(if (!enabled) Modifier else Modifier.pointerInput(allowsUp) {
                 fun inWindow(position: Offset): Offset =
                     coordinates[0]?.takeIf { it.isAttached }?.localToRoot(position) ?: position
                 awaitEachGesture {
@@ -969,7 +1006,7 @@ private fun SwipeTouchArea(
                         }
                     }
                 }
-            },
+            }),
     ) {
         content()
     }
@@ -1079,8 +1116,19 @@ private fun NavBar(
     onBeginAddressEdit: () -> Unit,
     barColor: Color,
     modifier: Modifier = Modifier,
+    /** 0 for the full bar, 1 for the pill (see `MiniBrowserBar`). Read while laying out. */
+    mini: () -> Float = { 0f },
+    minimized: Boolean = false,
+    onExpand: () -> Unit = {},
 ) {
     val zen = LocalZenColors.current
+    // The pill's width follows the domain, at the pill's text size.
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.titleMedium
+    val domain = if (effectiveUrl.isNotEmpty()) addressDisplay(effectiveUrl) else ""
+    val labelWidth = remember(domain, labelStyle) {
+        measurer.measure(domain, labelStyle, softWrap = false, maxLines = 1).size.width
+    }
     // However the load ends, the fill first reaches the end of the bar and
     // only then fades away.
     val fillWidth = remember { Animatable(0f) }
@@ -1099,11 +1147,39 @@ private fun NavBar(
             fillWidth.snapTo(0f)
         }
     }
+    // The full bar is laid out at its own size under the pill and clipped to
+    // it: the pane morphs between the two, the controls inside stay put.
+    val full = remember { IntArray(2) }
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .layout { measurable, constraints ->
+                val p = mini()
+                val fullW = constraints.maxWidth
+                val fullH = BarHeight.roundToPx()
+                full[0] = fullW
+                full[1] = fullH
+                val pillW = (labelWidth * MiniTextScale + 2 * MiniPillPadding.toPx())
+                    .roundToInt()
+                    .coerceIn(MiniPillHeight.roundToPx() * 2, fullW)
+                val w = (fullW + (pillW - fullW) * p).roundToInt()
+                val h = (fullH + (MiniPillHeight.roundToPx() - fullH) * p).roundToInt()
+                val placeable = measurable.measure(Constraints.fixed(w, h))
+                layout(fullW, h) { placeable.place((fullW - w) / 2, 0) }
+            }
             .pane(DockShape, barColor),
     ) {
+        Box(
+            Modifier.layout { measurable, constraints ->
+                val placeable = measurable.measure(Constraints.fixed(full[0], full[1]))
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    placeable.place(
+                        (constraints.maxWidth - full[0]) / 2,
+                        (constraints.maxHeight - full[1]) / 2,
+                    )
+                }
+            },
+        ) {
         // Loading: a plain line with round ends along the bar's foot. Only
         // composed while it shows.
         if (fillAlpha.value > 0f) {
@@ -1136,9 +1212,26 @@ private fun NavBar(
             onHardReload = onHardReload,
             onReloadWithoutBlocking = onReloadWithoutBlocking,
             onBeginAddressEdit = onBeginAddressEdit,
+            mini = mini,
         )
+        }
+        // The pill is one button: a tap anywhere on it brings the bar back.
+        if (minimized) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .pointerInput(Unit) { detectTapGestures { onExpand() } },
+            )
+        }
     }
 }
+
+/** The pill: as tall as iOS's, the domain at 13 of the bar's 16. */
+private val MiniPillHeight = 36.dp
+private val MiniPillPadding = 16.dp
+/** How much lower the pill sits than the dock it replaces. */
+private val MiniDrop = 6.dp
+private const val MiniTextScale = 13f / 16f
 
 /**
  * The upper row's controls on their own: back and forward where they lead,
@@ -1161,6 +1254,8 @@ private fun NavControls(
     onReloadWithoutBlocking: (() -> Unit)? = null,
     onBeginAddressEdit: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Toward the pill: the glyphs fade, the domain shrinks. Read while drawing. */
+    mini: () -> Float = { 0f },
 ) {
     val zen = LocalZenColors.current
     // The row is at least the bar's own height, and taller when the domain's
@@ -1172,6 +1267,7 @@ private fun NavControls(
         Row(
             modifier = Modifier
                 .matchParentSize()
+                .graphicsLayer { alpha = (1f - mini() * 2f).coerceIn(0f, 1f) }
                 .padding(horizontal = BarPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1255,7 +1351,12 @@ private fun NavControls(
             // of its top and bottom.
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = BarHeight),
+                .heightIn(min = BarHeight)
+                .graphicsLayer {
+                    val scale = 1f - (1f - MiniTextScale) * mini()
+                    scaleX = scale
+                    scaleY = scale
+                },
         )
     }
 }

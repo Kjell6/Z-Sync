@@ -14,14 +14,14 @@ import org.junit.Test
 class MinimalChromeTests {
     @Test
     fun theFullChromeIsTwoRows() {
-        // TopGap 6 + BarHeight 40 + BetweenRows 4 + PageDockSide 40 + RowGap 8 under the dock.
-        assertEquals(98.dp, collapsedBarHeight(minimal = false))
+        // TopGap 6 + BarHeight 36 + BetweenRows 4 + PageDockSide 42 + RowGap 8 under the dock.
+        assertEquals(96.dp, collapsedBarHeight(minimal = false))
     }
 
     @Test
     fun minimalChromeIsTheDockAndItsTopGap() {
-        // The upper row and its gap are gone: TopGap 6 + PageDockSide 40 + RowGap 8.
-        assertEquals(54.dp, collapsedBarHeight(minimal = true))
+        // The upper row and its gap are gone: TopGap 6 + PageDockSide 42 + RowGap 8.
+        assertEquals(56.dp, collapsedBarHeight(minimal = true))
     }
 
     @Test

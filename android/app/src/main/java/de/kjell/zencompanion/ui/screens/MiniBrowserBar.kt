@@ -202,8 +202,8 @@ private val DockShape = CircleShape
 /** The page's rows: slimmer than iOS's 44 and M3's 48dp touch target. Compose
  *  still answers a finger within 48dp of a smaller button, so only the look
  *  shrinks and the bar takes less of the page. */
-private val BarHeight = 40.dp
-private val PageDockSide = 40.dp
+private val BarHeight = 36.dp
+private val PageDockSide = 42.dp
 /** The overview's buttons keep the full 48, as iOS's overview dock does. */
 private val DockSide = 48.dp
 private val CloseWidth = 88.dp

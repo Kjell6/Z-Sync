@@ -820,9 +820,9 @@ fun MiniBrowserScreen(
             showOverview = false
             excludedCardId = null
             // Only now: the keyboard would stop the move dead in the middle.
+            // A blank page's bar is its field from the first frame on, so the
+            // chrome can come at once.
             arriving.viewModel.beginAddressEdit()
-            // The bar turns into the field first, out of sight.
-            delay(BarMorphMs.toLong())
             chromeAlpha.animateTo(1f, tween(200))
         }
     }
@@ -1424,6 +1424,14 @@ private fun BrowserPageScreen(
         onDispose { viewModel.commitPendingPinSave() }
     }
 
+    // A page that slid in blank is in its search from its first frame: the
+    // bar it would have for a moment before is never seen.
+    fun arrivesInSearch(arriving: PageSession) {
+        if (!arriving.opensWithSearch) return
+        arriving.opensWithSearch = false
+        arriving.viewModel.beginAddressEdit()
+    }
+
     // A new page goes straight into the address field.
     LaunchedEffect(session.id) {
         if (session.opensWithSearch) {
@@ -1857,7 +1865,7 @@ private fun BrowserPageScreen(
                         // A new page has yet to be composed. The old one only
                         // comes off the swipe once it has taken over, its color
                         // included, or it is back on screen for a moment.
-                        val arriving = pages.open(null).id
+                        val arriving = pages.open(null).also(::arrivesInSearch).id
                         while (shownSession.id != arriving) withFrameNanos { }
                         withFrameNanos { }
                     }
@@ -1888,7 +1896,7 @@ private fun BrowserPageScreen(
                     pageSwipe.animateTo(-(paneWidth + pageGapPx), PageSpring)
                 }
                 colorJumps = true
-                val arriving = pages.open(null).id
+                val arriving = pages.open(null).also(::arrivesInSearch).id
                 while (shownSession.id != arriving) withFrameNanos { }
                 withFrameNanos { }
                 pageSwipe.snap(0f)

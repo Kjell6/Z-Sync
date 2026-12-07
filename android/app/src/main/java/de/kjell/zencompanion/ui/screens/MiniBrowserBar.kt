@@ -514,9 +514,9 @@ internal fun MiniBrowserBar(
         }
 
         // Part of the address editing state, on the same sheet as the bar: the
-        // list grows up out of it and goes away with the field. It keeps each
-        // row's identity, so an answer that arrives only adds rows to what is
-        // already on screen.
+        // list grows up out of it and goes away with the field. Its rows stay
+        // in place while their text changes, so an answer that arrives only
+        // adds rows to what is already on screen.
         val suggestionMs = if (rememberReducedMotion()) 0 else SuggestionMs
         AnimatedVisibility(
             visible = state.isAddressFocused && state.suggestionRows.isNotEmpty(),
@@ -604,10 +604,18 @@ internal fun MiniBrowserBar(
             ) {
                 // The row gap goes and comes with the row, so the hidden row
                 // leaves no gap above the dock.
+                // A blank page has no address to morph from: its field comes
+                // in with the sheet in one fade, and the empty bar it replaces
+                // is never seen on the way.
+                val blank = effectiveUrl.isEmpty()
                 Crossfade(
                     targetState = state.isAddressFocused,
-                    animationSpec = tween(BarMorphMs),
-                    modifier = Modifier.padding(bottom = BetweenRows),
+                    animationSpec = if (blank) snap() else tween(BarMorphMs),
+                    modifier = Modifier
+                        .padding(bottom = BetweenRows)
+                        .graphicsLayer {
+                            alpha = if (blank && state.isAddressFocused) sheetAlpha else 1f
+                        },
                     label = "addressBar",
                 ) { composing ->
                     if (composing) {
@@ -1876,9 +1884,9 @@ private fun dockButtonColors() = IconButtonDefaults.filledTonalIconButtonColors(
  * The address list on the sheet the bar sits on: only the rows, in the app's
  * own row metrics.
  *
- * One list, keyed by what each row says: the model puts the pages from the
- * history first and appends the engine's phrases, so a row that stays is not
- * rebuilt when an answer changes the rows around it.
+ * One list, keyed by each row's place: the model puts the pages from the
+ * history first and appends the engine's phrases, and each keystroke only
+ * rewrites the text in rows already on screen.
  */
 @Composable
 private fun SuggestionPanel(
@@ -1901,7 +1909,10 @@ private fun SuggestionPanel(
             .padding(top = 4.dp, bottom = 4.dp),
     ) {
         rows.forEachIndexed { index, row ->
-            key(row.id) {
+            // Keyed by place, not by text: a new letter rewrites the rows
+            // where they stand instead of one list fading out and another in.
+            // Only a row the list did not have before fades in.
+            key(index) {
                 SuggestionRowFade(tween(motionMs)) {
                     SuggestionRow(
                         row = row,

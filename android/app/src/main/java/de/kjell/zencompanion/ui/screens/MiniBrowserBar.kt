@@ -537,7 +537,7 @@ internal fun MiniBrowserBar(
                     .widthIn(max = ZenLayout.MaxContentWidth + 32.dp)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 6.dp),
+                    .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 14.dp),
             )
         }
         AnimatedVisibility(

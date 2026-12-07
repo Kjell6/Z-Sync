@@ -619,7 +619,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
         )
         .padding(.horizontal, 2)
         .padding(.top, 4)
-        .padding(.bottom, 6)
+        .padding(.bottom, 14)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("essentials.title"))
     }

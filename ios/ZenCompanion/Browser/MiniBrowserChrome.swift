@@ -159,11 +159,19 @@ enum BrowserChromeGestures {
     static let minimumDistance: CGFloat = 10
     /// Sideways needs to lead clearly, or a slightly slanted tap becomes a swipe.
     static let sidewaysRatio: CGFloat = 1.2
-    /// The menu sheet's row stands in for the top bar but the page cannot
-    /// follow a pull under the sheet: how far up it has to be pulled before
-    /// the pages open, and how fast a shorter throw upwards has to be.
-    static let sheetPullDistance: CGFloat = 32
+    /// The menu sheet's row can be pulled up to the pages: how far the finger
+    /// has to go before letting go opens them, how fast a shorter throw has to
+    /// be, and how far the row itself rises at most as it follows.
+    static let sheetPullDistance: CGFloat = 56
     static let sheetPullVelocity: CGFloat = 350
+    static let sheetPullMaxLift: CGFloat = 64
+
+    /// The row follows the finger less and less the further it goes, like a
+    /// rubber band, so it rises but never runs off with the finger.
+    static func sheetLift(for translation: CGFloat) -> CGFloat {
+        let pulled = max(0, -translation)
+        return sheetPullMaxLift * (1 - exp(-pulled / sheetPullMaxLift))
+    }
 
     static func classify(_ translation: CGSize, allowsUp: Bool) -> BrowserChromeDrag {
         let width = abs(translation.width)
@@ -294,13 +302,17 @@ struct MiniBrowserChrome<NavBar: View>: View {
     @State private var dockSwipeLetGo = false
     /// The dock's width: the threshold for a committed swipe.
     @State private var dockWidth: CGFloat = 0
-    /// The menu sheet's navigation row reads a finger like the top bar: a
-    /// sideways swipe under way on it, and a pull up that opened the pages.
-    @State private var sheetBarSwiping = false
-    @State private var sheetBarDirection: CGFloat = 1
-    @State private var sheetBarPulled = false
-    @GestureState private var sheetBarFingerDown = false
-    @State private var sheetBarLetGo = false
+    /// The menu sheet's navigation row can be pulled up to the pages. How
+    /// far it has risen under the finger; it springs back by itself when the
+    /// finger goes, however the drag ends.
+    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.3, dampingFraction: 0.8)))
+    private var sheetBarLift: CGFloat = 0
+    /// The finger is dragging on the row, any way: the address under it must
+    /// not open when it lifts. A pull up is under way, and whether it has
+    /// passed the point where letting go opens the pages, for the tick.
+    @State private var sheetBarDragging = false
+    @State private var sheetBarPulling = false
+    @State private var sheetBarPassed = false
 
     private var controlSide: CGFloat {
         overviewShown ? MiniBrowserChromeMetrics.overviewDockHeight : MiniBrowserChromeMetrics.dockHeight
@@ -933,20 +945,12 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: MiniBrowserChromeMetrics.menuSheetNavSpacing) {
             menuNavigationRow
-                // The row stands in for the top bar, so it takes the bar's
-                // swipes too: sideways turns the page, upwards opens the pages.
+                // Grabbed and pulled up, the row rises with the finger the
+                // way the top bar does, and opens the pages when let go.
+                .scaleEffect(1 + 0.03 * sheetBarLift / BrowserChromeGestures.sheetPullMaxLift)
+                .offset(y: -sheetBarLift)
                 .contentShape(Rectangle())
                 .simultaneousGesture(sheetBarGesture)
-                .onChange(of: sheetBarFingerDown) { _, down in
-                    guard !down else {
-                        sheetBarLetGo = false
-                        return
-                    }
-                    // A system gesture took the finger: the page goes back.
-                    guard sheetBarSwiping, !sheetBarLetGo else { return }
-                    sheetBarSwiping = false
-                    onSwipeEnd(PageSwipeEnd(target: .stay, direction: sheetBarDirection, velocity: 0))
-                }
                 .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
         }
         .environment(\.menuCardRadius, MiniBrowserChromeMetrics.menuSheetCardRadius)
@@ -1023,93 +1027,58 @@ struct MiniBrowserChrome<NavBar: View>: View {
     private func runAfterMenuSheet() {
         // The sheet can go while a finger is still on its row, and then the
         // row's gesture never ends: nothing of it may outlive the sheet.
-        if sheetBarSwiping, !sheetBarLetGo {
-            onSwipeEnd(PageSwipeEnd(target: .stay, direction: sheetBarDirection, velocity: 0))
-        }
-        sheetBarSwiping = false
-        sheetBarPulled = false
+        sheetBarDragging = false
+        sheetBarPulling = false
+        sheetBarPassed = false
         let action = afterMenuSheet
         afterMenuSheet = nil
         action?()
     }
 
-    /// The top bar's gestures on the sheet's navigation row. Sideways the page
-    /// behind the sheet follows the finger, and the sheet goes down once the
-    /// swipe turns it. Upwards the sheet goes down and the page flies to the
-    /// overview, as a tap on the pages button would do it.
+    /// A pull up on the sheet's navigation row, the top bar's way to the
+    /// pages. The row rises under the finger; let go far enough up, or thrown
+    /// up, the sheet goes down and the page flies to the overview, as a tap on
+    /// the pages button would do it. Otherwise the row springs back. Sideways
+    /// means nothing here: the page switch stays with the bar and the dock.
     private var sheetBarGesture: some Gesture {
         DragGesture(minimumDistance: BrowserChromeGestures.minimumDistance, coordinateSpace: .global)
-            .updating($sheetBarFingerDown) { _, down, _ in down = true }
+            .updating($sheetBarLift) { value, lift, _ in
+                guard BrowserChromeGestures.classify(value.translation, allowsUp: true) == .up || lift > 0
+                else { return }
+                lift = BrowserChromeGestures.sheetLift(for: value.translation.height)
+            }
             .onChanged { value in
-                guard !sheetBarPulled else { return }
-                if !sheetBarSwiping {
-                    switch BrowserChromeGestures.classify(value.translation, allowsUp: true) {
-                    case .up:
-                        if -value.translation.height > BrowserChromeGestures.sheetPullDistance { openPagesFromSheetBar() }
-                        return
-                    case .sideways:
-                        sheetBarSwiping = true
-                        sheetBarDirection = value.translation.width < 0 ? -1 : 1
-                        onSwipeStart()
-                    case .none:
-                        return
-                    }
+                sheetBarDragging = true
+                if !sheetBarPulling {
+                    guard BrowserChromeGestures.classify(value.translation, allowsUp: true) == .up else { return }
+                    sheetBarPulling = true
                 }
-                let width = value.translation.width
-                sheetBarDirection = width < 0 ? -1 : 1
-                let neighbours = pages.neighbours
-                let hasTarget = width < 0
-                    ? neighbours.next != nil || offersNewPage
-                    : neighbours.previous != nil
-                // The page moves as one with the finger; the row does not move.
-                onSwipeMove(width * (hasTarget ? 1 : 0.2))
+                let passed = -value.translation.height > BrowserChromeGestures.sheetPullDistance
+                if passed != sheetBarPassed {
+                    sheetBarPassed = passed
+                    if passed { AppServices.haptics.selectionChanged() }
+                }
             }
             .onEnded { value in
                 defer {
+                    // A beat later: the row moved with the finger, so the
+                    // address button may still take this as a tap on itself.
                     DispatchQueue.main.async {
-                        sheetBarSwiping = false
-                        sheetBarPulled = false
+                        sheetBarDragging = false
+                        sheetBarPulling = false
+                        sheetBarPassed = false
                     }
                 }
-                guard sheetBarSwiping else {
-                    // A short throw upwards opens the pages as well.
-                    if !sheetBarPulled,
-                       BrowserChromeGestures.classify(value.translation, allowsUp: true) == .up,
-                       value.velocity.height < -BrowserChromeGestures.sheetPullVelocity {
-                        openPagesFromSheetBar()
-                    }
-                    return
-                }
-                sheetBarLetGo = true
-                let neighbours = pages.neighbours
-                let width = value.translation.width
-                let flung = value.predictedEndTranslation.width
-                let target: PageSwipeEnd.Target
-                switch width < 0 {
-                case true: target = neighbours.next.map { .page($0.id) } ?? (offersNewPage ? .newPage : .stay)
-                case false: target = neighbours.previous.map { .page($0.id) } ?? .stay
-                }
-                let span = menuNavigationWidth
-                let passedHalf = abs(width) > span * 0.5
-                let thrownThatWay = abs(flung) > span * 0.5 && (flung < 0) == (width < 0)
-                let turns = passedHalf || thrownThatWay ? target : .stay
-                // The sheet belongs to the page it was opened on: it goes down
-                // while the next page slides in.
-                if turns != .stay { model.collapseMenu() }
-                onSwipeEnd(PageSwipeEnd(
-                    target: turns,
-                    direction: width < 0 ? -1 : 1,
-                    velocity: value.velocity.width
-                ))
+                guard sheetBarPulling else { return }
+                let far = -value.translation.height > BrowserChromeGestures.sheetPullDistance
+                let thrown = value.velocity.height < -BrowserChromeGestures.sheetPullVelocity
+                // Pulled back down before letting go keeps the menu.
+                guard far || thrown, value.velocity.height < BrowserChromeGestures.sheetPullVelocity
+                else { return }
+                // Opening the overview closes the menu, so the sheet goes down
+                // while the page flies to its card: one move, not two in a row.
+                onOpenPages()
             }
-    }
-
-    private func openPagesFromSheetBar() {
-        guard !sheetBarPulled else { return }
-        sheetBarPulled = true
-        // Opening the overview closes the menu, so the sheet goes down while
-        // the page flies to its card: one move, not two in a row.
-        onOpenPages()
     }
 
     /// The page menu's last row in minimal mode: the same navigation row the
@@ -1143,7 +1112,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 withAnimation(motion) { model.collapseMenu() }
             },
             onAddress: {
-                guard !sheetBarSwiping, !sheetBarPulled else { return }
+                guard !sheetBarDragging else { return }
                 guard MiniBrowserChromeMetrics.menuInSheet, model.menuExpanded else {
                     closeMenu(then: onBeginAddressEdit)
                     return

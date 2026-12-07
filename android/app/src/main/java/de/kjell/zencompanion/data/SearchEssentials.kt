@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URI
 import java.util.UUID
 
 /** Where the essentials in the search layer come from. */
@@ -35,7 +34,7 @@ data class CustomEssential(
 ) {
     /** The page's name, or its host when the page had none. */
     val displayTitle: String
-        get() = title.trim().ifEmpty { runCatching { URI(url).host }.getOrNull() ?: url }
+        get() = title.trim().ifEmpty { SearchEssentialsStore.hostOf(url).ifEmpty { url } }
 }
 
 /**
@@ -54,7 +53,7 @@ data class SearchEssential(
     /** The first letter of the name (or the host), for a tile with no icon. */
     val initial: String
         get() {
-            val host = runCatching { java.net.URI(url).host }.getOrNull().orEmpty().removePrefix("www.")
+            val host = SearchEssentialsStore.hostOf(url).removePrefix("www.")
             // A name that is only the address starts at the site, not at "www.".
             val source = title.trim().removePrefix("www.").ifEmpty { host }
             return source.firstOrNull()?.uppercase() ?: "?"
@@ -124,11 +123,14 @@ data class SearchEssentialsState(
 
     /** Zen's essentials for the chosen container, or the one shared set. */
     fun zenTabs(snapshot: ZenSpaces.ZenSnapshot): List<ZenSpaces.ZenTab> {
-        val first = snapshot.spaces.firstOrNull() ?: return snapshot.essentialsWithoutSpaces()
+        // A space without a container stands in where none fits, as on iOS:
+        // shared, that is every bucket; per container, the default bucket and
+        // the ones no space uses.
+        val first = snapshot.spaces.firstOrNull() ?: return snapshot.essentialsFor(FallbackSpace)
         if (!snapshot.isContainerSpecific) return snapshot.essentialsFor(first)
         val key = resolvedContainer(snapshot)
         val space = if (key == ZenEssentialsContainer.DEFAULT_KEY) {
-            snapshot.spaces.firstOrNull { it.containerGuid.isNullOrEmpty() }
+            snapshot.spaces.firstOrNull { it.containerGuid.isNullOrEmpty() } ?: FallbackSpace
         } else {
             snapshot.spaces.firstOrNull { it.containerGuid == key }
         }
@@ -149,9 +151,15 @@ data class SearchEssentialsState(
     val isFull: Boolean get() = custom.size >= SearchEssentialsStore.CUSTOM_LIMIT
 }
 
-/** No spaces at all: the default bucket is all there is to show. */
-private fun ZenSpaces.ZenSnapshot.essentialsWithoutSpaces(): List<ZenSpaces.ZenTab> =
-    essentials[ZenEssentialsContainer.DEFAULT_KEY].orEmpty()
+/** A space in no container, for the essentials where no real space fits. */
+private val FallbackSpace = ZenSpaces.ZenSpace(
+    id = ZenEssentialsContainer.DEFAULT_KEY,
+    name = "",
+    icon = null,
+    containerGuid = null,
+    theme = null,
+    pinned = emptyList(),
+)
 
 /**
  * The essentials row in the search layer: whether it shows, where its tiles
@@ -211,7 +219,7 @@ object SearchEssentialsStore {
      */
     fun addCustom(context: Context, url: String, title: String): Boolean {
         load(context)
-        val scheme = runCatching { URI(url).scheme }.getOrNull()?.lowercase()
+        val scheme = url.substringBefore("://", "").lowercase()
         val current = _state.value
         if ((scheme != "http" && scheme != "https") || current.isFull || current.containsCustom(url)) return false
         updateCustom(context) { it + CustomEssential(url = url, title = title) }
@@ -290,13 +298,23 @@ object SearchEssentialsStore {
      * scheme, a leading "www.", a trailing slash or the fragment.
      */
     fun matchKey(raw: String): String {
-        val uri = runCatching { URI(raw) }.getOrNull() ?: return raw.lowercase()
-        val host = (uri.host ?: "").lowercase().removePrefix("www.")
-        val port = if (uri.port > 0) ":${uri.port}" else ""
-        val path = uri.rawPath.orEmpty()
-        val query = uri.rawQuery?.let { "?$it" }.orEmpty()
-        return "$host$port$path$query".trimEnd('/').lowercase()
+        // By hand rather than through java.net.URI, which refuses characters
+        // a WebView leaves unescaped (| { } in a query) and has no host for
+        // names with an underscore.
+        val rest = raw.substringAfter("://", raw).substringBefore('#')
+        val authorityEnd = rest.indexOfAny(charArrayOf('/', '?')).let { if (it < 0) rest.length else it }
+        val authority = rest.substring(0, authorityEnd).substringAfterLast('@').lowercase().removePrefix("www.")
+        return (authority + rest.substring(authorityEnd)).trimEnd('/').lowercase()
     }
+
+    /** The address's host, or "" when it has none. */
+    fun hostOf(url: String): String =
+        url.substringAfter("://", "")
+            .substringBefore('#')
+            .let { rest -> rest.substring(0, rest.indexOfAny(charArrayOf('/', '?')).let { if (it < 0) rest.length else it }) }
+            .substringAfterLast('@')
+            .substringBefore(':')
+            .lowercase()
 
     private fun encode(list: List<CustomEssential>): String = JSONArray().apply {
         list.forEach { put(JSONObject().put("id", it.id).put("url", it.url).put("title", it.title)) }

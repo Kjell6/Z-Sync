@@ -331,7 +331,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
     private var addressUntyped: Bool {
         let text = model.addressText.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return true }
-        return text == model.pageURL?.absoluteString || text == model.failedURL?.absoluteString
+        // The editor opens on the effective address (see
+        // `prepareAddressForEditing`); the page's own one counts as well.
+        return text == model.effectiveURL?.absoluteString
+            || text == model.pageURL?.absoluteString
+            || text == model.failedURL?.absoluteString
     }
 
     /// The essentials store, read here so the menu's tile and the search

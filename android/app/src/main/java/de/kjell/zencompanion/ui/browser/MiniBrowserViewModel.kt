@@ -154,6 +154,8 @@ class MiniBrowserViewModel(
         val canGoForward: Boolean = false,
         val siteThemeColor: Color? = null,
         val isAddressFocused: Boolean = false,
+        /** The address the field was given when it opened: unedited while it still says this. */
+        val addressAtFocus: String = "",
         val addressText: TextFieldValue = TextFieldValue(""),
         val showPinBanner: Boolean = false,
         val pinnedDestination: PinDestination = PinDestination(spaceId = ""),
@@ -432,6 +434,7 @@ class MiniBrowserViewModel(
         _state.update {
             it.copy(
                 isAddressFocused = focused,
+                addressAtFocus = if (focused) text else "",
                 suggestions = if (focused) it.suggestions else emptyList(),
                 historySuggestions = if (focused) it.historySuggestions else emptyList(),
                 // Opening the field hands the whole address over, ready to be

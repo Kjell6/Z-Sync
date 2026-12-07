@@ -344,7 +344,7 @@ internal fun MiniBrowserBar(
     // The essentials take the place of the suggestions while nothing has been
     // typed: the field is empty, or still holds the page's own address. The
     // first keystroke hands the space to the suggestions.
-    val addressUntyped = addressText.text.trim().let { it.isEmpty() || it == effectiveUrl }
+    val addressUntyped = addressText.text.trim().let { it.isEmpty() || it == state.addressAtFocus }
     val showsEssentials = state.isAddressFocused && essentials.isNotEmpty() && addressUntyped
     // The temporary bypass only exists where blocking actually runs for the
     // site: with both switches off for it, there is nothing to show original.
@@ -761,7 +761,7 @@ internal fun SearchLayerPicture(
     val layoutWidth = minOf(screenWidth, ZenLayout.MaxContentWidth + 32.dp)
     val barColor = zen.background.nudgedForBar()
     val sheetColor = zen.sheet
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         val scale = (maxWidth / layoutWidth).coerceAtMost(1f)
         Column(
             modifier = Modifier

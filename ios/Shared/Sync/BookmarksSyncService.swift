@@ -78,7 +78,10 @@ enum BookmarksSyncService {
     }
 
     static func fetchTree(client: SyncClient) async throws -> [BookmarkNode] {
-        let records = try await client.getRecords(collection: collection)
+        // The conflict-safe collection read, like every write path and like
+        // Android's `fetchTree`: one consistent server state, never two
+        // spliced together by a writer active during pagination.
+        let (records, _) = try await client.getCollectionWithMetadata(collection: collection)
         let cleartexts = try await decrypt(records, client: client, strict: false)
         let tree = ZenBookmarksTree.build(cleartexts)
         cache(tree)
@@ -192,15 +195,21 @@ enum BookmarksSyncService {
     }
 
     static func delete(client: SyncClient, id: String) async throws {
-        try await conditionalWrite(client: client) { records, meta in
+        try await conditionalWrite(client: client, removingID: id) { records, meta in
             ZenBookmarksWriter.planDelete(collection: records, metaGlobal: meta, id: id)
         }
     }
 
     /// Rename/delete share one shape: read with metadata, plan, one conditional
     /// POST, single retry on 412 or a partial outcome (§7.2).
+    ///
+    /// `removingID` is the record a delete tombstones: when the retry's read no
+    /// longer has it (our own tombstone was stored, the parent rewrite was
+    /// not), the folders that still list it are rewritten instead, so the
+    /// delete completes rather than reporting a false "no longer there".
     private static func conditionalWrite(
         client: SyncClient,
+        removingID: String? = nil,
         _ plan: ([[String: Any]], [String: Any]?) -> BookmarkWritePlan
     ) async throws {
         for attempt in 0..<2 {
@@ -214,7 +223,22 @@ enum BookmarksSyncService {
             case .readOnly:
                 throw BookmarksSyncError.readOnly
             case .notFound:
-                throw BookmarksSyncError.notFound
+                // The first read still had the record; a retry no longer
+                // does because our own tombstone was stored. Finish any
+                // parent rewrite the server rejected (§7.2).
+                guard attempt > 0, let removingID else { throw BookmarksSyncError.notFound }
+                let cleanup = ZenBookmarksWriter.planRemoveFromParents(
+                    collection: cleartexts,
+                    id: removingID
+                )
+                if cleanup.isEmpty { return }
+                switch try await post(cleanup, client: client, ifUnmodifiedSince: lastModified) {
+                case .applied:
+                    _ = try? await fetchTree(client: client)
+                    return
+                case .retry:
+                    if attempt == 1 { throw SyncError.conflict }
+                }
             case .post(let objects):
                 switch try await post(objects, client: client, ifUnmodifiedSince: lastModified) {
                 case .applied:
@@ -301,7 +325,11 @@ enum BookmarksSyncService {
         demoLock.lock()
         defer { demoLock.unlock() }
         if let stored = demoTreeStorage { return stored }
-        let seeded = DemoCatalog.bookmarks
+        // Demo edits live in the tree cache too, so the Save tile
+        // (`cachedTree`) and a page's first read agree with the list. A real
+        // account's cache cannot leak in here: signing out drops it (see
+        // `LiveSessionSigningOut.endAccount`).
+        let seeded = cachedTree() ?? DemoCatalog.bookmarks
         demoTreeStorage = seeded
         return seeded
     }
@@ -309,9 +337,13 @@ enum BookmarksSyncService {
     private static func updateDemoTree(_ change: (inout [BookmarkNode]) -> Void) {
         demoLock.lock()
         defer { demoLock.unlock() }
-        var tree = demoTreeStorage ?? DemoCatalog.bookmarks
+        var tree = demoTreeStorage ?? cachedTree() ?? DemoCatalog.bookmarks
         change(&tree)
         demoTreeStorage = tree
+        // One store, not two: without this the app's next read (the browser's
+        // Save tile, or a page created after the edit) would still see the
+        // tree from before the write.
+        cache(tree)
     }
 
     private static func demoAdd(url: String, title: String) -> BookmarkSaveResult {

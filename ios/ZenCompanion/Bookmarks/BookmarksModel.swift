@@ -82,6 +82,12 @@ final class BookmarksModel {
     private(set) var loading = false
     private(set) var error: String?
 
+    /// The page is the one on screen. Zen bookmarks go to the network only
+    /// while it is: a write from the browser or the Share Extension while the
+    /// page is closed only marks the tree stale, and the fetch happens when
+    /// the page appears (Android gates on `isActive` the same way).
+    private(set) var isActive = false
+
     init(
         store: LocalBookmarksStore = .shared,
         source: @escaping () -> BookmarksSource = { BookmarksSaving.activeSource() },
@@ -101,7 +107,7 @@ final class BookmarksModel {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in await self?.load() }
+            Task { @MainActor in await self?.bookmarksChanged() }
         }
     }
 
@@ -177,6 +183,27 @@ final class BookmarksModel {
             reloadZen()
             await refreshZen()
         }
+    }
+
+    /// The page came on screen (the pager settled on it, or the sheet opened)
+    /// or went off it. Becoming visible is when a stale Zen tree refreshes.
+    func setActive(_ active: Bool) async {
+        guard isActive != active else { return }
+        isActive = active
+        guard active else { return }
+        await load()
+    }
+
+    /// A write happened somewhere in the app (the browser menu, the share
+    /// sheet's own in-process path, another page). The local file is cheap to
+    /// read back; Zen waits for the page to be on screen, so a save from the
+    /// mini-browser never reads the whole collection for a page nobody sees.
+    func bookmarksChanged() async {
+        guard isActive else {
+            if source == .local { reloadLocal() }
+            return
+        }
+        await load()
     }
 
     /// Pull-to-refresh for the Zen source. Local bookmarks have no server to

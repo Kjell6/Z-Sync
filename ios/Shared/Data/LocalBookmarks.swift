@@ -74,87 +74,124 @@ final class LocalBookmarksStore {
     @discardableResult
     func addBookmark(url: String, title: String, parentId: String? = nil) -> BookmarkItem {
         let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        var items = load()
-        if let existing = items.first(where: { $0.kind == .bookmark && $0.url == trimmedURL }) {
-            return existing
+        return coordinateWrite { fileURL in
+            var items = load(from: fileURL)
+            if let existing = items.first(where: { $0.kind == .bookmark && $0.url == trimmedURL }) {
+                return existing
+            }
+            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let item = BookmarkItem(
+                id: UUID().uuidString,
+                kind: .bookmark,
+                title: trimmedTitle.isEmpty ? (URL(string: trimmedURL)?.host ?? trimmedURL) : trimmedTitle,
+                url: trimmedURL,
+                parentId: resolvedParent(parentId, in: items),
+                dateAdded: Self.now
+            )
+            items.append(item)
+            save(items, to: fileURL)
+            return item
         }
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let item = BookmarkItem(
-            id: UUID().uuidString,
-            kind: .bookmark,
-            title: trimmedTitle.isEmpty ? (URL(string: trimmedURL)?.host ?? trimmedURL) : trimmedTitle,
-            url: trimmedURL,
-            parentId: resolvedParent(parentId, in: items),
-            dateAdded: Self.now
-        )
-        items.append(item)
-        save(items)
-        return item
     }
 
     /// Saves an empty folder at the end of its parent.
     @discardableResult
     func addFolder(title: String, parentId: String? = nil) -> BookmarkItem {
-        var items = load()
-        let item = BookmarkItem(
-            id: UUID().uuidString,
-            kind: .folder,
-            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-            url: nil,
-            parentId: resolvedParent(parentId, in: items),
-            dateAdded: Self.now
-        )
-        items.append(item)
-        save(items)
-        return item
+        coordinateWrite { fileURL in
+            var items = load(from: fileURL)
+            let item = BookmarkItem(
+                id: UUID().uuidString,
+                kind: .folder,
+                title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                url: nil,
+                parentId: resolvedParent(parentId, in: items),
+                dateAdded: Self.now
+            )
+            items.append(item)
+            save(items, to: fileURL)
+            return item
+        }
     }
 
     /// Renames an entry. An empty title is ignored.
     func rename(id: String, title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        var items = load()
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        guard items[index].title != trimmed else { return }
-        items[index].title = trimmed
-        save(items)
+        coordinateWrite { fileURL in
+            var items = load(from: fileURL)
+            guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+            guard items[index].title != trimmed else { return }
+            items[index].title = trimmed
+            save(items, to: fileURL)
+        }
     }
 
     /// Moves an entry to the end of `parentId`. A folder cannot go into
     /// itself or one of its own descendants. An unknown target means the top
     /// level.
     func move(id: String, toParent parentId: String?) {
-        var items = load()
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        let target = resolvedParent(parentId, in: items)
-        if let target {
-            guard target != id else { return }
-            guard !Self.descendantIDs(of: id, in: items).contains(target) else { return }
+        coordinateWrite { fileURL in
+            var items = load(from: fileURL)
+            guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+            let target = resolvedParent(parentId, in: items)
+            if let target {
+                guard target != id else { return }
+                guard !Self.descendantIDs(of: id, in: items).contains(target) else { return }
+            }
+            items[index].parentId = target
+            save(items, to: fileURL)
         }
-        items[index].parentId = target
-        save(items)
     }
 
     /// Deletes an entry; a folder takes everything under it along.
     func delete(id: String) {
-        var items = load()
-        guard items.contains(where: { $0.id == id }) else { return }
-        var removed: Set<String> = []
-        var pending = [id]
-        while let current = pending.popLast() {
-            guard removed.insert(current).inserted else { continue }
-            for item in items where item.parentId == current {
-                pending.append(item.id)
+        coordinateWrite { fileURL in
+            var items = load(from: fileURL)
+            guard items.contains(where: { $0.id == id }) else { return }
+            var removed: Set<String> = []
+            var pending = [id]
+            while let current = pending.popLast() {
+                guard removed.insert(current).inserted else { continue }
+                for item in items where item.parentId == current {
+                    pending.append(item.id)
+                }
             }
+            items.removeAll { removed.contains($0.id) }
+            save(items, to: fileURL)
         }
-        items.removeAll { removed.contains($0.id) }
-        save(items)
+    }
+
+    /// Runs a read-modify-write of the file inside one `NSFileCoordinator`
+    /// write. The Share Extension is a second process writing the same App
+    /// Group file; without this, two overlapping adds each read the file
+    /// before the other's write and the last writer silently drops a
+    /// bookmark. Apple's coordinator is cross-process and serializes by URL,
+    /// which is exactly what the two processes share.
+    ///
+    /// A failed coordination (it reports why) still lets the write happen:
+    /// losing coordination is better than losing the user's bookmark.
+    private func coordinateWrite<T>(_ body: (URL) -> T) -> T {
+        var result: T?
+        var coordinationError: NSError?
+        NSFileCoordinator(filePresenter: nil).coordinate(
+            writingItemAt: fileURL,
+            options: .forMerging,
+            error: &coordinationError
+        ) { url in
+            result = body(url)
+        }
+        if let result { return result }
+        return body(fileURL)
     }
 
     // MARK: - File
 
     /// Everything the file holds, with unknown or broken entries skipped.
     private func load() -> [BookmarkItem] {
+        load(from: fileURL)
+    }
+
+    private func load(from fileURL: URL) -> [BookmarkItem] {
         guard let data = try? Data(contentsOf: fileURL),
               let object = try? JSONSerialization.jsonObject(with: data),
               let root = object as? [String: Any],
@@ -179,7 +216,7 @@ final class LocalBookmarksStore {
         }
     }
 
-    private func save(_ items: [BookmarkItem]) {
+    private func save(_ items: [BookmarkItem], to fileURL: URL) {
         let file: [String: Any] = ["version": Self.version, "items": items.map(\.jsonObject)]
         guard let data = try? JSONSerialization.data(withJSONObject: file, options: [.sortedKeys]) else { return }
         try? FileManager.default.createDirectory(

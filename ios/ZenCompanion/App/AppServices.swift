@@ -336,6 +336,11 @@ struct LiveSessionSigningOut: SessionSigningOut {
         AccountStore.clear()
         FaviconLoader.shared.removeAll()
         SpacesSyncService.deleteCachedSnapshot()
+        // The bookmarks tree belongs to the account (the demo tree is that
+        // account's too): drop it so the next sign-in starts from its own
+        // server state, and a fresh demo starts from the sample data.
+        BookmarksSyncService.clearCache()
+        BookmarksSyncService.resetDemoTree()
     }
 }
 

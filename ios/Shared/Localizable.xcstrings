@@ -437,6 +437,26 @@
         }
       }
     },
+    "bookmarks.folder_empty_body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A bookmark can be moved here from its long-press menu."
+          }
+        }
+      }
+    },
+    "bookmarks.folder_empty_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Folder Is Empty"
+          }
+        }
+      }
+    },
     "bookmarks.move": {
       "localizations": {
         "en": {

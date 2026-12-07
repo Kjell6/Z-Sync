@@ -14,8 +14,12 @@ struct BookmarksPageView: View {
     /// Shown as a sheet: the page gets a Done button and its own background.
     var onClose: (() -> Void)? = nil
     /// The pager's page draws over the shared blended background; the sheet
-    /// draws the app's grouped paper.
+    /// draws the app's own page surface (not bare paper: dark mode shows the
+    /// same neutral the rest of the app's pages use).
     var drawsBackground = false
+    /// The page is the one on screen: Zen refreshes from the network only
+    /// then, like Android's `isActive`. The sheet is always active.
+    var isActive = true
 
     @State private var model: BookmarksModel
     @Environment(\.scenePhase) private var scenePhase
@@ -30,13 +34,15 @@ struct BookmarksPageView: View {
         scheme: ColorScheme,
         onOpen: @escaping (BookmarkRow) -> Void = { _ in },
         onClose: (() -> Void)? = nil,
-        drawsBackground: Bool = false
+        drawsBackground: Bool = false,
+        isActive: Bool = true
     ) {
         _model = State(initialValue: model)
         self.scheme = scheme
         self.onOpen = onOpen
         self.onClose = onClose
         self.drawsBackground = drawsBackground
+        self.isActive = isActive
     }
 
     var body: some View {
@@ -62,14 +68,17 @@ struct BookmarksPageView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background {
             if drawsBackground {
-                Palette.groupedBackground(scheme).ignoresSafeArea()
+                Palette.background(scheme).ignoresSafeArea()
             }
         }
-        .task { await model.load() }
+        .task(id: isActive) { await model.setActive(isActive) }
+        // The page left the screen (pager, sheet dismissed): Zen must not
+        // fetch for it any more.
+        .onDisappear { Task { await model.setActive(false) } }
         // A write from the Share Extension lands in another process: coming
-        // back to the app reads the file again.
+        // back to the app reads the file again, if this page is the visible one.
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
+            guard phase == .active, model.isActive else { return }
             Task { await model.load() }
         }
         .alert(String(localized: "bookmarks.rename_title"), isPresented: renameShown) {
@@ -329,11 +338,14 @@ struct BookmarksPageView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 8) {
-            Text("bookmarks.empty_title")
+        // Inside a folder the top-level copy is wrong: nothing is "yet" about
+        // an empty folder the reader just opened (Android: inFolder).
+        let inFolder = model.folderTitle != nil
+        return VStack(spacing: 8) {
+            Text(inFolder ? "bookmarks.folder_empty_title" : "bookmarks.empty_title")
                 .zenFont(17, weight: .semibold, design: .rounded)
                 .foregroundStyle(Palette.ink(scheme))
-            Text("bookmarks.empty_body")
+            Text(inFolder ? "bookmarks.folder_empty_body" : "bookmarks.empty_body")
                 .zenFont(13, design: .rounded)
                 .foregroundStyle(Palette.ink(scheme).opacity(0.5))
                 .multilineTextAlignment(.center)

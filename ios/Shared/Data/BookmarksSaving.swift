@@ -71,7 +71,7 @@ enum BookmarksSaving {
         let source = activeSource()
         let result = try await saveWithoutNotifying(url: url, title: title, source: source)
         if result == .saved {
-            if source == .zen { await refreshZenCache() }
+            if source == .zen, !runsInShareExtension { await refreshZenCache() }
             notifyChanged()
         }
         return result
@@ -83,10 +83,19 @@ enum BookmarksSaving {
         let source = activeSource()
         let removed = try await removeWithoutNotifying(url: url, source: source)
         if removed {
-            if source == .zen { await refreshZenCache() }
+            if source == .zen, !runsInShareExtension { await refreshZenCache() }
             notifyChanged()
         }
         return removed
+    }
+
+    /// True inside the Share Extension. There the post-write tree refresh is
+    /// skipped: the extension already reads and POSTs, and can be suspended
+    /// mid-flight; the app reloads the tree when it comes back to the front
+    /// (the bookmarks page refreshes on activation, and the Save tile re-reads
+    /// on the change notification it gets from the next in-app write).
+    static var runsInShareExtension: Bool {
+        Bundle.main.bundlePath.hasSuffix(".appex")
     }
 
     /// Re-reads the active source after a write. The Zen tree lives in a cache

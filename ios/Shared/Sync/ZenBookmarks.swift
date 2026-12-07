@@ -409,6 +409,21 @@ enum ZenBookmarksWriter {
         return .post(writes)
     }
 
+    /// Every folder still listing `id` in `children`, with it removed.
+    /// Completes a delete whose tombstone was stored but whose parent rewrite
+    /// was rejected (§7.2): the retry no longer sees the record, so `planDelete`
+    /// cannot find it, and the parent would keep the dead id forever.
+    static func planRemoveFromParents(collection: [[String: Any]], id: String) -> [[String: Any]] {
+        keptRecords(collection).values
+            .filter { $0.kind == .folder && $0.children.contains(id) }
+            .map { folder in
+                var rewritten = folder.cleartext
+                rewritten["children"] = ZenBookmarksDecoder.stringEntries(rewritten["children"])
+                    .filter { $0 != id }
+                return rewritten
+            }
+    }
+
     private static func keptRecords(_ collection: [[String: Any]]) -> [String: ZenBookmarkRecord] {
         var kept: [String: ZenBookmarkRecord] = [:]
         for raw in collection {

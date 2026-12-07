@@ -165,6 +165,30 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertFalse(model.showsEmptyState)
         XCTAssertEqual(model.sourceCaption, String(localized: "bookmarks.source_caption.zen"))
     }
+
+    /// Saving from the mini-browser must not fetch the whole Zen collection
+    /// while the bookmarks page is not on screen; the fetch waits for it.
+    func testAZenWriteWhileThePageIsClosedDoesNotReadTheCollection() async {
+        let zen = CountingZenBookmarks(tree: [
+            ZenCompanion.BookmarkNode(
+                id: "mobile",
+                kind: .folder,
+                title: "Mobile Bookmarks",
+                children: [],
+                isRoot: true
+            ),
+        ])
+        let model = makeModel(source: .zen, zen: zen)
+
+        await model.bookmarksChanged()
+        XCTAssertEqual(zen.fetches, 0, "a closed page only marks the tree stale")
+
+        await model.setActive(true)
+        XCTAssertEqual(zen.fetches, 1, "appearing is when the tree refreshes")
+
+        await model.bookmarksChanged()
+        XCTAssertEqual(zen.fetches, 2, "on screen, a write refreshes at once")
+    }
 }
 
 /// A Zen bookmarks stub: no network, no App Group cache.
@@ -179,6 +203,25 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
 
     func cachedTree() -> [ZenCompanion.BookmarkNode]? { cached }
     func fetchTree() async throws -> [ZenCompanion.BookmarkNode] { try result.get() }
+    func rename(id: String, title: String) async throws {}
+    func delete(id: String) async throws {}
+}
+
+/// Counts how often the network read runs, so the page's activity gate can be
+/// asserted.
+private final class CountingZenBookmarks: ZenCompanion.ZenBookmarksProviding {
+    private let tree: [ZenCompanion.BookmarkNode]
+    private(set) var fetches = 0
+
+    init(tree: [ZenCompanion.BookmarkNode]) {
+        self.tree = tree
+    }
+
+    func cachedTree() -> [ZenCompanion.BookmarkNode]? { nil }
+    func fetchTree() async throws -> [ZenCompanion.BookmarkNode] {
+        fetches += 1
+        return tree
+    }
     func rename(id: String, title: String) async throws {}
     func delete(id: String) async throws {}
 }

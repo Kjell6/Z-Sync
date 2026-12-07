@@ -320,7 +320,11 @@ struct SpacesBrowserView: View {
                                     BookmarksPageView(
                                         model: bookmarks,
                                         scheme: swipe.scheme ?? scheme,
-                                        onOpen: { openBookmark($0) }
+                                        onOpen: { openBookmark($0) },
+                                        // A write from the browser (or another
+                                        // process) must not read the whole Zen
+                                        // collection for a page nobody sees.
+                                        isActive: model.isShowingBookmarks && drawer.isOpen
                                     )
                                     .frame(maxWidth: SpacesLayout.maxWidth)
                                     .frame(width: width, height: height)
@@ -876,16 +880,26 @@ struct SpacesBrowserView: View {
                 }
             }
         } label: {
-            HStack(spacing: 8) {
+            // The same row as a bookmark or tab row: a 28pt icon slot, the
+            // title at row size, a chevron, and at least a 44pt target. The
+            // old 13pt label read as a caption, not the way in.
+            HStack(spacing: 12) {
                 Image(systemName: "bookmark")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.7))
+                    .frame(width: 28, height: 28)
                 Text("bookmarks.title")
-                    .zenFont(13, weight: .semibold, design: .rounded)
+                    .zenFont(17, weight: .medium)
+                    .foregroundStyle(Palette.ink(scheme))
+                    .lineLimit(1)
                 Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.3))
             }
-            .foregroundStyle(Palette.ink(scheme).opacity(model.isShowingBookmarks ? 0.9 : 0.6))
             .padding(.horizontal, 20)
-            .padding(.vertical, 6)
+            .padding(.vertical, 9)
+            .frame(minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressedButtonStyle())
@@ -1065,13 +1079,15 @@ private struct SpaceBlendBackground: View {
 
     var body: some View {
         if swipe.position < 0, let first = spaces.first {
-            // The bookmarks page before the first space: the neutral app
-            // paper, melting into the first space's theme as the finger
-            // pulls that page in.
+            // The bookmarks page before the first space: the app's own neutral
+            // surface (a page, not a bare sheet of paper: the dark tone is the
+            // one the rest of the app's pages use), melting into the first
+            // space's theme as the finger pulls that page in.
             let neutral = SpaceBackgroundSide(
                 theme: nil,
                 scheme: systemScheme,
-                darkenDots: darkenDots
+                darkenDots: darkenDots,
+                paper: Palette.backgroundValue(systemScheme)
             )
             let side = SpaceBackgroundSide(
                 theme: first.theme,

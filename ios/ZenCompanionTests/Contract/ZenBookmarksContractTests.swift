@@ -329,6 +329,88 @@ final class ZenBookmarksSyncTests: XCTestCase {
         XCTAssertEqual(finalMobile["children"] as? [String], ["external", newID])
     }
 
+    /// A 200 that stores the tombstone and rejects the parent rewrite must not
+    /// leave the parent listing the dead id: the retry finds only the
+    /// tombstone and still finishes the delete (§7.2).
+    func testDeleteFinishesTheParentRewriteWhenTheRetryFindsOnlyTheTombstone() async throws {
+        let server = MutableSyncServer()
+        try server.seedRawCleartext(
+            collection: "bookmarks",
+            id: "mobile",
+            cleartext: [
+                "id": "mobile",
+                "type": "folder",
+                "parentid": "places",
+                "parentName": "",
+                "title": "mobile",
+                "children": ["b1"] as [String],
+                "dateAdded": 30,
+            ],
+            keys: keys
+        )
+        try server.seedRawCleartext(
+            collection: "bookmarks",
+            id: "b1",
+            cleartext: [
+                "id": "b1",
+                "type": "bookmark",
+                "parentid": "mobile",
+                "parentName": "mobile",
+                "title": "One",
+                "bmkUri": "https://one.example/",
+                "dateAdded": 40,
+            ],
+            keys: keys
+        )
+        let meta: [String: Any] = [
+            "storageVersion": 5,
+            "engines": ["spaces": ["version": 3], "bookmarks": ["version": 2]],
+        ]
+        server.setRecord(
+            collection: "meta",
+            id: "global",
+            payload: try XCTUnwrap(String(data: JSONSerialization.data(withJSONObject: meta), encoding: .utf8))
+        )
+        // The tombstone is stored; this POST's folder rewrite is rejected.
+        server.forcedFailed = ["mobile": "invalid"]
+        var posts = 0
+        server.beforeWrite = { request in
+            guard request.method == "POST" else { return }
+            posts += 1
+            if posts == 2 { server.forcedFailed = [:] }
+        }
+
+        let client = SyncClient(
+            creds: TokenServerCreds(
+                uid: "uid-1",
+                apiEndpoint: "https://sync.example.com/1.0/sync/1.5",
+                hawkID: "hawk-id",
+                hawkKey: Data("hawk-key".utf8),
+                expiresAt: Date(timeIntervalSince1970: 4_000_000_000)
+            ),
+            defaultKeys: keys,
+            collectionKeys: [:],
+            transport: server
+        )
+
+        try await BookmarksSyncService.delete(client: client, id: "b1")
+
+        let postRequests = server.requests.filter { $0.method == "POST" }
+        XCTAssertEqual(postRequests.count, 2, "the rejected parent rewrite is retried once")
+
+        let retry = try postRecords(postRequests[1])
+        XCTAssertEqual(retry.count, 1, "only the folder that still listed the id is rewritten")
+        let retryMobile = try XCTUnwrap(try retry.map { try decrypt($0) }.first { $0["id"] as? String == "mobile" })
+        XCTAssertEqual(retryMobile["children"] as? [String], [])
+
+        let finalMobile = try XCTUnwrap(
+            server.cleartext(collection: "bookmarks", id: "mobile", keys: keys)
+        )
+        XCTAssertEqual(finalMobile["children"] as? [String], [], "no dangling child id is left")
+        let tombstone = try XCTUnwrap(server.cleartext(collection: "bookmarks", id: "b1", keys: keys))
+        XCTAssertEqual(tombstone["deleted"] as? Bool, true)
+    }
+
     private func postRecords(_ request: SyncHTTPRequest) throws -> [[String: Any]] {
         let body = try XCTUnwrap(request.body)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [[String: Any]])

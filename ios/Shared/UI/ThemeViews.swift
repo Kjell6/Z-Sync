@@ -551,16 +551,16 @@ struct SpaceBackgroundSide {
     /// The tone this space's own content reads against.
     var scheme: ColorScheme
 
-    init(theme: ZenSpaceTheme?, scheme: ColorScheme, darkenDots: Bool) {
+    init(theme: ZenSpaceTheme?, scheme: ColorScheme, darkenDots: Bool, paper: ZenColorValue? = nil) {
         self.scheme = scheme
-        paper = Palette.paperValue(scheme)
+        self.paper = paper ?? Palette.paperValue(scheme)
         texture = theme?.texture ?? 0
         let drawn = (theme?.orderedDots ?? []).map { dot in
             darkenDots ? Self.darkened(dot.color) : dot.color
         }
         guard let base = drawn.first else {
             // No gradient of its own: the paper, drawn at no alpha.
-            dots = [paper, paper, paper]
+            dots = [self.paper, self.paper, self.paper]
             dotCount = 0
             rawOpacity = 0
             return

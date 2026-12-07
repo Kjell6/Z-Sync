@@ -234,6 +234,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
     var expandsFromTap = false
     /// Starts editing the address, from the menu's navigation row.
     var onBeginAddressEdit: () -> Void = {}
+    /// Gives the address field the keyboard if editing is on but the field
+    /// is not focused: a field cannot take it while a sheet is still up.
+    var onFocusAddress: () -> Void = {}
     /// Back with nothing left to go back to, on a page a link opened.
     var onReturnToOpener: () -> Void = {}
     /// A sideways swipe on the dock: the page follows, the dock stays still.
@@ -1028,7 +1031,15 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 withAnimation(motion) { model.collapseMenu() }
             },
             onAddress: {
-                closeMenu(then: onBeginAddressEdit)
+                guard MiniBrowserChromeMetrics.menuInSheet, model.menuExpanded else {
+                    closeMenu(then: onBeginAddressEdit)
+                    return
+                }
+                // The editor and its suggestions come up while the sheet goes
+                // down, not after it: one move instead of two in a row. The
+                // keyboard follows as soon as the field can take it.
+                afterMenuSheet = onFocusAddress
+                onBeginAddressEdit()
             },
             onReload: {
                 if model.isLoading { model.stopLoading() } else { model.reload() }

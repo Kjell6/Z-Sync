@@ -407,6 +407,9 @@ struct MiniBrowserView: View {
                 minimized: barMinimized,
                 expandsFromTap: expandingFromTap || expandingAfterPeek,
                 onBeginAddressEdit: beginAddressEditing,
+                onFocusAddress: {
+                    if addressEditing, !isAddressFocused { isAddressFocused = true }
+                },
                 onReturnToOpener: returnToOpener,
                 onSwipeStart: beginSwipe,
                 onSwipeMove: { pageSwipe = $0 },

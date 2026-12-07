@@ -300,6 +300,12 @@ class MiniBrowserViewModel(
         refreshBookmarkState()
     }
 
+    /**
+     * Bumped whenever a write starts: a read that began before it must not put
+     * its older answer back on screen after the write's own fresh read.
+     */
+    private var bookmarkGeneration = 0
+
     /** Re-reads whether the page is bookmarked in the active source. */
     fun refreshBookmarkState() {
         val store = bookmarks ?: return
@@ -311,6 +317,7 @@ class MiniBrowserViewModel(
             _state.update { if (it.bookmarked) it.copy(bookmarked = false) else it }
             return
         }
+        val generation = bookmarkGeneration
         viewModelScope.launch {
             // The local source is a file: reading it on Main stalls a page
             // change (and trips StrictMode) on slow storage.
@@ -321,8 +328,9 @@ class MiniBrowserViewModel(
             } catch (_: Exception) {
                 false
             }
-            // A redirect chain or a quick link tap may have moved on; only the
-            // page that is still showing takes the answer.
+            // A write completed while this read ran: its answer is stale. So is
+            // a redirect chain or a quick link tap that moved the page on.
+            if (generation != bookmarkGeneration) return@launch
             if (effectiveUrl() != url || _state.value.bookmarkBusy) return@launch
             _state.update { if (it.bookmarked == marked) it else it.copy(bookmarked = marked) }
         }
@@ -336,13 +344,19 @@ class MiniBrowserViewModel(
         val store = bookmarks ?: return
         val url = effectiveUrl()
         if (!isBookmarkablePage(url) || _state.value.bookmarkBusy) return
+        // The title belongs to this page: navigation may change it before the
+        // IO block runs, and the pair must stay the one the reader saw.
+        val title = _state.value.currentTitle
+        bookmarkGeneration++
         _state.update { it.copy(bookmarkBusy = true) }
         viewModelScope.launch {
+            var saved = false
             try {
-                val result = withContext(bookmarkDispatcher) {
-                    store.save(url, _state.value.currentTitle)
-                }
-                _state.update { it.copy(bookmarked = true) }
+                val result = withContext(bookmarkDispatcher) { store.save(url, title) }
+                saved = true
+                // Only the page that was written takes the flag: a quick link
+                // tap moved the reader elsewhere and B reads its own state.
+                if (effectiveUrl() == url) _state.update { it.copy(bookmarked = true) }
                 showNotice(
                     when (result) {
                         BookmarkSaveResult.SAVED -> Notice(R.string.bookmark_saved_notice)
@@ -356,9 +370,13 @@ class MiniBrowserViewModel(
             } finally {
                 _state.update { it.copy(bookmarkBusy = false) }
             }
-            // The Zen tree only learns of the write on its next read.
-            runCatching { store.refresh() }
-            refreshBookmarkState()
+            // The Zen tree only learns of the write on its next read, and an
+            // "already saved" result usually means this cache was stale.
+            val refreshed = runCatching { store.refresh() }.isSuccess
+            // A failed refresh leaves the cache without the new bookmark: the
+            // saved flag stands instead of flipping back. A page that moved on
+            // reads its own state now, independent of this write's refresh.
+            if (refreshed || !saved || effectiveUrl() != url) refreshBookmarkState()
         }
     }
 
@@ -366,11 +384,13 @@ class MiniBrowserViewModel(
         val store = bookmarks ?: return
         val url = effectiveUrl()
         if (!isBookmarkablePage(url) || _state.value.bookmarkBusy) return
+        bookmarkGeneration++
         _state.update { it.copy(bookmarkBusy = true) }
         viewModelScope.launch {
+            var removed = false
             try {
-                val removed = withContext(bookmarkDispatcher) { store.remove(url) }
-                if (removed) {
+                removed = withContext(bookmarkDispatcher) { store.remove(url) }
+                if (removed && effectiveUrl() == url) {
                     _state.update { it.copy(bookmarked = false) }
                     showNotice(Notice(R.string.bookmark_removed_notice))
                 }
@@ -381,8 +401,8 @@ class MiniBrowserViewModel(
             } finally {
                 _state.update { it.copy(bookmarkBusy = false) }
             }
-            runCatching { store.refresh() }
-            refreshBookmarkState()
+            val refreshed = runCatching { store.refresh() }.isSuccess
+            if (refreshed || !removed || effectiveUrl() != url) refreshBookmarkState()
         }
     }
 

@@ -56,7 +56,7 @@ class ContractFixtureTests {
     /** Every golden fixture must load with contract == 1 and id == basename. */
     @Test
     fun everyGoldenFixtureLoads() {
-        assertEquals(41, FixtureLoader.allFixtureNames.size)
+        assertEquals(47, FixtureLoader.allFixtureNames.size)
         for (name in FixtureLoader.allFixtureNames) {
             FixtureLoader.json(name)
             FixtureLoader.data(name)

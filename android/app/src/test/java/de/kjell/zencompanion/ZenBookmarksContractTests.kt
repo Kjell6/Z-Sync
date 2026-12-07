@@ -2,6 +2,7 @@ package de.kjell.zencompanion
 
 import de.kjell.zencompanion.sync.BookmarkDropReason
 import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.sync.BookmarkPostResult
 import de.kjell.zencompanion.sync.BookmarkSaveResult
 import de.kjell.zencompanion.sync.BookmarkWritePlan
 import de.kjell.zencompanion.sync.BookmarksSyncService
@@ -68,6 +69,7 @@ class ZenBookmarksContractTests {
     @Test
     fun decodeTableMatchesEveryCase() {
         val cases = FixtureLoader.cases("bookmarks-decode-table")
+        assertTrue("bookmarks-decode-table has no cases", cases.length() > 0)
         for (index in 0 until cases.length()) {
             val case = cases.getJSONObject(index)
             val label = "bookmarks-decode-table/${case.getString("id")}"
@@ -109,19 +111,42 @@ class ZenBookmarksContractTests {
 
     @Test
     fun treeMatchesFixture() {
-        val fixture = FixtureLoader.json("bookmarks-tree")
-        val records = objects(fixture.getJSONObject("input").getJSONArray("records"))
-        val tree = ZenBookmarksTree.build(records)
-        val expected = fixture.getJSONObject("expect").getJSONArray("top")
-        assertEquals(normalize(expected), normalize(JSONArray(tree.map(::nodeJson))))
+        val cases = FixtureLoader.cases("bookmarks-tree")
+        assertTrue("bookmarks-tree has no cases", cases.length() > 0)
+        for (index in 0 until cases.length()) {
+            val case = cases.getJSONObject(index)
+            val label = "bookmarks-tree/${case.getString("id")}"
+            val records = objects(case.getJSONObject("input").getJSONArray("records"))
+            val tree = ZenBookmarksTree.build(records)
+            val expected = case.getJSONObject("expect").getJSONArray("top")
+            assertEquals(label, normalize(expected), normalize(JSONArray(tree.map(::nodeJson))))
+        }
     }
 
     // MARK: Writes
+
+    /** `input.previous`, when the fixture has one: the last POST's per-record body. */
+    private fun previousOf(input: JSONObject): BookmarkPostResult? {
+        if (!input.has("previous") || input.isNull("previous")) return null
+        val previous = input.getJSONObject("previous")
+        val failedObject = previous.getJSONObject("failed")
+        val failed = linkedMapOf<String, String>()
+        val keys = failedObject.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            failed[key] = failedObject.optString(key)
+        }
+        return BookmarkPostResult(
+            success = strings(previous.getJSONArray("success")).toSet(),
+            failed = failed,
+        )
+    }
 
     private fun planOf(input: JSONObject): BookmarkWritePlan {
         val collection = objects(input.getJSONArray("collection"))
         val meta = if (input.isNull("metaGlobal")) null else input.getJSONObject("metaGlobal").toString()
         val action = input.getJSONObject("action")
+        val previous = previousOf(input)
         return when (action.getString("type")) {
             "add" -> ZenBookmarksWriter.planAdd(
                 collection = collection,
@@ -130,6 +155,7 @@ class ZenBookmarksContractTests {
                 title = action.getString("title"),
                 id = action.getString("id"),
                 now = action.getLong("dateAdded"),
+                previous = previous,
             )
             "rename" -> ZenBookmarksWriter.planRename(
                 collection = collection,
@@ -141,6 +167,8 @@ class ZenBookmarksContractTests {
                 collection = collection,
                 metaGlobal = meta,
                 id = action.getString("id"),
+                expectedBmkUri = if (action.has("expectedBmkUri")) action.getString("expectedBmkUri") else null,
+                previous = previous,
             )
             else -> fail("unknown action '${action.getString("type")}'")
         }
@@ -149,21 +177,48 @@ class ZenBookmarksContractTests {
     /** Asserts one case: nothing sent, or exactly the ordered POST records. */
     private fun assertWrite(name: String, input: JSONObject, expect: JSONObject) {
         val plan = planOf(input)
+        val expected = if (expect.isNull("post")) null else expect.getJSONArray("post")
         when (expect.getString("outcome")) {
             "readOnly" -> assertSame("$name: read-only", BookmarkWritePlan.ReadOnly, plan)
             "alreadySaved" -> assertSame("$name: already saved", BookmarkWritePlan.AlreadySaved, plan)
+            "changed" -> assertSame("$name: changed URL", BookmarkWritePlan.Changed, plan)
+            "notFound" -> assertSame("$name: not found", BookmarkWritePlan.NotFound, plan)
+            "mobileOccupied" -> assertSame("$name: mobile occupied", BookmarkWritePlan.MobileOccupied, plan)
+            "invalidTarget" -> assertSame("$name: invalid target", BookmarkWritePlan.InvalidTarget, plan)
+            "saved" -> if (expected == null) {
+                assertSame("$name: already applied", BookmarkWritePlan.Saved, plan)
+            } else {
+                assertPost(name, plan, expected)
+            }
             else -> {
-                val post = plan as? BookmarkWritePlan.Post ?: fail("$name: expected a POST, got $plan")
-                val expected = if (expect.isNull("post")) null else expect.getJSONArray("post")
                 assertNotNull("$name: outcome '${expect.getString("outcome")}' needs a post", expected)
-                assertEquals(normalize(expected), normalize(JSONArray(post.records)))
+                assertPost(name, plan, requireNotNull(expected))
             }
         }
+    }
+
+    private fun assertPost(name: String, plan: BookmarkWritePlan, expected: JSONArray) {
+        val post = plan as? BookmarkWritePlan.Post ?: fail("$name: expected a POST, got $plan")
+        assertEquals(normalize(expected), normalize(JSONArray(post.records)))
     }
 
     private fun assertWrite(name: String) {
         val fixture = FixtureLoader.json(name)
         assertWrite(name, fixture.getJSONObject("input"), fixture.getJSONObject("expect"))
+    }
+
+    /** Every case of a multi-case write fixture, asserted one by one. */
+    private fun assertWriteCases(name: String) {
+        val cases = FixtureLoader.cases(name)
+        assertTrue("$name has no cases", cases.length() > 0)
+        for (index in 0 until cases.length()) {
+            val case = cases.getJSONObject(index)
+            assertWrite(
+                "$name/${case.getString("id")}",
+                case.getJSONObject("input"),
+                case.getJSONObject("expect"),
+            )
+        }
     }
 
     @Test
@@ -182,6 +237,16 @@ class ZenBookmarksContractTests {
     }
 
     @Test
+    fun writeAddRefusesAnOccupiedMobile() {
+        assertWrite("bookmarks-write-add-mobile-occupied")
+    }
+
+    @Test
+    fun writeAddRecoveryCompletesOnlyTheFolder() {
+        assertWriteCases("bookmarks-write-add-recovery")
+    }
+
+    @Test
     fun writeRenameKeepsTagsAndUnknownFields() {
         assertWrite("bookmarks-write-rename")
     }
@@ -192,16 +257,28 @@ class ZenBookmarksContractTests {
     }
 
     @Test
+    fun writeDeleteRewritesOnlyTheParentidFolder() {
+        assertWrite("bookmarks-write-delete-parent-only")
+    }
+
+    @Test
+    fun writeDeleteValidatesTheExpectedUrl() {
+        assertWrite("bookmarks-write-delete-url-changed")
+    }
+
+    @Test
+    fun writeDeleteRefusesReservedAndFolderTargets() {
+        assertWriteCases("bookmarks-write-delete-reserved")
+    }
+
+    @Test
+    fun writeDeleteRecoveryRewritesOnlyTheRejectedParent() {
+        assertWriteCases("bookmarks-write-delete-recovery")
+    }
+
+    @Test
     fun writeReadOnlyWithoutABookmarksEngineVersion2() {
-        val cases = FixtureLoader.cases("bookmarks-write-readonly")
-        for (index in 0 until cases.length()) {
-            val case = cases.getJSONObject(index)
-            assertWrite(
-                "bookmarks-write-readonly/${case.getString("id")}",
-                case.getJSONObject("input"),
-                case.getJSONObject("expect"),
-            )
-        }
+        assertWriteCases("bookmarks-write-readonly")
     }
 
     // MARK: Conflict-safe write (SPEC §7.2)
@@ -216,9 +293,34 @@ class ZenBookmarksContractTests {
         expiresAtMillis = Long.MAX_VALUE,
     )
 
+    /** An empty page that still advertises a next offset is not the last one. */
     @Test
-    fun addRetriesOnceAfter412KeepingTheSameId() {
-        val server = BookmarksServer(keys)
+    fun planningReadFollowsANextOffsetAfterAnEmptyPage() {
+        val second = JSONArray().put(JSONObject().put("id", "mobile"))
+        val transport = PagedTransport(secondPage = second)
+        val client = SyncClient(creds, keys, emptyMap(), transport)
+
+        val read = client.getCollectionWithMetadata("bookmarks")
+
+        assertEquals(listOf("mobile"), read.records.map { it.optString("id") })
+        assertEquals(2, transport.requests.size)
+        assertTrue(transport.requests[1].url.file.contains("offset=2500"))
+    }
+
+    /** An empty page with no next offset ends the collection, as before. */
+    @Test
+    fun planningReadAcceptsAnEmptyTerminalPage() {
+        val transport = PagedTransport(secondPage = null)
+        val client = SyncClient(creds, keys, emptyMap(), transport)
+
+        val read = client.getCollectionWithMetadata("bookmarks")
+
+        assertTrue(read.records.isEmpty())
+        assertEquals(1, transport.requests.size)
+    }
+
+    @Test
+    fun addRetriesOnceAfter412KeepingTheSameId() {        val server = BookmarksServer(keys)
         server.metaGlobal = """{"storageVersion":5,"engines":{"bookmarks":{"version":2}}}"""
         server.seed("places", folder("places", parentId = null, children = listOf("mobile")))
         server.seed("mobile", folder("mobile", parentId = "places", children = emptyList()))
@@ -286,6 +388,24 @@ class ZenBookmarksContractTests {
 
 private fun SyncHttpRequest.header(name: String): String? =
     headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+/**
+ * Two-page storage for a planning read: the first page is empty but carries a
+ * next offset (or, without [secondPage], ends the collection), the second holds
+ * [secondPage].
+ */
+private class PagedTransport(private val secondPage: JSONArray?) : SyncHttpTransport {
+    val requests = mutableListOf<SyncHttpRequest>()
+
+    override fun execute(request: SyncHttpRequest): SyncHttpResponse {
+        requests += request
+        val second = request.url.file.contains("offset=")
+        val headers = linkedMapOf("x-last-modified" to "100.00")
+        if (!second && secondPage != null) headers["x-weave-next-offset"] = "2500"
+        val body = (if (second) secondPage ?: JSONArray() else JSONArray()).toString()
+        return SyncHttpResponse(200, headers, body.toByteArray(Charsets.UTF_8))
+    }
+}
 
 /**
  * In-memory Sync storage for the `bookmarks` collection only: encrypts pages,

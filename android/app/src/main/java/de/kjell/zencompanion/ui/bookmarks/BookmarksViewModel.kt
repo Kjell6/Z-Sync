@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.data.AppEvents
 import de.kjell.zencompanion.data.BookmarkItem
 import de.kjell.zencompanion.data.BookmarkKind
 import de.kjell.zencompanion.data.BookmarksSaving
@@ -15,12 +16,17 @@ import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.BookmarksSyncService
 import de.kjell.zencompanion.util.FriendlyError
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** What the bookmarks page draws: the open folder's rows and its trail. */
 internal data class BookmarksUiState(
@@ -52,11 +58,14 @@ internal data class BookmarksUiState(
  *
  * One per page, kept in the page's own coroutine scope, so the folder the
  * reader opened survives a source refresh but not a new page instance.
+ * The file work of the app's own list runs on IO, one edit at a time.
  */
 @Stable
 internal class BookmarksState(
     private val context: Context,
     private val scope: CoroutineScope,
+    /** Where the file work of the app's own list runs; IO unless a test says otherwise. */
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val _state = MutableStateFlow(BookmarksUiState())
     val state: StateFlow<BookmarksUiState> = _state.asStateFlow()
@@ -67,12 +76,23 @@ internal class BookmarksState(
     private var zenTree: List<BookmarkNode> = emptyList()
     private var fetchJob: Job? = null
 
+    /** The page is the one on screen; only then does a change read the network. */
+    private var active = false
+
+    /** One local edit at a time: every edit is read-modify-write on one file. */
+    private val localWrites = Mutex()
+
     fun start() {
         if (started) return
         started = true
         // Either source, one flow: every add, rename and delete lands here.
         scope.launch {
-            BookmarksSaving.changes.collect { reload() }
+            BookmarksSaving.changes.collect { load(fetchNetwork = active) }
+        }
+        // The session decides which list is live: a sign-out while the page is
+        // open must fall back to the app's own bookmarks at once.
+        scope.launch {
+            AppEvents.signedOut.collect { load(fetchNetwork = active) }
         }
         // The app's own list (a share-sheet write included) is a StateFlow;
         // follow it while it is the live source.
@@ -84,18 +104,25 @@ internal class BookmarksState(
             }
         }
         // No network yet: the page asks for a refresh when it is on screen.
-        load(fetchNetwork = false)
+        scope.launch { load(fetchNetwork = false) }
+    }
+
+    /** The page came into view (true) or went one page away (false). */
+    fun setActive(isActive: Boolean) {
+        active = isActive
     }
 
     /** Re-reads the live source; the source itself may have changed. */
-    fun reload() = load(fetchNetwork = true)
+    fun reload() {
+        scope.launch { load(fetchNetwork = true) }
+    }
 
     /**
      * Re-reads the source without going to the network. The page calls this
      * when it is first composed — which also happens one page away — and asks
      * for a real [refresh] once it is on screen.
      */
-    private fun load(fetchNetwork: Boolean) {
+    private suspend fun load(fetchNetwork: Boolean) {
         val source = BookmarksSaving.source(context)
         if (source != _state.value.source) {
             // A different list has different folders: no stale trail.
@@ -105,14 +132,19 @@ internal class BookmarksState(
         when (source) {
             BookmarksSource.LOCAL -> {
                 fetchJob?.cancel()
-                LocalBookmarks.start(context)
-                localItems = LocalBookmarks.items.value
+                val items = withContext(ioDispatcher) {
+                    LocalBookmarks.start(context)
+                    LocalBookmarks.items.value
+                }
+                localItems = items
                 _state.value = _state.value.copy(loading = false)
                 publishLocal()
             }
             BookmarksSource.ZEN -> {
                 // The cached tree first, so the list is there before the network.
-                zenTree = BookmarksSyncService.cachedTree(context).orEmpty()
+                zenTree = withContext(ioDispatcher) {
+                    BookmarksSyncService.cachedTree(context).orEmpty()
+                }
                 publishZen()
                 if (fetchNetwork) fetch() else _state.value = _state.value.copy(loading = false)
             }
@@ -150,17 +182,13 @@ internal class BookmarksState(
 
     fun addFolder(title: String) {
         if (_state.value.source != BookmarksSource.LOCAL || title.isBlank()) return
-        LocalBookmarks.addFolder(title.trim(), folderId)
-        afterLocalWrite()
+        editLocal { LocalBookmarks.addFolder(title.trim(), folderId) }
     }
 
     fun rename(id: String, rowKind: BookmarkRowKind, title: String) {
         if (title.isBlank()) return
         when (_state.value.source) {
-            BookmarksSource.LOCAL -> {
-                LocalBookmarks.rename(id, title.trim())
-                afterLocalWrite()
-            }
+            BookmarksSource.LOCAL -> editLocal { LocalBookmarks.rename(id, title.trim()) }
             BookmarksSource.ZEN -> {
                 if (rowKind != BookmarkRowKind.BOOKMARK) return
                 zenWrite { BookmarksSyncService.rename(context, id, title.trim()) }
@@ -170,16 +198,12 @@ internal class BookmarksState(
 
     fun move(id: String, toFolderId: String?) {
         if (_state.value.source != BookmarksSource.LOCAL) return
-        LocalBookmarks.move(id, toFolderId)
-        afterLocalWrite()
+        editLocal { LocalBookmarks.move(id, toFolderId) }
     }
 
     fun delete(id: String, rowKind: BookmarkRowKind) {
         when (_state.value.source) {
-            BookmarksSource.LOCAL -> {
-                LocalBookmarks.delete(id)
-                afterLocalWrite()
-            }
+            BookmarksSource.LOCAL -> editLocal { LocalBookmarks.delete(id) }
             BookmarksSource.ZEN -> {
                 if (rowKind != BookmarkRowKind.BOOKMARK) return
                 zenWrite { BookmarksSyncService.delete(context, id) }
@@ -224,6 +248,26 @@ internal class BookmarksState(
             } catch (error: Throwable) {
                 // Read-only or a lost race: say why, keep the tree.
                 _state.value = _state.value.copy(errorRes = errorRes(error))
+            }
+        }
+    }
+
+    /**
+     * One edit of the app's own list: the file work on IO, serialized, and a
+     * failure shown instead of reported as done.
+     */
+    private fun editLocal(block: () -> Any?) {
+        scope.launch {
+            localWrites.withLock {
+                try {
+                    withContext(ioDispatcher) { block() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    _state.value = _state.value.copy(errorRes = errorRes(error))
+                    return@withLock
+                }
+                afterLocalWrite()
             }
         }
     }

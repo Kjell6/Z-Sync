@@ -595,37 +595,31 @@ class AppViewModelTests {
 
     @Test
     fun theBookmarksPageIsNotPersistedAsTheLastSpace() = runTest(mainDispatcherRule.testDispatcher) {
-        val space = ZenSpaces.ZenSpace(
-            id = "s1",
-            name = "One",
-            icon = null,
-            containerGuid = null,
-            theme = null,
-            pinned = emptyList(),
-        )
-        val browser = FakeBrowserRepository(snapshot = ZenSpaces.ZenSnapshot(listOf(space)))
+        val browser = FakeBrowserRepository(snapshot = ZenSpaces.ZenSnapshot(threeSpaces()))
         val vm = newViewModel(browser = browser)
 
         vm.completeSignIn(snapshot())
         advanceUntilIdle()
-        vm.selectSpace(0)
+        // A nonzero index: a reset to 0 in show/hide would otherwise pass.
+        vm.selectSpace(2)
         val persisted = browser.lastSpace
-        assertEquals("s1", persisted)
+        assertEquals("c", persisted)
+        assertEquals(2, vm.browser.value.selectedIndex)
 
         vm.showBookmarks()
         assertTrue(vm.browser.value.showingBookmarks)
         // The space index stays put, and the bookmarks page writes no space id.
-        assertEquals(0, vm.browser.value.selectedIndex)
+        assertEquals(2, vm.browser.value.selectedIndex)
         assertEquals(persisted, browser.lastSpace)
 
         // A relaunch restores the last space, never the bookmarks page.
         val relaunched = newViewModel(browser = browser)
         assertFalse(relaunched.browser.value.showingBookmarks)
-        assertEquals(0, relaunched.browser.value.selectedIndex)
+        assertEquals(2, relaunched.browser.value.selectedIndex)
 
         vm.hideBookmarks()
         assertFalse(vm.browser.value.showingBookmarks)
-        assertEquals(0, vm.browser.value.selectedIndex)
+        assertEquals(2, vm.browser.value.selectedIndex)
     }
 
     @Test

@@ -352,8 +352,11 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     fun openPage(url: String?, title: String?, openedFromSpace: Boolean) {
         pages.updateSpaces(spaces, currentSpace.id)
         pages.open(url, title, openedFromSpace)
-        // A sheet would cover the page; close it like tapping a link does.
+        // A sheet would cover the page; close it like tapping a link does. The
+        // bookmarks sheet goes too: an incoming VIEW intent or a received tab
+        // opens behind it otherwise.
         showSettings = false
+        showBookmarksSheet = false
         drawer.showRequestedPage()
     }
 

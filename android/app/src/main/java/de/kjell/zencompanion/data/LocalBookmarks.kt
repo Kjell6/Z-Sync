@@ -3,6 +3,7 @@ package de.kjell.zencompanion.data
 import android.content.Context
 import de.kjell.zencompanion.util.moveOver
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -129,12 +130,14 @@ class LocalBookmarksFile(private val file: File) {
     fun move(id: String, toParent: String?): Boolean {
         val current = read()
         val item = current.firstOrNull { it.id == id } ?: return false
+        val byId = current.associateBy { it.id }
         if (toParent != null) {
-            val parent = current.firstOrNull { it.id == toParent } ?: return false
+            val parent = byId[toParent] ?: return false
             if (parent.kind != BookmarkKind.FOLDER) return false
-            if (toParent == id || isDescendant(current, ancestor = id, candidate = toParent)) return false
+            if (toParent == id || isDescendant(byId, ancestor = id, candidate = toParent)) return false
         }
         if (item.parentId == toParent) return true
+        // The moved entry goes to the end of its new parent, like an add.
         write(current.filterNot { it.id == id } + item.copy(parentId = toParent))
         return true
     }
@@ -159,8 +162,7 @@ class LocalBookmarksFile(private val file: File) {
     private fun folderOrTop(items: List<BookmarkItem>, parentId: String?): String? =
         parentId?.takeIf { id -> items.any { it.id == id && it.kind == BookmarkKind.FOLDER } }
 
-    private fun isDescendant(items: List<BookmarkItem>, ancestor: String, candidate: String): Boolean {
-        val byId = items.associateBy { it.id }
+    private fun isDescendant(byId: Map<String, BookmarkItem>, ancestor: String, candidate: String): Boolean {
         val seen = mutableSetOf<String>()
         var current = byId[candidate]?.parentId
         while (current != null && seen.add(current)) {
@@ -211,17 +213,23 @@ class LocalBookmarksFile(private val file: File) {
             val broken = parent == null ||
                 parent.kind != BookmarkKind.FOLDER ||
                 parent.id == item.id ||
-                isDescendant(items, ancestor = item.id, candidate = item.id)
+                isDescendant(byId, ancestor = item.id, candidate = item.id)
             if (broken) item.copy(parentId = null) else item
         }
     }
 
+    /**
+     * Replaces the file with [items]. A failed write throws: the caller must
+     * never report a bookmark that is not on disk as saved.
+     */
     private fun write(items: List<BookmarkItem>) {
+        file.parentFile?.mkdirs()
         val temp = File(file.parentFile, file.name + ".tmp")
-        runCatching {
-            file.parentFile?.mkdirs()
+        try {
             temp.writeText(encode(items))
-            temp.moveOver(file)
+            if (!temp.moveOver(file)) throw IOException("could not replace ${file.name}")
+        } finally {
+            temp.delete()
         }
     }
 

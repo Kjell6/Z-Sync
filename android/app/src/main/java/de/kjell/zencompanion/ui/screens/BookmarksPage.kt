@@ -127,6 +127,8 @@ internal fun BookmarksPage(
     // refresh over the network only once this page is the one showing.
     val activeNow by rememberUpdatedState(isActive)
     LaunchedEffect(isActive) {
+        // A change notification must not reach the network from a hidden page.
+        holder.setActive(isActive)
         if (isActive) holder.refresh()
     }
 
@@ -186,7 +188,19 @@ internal fun BookmarksPage(
                             de.kjell.zencompanion.ui.theme.ZenLoadingIndicator()
                         }
                     } else {
-                        BookmarksEmptyState(inFolder = state.folderId != null)
+                        // A LazyColumn, not a plain Column: Material3's
+                        // pull-to-refresh drives itself through nested-scroll
+                        // events, so the empty/error state must scroll too.
+                        LazyColumn(Modifier.fillMaxSize()) {
+                            item {
+                                Box(
+                                    Modifier.fillParentMaxSize(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    BookmarksEmptyState(inFolder = state.folderId != null)
+                                }
+                            }
+                        }
                     }
                 } else {
                     LazyColumn(
@@ -434,8 +448,10 @@ private fun BookmarkListRow(
     val title = row.title.trim().ifEmpty {
         if (isFolder) folderFallback else row.url.orEmpty()
     }
+    // Local rows can always be renamed, moved and deleted (folders too, like
+    // iOS); Zen rows only offer the actions their kind supports.
     val menuCount = (if (isBookmark) 2 else 0) +
-        if (canEdit) 2 + (if (isBookmark && canEditFolders) 1 else 0) else 0
+        if (canEdit) 2 + (if (canEditFolders) 1 else 0) else 0
 
     Surface(
         color = Color.Transparent,
@@ -546,7 +562,7 @@ private fun BookmarkListRow(
                         index = itemIndex++,
                         count = menuCount,
                     )
-                    if (isBookmark && canEditFolders) {
+                    if (canEditFolders) {
                         ZenMenuItem(
                             text = { Text(stringResource(R.string.bookmarks_move)) },
                             leadingIcon = { MenuIcon(Icons.Outlined.DriveFileMove) },

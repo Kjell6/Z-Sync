@@ -180,19 +180,29 @@ object DemoCatalog {
  * Firefox Sync), exactly like the demo spaces.
  */
 class DemoBookmarks {
+    /**
+     * One lock for reads and read-modify-writes: the mini-browser and the share
+     * activity call this singleton from separate IO workers, and two adds that
+     * read the same `roots` would otherwise lose one of them.
+     */
+    private val lock = Any()
+
     private var roots: List<BookmarkNode> = initial()
 
-    fun tree(): List<BookmarkNode> = roots
+    fun tree(): List<BookmarkNode> = synchronized(lock) { roots }
 
     /** The saved bookmark for [url], if any (exact match). */
-    fun bookmark(url: String): BookmarkNode? = flatten(roots).firstOrNull {
-        it.kind == BookmarkNodeKind.BOOKMARK && it.url == url
+    fun bookmark(url: String): BookmarkNode? = synchronized(lock) {
+        flatten(roots).firstOrNull { it.kind == BookmarkNodeKind.BOOKMARK && it.url == url }
     }
 
     /** New bookmarks land at the end of the mobile root, like a real add. */
-    fun add(url: String, title: String): BookmarkSaveResult {
+    fun add(url: String, title: String): BookmarkSaveResult = synchronized(lock) {
         val key = url.trim()
-        if (bookmark(key) != null) return BookmarkSaveResult.ALREADY_SAVED
+        val existing = flatten(roots).firstOrNull {
+            it.kind == BookmarkNodeKind.BOOKMARK && it.url == key
+        }
+        if (existing != null) return@synchronized BookmarkSaveResult.ALREADY_SAVED
         val node = BookmarkNode(
             id = UUID.randomUUID().toString(),
             kind = BookmarkNodeKind.BOOKMARK,
@@ -202,10 +212,10 @@ class DemoBookmarks {
         roots = roots.map { root ->
             if (root.id == MOBILE_ROOT_ID) root.copy(children = root.children + node) else root
         }
-        return BookmarkSaveResult.SAVED
+        BookmarkSaveResult.SAVED
     }
 
-    fun rename(id: String, title: String): Boolean {
+    fun rename(id: String, title: String): Boolean = synchronized(lock) {
         var found = false
         fun walk(nodes: List<BookmarkNode>): List<BookmarkNode> = nodes.map { node ->
             if (node.id == id) {
@@ -216,17 +226,17 @@ class DemoBookmarks {
             }
         }
         roots = walk(roots)
-        return found
+        found
     }
 
     /** Folders take their subtree with them; roots and folders are refused here. */
-    fun delete(id: String): Boolean {
-        val target = flatten(roots).firstOrNull { it.id == id } ?: return false
-        if (target.kind == BookmarkNodeKind.FOLDER) return false
+    fun delete(id: String): Boolean = synchronized(lock) {
+        val target = flatten(roots).firstOrNull { it.id == id } ?: return@synchronized false
+        if (target.kind == BookmarkNodeKind.FOLDER) return@synchronized false
         fun walk(nodes: List<BookmarkNode>): List<BookmarkNode> =
             nodes.filterNot { it.id == id }.map { it.copy(children = walk(it.children)) }
         roots = walk(roots)
-        return true
+        true
     }
 
     private fun flatten(nodes: List<BookmarkNode>): List<BookmarkNode> =

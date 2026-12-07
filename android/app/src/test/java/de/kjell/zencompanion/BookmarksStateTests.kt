@@ -61,7 +61,7 @@ class BookmarksStateTests {
         LocalBookmarks.addBookmark("https://top.example/", "Top")
 
         val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
-        val state = BookmarksState(context, scope)
+        val state = BookmarksState(context, scope, StandardTestDispatcher(testScheduler))
         state.start()
         advanceUntilIdle()
 
@@ -89,7 +89,7 @@ class BookmarksStateTests {
     fun writesLandInTheFileAndInTheList() = runTest {
         LocalBookmarks.start(context)
         val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
-        val state = BookmarksState(context, scope)
+        val state = BookmarksState(context, scope, StandardTestDispatcher(testScheduler))
         state.start()
         advanceUntilIdle()
 

@@ -40,12 +40,17 @@ object BookmarksSyncService {
 
     suspend fun fetchTree(client: SyncClient, context: Context? = null): List<BookmarkNode> =
         withContext(Dispatchers.IO) {
+            // Captured before the network: a sign-out clears the cache while this
+            // fetch is in flight, and its tree must not land after that.
+            val generation = cacheGeneration.get()
             val read = client.getCollectionWithMetadata(COLLECTION)
             val cleartexts = read.records.mapNotNull { record ->
                 runCatching { client.decryptRecord(COLLECTION, record) }.getOrNull()
             }
             val tree = ZenBookmarksTree.build(cleartexts)
-            if (context != null) cache(context, tree)
+            if (context != null && generation == cacheGeneration.get()) {
+                cache(context, tree)
+            }
             tree
         }
 
@@ -82,7 +87,9 @@ object BookmarksSyncService {
     ): BookmarkSaveResult = write(
         client = client,
         detail = "add bookmark '$id'",
-        plan = { records, meta -> ZenBookmarksWriter.planAdd(records, meta, url, title, id, now) },
+        plan = { records, meta, previous ->
+            ZenBookmarksWriter.planAdd(records, meta, url, title, id, now, previous)
+        },
         onSaved = { BookmarkSaveResult.SAVED },
         onAlreadySaved = { BookmarkSaveResult.ALREADY_SAVED },
     )
@@ -99,46 +106,67 @@ object BookmarksSyncService {
         write(
             client = client,
             detail = "rename bookmark '$id'",
-            plan = { records, meta -> ZenBookmarksWriter.planRename(records, meta, id, title) },
+            plan = { records, meta, _ -> ZenBookmarksWriter.planRename(records, meta, id, title) },
             onSaved = { Unit },
             onAlreadySaved = { Unit },
         )
     }
 
-    suspend fun delete(context: Context, id: String) {
+    suspend fun delete(context: Context, id: String, expectedBmkUri: String? = null) {
         if (AccountStore.isDemo(context)) {
             DemoCatalog.bookmarks.delete(id)
             return
         }
-        AccountStore.withClient(context) { client -> delete(client, id) }
+        AccountStore.withClient(context) { client -> delete(client, id, expectedBmkUri) }
     }
 
-    suspend fun delete(client: SyncClient, id: String) = withContext(Dispatchers.IO) {
+    /**
+     * One conditional POST of the tombstone and its parent, then at most one
+     * retry (SPEC §7.6 rules 6–7). [expectedBmkUri] pins the URL the caller
+     * means to remove: a fresh record with another URL is not deleted.
+     */
+    suspend fun delete(
+        client: SyncClient,
+        id: String,
+        expectedBmkUri: String? = null,
+    ) = withContext(Dispatchers.IO) {
+        var previous: BookmarkPostResult? = null
         var lastFailure: PostOutcome = PostOutcome.Applied
         for (attempt in 0 until 2) {
             val read = client.getCollectionWithMetadata(COLLECTION)
             val meta = client.metaGlobalPayload()
-            when (val plan = ZenBookmarksWriter.planDelete(cleartexts(client, read.records), meta, id)) {
+            val plan = ZenBookmarksWriter.planDelete(
+                collection = cleartexts(client, read.records),
+                metaGlobal = meta,
+                id = id,
+                expectedBmkUri = expectedBmkUri,
+                previous = previous,
+            )
+            when (plan) {
                 is BookmarkWritePlan.Post -> {
-                    when (val outcome = client.postRecords(COLLECTION, plan.records, read.lastModified)) {
+                    val outcome = client.postRecords(COLLECTION, plan.records, read.lastModified)
+                    when (outcome) {
                         is PostOutcome.Applied -> return@withContext
-                        else -> lastFailure = outcome
+                        is PostOutcome.PartialFailure -> {
+                            // The rejected records drive the retry: only what the
+                            // server did not store is planned again.
+                            previous = BookmarkPostResult(outcome.success, outcome.failed)
+                            lastFailure = outcome
+                        }
+                        is PostOutcome.PreconditionFailed -> lastFailure = outcome
                     }
                 }
-                // The first read still had the record; a retry no longer does
-                // because our own tombstone was stored. Finish any parent
-                // rewrite the server rejected.
-                BookmarkWritePlan.NotFound -> {
-                    if (attempt == 0) throw SyncError.TargetMissing
-                    val cleanup = ZenBookmarksWriter.planRemoveFromParents(cleartexts(client, read.records), id)
-                    if (cleanup.isEmpty()) return@withContext
-                    when (val outcome = client.postRecords(COLLECTION, cleanup, read.lastModified)) {
-                        is PostOutcome.Applied -> return@withContext
-                        else -> lastFailure = outcome
-                    }
-                }
+                // The recovery rule found the parent already rewritten.
+                BookmarkWritePlan.Saved -> return@withContext
+                BookmarkWritePlan.Changed -> return@withContext
                 BookmarkWritePlan.ReadOnly -> throw BookmarksReadOnlyException()
-                BookmarkWritePlan.AlreadySaved -> return@withContext
+                // A folder, a root, or nothing under this id any more.
+                BookmarkWritePlan.InvalidTarget,
+                BookmarkWritePlan.NotFound,
+                -> throw SyncError.TargetMissing
+                BookmarkWritePlan.AlreadySaved,
+                BookmarkWritePlan.MobileOccupied,
+                -> throw SyncError.Conflict("delete bookmark '$id': impossible plan")
             }
         }
         throw SyncError.Conflict("delete bookmark '$id': ${failureSummary(lastFailure)}")
@@ -151,34 +179,56 @@ object BookmarksSyncService {
     private suspend fun <T> write(
         client: SyncClient,
         detail: String,
-        plan: (records: List<JSONObject>, metaGlobal: String?) -> BookmarkWritePlan,
+        plan: (
+            records: List<JSONObject>,
+            metaGlobal: String?,
+            previous: BookmarkPostResult?,
+        ) -> BookmarkWritePlan,
         onSaved: () -> T,
         onAlreadySaved: () -> T,
     ): T = withContext(Dispatchers.IO) {
+        var previous: BookmarkPostResult? = null
         var lastFailure: PostOutcome = PostOutcome.Applied
         for (attempt in 0 until 2) {
             val read = client.getCollectionWithMetadata(COLLECTION)
             val records = cleartexts(client, read.records)
-            when (val planned = plan(records, client.metaGlobalPayload())) {
+            when (val planned = plan(records, client.metaGlobalPayload(), previous)) {
                 is BookmarkWritePlan.Post -> {
                     when (val outcome = client.postRecords(COLLECTION, planned.records, read.lastModified)) {
                         is PostOutcome.Applied -> return@withContext onSaved()
-                        else -> lastFailure = outcome
+                        is PostOutcome.PartialFailure -> {
+                            previous = BookmarkPostResult(outcome.success, outcome.failed)
+                            lastFailure = outcome
+                        }
+                        is PostOutcome.PreconditionFailed -> lastFailure = outcome
                     }
                 }
-                BookmarkWritePlan.AlreadySaved -> return@withContext onAlreadySaved()
+                BookmarkWritePlan.AlreadySaved,
+                -> return@withContext onAlreadySaved()
+                // A recovery rule found the edit already applied.
+                BookmarkWritePlan.Saved,
+                -> return@withContext onSaved()
                 BookmarkWritePlan.ReadOnly -> throw BookmarksReadOnlyException()
-                BookmarkWritePlan.NotFound -> throw SyncError.TargetMissing
+                BookmarkWritePlan.MobileOccupied,
+                -> throw SyncError.Conflict("$detail: the mobile id is not a folder")
+                BookmarkWritePlan.NotFound,
+                BookmarkWritePlan.InvalidTarget,
+                BookmarkWritePlan.Changed,
+                -> throw SyncError.TargetMissing
             }
         }
         throw SyncError.Conflict("$detail: ${failureSummary(lastFailure)}")
     }
 
-    /** Decrypted cleartexts of one planning read; an undecryptable record refuses the write (SPEC §7.5). */
+    /**
+     * Decrypted cleartexts of one planning read. A record with no payload or
+     * one that does not decrypt aborts the write — a planner may not build from
+     * a collection that was only partly read (SPEC §7.6 rule 2).
+     */
     private fun cleartexts(client: SyncClient, records: List<JSONObject>): List<JSONObject> =
         records.map { record ->
             try {
-                client.decryptRecord(COLLECTION, record)
+                client.decryptRecord(COLLECTION, record, requirePayload = true)
             } catch (_: Exception) {
                 throw SyncError.IncompleteRead
             }
@@ -196,15 +246,34 @@ object BookmarksSyncService {
 
     // MARK: - Cache
 
+    /**
+     * Bumped whenever the cache is cleared (sign-out). A fetch that captured an
+     * older generation must not write afterwards: its tree belongs to the
+     * account that just left (SPEC §7.6 "Local snapshot cache" is per account).
+     */
+    private val cacheGeneration = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** Drops the last fetched tree; the next account must never read it. */
+    fun clearCache(context: Context) {
+        cacheGeneration.incrementAndGet()
+        runCatching { cacheFile(context).delete() }
+    }
+
     private fun cacheFile(context: Context) = File(context.filesDir, CACHE_FILE)
 
     private fun cache(context: Context, tree: List<BookmarkNode>) {
         runCatching {
-            val file = cacheFile(context)
-            val temp = File(file.parentFile, file.name + ".tmp")
-            file.parentFile?.mkdirs()
-            temp.writeText(ZenBookmarksCache.encode(tree))
-            temp.moveOver(file)
+            val directory = context.filesDir
+            directory.mkdirs()
+            // A temp file per write: two overlapping refreshes must never share
+            // one inode, or the older one keeps writing into the published file.
+            val temp = File.createTempFile("bookmarks-sync-cache", ".tmp", directory)
+            try {
+                temp.writeText(ZenBookmarksCache.encode(tree))
+                temp.moveOver(cacheFile(context))
+            } finally {
+                temp.delete()
+            }
         }
     }
 }

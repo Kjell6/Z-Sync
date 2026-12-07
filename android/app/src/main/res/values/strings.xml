@@ -339,7 +339,7 @@
     <string name="bookmarks_empty_title">No Bookmarks Yet</string>
     <string name="bookmarks_empty_detail">Save a page from the browser menu or the share sheet.</string>
     <string name="bookmarks_folder_empty_title">This Folder Is Empty</string>
-    <string name="bookmarks_folder_empty_detail">A bookmark can be moved here from its long-press menu.</string>
+    <string name="bookmarks_folder_empty_detail">Bookmarks you save into this folder show up here.</string>
     <string name="bookmarks_open">Open</string>
     <string name="bookmarks_copy_link">Copy Link</string>
     <string name="bookmarks_rename">Rename</string>

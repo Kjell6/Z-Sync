@@ -42,11 +42,11 @@ object BookmarksSaving {
             }
             LocalBookmarks.start(context)
             if (LocalBookmarks.isBookmarked(url)) return@withContext BookmarkSaveResult.ALREADY_SAVED
-            if (LocalBookmarks.addBookmark(url, title) != null) {
-                BookmarkSaveResult.SAVED
-            } else {
-                BookmarkSaveResult.ALREADY_SAVED
-            }
+            // A failed file write throws out of the store: the caller must not
+            // report "saved" for a bookmark that is not on disk.
+            val added = LocalBookmarks.addBookmark(url, title)
+                ?: throw IllegalStateException("local bookmarks are not loaded")
+            BookmarkSaveResult.SAVED
         }
 
     /** Whether the active source already holds [url]. Zen uses the last fetched tree. */
@@ -94,7 +94,9 @@ object BookmarksSaving {
                 val tree = BookmarksSyncService.cachedTree(context)
                     ?: BookmarksSyncService.fetchTree(context)
                 val node = findBookmarkNode(tree, url) ?: return@withContext false
-                BookmarksSyncService.delete(context, node.id)
+                // The id came from a possibly stale cache: the fresh read must
+                // still carry this URL, or another device re-pointed it.
+                BookmarksSyncService.delete(context, node.id, expectedBmkUri = url)
                 return@withContext true
             }
             LocalBookmarks.start(context)

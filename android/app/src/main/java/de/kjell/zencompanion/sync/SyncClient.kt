@@ -28,6 +28,8 @@ sealed class PostOutcome {
 
     /** Server rejected some requested ids (`failed` and/or absent from `success`). */
     data class PartialFailure(
+        /** The ids the server reported in `success`. */
+        val success: Set<String>,
         val failed: Map<String, String>,
         val missingIds: List<String>,
     ) : PostOutcome()
@@ -161,7 +163,10 @@ class SyncClient internal constructor(
                 val result = pageFrom(response)
                 records += result.page
                 pages++
-                if (result.nextOffset.isNullOrEmpty() || result.page.isEmpty()) {
+                // Only a page with no next offset ends the collection: an empty
+                // page that advertises another one is not the last (SPEC §7.6
+                // rule 2), so its records are still to come.
+                if (result.nextOffset.isNullOrEmpty()) {
                     complete = true
                     break
                 }
@@ -188,9 +193,18 @@ class SyncClient internal constructor(
         return result.page
     }
 
-    fun decryptRecord(collection: String, record: JSONObject): JSONObject {
+    /**
+     * Decrypted cleartext of one record. A record with no payload decrypts to
+     * an empty object; with [requirePayload] that is an error instead, so a
+     * write can never plan from a record that was not fully read (SPEC §7.6
+     * rule 2).
+     */
+    fun decryptRecord(collection: String, record: JSONObject, requirePayload: Boolean = false): JSONObject {
         val payload = record.optString("payload")
-        if (payload.isEmpty()) return JSONObject()
+        if (payload.isEmpty()) {
+            if (requirePayload) throw SyncError.IncompleteRead
+            return JSONObject()
+        }
         val data = SyncCrypto.decryptBSO(payloadJSON = payload, keys = keys(collection))
         return JSONObject(String(data, Charsets.UTF_8))
     }
@@ -285,7 +299,7 @@ class SyncClient internal constructor(
         }
         val missing = requestedIds.filter { !success.contains(it) }
         if (failed.isNotEmpty() || missing.isNotEmpty()) {
-            return PostOutcome.PartialFailure(failed = failed, missingIds = missing)
+            return PostOutcome.PartialFailure(success = success, failed = failed, missingIds = missing)
         }
         return PostOutcome.Applied
     }

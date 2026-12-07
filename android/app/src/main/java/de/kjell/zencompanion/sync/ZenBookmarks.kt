@@ -157,11 +157,23 @@ object ZenBookmarksTree {
         val byId = linkedMapOf<String, ZenBookmarkRecord>()
         for (record in records) byId.putIfAbsent(record.id, record)
 
+        // One index by parentid, so each folder looks at its own children
+        // instead of scanning the whole collection (SPEC §7.6 tree rule 1).
+        val byParent = HashMap<String, MutableList<ZenBookmarkRecord>>()
+        for (record in byId.values) {
+            val parentId = record.parentId ?: continue
+            byParent.getOrPut(parentId) { mutableListOf() } += record
+        }
+
         fun ordered(folder: ZenBookmarkRecord): List<ZenBookmarkRecord> {
-            val listed = folder.children.mapNotNull { byId[it] }.filter { it.id != folder.id }
+            // A reserved id is a root, never a child, on listed and unlisted
+            // edges alike (SPEC §7.6 "Reserved ids").
+            val listed = folder.children
+                .mapNotNull { byId[it]?.takeIf { child -> child.id !in ZEN_BOOKMARK_ROOT_IDS } }
+                .filter { it.id != folder.id }
             val listedIds = folder.children.toHashSet()
-            val unlisted = byId.values
-                .filter { it.parentId == folder.id && it.id !in listedIds }
+            val unlisted = byParent[folder.id].orEmpty()
+                .filter { it.id !in listedIds && it.id !in ZEN_BOOKMARK_ROOT_IDS }
                 .sortedWith(compareBy({ it.dateAdded ?: 0L }, { it.id }))
             return listed + unlisted
         }
@@ -209,6 +221,20 @@ object ZenBookmarksTree {
                 continue
             }
             top += rebuilt
+        }
+        // No kept `unfiled` folder but the collection has orphans: show them
+        // under a display-only root, never written back (SPEC §7.6 tree rule 3).
+        if (orphans.isNotEmpty() && byId[ZEN_BOOKMARKS_UNFILED]?.kind != BookmarkNodeKind.FOLDER) {
+            val children = orphans.mapNotNull { node(it) }
+            if (children.isNotEmpty()) {
+                top += BookmarkNode(
+                    id = ZEN_BOOKMARKS_UNFILED,
+                    kind = BookmarkNodeKind.FOLDER,
+                    title = ZEN_BOOKMARK_ROOT_TITLES.getValue(ZEN_BOOKMARKS_UNFILED),
+                    children = children,
+                    isRoot = true,
+                )
+            }
         }
         return top
     }
@@ -266,6 +292,16 @@ object ZenBookmarksCache {
     }
 }
 
+/**
+ * The per-record body of this client's immediately previous POST for the same
+ * action (SPEC §7.6 `input.previous`): what the server stored, and what it
+ * rejected. Recovery rules 4 and 7 are decided from it.
+ */
+data class BookmarkPostResult(
+    val success: Set<String>,
+    val failed: Map<String, String>,
+)
+
 /** The single POST a bookmark edit sends, or why nothing is sent (SPEC §7.6). */
 sealed interface BookmarkWritePlan {
     data class Post(val records: List<JSONObject>) : BookmarkWritePlan
@@ -273,11 +309,23 @@ sealed interface BookmarkWritePlan {
     /** The same `bmkUri` is already saved somewhere in the collection. */
     object AlreadySaved : BookmarkWritePlan
 
+    /** A recovery rule found the edit already applied: send nothing, report success. */
+    object Saved : BookmarkWritePlan
+
     /** `meta/global` does not carry a positive `engines.bookmarks.version == 2`. */
     object ReadOnly : BookmarkWritePlan
 
-    /** The target is gone, a folder, or a root: nothing may be edited. */
+    /** No kept record under the id and no tombstone this client stored. */
     object NotFound : BookmarkWritePlan
+
+    /** A reserved id or a folder: the target may not be edited (delete only). */
+    object InvalidTarget : BookmarkWritePlan
+
+    /** The fresh record's `bmkUri` differs from the caller's expected URL. */
+    object Changed : BookmarkWritePlan
+
+    /** A kept record that is not a folder occupies the `mobile` id. */
+    object MobileOccupied : BookmarkWritePlan
 }
 
 /**
@@ -317,9 +365,9 @@ object ZenBookmarksWriter {
     }
 
     /**
-     * The new bookmark and the rewritten `mobile` folder, in that order. An
-     * existing `bmkUri` anywhere means nothing is written; an existing record
-     * with this same new id (a half-applied retry) is completed instead.
+     * The new bookmark and the rewritten `mobile` folder, in that order. A
+     * recovery retry after a partial 200 completes only what the first POST
+     * missed (SPEC §7.6 rule 4), before the duplicate no-op is considered.
      */
     fun planAdd(
         collection: List<JSONObject>,
@@ -328,11 +376,37 @@ object ZenBookmarksWriter {
         title: String,
         id: String = newBookmarkId(),
         now: Long = System.currentTimeMillis(),
+        previous: BookmarkPostResult? = null,
     ): BookmarkWritePlan {
         if (!isWritable(metaGlobal)) return BookmarkWritePlan.ReadOnly
         val kept = ZenBookmarksDecoder.kept(collection)
+
+        // Add recovery (rule 4): the bookmark was stored, the folder was not.
+        if (previous != null && id in previous.success && ZEN_BOOKMARKS_MOBILE in previous.failed) {
+            val own = kept.firstOrNull { it.id == id }
+            val mobile = kept.firstOrNull {
+                it.id == ZEN_BOOKMARKS_MOBILE && it.kind == BookmarkNodeKind.FOLDER
+            }
+            when {
+                // Never stored: plan the normal two-record POST below.
+                own == null -> Unit
+                // Only the folder is missing: the bookmark itself is not re-sent.
+                mobile != null && own.parentId == ZEN_BOOKMARKS_MOBILE && id !in mobile.children ->
+                    return BookmarkWritePlan.Post(listOf(mobileWithChild(mobile, id)))
+                // Already listed there, or moved elsewhere: that is the reader's state.
+                else -> return BookmarkWritePlan.Saved
+            }
+        }
+
         val duplicate = kept.firstOrNull { it.kind == BookmarkNodeKind.BOOKMARK && it.url == bmkUri }
         if (duplicate != null && duplicate.id != id) return BookmarkWritePlan.AlreadySaved
+
+        // The record under `mobile` decides: a kept folder is reused, an absent
+        // record or a tombstone is created, anything else is refused (rule 3).
+        val mobile = kept.firstOrNull {
+            it.id == ZEN_BOOKMARKS_MOBILE && it.kind == BookmarkNodeKind.FOLDER
+        }
+        if (mobile == null && isMobileOccupied(collection)) return BookmarkWritePlan.MobileOccupied
 
         val bookmark = JSONObject()
             .put("id", id)
@@ -344,13 +418,10 @@ object ZenBookmarksWriter {
             .put("dateAdded", now)
             .put("tags", JSONArray())
 
-        val mobile = kept.firstOrNull { it.id == ZEN_BOOKMARKS_MOBILE && it.kind == BookmarkNodeKind.FOLDER }
         val mobileRecord = if (mobile != null) {
             // Every other field, including unknown ones, stays exactly as read;
             // the new id is unioned in so an idempotent retry never duplicates it.
-            val children = if (id in mobile.children) mobile.children else mobile.children + id
-            JSONObject(mobile.cleartext.toString())
-                .put("children", stringArray(children))
+            mobileWithChild(mobile, id)
         } else {
             JSONObject()
                 .put("id", ZEN_BOOKMARKS_MOBILE)
@@ -381,19 +452,33 @@ object ZenBookmarksWriter {
     }
 
     /**
-     * The tombstone and then the rewritten parent folder. Only a kept bookmark
-     * or separator may be deleted — never a folder or root.
+     * The tombstone and then the rewritten parent folder (SPEC §7.6 rule 6).
+     * Only a kept bookmark or separator whose id is not reserved may be
+     * deleted; [expectedBmkUri] pins the URL the caller means to remove.
      */
     fun planDelete(
         collection: List<JSONObject>,
         metaGlobal: String?,
         id: String,
+        expectedBmkUri: String? = null,
+        previous: BookmarkPostResult? = null,
     ): BookmarkWritePlan {
         if (!isWritable(metaGlobal)) return BookmarkWritePlan.ReadOnly
+        if (id in ZEN_BOOKMARK_ROOT_IDS) return BookmarkWritePlan.InvalidTarget
         val kept = ZenBookmarksDecoder.kept(collection)
-        val record = kept.firstOrNull {
-            it.id == id && (it.kind == BookmarkNodeKind.BOOKMARK || it.kind == BookmarkNodeKind.SEPARATOR)
-        } ?: return BookmarkWritePlan.NotFound
+        val record = kept.firstOrNull { it.id == id }
+        if (record == null) {
+            // Absent or tombstoned. Only this client's own stored tombstone
+            // makes that a recovery rather than someone else's removal.
+            if (previous != null && id in previous.success) {
+                return planDeleteRecovery(kept, id, previous)
+            }
+            return BookmarkWritePlan.NotFound
+        }
+        if (record.kind != BookmarkNodeKind.BOOKMARK && record.kind != BookmarkNodeKind.SEPARATOR) {
+            return BookmarkWritePlan.InvalidTarget
+        }
+        if (expectedBmkUri != null && record.url != expectedBmkUri) return BookmarkWritePlan.Changed
 
         val records = mutableListOf(
             JSONObject().put("id", id).put("deleted", true),
@@ -409,16 +494,41 @@ object ZenBookmarksWriter {
     }
 
     /**
-     * Every folder still listing [id] in `children`, with it removed. Completes
-     * a delete whose tombstone was stored but whose parent rewrite was not.
+     * Delete recovery (SPEC §7.6 rule 7): the tombstone is stored, so only the
+     * parent folders the previous POST rejected are rewritten — and only those
+     * that still list the id.
      */
-    fun planRemoveFromParents(collection: List<JSONObject>, id: String): List<JSONObject> =
-        ZenBookmarksDecoder.kept(collection)
-            .filter { it.kind == BookmarkNodeKind.FOLDER && id in it.children }
+    private fun planDeleteRecovery(
+        kept: List<ZenBookmarkRecord>,
+        id: String,
+        previous: BookmarkPostResult,
+    ): BookmarkWritePlan {
+        val failedIds = previous.failed.keys - id
+        val records = kept
+            .filter { it.kind == BookmarkNodeKind.FOLDER && it.id in failedIds && id in it.children }
             .map { folder ->
                 JSONObject(folder.cleartext.toString())
                     .put("children", stringArray(folder.children.filter { it != id }))
             }
+        return if (records.isEmpty()) BookmarkWritePlan.Saved else BookmarkWritePlan.Post(records)
+    }
+
+    /**
+     * True when `mobile` exists but is not a folder — a kept bookmark or
+     * separator, or a record dropped for another reason. A tombstone is absent.
+     */
+    private fun isMobileOccupied(collection: List<JSONObject>): Boolean = collection.any { raw ->
+        if ((raw.opt("deleted") as? Boolean) == true) return@any false
+        if ((raw.opt("id") as? String) != ZEN_BOOKMARKS_MOBILE) return@any false
+        val kind = (ZenBookmarksDecoder.decode(raw) as? ZenBookmarkDecode.Kept)?.record?.kind
+        kind != BookmarkNodeKind.FOLDER
+    }
+
+    /** [folder]'s cleartext with [id] appended to `children`, if it is not there. */
+    private fun mobileWithChild(folder: ZenBookmarkRecord, id: String): JSONObject {
+        val children = if (id in folder.children) folder.children else folder.children + id
+        return JSONObject(folder.cleartext.toString()).put("children", stringArray(children))
+    }
 }
 
 /** String entries of a raw JSON list, in order; anything else is dropped (SPEC §7.5). */

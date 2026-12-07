@@ -224,9 +224,27 @@ class LocalBookmarksTests {
         assertNull(bookmarks.bookmarkForUrl("https://remove.example/"))
     }
 
+    /**
+     * A write that cannot land must not report success: a full disk or an
+     * unwritable folder has to reach the caller, not be swallowed.
+     */
     @Test
-    fun zenOnlyWhenChosenAndSignedIn() {
-        assertEquals(
+    fun aFailedWriteThrowsInsteadOfReportingSuccess() {
+        val blocker = temporary.root.resolve("not-a-dir")
+        blocker.writeText("x")
+        val bookmarks = LocalBookmarksFile(File(blocker, "bookmarks.json"))
+
+        val failure = runCatching { bookmarks.addBookmark("https://one.example/", "One") }
+
+        assertTrue(
+            "expected a file failure, got ${failure.getOrNull()}",
+            failure.exceptionOrNull() is java.io.IOException,
+        )
+        assertFalse(bookmarks.isBookmarked("https://one.example/"))
+    }
+
+    @Test
+    fun zenOnlyWhenChosenAndSignedIn() {        assertEquals(
             BookmarksSource.LOCAL,
             BookmarksSource.effective(BookmarksSource.LOCAL, isSignedIn = true, isDemo = false),
         )

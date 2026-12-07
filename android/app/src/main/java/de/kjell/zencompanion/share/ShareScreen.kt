@@ -112,6 +112,9 @@ fun ShareScreen(
 ) {
     val selectedSpace = spaces.firstOrNull { it.id == selected?.spaceId }
     val isDark = selectedSpace?.theme?.isDarkTheme ?: isSystemInDarkTheme()
+    // Saving a bookmark needs no spaces, only a link that can be bookmarked.
+    val canAddBookmark = url != null &&
+        (url.startsWith("http://") || url.startsWith("https://"))
     val view = LocalView.current
     var sendToDeviceOpen by remember { mutableStateOf(false) }
     if (!view.isInEditMode) {
@@ -147,7 +150,7 @@ fun ShareScreen(
                     actionLabel = stringResource(R.string.common_done),
                     onAction = onCancel,
                     // A bookmark is the app's own: it needs no account.
-                    secondaryLabel = stringResource(R.string.bookmark_add_to),
+                    secondaryLabel = stringResource(R.string.bookmark_add_to).takeIf { canAddBookmark },
                     onSecondary = onAddToBookmark,
                 )
 
@@ -156,6 +159,10 @@ fun ShareScreen(
                     detail = errorText ?: stringResource(R.string.error_generic),
                     actionLabel = stringResource(R.string.common_done),
                     onAction = onCancel,
+                    // The spaces failed, but a bookmark is the app's own list:
+                    // a valid link can still be saved without them.
+                    secondaryLabel = stringResource(R.string.bookmark_add_to).takeIf { canAddBookmark },
+                    onSecondary = onAddToBookmark,
                 )
 
                 SharePhase.bookmarkSaving -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

@@ -1654,13 +1654,17 @@ struct MiniBrowserChrome<NavBar: View>: View {
     }
 }
 
-/// Press feedback for the address area: none of its own. The bar's other
-/// controls have no fill under the finger, and a fill across the whole
-/// address read as a second shape inside the pill. The editor opening is
-/// the answer to the tap.
+/// Press feedback for the address area: no fill of its own, which read as a
+/// second shape inside the pill. It reports the press instead, and the whole
+/// bar answers it the way a glass button does (see `BrowserNavigationBar`).
 private struct AddressPressStyle: ButtonStyle {
+    var onPressChange: (Bool) -> Void
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .onChange(of: configuration.isPressed) { _, pressed in
+                onPressChange(pressed)
+            }
     }
 }
 
@@ -1829,6 +1833,8 @@ struct BrowserNavigationControls: View {
     var onBack: () -> Void
     var onForward: () -> Void
     var onAddress: () -> Void
+    /// A finger went down on the address, or let go.
+    var onAddressPressChange: (Bool) -> Void = { _ in }
     var onReload: () -> Void
     /// A long press on the reload opens the two reloads a tap does not offer:
     /// past the cache, and past this site's blocking.
@@ -1882,7 +1888,7 @@ struct BrowserNavigationControls: View {
             // An open padlock is the only sign of an unencrypted page, so
             // VoiceOver hears the connection too.
             .accessibilityValue(Text(connectionLabel ?? ""))
-            .buttonStyle(AddressPressStyle())
+            .buttonStyle(AddressPressStyle(onPressChange: onAddressPressChange))
             // The page's own title for VoiceOver, so the bar does not hide
             // where the reader is, while the eye gets the domain.
             .accessibilityLabel(Text(addressTitle))
@@ -2006,6 +2012,25 @@ struct BrowserNavigationBar: View {
     /// A finger is on the minimized pill: it swells a little under it, the
     /// way the system's glass buttons do.
     @State private var pillPressed = false
+    /// A finger is on the address: the full bar is one glass button then and
+    /// swells under it as a whole. Back, forward and reload keep their own
+    /// feedback; only the address between them presses the bar.
+    @State private var addressPressed = false
+
+    /// How far the full bar swells under the finger: a few points, like a
+    /// glass button, not the pill's share, which would be far too much on
+    /// a bar this wide.
+    private var barPressScale: CGFloat {
+        guard fullWidth > 0 else { return 1.03 }
+        return 1 + 10 / fullWidth
+    }
+
+    private var pressScale: CGFloat {
+        if minimized { return pillPressed ? 1.12 : 1 }
+        return addressPressed ? barPressScale : 1
+    }
+
+    private var pressed: Bool { minimized ? pillPressed : addressPressed }
 
     private var barHeight: CGFloat { minimized ? MiniBrowserChromeMetrics.minimizedBarHeight : height }
 
@@ -2054,14 +2079,15 @@ struct BrowserNavigationBar: View {
         // Minimized, the pill is a glass button: it swells under the finger
         // and a short tap brings the full bar back. A long press does
         // nothing, and never reaches the page behind.
-        .scaleEffect(minimized && pillPressed ? 1.12 : 1)
+        // Full size, a press on the address swells the whole bar the same way.
+        .scaleEffect(pressScale)
         // Springy going in; calm coming out, since letting go of a tap is
         // when the bar opens, and a rebound there reads as a wobble.
         .animation(
-            reduceMotion ? nil : pillPressed
+            reduceMotion ? nil : pressed
                 ? .spring(response: 0.28, dampingFraction: 0.6)
                 : .spring(response: 0.3, dampingFraction: 1),
-            value: pillPressed
+            value: pressed
         )
         .overlay {
             if minimized {
@@ -2076,7 +2102,10 @@ struct BrowserNavigationBar: View {
                 .accessibilityHidden(true)
             }
         }
-        .onChange(of: minimized) { _, _ in pillPressed = false }
+        .onChange(of: minimized) { _, _ in
+            pillPressed = false
+            addressPressed = false
+        }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
             fullWidth = $0
@@ -2115,6 +2144,7 @@ struct BrowserNavigationBar: View {
             onBack: onBack,
             onForward: onForward,
             onAddress: onAddress,
+            onAddressPressChange: { addressPressed = $0 },
             onReload: onReload,
             onHardReload: onHardReload,
             onReloadWithoutBlocking: onReloadWithoutBlocking,
@@ -2148,6 +2178,9 @@ struct BrowserNavigationBar: View {
                 trailingInset: minimized ? 0 : BrowserNavigationControls.trailingInset,
                 dimmed: addressDimmed
             )
+            // The text answers the finger too, a touch paler while pressed.
+            .opacity(addressPressed && !minimized ? 0.7 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: addressPressed)
             .scaleEffect(minimized ? Self.minimizedTextScale : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoBack)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoForward)

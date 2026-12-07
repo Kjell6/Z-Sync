@@ -734,10 +734,13 @@ class AppViewModel(
             if (fresh.spaces.isEmpty()) {
                 // Sync worked but the account has no spaces: Zen Sync is
                 // likely not enabled on the desktop yet. Dedicated help state.
+                // The bookmarks page has no space to sit in front of, and iOS
+                // drops back to the space list here too.
                 _browser.value = _browser.value.copy(
                     loading = false,
                     loadErrorRes = null,
                     zeroSpaces = true,
+                    showingBookmarks = false,
                     snapshot = fresh,
                 )
                 return

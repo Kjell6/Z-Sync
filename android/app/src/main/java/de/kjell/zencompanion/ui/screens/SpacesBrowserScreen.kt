@@ -166,19 +166,21 @@ fun SpacesBrowserScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (isDemo) {
+                    val zen = LocalZenColors.current
                     Text(
                         text = stringResource(R.string.demo_banner),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
-                        color = LocalZenColors.current.ink.copy(alpha = 0.7f),
+                        color = zen.ink.copy(alpha = 0.7f),
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            // A faint veil of the theme's own ink. `lift` already
-                            // carries its alpha (6% light, 7% dark); copying a new
-                            // alpha onto it turned it into a 65% white band over a
-                            // dark space, washing the ink out with it.
-                            .background(LocalZenColors.current.lift)
+                            // A band of the palette, never the old fixed light
+                            // strip: in dark mode it is the cell's near-black,
+                            // so the demo notice sits on the page instead of
+                            // glowing above it. In light mode it stays the
+                            // faint ink veil.
+                            .background(if (zen.isDark) zen.cell else zen.ink.copy(alpha = 0.06f))
                             .padding(horizontal = 20.dp, vertical = 8.dp),
                     )
                 }

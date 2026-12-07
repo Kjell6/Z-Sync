@@ -451,7 +451,10 @@ class ShareViewModel(
                     savedAsPinnedFallback = false,
                 )
             }
-            delay(480)
+            // The confirmation is the whole point of staying open: a 480 ms
+            // flash was easy to miss, so the bookmark's "Saved to Bookmarks"
+            // (or "Already in Bookmarks") gets long enough to be read.
+            delay(1_200)
             _events.send(Event.Finished)
         } catch (e: Exception) {
             _state.update {
@@ -463,7 +466,8 @@ class ShareViewModel(
         }
     }
 
-    class Factory(        private val repository: ShareRepository,
+    class Factory(
+        private val repository: ShareRepository,
         private val initialUrl: String?,
         private val initialPageTitle: String,
     ) : ViewModelProvider.Factory {

@@ -5,9 +5,11 @@ import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkNodeKind
 import de.kjell.zencompanion.sync.BookmarkSaveResult
 import de.kjell.zencompanion.sync.BookmarksSyncService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withContext
 
 /**
  * One entry point for "save this link as a bookmark": it goes to the source
@@ -29,19 +31,23 @@ object BookmarksSaving {
             if (it == BookmarkSaveResult.SAVED) notifyChanged()
         }
 
-    private suspend fun saveWithoutNotifying(context: Context, url: String, title: String): BookmarkSaveResult {
-        if (source(context) == BookmarksSource.ZEN) {
-            if (AccountStore.isDemo(context)) return DemoCatalog.bookmarks.add(url, title)
-            return BookmarksSyncService.add(context, url, title)
+    private suspend fun saveWithoutNotifying(context: Context, url: String, title: String): BookmarkSaveResult =
+        // The app's own list is a file read, a JSON parse and a temp-file
+        // write: every caller (the share sheet included) may sit on Main, so
+        // the store's work always runs on IO. Zen wraps its own network work.
+        withContext(Dispatchers.IO) {
+            if (source(context) == BookmarksSource.ZEN) {
+                if (AccountStore.isDemo(context)) return@withContext DemoCatalog.bookmarks.add(url, title)
+                return@withContext BookmarksSyncService.add(context, url, title)
+            }
+            LocalBookmarks.start(context)
+            if (LocalBookmarks.isBookmarked(url)) return@withContext BookmarkSaveResult.ALREADY_SAVED
+            if (LocalBookmarks.addBookmark(url, title) != null) {
+                BookmarkSaveResult.SAVED
+            } else {
+                BookmarkSaveResult.ALREADY_SAVED
+            }
         }
-        LocalBookmarks.start(context)
-        if (LocalBookmarks.isBookmarked(url)) return BookmarkSaveResult.ALREADY_SAVED
-        return if (LocalBookmarks.addBookmark(url, title) != null) {
-            BookmarkSaveResult.SAVED
-        } else {
-            BookmarkSaveResult.ALREADY_SAVED
-        }
-    }
 
     /** Whether the active source already holds [url]. Zen uses the last fetched tree. */
     fun isBookmarked(context: Context, url: String): Boolean {
@@ -71,27 +77,30 @@ object BookmarksSaving {
             runCatching { BookmarksSyncService.fetchTree(context) }
             return
         }
-        LocalBookmarks.start(context)
+        withContext(Dispatchers.IO) { LocalBookmarks.start(context) }
     }
 
-    private suspend fun removeWithoutNotifying(context: Context, url: String): Boolean {
-        if (source(context) == BookmarksSource.ZEN) {
-            if (AccountStore.isDemo(context)) {
-                val node = findBookmarkNode(DemoCatalog.bookmarks.tree(), url) ?: return false
-                return DemoCatalog.bookmarks.delete(node.id)
+    private suspend fun removeWithoutNotifying(context: Context, url: String): Boolean =
+        // Same reason as [saveWithoutNotifying]: the local store is a file.
+        withContext(Dispatchers.IO) {
+            if (source(context) == BookmarksSource.ZEN) {
+                if (AccountStore.isDemo(context)) {
+                    val node = findBookmarkNode(DemoCatalog.bookmarks.tree(), url)
+                        ?: return@withContext false
+                    return@withContext DemoCatalog.bookmarks.delete(node.id)
+                }
+                // The cached tree names the record to tombstone; without a cache
+                // the tree is fetched first (this read caches what it sees).
+                val tree = BookmarksSyncService.cachedTree(context)
+                    ?: BookmarksSyncService.fetchTree(context)
+                val node = findBookmarkNode(tree, url) ?: return@withContext false
+                BookmarksSyncService.delete(context, node.id)
+                return@withContext true
             }
-            // The cached tree names the record to tombstone; without a cache
-            // the tree is fetched first (this read caches what it sees).
-            val tree = BookmarksSyncService.cachedTree(context)
-                ?: BookmarksSyncService.fetchTree(context)
-            val node = findBookmarkNode(tree, url) ?: return false
-            BookmarksSyncService.delete(context, node.id)
-            return true
+            LocalBookmarks.start(context)
+            val item = LocalBookmarks.bookmarkForUrl(url) ?: return@withContext false
+            LocalBookmarks.delete(item.id)
         }
-        LocalBookmarks.start(context)
-        val item = LocalBookmarks.bookmarkForUrl(url) ?: return false
-        return LocalBookmarks.delete(item.id)
-    }
 
     /** The source reads and writes actually use right now. */
     fun source(context: Context): BookmarksSource =

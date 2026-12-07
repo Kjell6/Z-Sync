@@ -55,20 +55,23 @@ fun SpaceSwitcher(
     val bookmarksLabel = stringResource(R.string.bookmarks_title)
 
     // Shrink touch targets slightly as the count grows so more spaces fit
-    // without scrolling; beyond that the LazyRow scrolls.
+    // without scrolling; beyond that the LazyRow scrolls. The row holds the
+    // bookmarks item in front of the spaces (iOS: `spaces.count + 1`), so the
+    // thresholds count that leading item too.
+    val itemCount = spaces.size + 1
     val itemWidth: Dp = when {
-        spaces.size <= 5 -> 36.dp
-        spaces.size <= 8 -> 32.dp
+        itemCount <= 5 -> 36.dp
+        itemCount <= 8 -> 32.dp
         else -> 30.dp
     }
     val spacing: Dp = when {
-        spaces.size <= 5 -> 16.dp
-        spaces.size <= 8 -> 10.dp
+        itemCount <= 5 -> 16.dp
+        itemCount <= 8 -> 10.dp
         else -> 8.dp
     }
     val iconSize: Dp = when {
-        spaces.size <= 5 -> 22.dp
-        spaces.size <= 8 -> 20.dp
+        itemCount <= 5 -> 22.dp
+        itemCount <= 8 -> 20.dp
         else -> 18.dp
     }
 

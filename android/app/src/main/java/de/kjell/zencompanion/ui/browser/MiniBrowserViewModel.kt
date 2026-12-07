@@ -303,9 +303,29 @@ class MiniBrowserViewModel(
     /** Re-reads whether the page is bookmarked in the active source. */
     fun refreshBookmarkState() {
         val store = bookmarks ?: return
+        // A write owns the flag while it runs: a read that started before it
+        // must not put its older answer back on screen.
+        if (_state.value.bookmarkBusy) return
         val url = effectiveUrl()
-        val marked = isBookmarkablePage(url) && runCatching { store.isBookmarked(url) }.getOrDefault(false)
-        _state.update { if (it.bookmarked == marked) it else it.copy(bookmarked = marked) }
+        if (!isBookmarkablePage(url)) {
+            _state.update { if (it.bookmarked) it.copy(bookmarked = false) else it }
+            return
+        }
+        viewModelScope.launch {
+            // The local source is a file: reading it on Main stalls a page
+            // change (and trips StrictMode) on slow storage.
+            val marked = try {
+                withContext(bookmarkDispatcher) { store.isBookmarked(url) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            // A redirect chain or a quick link tap may have moved on; only the
+            // page that is still showing takes the answer.
+            if (effectiveUrl() != url || _state.value.bookmarkBusy) return@launch
+            _state.update { if (it.bookmarked == marked) it else it.copy(bookmarked = marked) }
+        }
     }
 
     fun toggleBookmark() {

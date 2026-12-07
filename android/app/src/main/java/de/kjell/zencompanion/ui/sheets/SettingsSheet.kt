@@ -319,21 +319,12 @@ fun SettingsSheet(
 
             SettingsZenSyncEntry(onOpen = { page = SettingsPage.ZEN_SYNC })
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ZenListGroup(modifier = Modifier.fillMaxWidth()) {
-                    SettingsBookmarksSourceRow(
-                        source = preferences.bookmarksSource,
-                        signedIn = signedIn,
-                        onSetBookmarksSource = onSetBookmarksSource,
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.settings_bookmarks_footer),
-                    style = ZenType.rounded(12, FontWeight.Normal),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(start = 4.dp),
-                )
-            }
+            SettingsBookmarksSourceRow(
+                source = preferences.bookmarksSource,
+                signedIn = signedIn,
+                footer = stringResource(R.string.settings_bookmarks_footer),
+                onSetBookmarksSource = onSetBookmarksSource,
+            )
 
             ZenListGroup(modifier = Modifier.fillMaxWidth()) {
                 SettingsControlsPicker(

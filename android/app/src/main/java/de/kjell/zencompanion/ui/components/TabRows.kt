@@ -61,7 +61,7 @@ import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.rowPressFeedback
 import de.kjell.zencompanion.ui.theme.rowTitleMaxLines
-import de.kjell.zencompanion.ui.theme.zenListItemColors
+import de.kjell.zencompanion.ui.theme.zenSelectedListItemColors
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 
 internal fun displayTitle(tab: ZenSpaces.ZenTab): String = tab.displayTitle
@@ -561,7 +561,7 @@ private fun MoveTabDialog(
                                 onClick = null,
                             )
                         },
-                        colors = zenListItemColors(),
+                        colors = zenSelectedListItemColors(),
                     ) {
                         Text(
                             text = name,

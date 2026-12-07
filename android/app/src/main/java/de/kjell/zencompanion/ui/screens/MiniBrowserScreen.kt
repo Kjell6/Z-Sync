@@ -323,6 +323,14 @@ fun MiniBrowserScreen(
         }
         launched = true
     }
+    // Every page's pin path reads the spaces from its view model. A sign-in,
+    // a sync or an entry into demo after this screen first composed must reach
+    // the pages as well: the remember above ran once, when there were no
+    // spaces yet, and a page opened afterwards inherits that empty list — its
+    // "Save to Zen…" would open nothing.
+    LaunchedEffect(allSpaces, currentSpace.id) {
+        pages.updateSpaces(allSpaces, currentSpace.id)
+    }
     val openPages by pages.store.pages.collectAsState()
     val session = pages.active
     // Minimal controls remove the page's upper row: the deck and the cards below

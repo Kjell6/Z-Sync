@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,11 +61,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -79,14 +84,15 @@ import de.kjell.zencompanion.ui.bookmarks.BookmarksState
 import de.kjell.zencompanion.ui.bookmarks.BookmarksUiState
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.components.ZenFolderSidebarIcon
+import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.rowPressFeedback
 import de.kjell.zencompanion.ui.theme.rowTitleMaxLines
-import de.kjell.zencompanion.ui.theme.zenListItemColors
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
+import de.kjell.zencompanion.ui.theme.zenSelectedListItemColors
 
 /**
  * The bookmarks list: the app's own bookmarks or the Zen (Firefox Sync) tree,
@@ -180,7 +186,7 @@ internal fun BookmarksPage(
                             de.kjell.zencompanion.ui.theme.ZenLoadingIndicator()
                         }
                     } else {
-                        BookmarksEmptyState()
+                        BookmarksEmptyState(inFolder = state.folderId != null)
                     }
                 } else {
                     LazyColumn(
@@ -251,6 +257,7 @@ internal fun BookmarksPage(
                 renaming = null
                 holder.rename(row.id, row.kind, name)
             },
+            focusOnOpen = true,
         )
     }
 
@@ -377,7 +384,7 @@ private fun BookmarksHeader(
 }
 
 @Composable
-private fun BookmarksEmptyState() {
+private fun BookmarksEmptyState(inFolder: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -386,12 +393,18 @@ private fun BookmarksEmptyState() {
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
-            text = stringResource(R.string.bookmarks_empty_title),
+            // The app-wide line is about having no bookmarks at all: it would
+            // be wrong in an empty folder that sits inside a list of them.
+            text = stringResource(
+                if (inFolder) R.string.bookmarks_folder_empty_title else R.string.bookmarks_empty_title,
+            ),
             style = ZenType.spaceTitle,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = stringResource(R.string.bookmarks_empty_detail),
+            text = stringResource(
+                if (inFolder) R.string.bookmarks_folder_empty_detail else R.string.bookmarks_empty_detail,
+            ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             modifier = Modifier.padding(top = 6.dp),
@@ -458,6 +471,17 @@ private fun BookmarkListRow(
                 else -> Favicon(
                     urlString = row.url.orEmpty(),
                     size = 28.dp,
+                    // Most sites do have an icon, but one that cannot be
+                    // fetched (example.com, a blocked scrape) keeps the row
+                    // readable: the tab rows' own grey square gets a glyph.
+                    fallback = {
+                        Icon(
+                            imageVector = Icons.Outlined.Public,
+                            contentDescription = null,
+                            tint = LocalZenColors.current.ink.copy(alpha = 0.45f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
                 )
             }
 
@@ -584,8 +608,21 @@ private fun BookmarkNameDialog(
     placeholder: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
+    /** A rename opens ready to type: focused, with the whole name selected. */
+    focusOnOpen: Boolean = false,
 ) {
-    var draft by remember { mutableStateOf(initial) }
+    var draft by remember {
+        mutableStateOf(
+            TextFieldValue(
+                text = initial,
+                selection = TextRange(0, initial.length),
+            ),
+        )
+    }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (focusOnOpen) focusRequester.requestFocus()
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -595,12 +632,14 @@ private fun BookmarkNameDialog(
                 onValueChange = { draft = it },
                 placeholder = { Text(placeholder) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (focusOnOpen) Modifier.focusRequester(focusRequester) else Modifier),
             )
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(draft) },
+                onClick = { onConfirm(draft.text) },
                 shapes = ButtonDefaults.shapes(),
             ) {
                 Text(confirmLabel)
@@ -648,7 +687,7 @@ private fun BookmarkMoveDialog(
                         leadingContent = {
                             RadioButton(selected = isSelected, onClick = null)
                         },
-                        colors = zenListItemColors(),
+                        colors = zenSelectedListItemColors(),
                     ) {
                         Text(
                             text = name,

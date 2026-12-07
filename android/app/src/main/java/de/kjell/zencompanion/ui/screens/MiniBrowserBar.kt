@@ -203,7 +203,11 @@ private val DockShape = CircleShape
  *  still answers a finger within 48dp of a smaller button, so only the look
  *  shrinks and the bar takes less of the page. */
 private val BarHeight = 36.dp
-private val PageDockSide = 42.dp
+private val PageDockSide = 40.dp
+/** Glyphs in the page's slimmer rows: smaller than M3's 24, so they keep the
+ *  air around them that the full-size buttons give theirs. */
+private val PageDockIcon = 20.dp
+private val NavIcon = 22.dp
 /** The overview's buttons keep the full 48, as iOS's overview dock does. */
 private val DockSide = 48.dp
 private val CloseWidth = 88.dp
@@ -1088,18 +1092,19 @@ private val BarPeekGap = 12.dp
 
 /** The page count in a rounded square, the way Safari shows open tabs. */
 @Composable
-internal fun PageCountBadge(count: Int, color: Color) {
-    val shape = RoundedCornerShape(7.dp)
+internal fun PageCountBadge(count: Int, color: Color, small: Boolean = false) {
+    val shape = RoundedCornerShape(if (small) 6.dp else 7.dp)
+    val side = if (small) 20.dp else 23.dp
     Box(
         modifier = Modifier
-            .defaultMinSize(minWidth = 23.dp, minHeight = 23.dp)
-            .border(2.dp, color, shape)
-            .padding(horizontal = 4.dp),
+            .defaultMinSize(minWidth = side, minHeight = side)
+            .border(if (small) 1.75.dp else 2.dp, color, shape)
+            .padding(horizontal = if (small) 3.dp else 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = if (count > 99) "99+" else count.toString(),
-            style = MaterialTheme.typography.labelLarge,
+            style = if (small) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
             color = color,
             maxLines = 1,
         )
@@ -1521,6 +1526,7 @@ private fun NavGlyph(
             Icon(
                 imageVector = icon,
                 contentDescription = description,
+                modifier = Modifier.size(NavIcon),
             )
         }
     } else {
@@ -1546,6 +1552,7 @@ private fun NavGlyph(
                     imageVector = icon,
                     contentDescription = description,
                     tint = if (enabled) contentColor else contentColor.copy(alpha = 0.38f),
+                    modifier = Modifier.size(NavIcon),
                 )
             }
             DropdownMenu(
@@ -1610,7 +1617,7 @@ private fun Dock(
             height = PageDockSide,
             onClick = onOpenPages,
             modifier = Modifier.semantics { contentDescription = pagesDescription },
-            face = { color -> PageCountBadge(count = pageCount, color = color) },
+            face = { color -> PageCountBadge(count = pageCount, color = color, small = true) },
         )
 
         Spacer(Modifier.weight(1f))
@@ -1625,11 +1632,12 @@ private fun Dock(
                 tint = ink,
                 width = CloseWidth,
                 height = PageDockSide,
+                iconSize = PageDockIcon,
                 emphasized = true,
                 onClick = onNewPage,
             )
         } else {
-            LeaveBrowserButton(ink = ink, side = PageDockSide, onClick = onClose)
+            LeaveBrowserButton(ink = ink, side = PageDockSide, iconSize = PageDockIcon, onClick = onClose)
         }
 
         Spacer(Modifier.weight(1f))
@@ -1654,25 +1662,27 @@ private fun Dock(
                             imageVector = if (open) Icons.Outlined.Close else Icons.Outlined.MoreVert,
                             contentDescription = null,
                             tint = color,
+                            modifier = Modifier.size(PageDockIcon),
                         )
                     }
                 },
             )
         } else {
-            LeaveBrowserButton(ink = ink, side = PageDockSide, onClick = onClose)
+            LeaveBrowserButton(ink = ink, side = PageDockSide, iconSize = PageDockIcon, onClick = onClose)
         }
     }
 }
 
 /** The way out of the browser, under the right thumb. */
 @Composable
-private fun LeaveBrowserButton(ink: Color, side: Dp = DockSide, onClick: () -> Unit) {
+private fun LeaveBrowserButton(ink: Color, side: Dp = DockSide, iconSize: Dp = 24.dp, onClick: () -> Unit) {
     DockButton(
         icon = Icons.Outlined.Close,
         description = stringResource(R.string.browser_close),
         tint = ink,
         width = side,
         height = side,
+        iconSize = iconSize,
         onClick = onClick,
     )
 }
@@ -1784,6 +1794,7 @@ internal fun DockButton(
     modifier: Modifier = Modifier,
     /** Drawn instead of [icon] (the page count), in the content colour. */
     face: (@Composable (Color) -> Unit)? = null,
+    iconSize: Dp = 24.dp,
 ) {
     val glow = LocalBarGlow.current
     if (onLongClick == null && glow == null) {
@@ -1793,7 +1804,7 @@ internal fun DockButton(
             shapes = IconButtonDefaults.shapes(),
             colors = dockButtonColors(),
         ) {
-            if (face != null) face(LocalContentColor.current) else Icon(imageVector = icon, contentDescription = description)
+            if (face != null) face(LocalContentColor.current) else Icon(imageVector = icon, contentDescription = description, modifier = Modifier.size(iconSize))
         }
     } else {
         val scheme = MaterialTheme.colorScheme
@@ -1844,7 +1855,7 @@ internal fun DockButton(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (face != null) face(content) else Icon(imageVector = icon, contentDescription = description, tint = content)
+            if (face != null) face(content) else Icon(imageVector = icon, contentDescription = description, tint = content, modifier = Modifier.size(iconSize))
         }
     }
 }

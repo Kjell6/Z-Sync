@@ -388,14 +388,20 @@ final class OpenPagesStore: MiniBrowserPageHost {
     @discardableResult
     func openPeekAsPage() -> OpenPage? {
         guard let model = peek else { return nil }
+        // A link's preview becomes a page beside the one it was pressed in,
+        // as a link opened in a new page does: Back returns there.
+        var opener: OpenPage?
+        if case .link(let from) = peekOrigin {
+            opener = pages.first { $0.model === from }
+        }
         released(peekOrigin)
         peek = nil
         peekOrigin = nil
         peekAnchor = nil
         peekOpening = false
         let page = insert(
-            OpenPage(model: model, openedFromSpace: false, lastUsedAt: now()),
-            after: nil
+            OpenPage(model: model, openedFromSpace: false, openerID: opener?.id, lastUsedAt: now()),
+            after: opener
         )
         // It is a page now: no press is pending on it, and the address it was
         // showing counts as a visit.

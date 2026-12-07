@@ -54,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -781,6 +782,10 @@ private fun <T> SettingsConnectedChoice(
     label: @Composable (T) -> String,
     icon: (T) -> ImageVector,
 ) {
+    // The choice is stored and read back before `selected` changes; the
+    // buttons switch on the tap itself, and follow the stored value after.
+    var shown by remember { mutableStateOf(selected) }
+    LaunchedEffect(selected) { shown = selected }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -789,8 +794,11 @@ private fun <T> SettingsConnectedChoice(
     ) {
         options.forEachIndexed { index, option ->
             ToggleButton(
-                checked = option == selected,
-                onCheckedChange = { onSelect(option) },
+                checked = option == shown,
+                onCheckedChange = {
+                    shown = option
+                    onSelect(option)
+                },
                 modifier = Modifier
                     .weight(1f)
                     .semantics { role = Role.RadioButton },

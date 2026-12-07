@@ -1268,6 +1268,16 @@ private fun NavControls(
     mini: () -> Float = { 0f },
 ) {
     val zen = LocalZenColors.current
+    // Pressing the address answers as on iOS: the domain pales under the
+    // finger. No ripple or hover plate: it could only fill the strip between
+    // the glyphs, a box inside the bar's own shape.
+    val addressPress = remember { MutableInteractionSource() }
+    val addressPressed by addressPress.collectIsPressedAsState()
+    val domainAlpha by animateFloatAsState(
+        targetValue = if (addressPressed) PressedDomainAlpha else 1f,
+        animationSpec = tween(if (addressPressed) 60 else 220),
+        label = "domainPress",
+    )
     // The row is at least the bar's own height, and taller when the domain's
     // line is: the label is the tallest thing in it, and at large text sizes it
     // must grow the bar rather than be drawn out of it.
@@ -1314,17 +1324,20 @@ private fun NavControls(
                 effectiveUrl.isNotEmpty() -> addressDisplay(effectiveUrl)
                 else -> stringResource(R.string.browser_search_placeholder)
             }
-            Surface(
-                onClick = onBeginAddressEdit,
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(BarHeight - 8.dp)
+                    .clickable(
+                        interactionSource = addressPress,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onBeginAddressEdit,
+                    )
                     // TalkBack hears the page's own name and the connection,
                     // while the eye gets the domain.
                     .semantics { contentDescription = listOfNotNull(name, connection).joinToString(", ") },
-                shape = RoundedCornerShape(10.dp),
-                color = Color.Transparent,
-            ) {}
+            )
 
             NavGlyph(
                 icon = if (isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh,
@@ -1366,10 +1379,14 @@ private fun NavControls(
                     val scale = 1f - (1f - MiniTextScale) * mini()
                     scaleX = scale
                     scaleY = scale
+                    alpha = domainAlpha
                 },
         )
     }
 }
+
+/** The domain under a finger on the address, as iOS dims it. */
+private const val PressedDomainAlpha = 0.4f
 
 /** The bar's side padding and the width of one glyph slot in it. */
 private val BarPadding = 8.dp

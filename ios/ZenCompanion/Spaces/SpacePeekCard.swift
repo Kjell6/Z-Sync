@@ -130,7 +130,11 @@ struct SpacePeekOverlay: View {
             )
             .frame(width: cardWidth, height: frameHeight)
             .mask(alignment: .top) {
+                // At rest the mask reaches past the frame, so nothing is cut:
+                // the glass buttons bounce outside it when the menu closes.
+                // Only growing uncovers the page through the exact frame.
                 RoundedRectangle(cornerRadius: revealCorner, style: .continuous)
+                    .inset(by: grown ? 0 : -60)
                     .frame(height: revealHeight)
             }
             .scaleEffect(scale, anchor: .topLeading)

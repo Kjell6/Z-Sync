@@ -527,6 +527,10 @@ private struct SpacePeekCard: View {
             }
         } label: {
             glassLabel(systemImage: "ellipsis")
+                // The menu lifts and returns the label as a preview. Shaped
+                // like the pill, that preview has no square backing of its
+                // own to show around the glass while it settles.
+                .contentShape(.contextMenuPreview, Capsule())
         }
         .accessibilityLabel(Text("More"))
     }

@@ -775,17 +775,18 @@ private fun Modifier.pane(shape: Shape, pageColor: Color, onGlass: Boolean = fal
 internal fun pageBottomBand(navigationInset: Dp, minimal: Boolean = false): Dp =
     collapsedBarHeight(minimal) + barBottomGap(navigationInset)
 
-/**
- * Height of the browser's chrome at rest, without the air below the dock: the
- * upper row and its gap normally, the dock alone in minimal mode.
- */
-/** The page's room under the pill: the pill and a row gap above the bottom gap. */
+/** The page's room under the pill, without the bottom gap: the pill with
+ *  its air above and below, [MiniDrop] lower than the dock would sit. */
 internal fun minimizedBarHeight(): Dp = TopGap + MiniPillHeight + RowGap - MiniDrop
 
 /** Under the pill: the bottom gap, [MiniDrop] lower. */
 private fun miniBottomGap(navigationInset: Dp): Dp =
     (barBottomGap(navigationInset) - MiniDrop).coerceAtLeast(0.dp)
 
+/**
+ * Height of the browser's chrome at rest, without the air below the dock: the
+ * upper row and its gap normally, the dock alone in minimal mode.
+ */
 internal fun collapsedBarHeight(minimal: Boolean): Dp =
     if (minimal) TopGap + DockSide + RowGap else TopGap + BarHeight + RowGap + DockSide + RowGap
 

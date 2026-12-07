@@ -3,6 +3,7 @@ package de.kjell.zencompanion
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.ui.screens.ChromeSwipe
 import de.kjell.zencompanion.ui.screens.collapsedBarHeight
+import de.kjell.zencompanion.ui.screens.minimizedBarHeight
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -21,6 +22,12 @@ class MinimalChromeTests {
     fun minimalChromeIsTheDockAndItsTopGap() {
         // The upper row and its gap are gone: TopGap 6 + DockSide 48 + RowGap 8.
         assertEquals(62.dp, collapsedBarHeight(minimal = true))
+    }
+
+    @Test
+    fun theScrolledAwayBarKeepsAStripForItsPill() {
+        // TopGap 6 + pill 36 + RowGap 8, sitting 6 lower than the dock would.
+        assertEquals(44.dp, minimizedBarHeight())
     }
 
     private fun classify(dx: Float, dy: Float, allowsUp: Boolean = true) =

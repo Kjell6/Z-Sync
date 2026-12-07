@@ -197,8 +197,6 @@ import de.kjell.zencompanion.data.TranslationSettings
 import de.kjell.zencompanion.data.siteTranslationKey
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
-import de.kjell.zencompanion.ui.components.ChromeGlassLook
-import de.kjell.zencompanion.ui.components.LocalChromeGlass
 import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.components.openURLInApp
@@ -1680,9 +1678,7 @@ private fun BrowserPageScreen(
     // (`76-youtube.png`). A private page is dark whatever the system says.
     val ambient = LocalZenColors.current
     val chromeIsDark = session.isPrivate || ambient.isDark
-    // The chrome's own ground. The floating surfaces bring the captured page
-    // and their tint; this is the wall between and below them, and the colour
-    // the page dissolves into at its bottom edge (`PageBottomFade`).
+    // The chrome's own ground.
     val chromeSurface = if (session.isPrivate) BackgroundDark else ambient.background
 
     // The status bar sits on the page, or on the dimmed backdrop while the
@@ -2276,14 +2272,7 @@ private fun BrowserPageScreen(
                     .then(if (ridesKeyboard) Modifier.imePadding() else Modifier),
             ) {
                 ZenTheme(darkTheme = chromeIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
-                    CompositionLocalProvider(
-                        LocalBarGlow provides barGlow,
-                        LocalChromeGlass provides ChromeGlassLook(
-                            dark = chromeIsDark,
-                            pageColor = barColor,
-                            backdrop = null,
-                        ),
-                    ) {
+                    CompositionLocalProvider(LocalBarGlow provides barGlow) {
                     MiniBrowserBar(
                         state = state,
                         viewModel = viewModel,

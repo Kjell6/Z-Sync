@@ -4,9 +4,6 @@ import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import de.kjell.zencompanion.ui.components.EyesIcons
-import de.kjell.zencompanion.ui.components.GlassBackdrop
-import de.kjell.zencompanion.ui.components.GlassBackdropLayer
-import de.kjell.zencompanion.ui.components.glassFill
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
 import de.kjell.zencompanion.ui.theme.ZenLayout
@@ -765,90 +762,6 @@ internal fun pageBottomBand(navigationInset: Dp, minimal: Boolean = false): Dp =
  */
 internal fun collapsedBarHeight(minimal: Boolean): Dp =
     if (minimal) TopGap + DockSide + RowGap else TopGap + BarHeight + RowGap + DockSide + RowGap
-
-// MARK: - Page bottom fade
-
-/** How tall the dissolve at the page's bottom edge is. The same 92 iOS uses. */
-internal val PageBottomFadeHeight: Dp = 92.dp
-
-/**
- * The page's last stretch, ramped into the chrome's colour so the page dissolves
- * into the bar and dock instead of ending on a hard line behind them (iOS
- * `PageBottomFade`). Weak until close to the edge: a page's last line stays
- * readable, and only the strip right above the chrome is covered.
- *
- * With a [backdrop] the page is also progressively blurred into the glass:
- * the captured band is drawn over the page with the same ramp as a mask, so
- * the two meet in a blur rather than in a flat colour.
- *
- * Paints no background of its own and takes no touches.
- */
-@Composable
-internal fun PageBottomFade(
-    /** Read while drawing, so the ramp follows a page swipe without recomposing. */
-    color: () -> Color,
-    modifier: Modifier = Modifier,
-    /** The page pixels behind the chrome, when a capture is available. */
-    backdrop: GlassBackdrop? = null,
-) {
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(PageBottomFadeHeight)
-            .clearAndSetSemantics { },
-    ) {
-        if (backdrop != null) {
-            GlassBackdropLayer(
-                modifier = Modifier.matchParentSize(),
-                backdrop = backdrop,
-                tint = false,
-                mask = Brush.verticalGradient(
-                    *PageBottomFadeStops.map { (at, alpha) ->
-                        at to Color.Black.copy(alpha = alpha * PageBottomFadeBlur)
-                    }.toTypedArray(),
-                ),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .drawBehind {
-                    val wall = color()
-                    drawRect(
-                        Brush.verticalGradient(
-                            *PageBottomFadeStops.map { (at, alpha) ->
-                                at to wall.copy(alpha = alpha * PageBottomFadeVeil)
-                            }.toTypedArray(),
-                            startY = 0f,
-                            endY = size.height,
-                        ),
-                    )
-                },
-        )
-    }
-}
-
-/**
- * How much of the chrome's colour each step of the ramp carries. Eased in, so
- * the first half of the band barely shows and the page is only covered where
- * it meets the chrome.
- */
-private val PageBottomFadeStops: Array<Pair<Float, Float>> = arrayOf(
-    0f to 0f,
-    0.25f to 0.04f,
-    0.5f to 0.16f,
-    0.72f to 0.45f,
-    0.88f to 0.8f,
-    1f to 1f,
-)
-
-/** How much of the captured page the dissolve prints, at the last stop. */
-private const val PageBottomFadeBlur = 0.9f
-
-/** How much of the chrome's colour the dissolve lays down at the last stop.
- *  Below 1 so the page meets the glass in the same blurred tone rather than
- *  under an opaque wall. */
-private const val PageBottomFadeVeil = 0.72f
 
 // MARK: - Swipe between pages
 

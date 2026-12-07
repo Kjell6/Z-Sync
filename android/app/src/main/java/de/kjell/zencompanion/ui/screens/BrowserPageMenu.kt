@@ -74,7 +74,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -111,7 +110,6 @@ import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.data.SiteTranslationRule
 import de.kjell.zencompanion.data.SiteTranslationRules
 import de.kjell.zencompanion.data.blockingSiteKey
-import de.kjell.zencompanion.ui.components.LocalChromeGlass
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
@@ -194,67 +192,61 @@ internal fun BrowserPageMenu(
     ) {
         Column {
             BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
-            // Inside the sheet there is no page to sample: the address row is
-            // lift on the sheet, never glass on glass.
-            CompositionLocalProvider(
-                LocalChromeGlass provides LocalChromeGlass.current?.copy(backdrop = null),
-            ) {
-                AnimatedContent(
-                    targetState = showsSiteSettings,
-                    transitionSpec = {
-                        // Forward pushes in from the end, back returns from the start.
-                        val dir = if (targetState) 1 else -1
-                        (slideInHorizontally(tween(MenuPushMs)) { it * dir } + fadeIn(tween(MenuPushMs)))
-                            .togetherWith(
-                                slideOutHorizontally(tween(MenuPushMs)) { -it * dir / 3 } +
-                                    fadeOut(tween(MenuPushMs / 2)),
-                            )
-                            .using(SizeTransform(clip = true) { _, _ -> tween(MenuPushMs) })
-                    },
-                    contentAlignment = Alignment.BottomCenter,
-                    label = "menuPage",
-                ) { siteSettings ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                    ) {
-                        if (siteSettings && host != null) {
-                            SiteSettingsPage(
-                                host = host,
-                                blockedCount = state.blockedCount,
-                                settings = blockingSettings,
-                                onAdsTrackersChange = onAdsTrackersChange,
-                                onCookieBannersChange = onCookieBannersChange,
-                                permissions = permissions,
-                                translationRules = translationRules,
-                                showsTranslation = canTranslatePage,
-                                onTranslationRuleChange = onTranslationRuleChange,
-                                onBack = onBackToMenu,
-                            )
-                        } else {
-                            MenuPage(
-                                state = state,
-                                viewModel = viewModel,
-                                signedIn = signedIn,
-                                canSendToDevice = canSendToDevice,
-                                onSendToDevice = onSendToDevice,
-                                canPin = canPin,
-                                onCopyLink = onCopyLink,
-                                onFind = onFind,
-                                onShare = onShare,
-                                onOpenDownloads = onOpenDownloads,
-                                onOpenSiteSettings = onOpenSiteSettings,
-                                canOpenSiteSettings = host != null,
-                                onPin = onPin,
-                                translation = translation,
-                                canTranslatePage = canTranslatePage,
-                                onTranslateRow = onTranslateRow,
-                                onDismiss = onDismiss,
-                                addressRow = addressRow,
-                            )
-                        }
+            AnimatedContent(
+                targetState = showsSiteSettings,
+                transitionSpec = {
+                    // Forward pushes in from the end, back returns from the start.
+                    val dir = if (targetState) 1 else -1
+                    (slideInHorizontally(tween(MenuPushMs)) { it * dir } + fadeIn(tween(MenuPushMs)))
+                        .togetherWith(
+                            slideOutHorizontally(tween(MenuPushMs)) { -it * dir / 3 } +
+                                fadeOut(tween(MenuPushMs / 2)),
+                        )
+                        .using(SizeTransform(clip = true) { _, _ -> tween(MenuPushMs) })
+                },
+                contentAlignment = Alignment.BottomCenter,
+                label = "menuPage",
+            ) { siteSettings ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                ) {
+                    if (siteSettings && host != null) {
+                        SiteSettingsPage(
+                            host = host,
+                            blockedCount = state.blockedCount,
+                            settings = blockingSettings,
+                            onAdsTrackersChange = onAdsTrackersChange,
+                            onCookieBannersChange = onCookieBannersChange,
+                            permissions = permissions,
+                            translationRules = translationRules,
+                            showsTranslation = canTranslatePage,
+                            onTranslationRuleChange = onTranslationRuleChange,
+                            onBack = onBackToMenu,
+                        )
+                    } else {
+                        MenuPage(
+                            state = state,
+                            viewModel = viewModel,
+                            signedIn = signedIn,
+                            canSendToDevice = canSendToDevice,
+                            onSendToDevice = onSendToDevice,
+                            canPin = canPin,
+                            onCopyLink = onCopyLink,
+                            onFind = onFind,
+                            onShare = onShare,
+                            onOpenDownloads = onOpenDownloads,
+                            onOpenSiteSettings = onOpenSiteSettings,
+                            canOpenSiteSettings = host != null,
+                            onPin = onPin,
+                            translation = translation,
+                            canTranslatePage = canTranslatePage,
+                            onTranslateRow = onTranslateRow,
+                            onDismiss = onDismiss,
+                            addressRow = addressRow,
+                        )
                     }
                 }
             }

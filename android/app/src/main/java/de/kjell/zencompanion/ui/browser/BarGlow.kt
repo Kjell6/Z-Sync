@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -68,6 +69,10 @@ internal class BarGlow {
      * [menuPane] like the sheet's rows. Read in the draw phase only.
      */
     var menu by mutableFloatStateOf(0f)
+
+    /** 0 to 1 while the address is edited: the ground steps aside, so only
+     *  the address panel's own rounded surface stands over the backdrop. */
+    var away by mutableFloatStateOf(0f)
     var menuGround by mutableStateOf(Color.Transparent)
     var menuPane by mutableStateOf(Color.Transparent)
 
@@ -229,7 +234,7 @@ internal fun Modifier.barGround(glow: BarGlow, dark: Boolean): Modifier {
         val b = it.boundsInWindow()
         span[0] = b.left
         span[1] = b.right
-    }.drawBehind {
+    }.graphicsLayer { alpha = 1f - glow.away }.drawBehind {
         val ground = glow.brush(
             BarGlowLook.ground(dark), BarGlowLook.groundAmount(dark), span[0], span[1], size.width,
             BarGlowLook.tone(dark),

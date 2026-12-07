@@ -366,10 +366,18 @@ internal fun MiniBrowserBar(
         animationSpec = tween(if (rememberReducedMotion()) 0 else SuggestionMs),
         label = "addressSheetCorner",
     )
-    val sheetColor = zen.sheet
+    // The address panel: its own raised surface, a clear step up from the
+    // dark backdrop the page recedes into, in either mode.
+    val sheetColor = if (zen.isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
     val barGlow = LocalBarGlow.current
     // Under the open menu the bar takes on the sheet: its ground the sheet's
-    // colour without the rim, its buttons the white of the sheet's rows.
+    // colour without the rim, its buttons the white of the sheet's rows. While
+    // the address is edited the ground steps aside instead: the address panel
+    // is its own rounded surface over the backdrop.
     if (barGlow != null) {
         val menuGround = zen.grouped
         val menuPane = zenListSegmentColor()
@@ -383,6 +391,12 @@ internal fun MiniBrowserBar(
                 targetValue = if (state.menuExpanded) 1f else 0f,
                 animationSpec = tween(if (reduced) 0 else MenuCoverMs),
             ) { barGlow.menu = value }
+        }
+        LaunchedEffect(barGlow, state.isAddressFocused) {
+            Animatable(barGlow.away).animateTo(
+                targetValue = if (state.isAddressFocused) 1f else 0f,
+                animationSpec = tween(if (reduced) 0 else BarMorphMs),
+            ) { barGlow.away = value }
         }
     }
     // In minimal mode the upper row's loading fill has no bar to live in: the

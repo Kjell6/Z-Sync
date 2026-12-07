@@ -99,6 +99,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
@@ -1684,21 +1685,32 @@ private fun BrowserPageScreen(
     // the page dissolves into at its bottom edge (`PageBottomFade`).
     val chromeSurface = if (session.isPrivate) BackgroundDark else ambient.background
 
-    // The status bar sits on the page; the navigation bar sits on the chrome.
+    // The status bar sits on the page, or on the dimmed backdrop while the
+    // page steps back for the address; the navigation bar sits on the chrome.
+    // Only while the page is on screen: over the tab overview the deck owns the
+    // bars. The page never puts back what it found on a change of its own
+    // colour, or it would undo the deck's choice under the overview; it does
+    // so only when it leaves.
     val view = LocalView.current
-    DisposableEffect(view, pageIsDark, chromeIsDark) {
-        val window = (view.context as? Activity)?.window
-        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
-        val lightStatusBars = bars?.isAppearanceLightStatusBars
-        val lightNavigationBars = bars?.isAppearanceLightNavigationBars
-        bars?.isAppearanceLightStatusBars = !pageIsDark
-        bars?.isAppearanceLightNavigationBars = !chromeIsDark
+    val systemBars = remember(view) {
+        (view.context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }
+    }
+    DisposableEffect(systemBars) {
+        val lightStatusBars = systemBars?.isAppearanceLightStatusBars
+        val lightNavigationBars = systemBars?.isAppearanceLightNavigationBars
         onDispose {
-            if (bars != null && lightStatusBars != null && lightNavigationBars != null) {
-                bars.isAppearanceLightStatusBars = lightStatusBars
-                bars.isAppearanceLightNavigationBars = lightNavigationBars
+            if (systemBars != null && lightStatusBars != null && lightNavigationBars != null) {
+                systemBars.isAppearanceLightStatusBars = lightStatusBars
+                systemBars.isAppearanceLightNavigationBars = lightNavigationBars
             }
         }
+    }
+    // The receded backdrop is always a dark ground.
+    val statusOnDark = pageRecedes || pageIsDark
+    LaunchedEffect(systemBars, pageVisible, statusOnDark, chromeIsDark) {
+        if (systemBars == null || !pageVisible) return@LaunchedEffect
+        systemBars.isAppearanceLightStatusBars = !statusOnDark
+        systemBars.isAppearanceLightNavigationBars = !chromeIsDark
     }
 
     // Asking for a language pack: one clear question before about 30 MB comes
@@ -1881,9 +1893,18 @@ private fun BrowserPageScreen(
     // Behind the page: the tab switcher's fog while a new page is still
     // empty, and while a loaded page steps back for the address. Otherwise it
     // is fully transparent and the page's own plate shows.
-    val recededBackdrop = Modifier.nebelwaldBackground(
-        alpha = { if (showsEmptyPage) 1f else recede },
-    )
+    // Where the bar's controls and the page pane begin in the window: the
+    // receded card ends above the address panel.
+    var controlsTopPx by remember { mutableFloatStateOf(Float.NaN) }
+    var paneTopPx by remember { mutableFloatStateOf(0f) }
+    val recededBackdrop = Modifier
+        .nebelwaldBackground(alpha = { if (showsEmptyPage) 1f else recede })
+        // The page steps back into the dark: the backdrop, status bar
+        // included, goes down a few steps so the card and the address panel
+        // both stand off it.
+        .drawBehind {
+            if (recede > 0f) drawRect(Color.Black, alpha = recededBackdropScrim(chromeIsDark) * recede)
+        }
 
     Surface(
         modifier = modifier
@@ -1924,6 +1945,7 @@ private fun BrowserPageScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .onSizeChanged { paneWidth = it.width }
+                    .onGloballyPositioned { paneTopPx = it.boundsInWindow().top }
                     .clipToBounds(),
             ) {
                 // While the address is edited the page steps back: a dimmed
@@ -1944,7 +1966,28 @@ private fun BrowserPageScreen(
                                 }
                                 translationY = 6.dp.toPx() * recede
                             }
-                            shape = RoundedCornerShape(40.dp * recede)
+                            // The card ends above the address panel, with
+                            // round corners at its foot too, however high the
+                            // keyboard has lifted the panel.
+                            val corner = 40.dp.toPx() * recede
+                            val panelTop = controlsTopPx - RecededPanelInset.toPx()
+                            val footLimit = if (recede > 0f && !controlsTopPx.isNaN() && scaleY > 0f) {
+                                ((panelTop - paneTopPx - translationY) / scaleY)
+                                    .coerceIn(corner * 2f, size.height)
+                            } else {
+                                size.height
+                            }
+                            // Eases from the full height into the fitted one.
+                            val foot = size.height - (size.height - footLimit) * recede
+                            shape = object : Shape {
+                                override fun createOutline(
+                                    size: Size,
+                                    layoutDirection: LayoutDirection,
+                                    density: Density,
+                                ) = Outline.Rounded(
+                                    RoundRect(0f, 0f, size.width, foot, CornerRadius(corner)),
+                                )
+                            }
                             clip = recede > 0f
                         },
                 ) {
@@ -2020,6 +2063,18 @@ private fun BrowserPageScreen(
                             },
                         )
                     }
+
+                    // The card itself dims as it steps back; the backdrop
+                    // around it has its own, deeper shade.
+                    if (recede > 0f) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .drawBehind {
+                                    drawRect(Color.Black, alpha = RecededCardDim * recede)
+                                },
+                        )
+                    }
                 }
 
                 // The receded card takes no touches: a tap ends the edit, as
@@ -2027,8 +2082,6 @@ private fun BrowserPageScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = recede }
-                        .background(Color.Black.copy(alpha = 0.18f))
                         .then(
                             if (pageRecedes) {
                                 Modifier.pointerInput(Unit) {
@@ -2399,7 +2452,10 @@ private fun BrowserPageScreen(
                             }
                         },
                         barColor = barColor,
-                        onControlsTop = glowSampler::setControlsTop,
+                        onControlsTop = { top ->
+                            glowSampler.setControlsTop(top)
+                            controlsTopPx = top
+                        },
                     )
                     }
                 }
@@ -3318,3 +3374,13 @@ internal fun shareUrl(context: Context, url: String, title: String) {
     }
     runCatching { context.startActivity(Intent.createChooser(intent, null)) }
 }
+
+/** From the controls' top up to the address panel's edge, plus a gap. */
+private val RecededPanelInset = 14.dp + 12.dp
+
+/** How dark the page card goes while it stands back for the address. */
+private const val RecededCardDim = 0.42f
+
+/** The backdrop behind the receded card: a dark ground in either mode, so
+ *  the status bar's glyphs go light on it and the address panel stands off it. */
+private fun recededBackdropScrim(dark: Boolean) = if (dark) 0.55f else 0.62f

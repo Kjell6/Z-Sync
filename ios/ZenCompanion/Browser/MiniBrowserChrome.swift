@@ -1643,20 +1643,13 @@ struct MiniBrowserChrome<NavBar: View>: View {
     }
 }
 
-/// Press feedback for the address area. It is not a pill of its own: a very
-/// light fill behind the title, no scale, so the row does not jump.
+/// Press feedback for the address area: none of its own. The bar's other
+/// controls have no fill under the finger, and a fill across the whole
+/// address read as a second shape inside the pill. The editor opening is
+/// the answer to the tap.
 private struct AddressPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.07 : 0))
-                    .padding(.vertical, 3)
-            )
-            .opacity(configuration.isPressed ? 0.9 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 

@@ -53,6 +53,9 @@ import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -97,7 +100,6 @@ import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.screens.BrowserActionNoticeBanner
 import de.kjell.zencompanion.ui.screens.BrowserHitMenu
 import de.kjell.zencompanion.ui.screens.BrowserPageError
-import de.kjell.zencompanion.ui.screens.DockButton
 import de.kjell.zencompanion.ui.screens.Fullscreen
 import de.kjell.zencompanion.ui.screens.ImageMenu
 import de.kjell.zencompanion.ui.screens.LinkMenu
@@ -108,6 +110,7 @@ import de.kjell.zencompanion.ui.screens.activity
 import de.kjell.zencompanion.ui.screens.copyLink
 import de.kjell.zencompanion.ui.screens.shareUrl
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.chrome
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
@@ -774,30 +777,28 @@ fun SpacePeekOverlay(
 }
 
 /**
- * One of the dock's round controls, on the page-coloured plate the dock paints
- * behind them. The dock's glass is translucent, so without that plate over the
- * dimmed spaces it would read as a nearly invisible dark disc.
+ * One of the card's controls: a plain Material 3 tonal icon button, with the
+ * Expressive shape change under the finger. Its own filled container keeps it
+ * readable over the dimmed spaces without a plate behind it.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PeekDockButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
-    backdrop: Color,
+    @Suppress("UNUSED_PARAMETER") backdrop: Color,
     onClick: () -> Unit,
 ) {
-    val ink = LocalZenColors.current.ink
-    Box(
-        Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(backdrop),
+    FilledTonalIconButton(
+        onClick = onClick,
+        shapes = IconButtonDefaults.shapes(),
+        // The theme's tonal container is a translucent lift; over the dimmed
+        // spaces it would let them through. The chrome's own fill is solid.
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = LocalZenColors.current.chrome,
+        ),
     ) {
-        DockButton(
-            icon = icon,
-            description = description,
-            tint = ink,
-            onClick = onClick,
-        )
+        Icon(imageVector = icon, contentDescription = description)
     }
 }
 

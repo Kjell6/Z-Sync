@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.lerp
+import de.kjell.zencompanion.ui.browser.BarGlowLook
 import de.kjell.zencompanion.ui.components.EyesIcons
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
@@ -123,6 +124,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
@@ -221,7 +223,8 @@ internal val LocalDockStandIn = compositionLocalOf { false }
 
 /** The dock's wide plus: a touch lower than the round buttons beside it, so
  *  its broad shape does not read heavier than the address bar above. */
-private val PagePlusHeight = 38.dp
+private val PagePlusHeight = 34.dp
+private val PagePlusWidth = 76.dp
 private val NavIcon = 22.dp
 /** The overview's buttons keep the full 48, as iOS's overview dock does. */
 private val DockSide = 48.dp
@@ -1693,7 +1696,7 @@ private fun Dock(
                 icon = Icons.Outlined.Add,
                 description = stringResource(R.string.kept_new_page),
                 tint = ink,
-                width = CloseWidth,
+                width = PagePlusWidth,
                 height = PagePlusHeight,
                 iconSize = PageDockIcon,
                 emphasized = true,
@@ -1775,6 +1778,15 @@ internal fun OverviewDock(
     val zen = LocalZenColors.current
     val navigationInset = dockNavigationInset()
     val p = morph.coerceIn(0f, 1f)
+    // The page's buttons are its see-through pane over the bar's ground, and
+    // that ground lies under this dock while it stands in: the fill turns
+    // into the same pane as the shapes morph, so nothing switches when the
+    // page's own dock takes over.
+    // The page's pane is a translucent ink; blending towards it as it is would
+    // drag the colour through grey while its alpha catches up. Its look over
+    // the bar's ground is the opaque end of the blend.
+    val pageFill = BarGlowLook.pane(zen.isDark).compositeOver(BarGlowLook.ground(zen.isDark))
+    val fill = androidx.compose.ui.graphics.lerp(zen.chrome, pageFill, p)
     val side = lerp(DockSide, PageDockSide, p)
     val glyph = lerp(24.dp, PageDockIcon, p)
 
@@ -1789,9 +1801,10 @@ internal fun OverviewDock(
                 // The same label the custom action carries: a long press is
                 // invisible to TalkBack, so the action has to be listed.
                 onLongClickLabel = stringResource(R.string.kept_close_all_label),
-                width = lerp(OverviewPlusWidth, CloseWidth, p),
+                width = lerp(OverviewPlusWidth, PagePlusWidth, p),
                 height = lerp(OverviewPlusHeight, PagePlusHeight, p),
                 iconSize = glyph,
+                container = fill,
                 emphasized = true,
                 onClick = onNewPage,
             )
@@ -1817,6 +1830,7 @@ internal fun OverviewDock(
             tint = zen.ink,
             width = side,
             height = side,
+            container = fill,
             onClick = onOpenHistory,
             face = { color ->
                 Box(contentAlignment = Alignment.Center) {
@@ -1848,6 +1862,7 @@ internal fun OverviewDock(
                 tint = zen.ink,
                 width = side,
                 height = side,
+                container = fill,
                 onClick = onLeave,
                 face = { color ->
                     Box(contentAlignment = Alignment.Center) {
@@ -1909,6 +1924,8 @@ internal fun DockButton(
     /** Drawn instead of [icon] (the page count), in the content colour. */
     face: (@Composable (Color) -> Unit)? = null,
     iconSize: Dp = 24.dp,
+    /** A fill of its own instead of the chrome's (the overview's dock morphing). */
+    container: Color? = null,
 ) {
     val glow = LocalBarGlow.current
     if (onLongClick == null && glow == null) {
@@ -1916,13 +1933,20 @@ internal fun DockButton(
             onClick = onClick,
             modifier = modifier.size(width, height),
             shapes = IconButtonDefaults.shapes(),
-            colors = dockButtonColors(),
+            colors = if (container != null) {
+                IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = container,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                )
+            } else {
+                dockButtonColors()
+            },
         ) {
             if (face != null) face(LocalContentColor.current) else Icon(imageVector = icon, contentDescription = description, modifier = Modifier.size(iconSize))
         }
     } else {
         val scheme = MaterialTheme.colorScheme
-        val container = LocalZenColors.current.chrome
+        val fill = container ?: LocalZenColors.current.chrome
         val content = scheme.onSurface
         val source = remember { MutableInteractionSource() }
         val pressed by source.collectIsPressedAsState()
@@ -1940,7 +1964,7 @@ internal fun DockButton(
                     if (glow != null) {
                         Modifier.barPane({ RoundedCornerShape(corner) }, LocalZenColors.current.isDark)
                     } else {
-                        Modifier.clip(shape).background(container, shape)
+                        Modifier.clip(shape).background(fill, shape)
                     },
                 )
                 .combinedClickable(

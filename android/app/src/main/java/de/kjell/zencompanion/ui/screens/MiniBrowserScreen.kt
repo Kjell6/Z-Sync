@@ -392,6 +392,12 @@ fun MiniBrowserScreen(
     val chromeAlpha = remember { DragValue(if (startsOnPage) 1f else 0f) }
     /** How far the tapped card has grown back into its page. */
     val cardExpansion = remember { Animatable(0f) }
+    /**
+     * While a card grows back into its page, the page's bar already stands
+     * over the deck at the foot of the screen and fades in as the deck's dock
+     * fades out: the one set of controls turns into the other in the move.
+     */
+    val barOverDeck = remember { Animatable(0f) }
     var overviewControls by remember { mutableStateOf(showOverview) }
     /** The page is above the deck, moving with the finger or landing on its card. */
     var pageFloats by remember { mutableStateOf(false) }
@@ -735,6 +741,8 @@ fun MiniBrowserScreen(
             scope.launch { privateCoverFade.snapTo(1f) }
         }
         transition {
+            chromeAlpha.snap(1f)
+            launch { barOverDeck.animateTo(1f, tween(220, delayMillis = 60)) }
             if (grows) {
                 launch { overviewReveal.animateTo(0f, DeckOpenSpring) }
                 // The spring's last stretch is invisible; the page takes over
@@ -774,9 +782,11 @@ fun MiniBrowserScreen(
                     privateCoverHolds = false
                 }
             }
-            // The bar sits under the deck until now.
-            chromeAlpha.animateTo(1f, tween(150))
+            // The bar has been over the deck since the card began to grow.
+            barOverDeck.snapTo(0f)
         }
+        // Cut short, the bar goes back under the page as usual.
+        move[0]?.invokeOnCompletion { scope.launch { barOverDeck.snapTo(0f) } }
     }
 
     /**
@@ -937,8 +947,15 @@ fun MiniBrowserScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .zIndex(if (pageFloats) 2f else 0f)
+                    .zIndex(if (pageFloats || barOverDeck.value > 0f) 2f else 0f)
                     .graphicsLayer {
+                        if (!pageFloats && barOverDeck.value > 0f) {
+                            // Only the bar's strip comes over the deck; the
+                            // growing card shows the rest.
+                            alpha = barOverDeck.value
+                            shape = BottomStrip(bottomBand)
+                            clip = true
+                        }
                         if (pageFloats) {
                             transformOrigin = TransformOrigin(0.5f, 1f)
                             scaleX = poseScale.value
@@ -1241,6 +1258,12 @@ private fun PrivatePageNote() {
 }
 
 /** The floating page's outline: rounded, and short of the strip under the page. */
+/** The bottom [height] pixels of a box: a page's bar strip alone. */
+private class BottomStrip(private val height: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rectangle(Rect(0f, (size.height - height).coerceAtLeast(0f), size.width, size.height))
+}
+
 private class PageCardClip(
     private val radius: Float,
     private val topRadius: Float,

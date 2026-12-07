@@ -24,9 +24,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.ColorUtils
 import kotlinx.coroutines.channels.Channel
 import kotlin.math.abs
 import kotlin.math.exp
@@ -144,14 +146,21 @@ internal class BarGlow {
 
     /** [base] leaning [amount] towards the cast, as a gradient across the
      *  window span [left]..[right]. Draw phase. */
-    fun brush(base: Color, amount: Float, left: Float, right: Float, width: Float): Brush {
+    fun brush(
+        base: Color,
+        amount: Float,
+        left: Float,
+        right: Float,
+        width: Float,
+        tone: (Color) -> Color = { it },
+    ): Brush {
         // Read first, so the drawing follows the cast even while it is none.
         frame.intValue
         val strength = shownStrength * amount
         if (strength <= 0.001f) return Brush.horizontalGradient(listOf(base, base))
         val colors = List(SpanStops) { s ->
             val x = left + (right - left) * s / (SpanStops - 1)
-            lerp(base, colorAt((x - sourceLeft) / sourceWidth), strength)
+            lerp(base, tone(colorAt((x - sourceLeft) / sourceWidth)), strength)
         }
         return Brush.horizontalGradient(colors, startX = 0f, endX = width)
     }
@@ -185,8 +194,27 @@ internal object BarGlowLook {
     fun pane(dark: Boolean) = if (dark) PaneDark else PaneLight
     fun rim(dark: Boolean) = if (dark) RimDark else RimLight
 
-    /** Barely there on the ground; the stroke on its top edge carries more. */
-    fun groundAmount(dark: Boolean) = if (dark) 0.16f else 0.12f
+    /** Barely there on the ground; the stroke on its top edge carries more.
+     *  Dark leans further, but towards [deepen]ed colours, so it takes the
+     *  page's hue without getting lighter. */
+    fun groundAmount(dark: Boolean) = if (dark) 0.42f else 0.12f
+
+    /**
+     * On the dark bar a page colour mixed in as it is mostly lightens the
+     * ground: a bright page reads as grey, not as its hue. This keeps the hue,
+     * lifts the chroma a little and caps the lightness, so the dark ground
+     * takes on the colour and stays dark.
+     */
+    fun deepen(c: Color): Color {
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(c.toArgb(), hsl)
+        hsl[1] = (hsl[1] * 1.25f).coerceAtMost(1f)
+        hsl[2] = hsl[2].coerceAtMost(DeepLightness)
+        return Color(ColorUtils.HSLToColor(hsl))
+    }
+    private const val DeepLightness = 0.26f
+
+    fun tone(dark: Boolean): (Color) -> Color = if (dark) ::deepen else { c -> c }
     fun rimAmount(dark: Boolean) = if (dark) 0.55f else 0.5f
 }
 
@@ -204,6 +232,7 @@ internal fun Modifier.barGround(glow: BarGlow, dark: Boolean): Modifier {
     }.drawBehind {
         val ground = glow.brush(
             BarGlowLook.ground(dark), BarGlowLook.groundAmount(dark), span[0], span[1], size.width,
+            BarGlowLook.tone(dark),
         )
         drawRect(ground)
         val hair = 1.dp.toPx()

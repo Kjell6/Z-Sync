@@ -719,7 +719,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                         val previewView = peek.webView
                         peekScope.launch {
                             val handover = previewView?.let { ScrollHandover.anchor(it) }
-                            val page = pages.openPeekAsPage() ?: return@launch
+                            val page = pages.openPeekAsPage(inNewTab = true) ?: return@launch
                             if (handover == null) return@launch
                             val start = android.os.SystemClock.elapsedRealtime()
                             while (android.os.SystemClock.elapsedRealtime() - start < 8000) {

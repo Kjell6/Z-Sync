@@ -191,13 +191,18 @@ class OpenPagesStore(
     /** The profiles the open private pages use. */
     fun privateProfiles(): Set<String> = _pages.value.mapNotNull { it.privateProfile }.toSet()
 
-    /** Opens a new page and puts it on screen. */
+    /**
+     * Opens a new page and puts it on screen. With [activates] false it only
+     * joins the pages, right of its opener in a held swipe order, for the
+     * browser to slide over to.
+     */
     fun open(
         url: String,
         title: String = "",
         openedFromSpace: Boolean = false,
         openerId: String? = null,
         privateProfile: String? = null,
+        activates: Boolean = true,
     ): OpenPage {
         val page = OpenPage(
             privateProfile = privateProfile,
@@ -210,14 +215,25 @@ class OpenPagesStore(
         )
         // The page it replaces on screen was in use until now.
         val previous = _activeId.value
-        val pages = _pages.value.map { if (it.id == previous) it.copy(lastUsedAt = page.lastUsedAt) else it }
+        val pages = if (activates) {
+            _pages.value.map { if (it.id == previous) it.copy(lastUsedAt = page.lastUsedAt) else it }
+        } else {
+            _pages.value
+        }
         val after = pages.indexOfFirst { it.id == openerId }
         _pages.value = if (after >= 0) {
             pages.subList(0, after + 1) + page + pages.subList(after + 1, pages.size)
         } else {
             pages + page
         }
-        _activeId.value = page.id
+        if (activates) {
+            _activeId.value = page.id
+        } else {
+            _switchingOrder.value?.let { order ->
+                val at = order.indexOf(openerId)
+                if (at >= 0) _switchingOrder.value = order.take(at + 1) + page.id + order.drop(at + 1)
+            }
+        }
         return page
     }
 

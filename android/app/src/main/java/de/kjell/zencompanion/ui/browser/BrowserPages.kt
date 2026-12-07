@@ -536,8 +536,10 @@ class BrowserPages(
         appOffer: AppOffer? = null,
         /** A private preview kept as a page stays on the profile it browsed on. */
         profile: String? = null,
+        /** False: the page joins beside its opener and the browser slides to it. */
+        activates: Boolean = true,
     ): PageSession {
-        leaveScreen(store.activeId.value)
+        if (activates) leaveScreen(store.activeId.value)
         // A page opened from a private one is private too, with data of its
         // own. A popup shares its opener's: its sign-in is for that page.
         val privateProfile = profile ?: openerId?.let(store::page)?.privateProfile?.let {
@@ -553,6 +555,7 @@ class BrowserPages(
             openedFromSpace,
             openerId,
             privateProfile,
+            activates,
         )
         val session = makeSession(page)
         session.pendingPopup = popup
@@ -657,7 +660,7 @@ class BrowserPages(
      * page loads its current address again, so it is always a page the store
      * knows and can keep.
      */
-    fun openPeekAsPage(): PageSession? {
+    fun openPeekAsPage(inNewTab: Boolean = false): PageSession? {
         val session = peek ?: return null
         val url = session.webView?.url
             ?: session.viewModel.state.value.currentUrl.ifEmpty { session.startUrl }
@@ -673,14 +676,27 @@ class BrowserPages(
         // has the sign-ins it browsed with. A public one stays public.
         // No history here: the page records its visit the way every page does,
         // once its own load succeeds. A load that fails is no visit.
-        return open(
+        // In a new tab, from the page on screen: the tab joins right of it and
+        // the browser slides over to it, as a swipe on the bar would.
+        val slides = inNewTab && openerId != null && openerId == store.activeId.value
+        if (slides) beginSwitching()
+        val page = open(
             url,
             title,
             openedFromSpace = false,
             openerId = openerId,
             profile = session.privateProfile,
+            activates = !slides,
         )
+        if (slides) slideTarget = page.id
+        return page
     }
+
+    /**
+     * A tab the browser slides to from the page on screen, the way the bar's
+     * swipe does. The browser takes it and runs the slide.
+     */
+    var slideTarget by mutableStateOf<String?>(null)
 
     /**
      * A link preview taken into the page it was pressed in: that page becomes

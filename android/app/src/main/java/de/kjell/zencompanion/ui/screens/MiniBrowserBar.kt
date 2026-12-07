@@ -547,11 +547,20 @@ internal fun MiniBrowserBar(
                     // On the browser's own bar the ground under the strip
                     // (`barGround`) shows through instead.
                     if (fade > 0f && barGlow == null) drawRect(zen.background, alpha = fade)
-                    // Minimal controls under the open menu: the upper row stands
-                    // over the page, above the ground, so it gets the sheet's
-                    // colour itself.
-                    if (hidesTopBar && barGlow != null && barGlow.menu > 0f) {
-                        drawRect(barGlow.menuGround, alpha = barGlow.menu)
+                    // Under the open menu the controls stand on the sheet's
+                    // colour themselves, reaching a hair up under the sheet:
+                    // the ground below is laid out in dp and the rows in
+                    // rounded pixels, and the page's scrim must not show
+                    // through a pixel left between them. In minimal mode the
+                    // upper row stands over the page anyway.
+                    if (barGlow != null && barGlow.menu > 0f) {
+                        val overlap = 1.dp.toPx()
+                        drawRect(
+                            barGlow.menuGround,
+                            topLeft = Offset(0f, -overlap),
+                            size = Size(size.width, size.height + overlap),
+                            alpha = barGlow.menu,
+                        )
                     }
                     // Minimal controls: the loading fill above the dock, with the
                     // same progress as the upper row's. A 2dp line needs a

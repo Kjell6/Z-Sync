@@ -650,12 +650,20 @@ private struct SpacePeekCard: View {
     /// Fades the card away, then hands the preview over as a page of its own.
     private func openInNewPage(_ action: @escaping () -> Void) {
         guard exit == nil, shown else { return }
-        withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.15)) { exit = .close }
         Task { @MainActor in
+            // The menu first folds back into its button. Fading the card
+            // during that flight left the button bouncing on its own, so the
+            // card waits for it and then goes with all its buttons at once.
+            try? await Task.sleep(for: Self.menuFoldBack)
+            guard exit == nil else { return }
+            withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.15)) { exit = .close }
             try? await Task.sleep(for: .milliseconds(reduceMotion ? 120 : 150))
             action()
         }
     }
+
+    /// How long a closing menu takes to settle back into its button.
+    private static let menuFoldBack: Duration = .milliseconds(420)
 
     // MARK: - Gestures
 

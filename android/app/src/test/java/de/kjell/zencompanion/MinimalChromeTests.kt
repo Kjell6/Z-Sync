@@ -14,8 +14,8 @@ import org.junit.Test
 class MinimalChromeTests {
     @Test
     fun theFullChromeIsTwoRows() {
-        // TopGap 6 + BarHeight 36 + BetweenRows 4 + PageDockSide 40 + RowGap 8 under the dock.
-        assertEquals(94.dp, collapsedBarHeight(minimal = false))
+        // TopGap 6 + BarHeight 36 + BetweenRows 5 + PageDockSide 40 + RowGap 8 under the dock.
+        assertEquals(95.dp, collapsedBarHeight(minimal = false))
     }
 
     @Test
@@ -26,8 +26,8 @@ class MinimalChromeTests {
 
     @Test
     fun theScrolledAwayBarKeepsAStripForItsPill() {
-        // TopGap 6 + pill 28 + BetweenRows 4, sitting 2 lower than the dock would.
-        assertEquals(36.dp, minimizedBarHeight())
+        // TopGap 6 + pill 28 + BetweenRows 5, sitting 2 lower than the dock would.
+        assertEquals(37.dp, minimizedBarHeight())
     }
 
     private fun classify(dx: Float, dy: Float, allowsUp: Boolean = true) =

@@ -124,6 +124,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.animation.core.Spring
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -235,7 +238,7 @@ private val OverviewPlusWidth = 96.dp
 private val OverviewPlusHeight = 48.dp
 private val RowGap = 8.dp
 /** Between the address row and the dock: a little tighter than [RowGap]. */
-private val BetweenRows = 4.dp
+private val BetweenRows = 5.dp
 
 /** The bar turning into the composer, and the dock fading as it does. */
 internal const val BarMorphMs = 160
@@ -538,7 +541,15 @@ internal fun MiniBrowserBar(
         AnimatedVisibility(
             visible = state.menuExpanded,
             modifier = Modifier.weight(1f, fill = false).clipToBounds(),
-            enter = slideInVertically(motion.defaultSpatialSpec()) { it },
+            // No overshoot: a bounce would lift the sheet off the bar for a
+            // moment and let the page show through the gap.
+            enter = slideInVertically(
+                spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                    visibilityThreshold = IntOffset.VisibilityThreshold,
+                ),
+            ) { it },
             exit = slideOutVertically(motion.fastSpatialSpec()) { it },
         ) {
             BrowserPageMenu(

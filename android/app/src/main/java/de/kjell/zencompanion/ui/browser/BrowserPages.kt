@@ -662,6 +662,9 @@ class BrowserPages(
         val url = session.webView?.url
             ?: session.viewModel.state.value.currentUrl.ifEmpty { session.startUrl }
         val title = session.viewModel.state.value.currentTitle
+        // A link's preview becomes a page beside the one it was pressed in, as
+        // a link opened in a new page does: Back returns there.
+        val openerId = (peekOrigin as? PeekOrigin.Link)?.session?.id?.takeIf { store.page(it) != null }
         peek = null
         peekOrigin = null
         peekAnchor = null
@@ -670,7 +673,13 @@ class BrowserPages(
         // has the sign-ins it browsed with. A public one stays public.
         // No history here: the page records its visit the way every page does,
         // once its own load succeeds. A load that fails is no visit.
-        return open(url, title, openedFromSpace = false, profile = session.privateProfile)
+        return open(
+            url,
+            title,
+            openedFromSpace = false,
+            openerId = openerId,
+            profile = session.privateProfile,
+        )
     }
 
     /**

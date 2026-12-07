@@ -722,14 +722,25 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                             val page = pages.openPeekAsPage(inNewTab = true) ?: return@launch
                             if (handover == null) return@launch
                             val start = android.os.SystemClock.elapsedRealtime()
+                            var ready = false
                             while (android.os.SystemClock.elapsedRealtime() - start < 8000) {
                                 val state = page.viewModel.state.value
                                 if (state.pageError != null) return@launch
-                                if (page.webView != null && !state.isLoading && state.progress > 0.7f) break
+                                if (page.webView != null && !state.isLoading && state.progress > 0.7f) {
+                                    ready = true
+                                    break
+                                }
                                 delay(50)
                             }
+                            // A page that never settled gets no late jump.
+                            if (!ready) return@launch
                             delay(150)
-                            page.webView?.let { ScrollHandover.apply(it, handover) }
+                            // Only on the tab still in front, and only while
+                            // the reader has not scrolled it on their own.
+                            val view = page.webView ?: return@launch
+                            if (pages.active?.id == page.id && view.scrollY == 0) {
+                                ScrollHandover.apply(view, handover)
+                            }
                         }
                     }
                 },

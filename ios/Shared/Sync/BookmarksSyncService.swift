@@ -11,6 +11,10 @@ enum BookmarksSyncError: LocalizedError, Equatable {
     /// A URL-based removal found the record under another address: nothing
     /// was deleted (SPEC §7.6 rule 6).
     case changed
+    /// A delete retry found the target live again: another device restored it
+    /// after this client's tombstone was accepted, so nothing was deleted
+    /// (SPEC §7.6 rule 7).
+    case restored
     /// A kept record holds `mobile` without being a folder; an add refuses
     /// instead of overwriting it.
     case mobileOccupied
@@ -24,8 +28,46 @@ enum BookmarksSyncError: LocalizedError, Equatable {
         case .notFound: "That bookmark is no longer there."
         case .notDeletable: "That item cannot be deleted."
         case .changed: "That bookmark has changed since it was read."
+        case .restored: "That bookmark was restored on another device."
         case .mobileOccupied: "The Mobile Bookmarks folder is in an unexpected state."
         case .sessionEnded: "You were signed out."
+        }
+    }
+}
+
+/// One bookmark edit's connected client plus the way its credentials are
+/// renewed. A 401 renews them and retries *only that request*: the semantic
+/// edit keeps its new id, its partial POST result and its retry budget, which
+/// `AccountStore.withClient` would discard by re-running the whole closure
+/// (SPEC §7.6 rules 4 and 7). A 401 before any POST therefore costs no POST
+/// attempt at all.
+struct BookmarkEditSession {
+    private(set) var client: SyncClient
+    private let renew: (SyncClient) async throws -> SyncClient
+
+    init(
+        client: SyncClient,
+        renew: @escaping (SyncClient) async throws -> SyncClient = BookmarkEditSession.renewCredentials
+    ) {
+        self.client = client
+        self.renew = renew
+    }
+
+    /// The production renewal: drop the rejected token-server credentials and
+    /// connect again. A sign-out during the exchange still fails the edit.
+    static func renewCredentials(_ client: SyncClient) async throws -> SyncClient {
+        AccountStore.invalidateCreds()
+        return try await AccountStore.connect()
+    }
+
+    /// Runs one request, renewing the credentials once when the storage
+    /// server rejects them with a 401. A second 401 is final.
+    mutating func run<T>(_ request: (SyncClient) async throws -> T) async throws -> T {
+        do {
+            return try await request(client)
+        } catch SyncError.unauthorized {
+            client = try await renew(client)
+            return try await request(client)
         }
     }
 }
@@ -50,9 +92,19 @@ enum BookmarksSyncService {
     /// so a suite never reads or deletes the installed app's tree.
     static var cacheURLOverride: URL?
 
+    /// Test seam: runs just before a fetched tree is committed, so a test can
+    /// sign out between the fetch and its publication.
+    static var beforePublishHook: (@Sendable () -> Void)?
+
     static var cacheURL: URL {
         cacheURLOverride ?? AppGroup.container.appendingPathComponent("bookmarks-sync-cache.json")
     }
+
+    /// Serializes the final cache commit with `clearCache()`. A fetch that
+    /// finishes after a sign-out must not write the departed account's tree
+    /// back (`LiveSessionSigningOut.endAccount` clears the cache through the
+    /// same lock), so the generation is checked *inside* it.
+    private static let cacheLock = NSLock()
 
     private struct CachedTree: Codable {
         let version: Int
@@ -62,6 +114,8 @@ enum BookmarksSyncService {
     /// The tree from the last successful read or write, or nil when none is
     /// cached yet (or the cache is from another schema).
     static func cachedTree() -> [BookmarkNode]? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         guard let data = try? Data(contentsOf: cacheURL),
               let file = try? JSONDecoder().decode(CachedTree.self, from: data),
               file.version == cacheVersion
@@ -69,7 +123,27 @@ enum BookmarksSyncService {
         return file.tree
     }
 
+    /// The single publication path for a fetched tree: a tree read under
+    /// `generation` (the sign-in that started the read) is written only while
+    /// that sign-in is still current, with the check and the write inside the
+    /// lock `clearCache()` takes. Checking before the lock leaves the gap the
+    /// review found — sign-out clearing between the check and the write — and
+    /// a second writer outside this path could bypass the check entirely.
+    static func publish(_ tree: [BookmarkNode], generation: Int) {
+        beforePublishHook?()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        guard AccountStore.isCurrent(generation) else { return }
+        writeCacheFile(tree)
+    }
+
+    /// Publishes a tree that belongs to the current sign-in (demo edits, or a
+    /// caller with no fetch of its own).
     static func cache(_ tree: [BookmarkNode]) {
+        publish(tree, generation: AccountStore.currentGeneration)
+    }
+
+    private static func writeCacheFile(_ tree: [BookmarkNode]) {
         let file = CachedTree(version: cacheVersion, tree: tree)
         guard let data = try? JSONEncoder().encode(file) else { return }
         try? FileManager.default.createDirectory(
@@ -82,8 +156,11 @@ enum BookmarksSyncService {
         try? data.write(to: cacheURL, options: [.atomic, .completeFileProtection])
     }
 
-    /// Test seam: forgets the cached tree.
+    /// Test seam and sign-out hook: forgets the cached tree. Takes the same
+    /// lock a publication does, so a read finishing now cannot re-create it.
     static func clearCache() {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         try? FileManager.default.removeItem(at: cacheURL)
     }
 
@@ -91,17 +168,19 @@ enum BookmarksSyncService {
 
     static func fetchTree() async throws -> [BookmarkNode] {
         if AccountStore.isDemo { return demoTree() }
+        // The cache belongs to the account that started this read, so its
+        // generation is captured *before* the client is acquired: `connect()`
+        // can straddle a sign-out (or an account switch) and hand back the
+        // departed account's client, and the guard inside `fetchTree(client:)`
+        // would then compare against the new generation. Publishing checks the
+        // same generation again under the cache lock.
+        let generation = AccountStore.currentGeneration
         return try await AccountStore.withClient { client in
-            try await fetchTree(client: client)
+            try await fetchTree(client: client, generation: generation)
         }
     }
 
-    static func fetchTree(client: SyncClient) async throws -> [BookmarkNode] {
-        // The cache belongs to the account that started this read. Capture its
-        // generation first: a fetch that finishes after a sign-out (or after a
-        // different account signs in) must not publish the old tree
-        // (`LiveSessionSigningOut.endAccount` clears the cache once).
-        let generation = AccountStore.currentGeneration
+    static func fetchTree(client: SyncClient, generation: Int) async throws -> [BookmarkNode] {
         // The conflict-safe collection read, like every write path and like
         // Android's `fetchTree`: one consistent server state, never two
         // spliced together by a writer active during pagination.
@@ -109,7 +188,8 @@ enum BookmarksSyncService {
         let cleartexts = try await decrypt(records, client: client, strict: false)
         guard AccountStore.isCurrent(generation) else { throw BookmarksSyncError.sessionEnded }
         let tree = ZenBookmarksTree.build(cleartexts)
-        cache(tree)
+        // The one publication path: no caller writes the tree again.
+        publish(tree, generation: generation)
         return tree
     }
 
@@ -118,7 +198,10 @@ enum BookmarksSyncService {
     static func add(url: String, title: String) async throws -> BookmarkSaveResult {
         let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
         if AccountStore.isDemo { return demoAdd(url: trimmedURL, title: title) }
-        return try await AccountStore.withClient { client in
+        // Not `withClient`: a 401 must renew the credentials for the rejected
+        // request, not restart the edit (a new id would lose the partial POST
+        // result the recovery rules need, §7.6 rule 4).
+        return try await AccountStore.withClientWithoutRestart { client in
             try await add(client: client, url: trimmedURL, title: title)
         }
     }
@@ -126,7 +209,8 @@ enum BookmarksSyncService {
     static func add(
         client: SyncClient,
         url: String,
-        title: String
+        title: String,
+        renewal: @escaping (SyncClient) async throws -> SyncClient = BookmarkEditSession.renewCredentials
     ) async throws -> BookmarkSaveResult {
         let bmkUri = url.trimmingCharacters(in: .whitespacesAndNewlines)
         // Both stay stable across the retry so the write is idempotent (§7.2).
@@ -135,15 +219,14 @@ enum BookmarksSyncService {
         // The previous POST's per-record outcome, when part of it applied: it
         // tells the recovery rules which record is still missing (§7.6 rule 4).
         var previous: BookmarkWriteResponse?
+        var session = BookmarkEditSession(client: client, renew: renewal)
 
         for attempt in 0..<2 {
-            let (records, lastModified) = try await client.getCollectionWithMetadata(collection: collection)
-            let cleartexts = try await decrypt(records, client: client, strict: true)
-            let meta = try await metaGlobal(client: client)
+            let read = try await planningRead(&session)
 
             let plan = ZenBookmarksWriter.planAdd(
-                collection: cleartexts,
-                metaGlobal: meta,
+                collection: read.cleartexts,
+                metaGlobal: read.meta,
                 id: newID,
                 bmkUri: bmkUri,
                 title: title,
@@ -163,12 +246,16 @@ enum BookmarksSyncService {
                 throw BookmarksSyncError.notFound
             case .invalidTarget:
                 throw BookmarksSyncError.notDeletable
-            case .changed:
-                throw BookmarksSyncError.changed
+            case .changed, .restored:
+                // An add plan never yields either; refuse rather than guess.
+                throw BookmarksSyncError.notDeletable
             case .mobileOccupied:
                 throw BookmarksSyncError.mobileOccupied
             case .post(let objects):
-                switch try await post(objects, client: client, ifUnmodifiedSince: lastModified) {
+                let result = try await session.run {
+                    try await post(objects, client: $0, ifUnmodifiedSince: read.lastModified)
+                }
+                switch result {
                 case .applied:
                     return .saved
                 case .conflict:
@@ -189,20 +276,24 @@ enum BookmarksSyncService {
             demoRename(id: id, title: title)
             return
         }
-        try await AccountStore.withClient { client in
+        try await AccountStore.withClientWithoutRestart { client in
             try await rename(client: client, id: id, title: title)
         }
     }
 
-    static func rename(client: SyncClient, id: String, title: String) async throws {
+    static func rename(
+        client: SyncClient,
+        id: String,
+        title: String,
+        renewal: @escaping (SyncClient) async throws -> SyncClient = BookmarkEditSession.renewCredentials
+    ) async throws {
+        var session = BookmarkEditSession(client: client, renew: renewal)
         for attempt in 0..<2 {
-            let (records, lastModified) = try await client.getCollectionWithMetadata(collection: collection)
-            let cleartexts = try await decrypt(records, client: client, strict: true)
-            let meta = try await metaGlobal(client: client)
+            let read = try await planningRead(&session)
 
             switch ZenBookmarksWriter.planRename(
-                collection: cleartexts,
-                metaGlobal: meta,
+                collection: read.cleartexts,
+                metaGlobal: read.meta,
                 id: id,
                 title: title
             ) {
@@ -210,12 +301,15 @@ enum BookmarksSyncService {
                 throw BookmarksSyncError.readOnly
             case .notFound:
                 throw BookmarksSyncError.notFound
-            case .invalidTarget, .changed, .mobileOccupied:
+            case .invalidTarget, .changed, .restored, .mobileOccupied:
                 throw BookmarksSyncError.notDeletable
             case .alreadySaved, .nothingToDo:
                 return
             case .post(let objects):
-                switch try await post(objects, client: client, ifUnmodifiedSince: lastModified) {
+                let result = try await session.run {
+                    try await post(objects, client: $0, ifUnmodifiedSince: read.lastModified)
+                }
+                switch result {
                 case .applied:
                     return
                 case .conflict, .partial:
@@ -234,7 +328,7 @@ enum BookmarksSyncService {
             demoDelete(id: id)
             return
         }
-        try await AccountStore.withClient { client in
+        try await AccountStore.withClientWithoutRestart { client in
             try await delete(client: client, id: id, expectedBmkUri: expectedBmkUri)
         }
     }
@@ -242,21 +336,21 @@ enum BookmarksSyncService {
     static func delete(
         client: SyncClient,
         id: String,
-        expectedBmkUri: String? = nil
+        expectedBmkUri: String? = nil,
+        renewal: @escaping (SyncClient) async throws -> SyncClient = BookmarkEditSession.renewCredentials
     ) async throws {
         // The previous POST's per-record outcome: a 200 that stored the
         // tombstone but rejected the parent folder is completed by rewriting
-        // only that folder (§7.6 rule 7).
+        // only that folder (§7.6 rule 7). A credential renewal keeps it.
         var previous: BookmarkWriteResponse?
+        var session = BookmarkEditSession(client: client, renew: renewal)
 
         for attempt in 0..<2 {
-            let (records, lastModified) = try await client.getCollectionWithMetadata(collection: collection)
-            let cleartexts = try await decrypt(records, client: client, strict: true)
-            let meta = try await metaGlobal(client: client)
+            let read = try await planningRead(&session)
 
             switch ZenBookmarksWriter.planDelete(
-                collection: cleartexts,
-                metaGlobal: meta,
+                collection: read.cleartexts,
+                metaGlobal: read.meta,
                 id: id,
                 expectedBmkUri: expectedBmkUri,
                 previous: previous
@@ -271,10 +365,17 @@ enum BookmarksSyncService {
                 throw BookmarksSyncError.notDeletable
             case .changed:
                 throw BookmarksSyncError.changed
+            case .restored:
+                // Another device brought the bookmark back: report it as not
+                // removed instead of claiming a delete (§7.6 rule 7).
+                throw BookmarksSyncError.restored
             case .mobileOccupied:
                 throw BookmarksSyncError.mobileOccupied
             case .post(let objects):
-                switch try await post(objects, client: client, ifUnmodifiedSince: lastModified) {
+                let result = try await session.run {
+                    try await post(objects, client: $0, ifUnmodifiedSince: read.lastModified)
+                }
+                switch result {
                 case .applied:
                     return
                 case .conflict:
@@ -297,6 +398,23 @@ enum BookmarksSyncService {
         case conflict
         /// 2xx with records the server rejected: they are the recovery input.
         case partial(BookmarkWriteResponse)
+    }
+
+    /// One conflict-safe planning read: the decrypted collection and the
+    /// meta/global the write gate reads (§7.6 rule 2).
+    private struct PlanningRead {
+        let cleartexts: [[String: Any]]
+        let lastModified: String?
+        let meta: [String: Any]?
+    }
+
+    private static func planningRead(_ session: inout BookmarkEditSession) async throws -> PlanningRead {
+        try await session.run { client in
+            let (records, lastModified) = try await client.getCollectionWithMetadata(collection: collection)
+            let cleartexts = try await decrypt(records, client: client, strict: true)
+            let meta = try await metaGlobal(client: client)
+            return PlanningRead(cleartexts: cleartexts, lastModified: lastModified, meta: meta)
+        }
     }
 
     private static func post(
@@ -331,21 +449,29 @@ enum BookmarksSyncService {
     ) async throws -> [[String: Any]] {
         var cleartexts: [[String: Any]] = []
         for record in records {
-            // A record with no payload decrypts to an empty dictionary in
-            // `SyncClient.decryptRecord`; a write must never plan from that
-            // (SPEC §7.6 rule 2). A bookmark always carries at least its id.
-            if strict, !(record["payload"] is String) {
-                throw SyncError.incompleteRead
+            if strict {
+                // SPEC §7.6 rule 2: a planning read aborts on a missing
+                // payload, a decryption failure or a decrypted value that is
+                // not a JSON object. A payload that decrypts to the empty
+                // object `{}` is a *valid object*: the decoder drops it for
+                // its missing id and the write proceeds from the rest.
+                do {
+                    let cleartext = try await client.decryptRecordObject(collection: collection, record: record)
+                    cleartexts.append(cleartext)
+                } catch {
+                    let id = record["id"] as? String ?? "?"
+                    log.error("bookmarks sync: planning read failed for \(id, privacy: .public)")
+                    throw SyncError.incompleteRead
+                }
+                continue
             }
             do {
-                let cleartext = try await client.decryptRecord(collection: collection, record: record)
-                if strict, cleartext.isEmpty { throw SyncError.incompleteRead }
-                cleartexts.append(cleartext)
+                cleartexts.append(try await client.decryptRecord(collection: collection, record: record))
             } catch {
                 let id = record["id"] as? String ?? "?"
                 log.error("bookmarks sync: decrypt failed for \(id, privacy: .public)")
-                // A write must never plan from a partial view (§7.5 rule 2).
-                if strict { throw SyncError.incompleteRead }
+                // A display read may skip an undecryptable record; a write may
+                // not (§7.5 rule 2).
             }
         }
         return cleartexts

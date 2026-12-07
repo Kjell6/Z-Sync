@@ -228,11 +228,16 @@ actor SyncClient {
                 lastModified = http.header("X-Last-Modified")
             }
             pages += 1
-            guard http.statusCode != 404, !data.isEmpty else {
+            // A missing collection reads as a collection with no records
+            // (SPEC §7.6 rule 2), not an error.
+            if http.statusCode == 404 {
                 complete = true
                 break
             }
-            // A malformed page is an error, never an empty page (SPEC §7.5).
+            // A successful page must be a JSON array of WBO objects (SPEC §7.6
+            // rule 2): a zero-byte body, a body that is not JSON, one that is
+            // not an array, and an array holding a non-object (`[null]`) are
+            // all malformed. Never an empty page, even with a next offset.
             guard let page = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
                 throw SyncError.network("malformed \(collection) page")
             }
@@ -287,6 +292,21 @@ actor SyncClient {
         guard let payload = record["payload"] as? String else { return [:] }
         let data = try SyncCrypto.decryptBSO(payloadJSON: payload, keys: keys(for: collection))
         return (try JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    /// A read that plans a write needs more than `decryptRecord` (SPEC §7.6
+    /// rule 2): the record must carry a payload, it must decrypt, and the
+    /// decrypted value must be a JSON object. An empty object `{}` is a valid
+    /// object — the bookmark decoder drops it for its missing id — while a
+    /// missing payload, a decryption failure and a non-object (an array, a
+    /// string, a number, `null`) all throw and abort the write.
+    func decryptRecordObject(collection: String, record: [String: Any]) throws -> [String: Any] {
+        guard let payload = record["payload"] as? String else { throw SyncError.incompleteRead }
+        let data = try SyncCrypto.decryptBSO(payloadJSON: payload, keys: keys(for: collection))
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw SyncError.incompleteRead
+        }
+        return object
     }
 
     func putRecord(collection: String, id: String, object: [String: Any]) async throws {

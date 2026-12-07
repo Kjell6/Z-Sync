@@ -75,7 +75,7 @@ enum BookmarksSaving {
             // `.alreadySaved` refreshes too: the server holds the page but
             // this cache may not, and the Save tile reads the cache.
             if source == .zen, !runsInShareExtension {
-                await refreshZenCache(pending: url)
+                await refreshZenCache(pending: .saved(url))
             }
             if result == .saved { notifyChanged() }
         }
@@ -88,7 +88,12 @@ enum BookmarksSaving {
         let source = activeSource()
         let removed = try await removeWithoutNotifying(url: url, source: source)
         if removed {
-            if source == .zen, !runsInShareExtension { await refreshZenCache(pending: nil) }
+            if source == .zen, !runsInShareExtension {
+                // The tree the cache still holds names the removed page until
+                // the next read lands, so the removal is remembered even when
+                // that read fails (otherwise the Save tile would re-bookmark).
+                await refreshZenCache(pending: .removed(url))
+            }
             notifyChanged()
         }
         return removed
@@ -139,20 +144,80 @@ enum BookmarksSaving {
     /// failed. The cache does not hold them yet, so `isBookmarked` answers
     /// from here until a refresh confirms the tree (a failed refresh must not
     /// flip the Save tile back to "Add Bookmark").
+    ///
+    /// Removals are kept the same way: a delete that landed but whose refresh
+    /// failed leaves the old URL in the cache, and the Save tile must still
+    /// answer "not bookmarked". Both sets belong to the sign-in that recorded
+    /// them, so a refresh that finishes after a sign-out cannot leave an
+    /// override for the next account.
+    enum PendingZenWrite {
+        case saved(String)
+        case removed(String)
+    }
+
     private static let pendingLock = NSLock()
-    private static var pendingZenURLs: Set<String> = []
+    private static var pendingZenSaves: Set<String> = []
+    private static var pendingZenRemovals: Set<String> = []
+    /// The sign-in the two sets belong to. A different account starts clean.
+    private static var pendingZenGeneration: Int?
 
     /// Test seam and sign-out hook: forgets the unconfirmed writes.
-    static func forgetPendingZenSaves() {
+    static func forgetPendingZenWrites() {
         pendingLock.lock()
-        pendingZenURLs.removeAll()
+        pendingZenSaves.removeAll()
+        pendingZenRemovals.removeAll()
+        pendingZenGeneration = nil
         pendingLock.unlock()
     }
 
+    /// True when this sign-in saved `url` and its refresh has not confirmed
+    /// the tree yet. A set left by an earlier sign-in never answers.
     private static func isPendingZenSave(_ url: String) -> Bool {
+        let generation = AccountStore.currentGeneration
         pendingLock.lock()
         defer { pendingLock.unlock() }
-        return pendingZenURLs.contains(url)
+        guard pendingZenGeneration == generation, AccountStore.isCurrent(generation) else {
+            return false
+        }
+        return pendingZenSaves.contains(url)
+    }
+
+    private static func isPendingZenRemoval(_ url: String) -> Bool {
+        let generation = AccountStore.currentGeneration
+        pendingLock.lock()
+        defer { pendingLock.unlock() }
+        guard pendingZenGeneration == generation, AccountStore.isCurrent(generation) else {
+            return false
+        }
+        return pendingZenRemovals.contains(url)
+    }
+
+    /// Remembers a write whose refresh failed, but only for the sign-in that
+    /// started it: inserting after a sign-out would leave the departed
+    /// account's address bookmarked for the next account.
+    private static func recordPendingZenWrite(_ write: PendingZenWrite, generation: Int) {
+        let url: String
+        switch write {
+        case .saved(let value), .removed(let value):
+            url = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !url.isEmpty else { return }
+        pendingLock.lock()
+        defer { pendingLock.unlock() }
+        guard AccountStore.isCurrent(generation) else { return }
+        if pendingZenGeneration != generation {
+            pendingZenSaves.removeAll()
+            pendingZenRemovals.removeAll()
+            pendingZenGeneration = generation
+        }
+        switch write {
+        case .saved:
+            pendingZenRemovals.remove(url)
+            pendingZenSaves.insert(url)
+        case .removed:
+            pendingZenSaves.remove(url)
+            pendingZenRemovals.insert(url)
+        }
     }
 
     private static func saveWithoutNotifying(
@@ -195,40 +260,51 @@ enum BookmarksSaving {
             }
             // A write whose post-write refresh failed left the cache without
             // the address; read the collection once before saying it is gone.
+            // A failed read throws instead of reading as "not there": the
+            // caller shows the error rather than claiming no bookmark.
             guard isPendingZenSave(trimmed) || tree.isEmpty else { return false }
-            guard let fresh = try? await BookmarksSyncService.fetchTree(),
-                  let id = bookmarkID(in: fresh, url: trimmed)
-            else { return false }
+            let fresh = try await BookmarksSyncService.fetchTree()
+            guard let id = bookmarkID(in: fresh, url: trimmed) else { return false }
             return try await deleteZenBookmark(id: id, url: trimmed)
         }
     }
 
-    /// Deletes the record, reporting `false` (the page is not bookmarked
-    /// here any more) when the record turned out to hold another address.
+    /// Deletes the record, reporting `false` (the page is not bookmarked here
+    /// any more) when the record turned out to hold another address — or was
+    /// restored by another device. Only a record actually tombstoned reads as
+    /// removed.
     private static func deleteZenBookmark(id: String, url: String) async throws -> Bool {
         do {
             try await BookmarksSyncService.delete(id: id, expectedBmkUri: url)
             return true
-        } catch BookmarksSyncError.changed {
+        } catch BookmarksSyncError.changed, BookmarksSyncError.restored {
             return false
         }
     }
 
-    /// Fetches and caches the Zen tree. When the fetch fails and this write
-    /// created `pending`, the address stays bookmarked in memory so the Save
-    /// tile does not contradict the confirmation it just showed.
-    private static func refreshZenCache(pending url: String?) async {
+    /// Test seam: the post-write refresh's tree read. Production fetches the
+    /// Zen tree (which publishes it); a test hands in its own so it can fail
+    /// or pause the refresh without a network.
+    static var refreshTreeOverride: (() async throws -> [BookmarkNode])?
+
+    /// Fetches and publishes the Zen tree (one publication path, see
+    /// `BookmarksSyncService.publish`). A success reconciles every pending
+    /// override. A failure keeps this write's override — a saved address stays
+    /// bookmarked, a removed one stays removed — but only for the sign-in that
+    /// started the refresh: signing out meanwhile must not leave it for the
+    /// next account.
+    static func refreshZenCache(pending write: PendingZenWrite?) async {
+        let generation = AccountStore.currentGeneration
         do {
-            let tree = try await BookmarksSyncService.fetchTree()
-            BookmarksSyncService.cache(tree)
-            forgetPendingZenSaves()
+            if let refreshTreeOverride {
+                _ = try await refreshTreeOverride()
+            } else {
+                _ = try await BookmarksSyncService.fetchTree()
+            }
+            if AccountStore.isCurrent(generation) { forgetPendingZenWrites() }
         } catch {
-            guard let url else { return }
-            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            pendingLock.lock()
-            pendingZenURLs.insert(trimmed)
-            pendingLock.unlock()
+            guard let write else { return }
+            recordPendingZenWrite(write, generation: generation)
         }
     }
 
@@ -242,13 +318,17 @@ enum BookmarksSaving {
     }
 
     /// Whether the active source already holds this address. The Zen source
-    /// answers from the last cached tree; no network is touched.
+    /// answers from the last cached tree and this process's unconfirmed
+    /// writes; no network is touched.
     static func isBookmarked(url: String) -> Bool {
         switch activeSource() {
         case .local:
             return LocalBookmarksStore.shared.isBookmarked(url: url)
         case .zen:
             let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A removal whose refresh failed wins over the stale cache: the
+            // page is not bookmarked here any more.
+            if isPendingZenRemoval(trimmed) { return false }
             if let tree = BookmarksSyncService.cachedTree(),
                tree.contains(where: { $0.containsBookmark(url: trimmed) }) {
                 return true

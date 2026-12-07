@@ -343,7 +343,7 @@ struct LiveSessionSigningOut: SessionSigningOut {
         // generation it captured (see `BookmarksSyncService.fetchTree`).
         BookmarksSyncService.clearCache()
         BookmarksSyncService.resetDemoTree()
-        BookmarksSaving.forgetPendingZenSaves()
+        BookmarksSaving.forgetPendingZenWrites()
     }
 }
 

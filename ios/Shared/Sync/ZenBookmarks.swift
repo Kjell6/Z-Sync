@@ -188,13 +188,14 @@ enum ZenBookmarksDecoder {
         return n
     }
 
-    /// Milliseconds from a JSON number without trapping: `Int64(_:)` on a
-    /// Double outside its range (a synced `1e20`) would terminate the app, so
-    /// an unrepresentable value reads as absent (§7.6 step 5). The raw
-    /// cleartext keeps the original value for rewrites.
+    /// Milliseconds from a JSON number, truncating toward zero and never
+    /// trapping (§7.6 decoding rule 6): `Int64(_:)` on a Double outside its
+    /// range (a synced `1e20`) would terminate the app, so an out-of-range or
+    /// non-finite value reads as absent instead of being clamped or saturated.
+    /// The raw cleartext keeps the original value for rewrites.
     static func milliseconds(_ raw: Any?) -> Int64? {
-        guard let number = number(raw) else { return nil }
-        return Int64(exactly: number.doubleValue)
+        guard let number = number(raw), number.doubleValue.isFinite else { return nil }
+        return Int64(exactly: number.doubleValue.rounded(.towardZero))
     }
 }
 
@@ -342,6 +343,26 @@ enum ZenBookmarksTree {
 struct BookmarkWriteResponse: Equatable {
     let success: [String]
     let failed: [String: String]
+
+    /// The **normalized** failure map of SPEC §7.6 rule 1: every id this
+    /// client's POST asked the server to write that is a key of `failed`
+    /// (carrying the server's reason), plus every such id absent from
+    /// `success` (carrying the synthetic reason `missing`). An id listed in
+    /// neither field was not written, so a server answering
+    /// `{"success": [<bookmark>], "failed": {}}` still leaves `mobile`
+    /// unwritten. `requested` is the ids of that POST, so this is never read
+    /// from the body alone.
+    func normalizedFailures(requested: [String]) -> [String: String] {
+        var failures: [String: String] = [:]
+        for id in requested {
+            if let reason = failed[id] {
+                failures[id] = reason
+            } else if !success.contains(id) {
+                failures[id] = "missing"
+            }
+        }
+        return failures
+    }
 }
 
 /// The single POST a bookmark edit needs, or why nothing is written.
@@ -352,7 +373,7 @@ enum BookmarkWritePlan {
     /// The same address is already saved; nothing is sent.
     case alreadySaved
     /// A retry finds its own edit already applied; nothing is sent, and the
-    /// action still reports success (`saved`).
+    /// action still reports success (`saved`, or `deleted` for a delete).
     case nothingToDo
     /// meta/global does not positively declare `engines.bookmarks.version == 2`.
     case readOnly
@@ -365,6 +386,10 @@ enum BookmarkWritePlan {
     case invalidTarget
     /// The freshly read record's URL differs from the caller's expected URL.
     case changed
+    /// A delete retry finds the target live again: another device restored it
+    /// after this client's tombstone was accepted. Nothing is sent and the
+    /// bookmark stays where it is (§7.6 rule 7).
+    case restored
 }
 
 /// Plans bookmark writes from the conflict-safe collection read (SPEC §7.6).
@@ -406,20 +431,30 @@ enum ZenBookmarksWriter {
 
         // §7.6 rule 4 (recovery), evaluated before the duplicate no-op: a half
         // applied add must be finished even though its own bookmark now
-        // matches the URI. When the bookmark survives under `mobile` and the
-        // folder does not list it, only the folder is sent; a bookmark that
-        // moved, or is already listed, needs nothing.
+        // matches the URI. The folder's failure is read from the normalized
+        // map of rule 1, so a server that lists the bookmark in `success` and
+        // leaves `mobile` out of both fields still has to answer for it.
         if let previous,
            previous.success.contains(id),
-           previous.failed["mobile"] != nil,
-           let bookmark = kept[id] {
-            guard bookmark.kind == .bookmark,
-                  bookmark.parentid == "mobile",
-                  let mobile = kept["mobile"],
-                  mobile.kind == .folder,
-                  !mobile.children.contains(id)
-            else { return .nothingToDo }
-            return .post([appending(id, to: mobile)])
+           previous.normalizedFailures(requested: [id, "mobile"])["mobile"] != nil {
+            if let bookmark = kept[id] {
+                // The bookmark was stored: complete the folder it belongs to,
+                // and never re-send the bookmark itself.
+                guard bookmark.kind == .bookmark, bookmark.parentid == "mobile" else {
+                    return .nothingToDo
+                }
+                if let mobile = kept["mobile"] {
+                    // A kept record under `mobile` that is not a folder cannot
+                    // hold children: refuse instead of overwriting it.
+                    guard mobile.kind == .folder else { return .mobileOccupied }
+                    guard !mobile.children.contains(id) else { return .nothingToDo }
+                    return .post([appending(id, to: mobile)])
+                }
+                // Absent or a tombstone is empty, a dropped record is not.
+                if isOccupied(collection, id: "mobile") { return .mobileOccupied }
+                return .post([freshMobile(id: id, dateAdded: dateAdded)])
+            }
+            // The bookmark is absent: rule 3 plans the whole add below.
         }
 
         if kept.values.contains(where: { $0.kind == .bookmark && $0.url == bmkUri }) {
@@ -446,20 +481,9 @@ enum ZenBookmarksWriter {
         // A record under `mobile` that the decoder dropped (an unsupported
         // type, a missing parentid, …) occupies the id just as much as a
         // kept bookmark does. A tombstone is an absent record, not a value.
-        if collection.contains(where: { ($0["id"] as? String) == "mobile" && !ZenBookmarksDecoder.isTombstone($0) }) {
-            return .mobileOccupied
-        }
+        if isOccupied(collection, id: "mobile") { return .mobileOccupied }
 
-        let mobile: [String: Any] = [
-            "id": "mobile",
-            "type": "folder",
-            "parentid": "places",
-            "parentName": "",
-            "title": "mobile",
-            "children": [id],
-            "dateAdded": dateAdded,
-        ]
-        return .post([bookmark, mobile])
+        return .post([bookmark, freshMobile(id: id, dateAdded: dateAdded)])
     }
 
     /// Rename: re-upload the kept bookmark with only `title` changed.
@@ -487,6 +511,8 @@ enum ZenBookmarksWriter {
     /// `previous` carries this client's last POST for the same delete: when
     /// the tombstone was stored but the parent rewrite was rejected, the retry
     /// repairs only that parent (§7.6 rule 7) and never re-sends the tombstone.
+    /// A target another device restored after that tombstone is left where it
+    /// is (`restored`, or `changed` when its URL differs).
     static func planDelete(
         collection: [[String: Any]],
         metaGlobal: [String: Any]?,
@@ -499,13 +525,27 @@ enum ZenBookmarksWriter {
         guard !ZenBookmarksTree.allRootIDs.contains(id) else { return .invalidTarget }
         let kept = keptRecords(collection)
 
-        // Rule 7: our tombstone is already stored. Only the parent this POST
-        // failed to rewrite is repaired from the fresh read.
+        // Rule 7: our tombstone is already stored, so it is never re-sent.
+        // The fresh read decides the repair, and a target another device
+        // brought back stays exactly where it is.
         if let previous, previous.success.contains(id) {
+            if let live = kept[id] {
+                // Restored: any live record under the id keeps its listed
+                // position and its parent is not rewritten either.
+                if let expectedBmkUri, live.url != expectedBmkUri { return .changed }
+                return .restored
+            }
+            // The parent repair reads the normalized failure map of rule 1: a
+            // folder the server left out of `success` was not rewritten. Only
+            // folders that listed the id were part of that POST.
+            let requested = [id] + kept.values
+                .filter { $0.kind == .folder && $0.children.contains(id) }
+                .map(\.id)
+            let failedIDs = Set(previous.normalizedFailures(requested: requested).keys)
             let rewrites = failedParentRewrites(
                 kept: kept,
                 removing: id,
-                failedIDs: Set(previous.failed.keys)
+                failedIDs: failedIDs
             )
             return rewrites.isEmpty ? .nothingToDo : .post(rewrites)
         }
@@ -536,6 +576,29 @@ enum ZenBookmarksWriter {
         if !children.contains(id) { children.append(id) }
         rewritten["children"] = children
         return rewritten
+    }
+
+    /// A fresh `mobile` root listing `id`, in rule 3's shape (§7.6 rules 3, 4).
+    private static func freshMobile(id: String, dateAdded: Int64) -> [String: Any] {
+        [
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [id],
+            "dateAdded": dateAdded,
+        ]
+    }
+
+    /// True when a raw record under `id` exists and is not a tombstone. The
+    /// decoder may have dropped it (an unsupported type, a missing parentid,
+    /// …), but the id is still occupied: a tombstone is an absent record, a
+    /// dropped one is not (§7.6 rule 3).
+    private static func isOccupied(_ collection: [[String: Any]], id: String) -> Bool {
+        collection.contains {
+            ($0["id"] as? String) == id && !ZenBookmarksDecoder.isTombstone($0)
+        }
     }
 
     /// Folders named in `failedIDs` that still list `id`, rewritten without

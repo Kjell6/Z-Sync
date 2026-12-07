@@ -246,6 +246,10 @@ final class BookmarksModel {
     }
 
     private func refreshZen() async {
+        // Only the Zen source reads the collection: a completion that arrives
+        // after the model switched to local must not show a Zen error or trim
+        // a local trail against `zenTree`.
+        guard source == .zen else { return }
         refreshGeneration += 1
         let generation = refreshGeneration
         // The source that asked for this read: a completion after switching to
@@ -381,11 +385,18 @@ final class BookmarksModel {
                 self.error = BookmarksSaving.errorText(error)
             }
         case .zen:
+            // The source that issued the write: a completion after a sign-out
+            // switched the page to local must not refresh (that would show a
+            // Zen error and trim the local trail against the Zen tree).
+            let origin = source
             do {
                 try await zen.rename(id: id, title: title)
-                await refreshZen()
+                // The write landed either way, so other views still reload.
                 BookmarksSaving.notifyChanged()
+                guard source == origin else { return }
+                await refreshZen()
             } catch {
+                guard source == origin else { return }
                 self.error = BookmarksSaving.errorText(error)
             }
         }
@@ -402,11 +413,14 @@ final class BookmarksModel {
                 self.error = BookmarksSaving.errorText(error)
             }
         case .zen:
+            let origin = source
             do {
                 try await zen.delete(id: id)
-                await refreshZen()
                 BookmarksSaving.notifyChanged()
+                guard source == origin else { return }
+                await refreshZen()
             } catch {
+                guard source == origin else { return }
                 self.error = BookmarksSaving.errorText(error)
             }
         }

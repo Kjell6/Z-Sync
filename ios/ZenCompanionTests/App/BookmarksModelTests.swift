@@ -223,11 +223,85 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertEqual(model.folderTitle, "New Name")
         XCTAssertEqual(model.rows.map(\.title), ["One"])
     }
+
+    /// A Zen rename that finishes after a sign-out switched the page to local
+    /// must not refresh: the local page shows no Zen error, and the local
+    /// trail is not trimmed against the Zen tree.
+    func testAZenRenameThatFinishesAfterSignOutIsIgnored() async throws {
+        let zen = SourceSwitchingZenBookmarks()
+        var source = ZenCompanion.BookmarksSource.zen
+        let model = BookmarksModel(store: store, source: { source }, zen: zen)
+        try store.addFolder(title: "Local Folder", parentId: nil)
+        zen.onWrite = {
+            source = .local
+            await model.load()
+        }
+        zen.writeError = ZenCompanion.BookmarksSyncError.notFound
+        await model.load()
+        XCTAssertEqual(model.source, .zen)
+
+        await model.rename(id: "b1", title: "Renamed")
+
+        XCTAssertEqual(model.source, .local)
+        XCTAssertNil(model.error, "a Zen write finishing after sign-out must not show its error here")
+        XCTAssertEqual(model.rows.map(\.title), ["Local Folder"])
+    }
+
+    /// The same for a delete that succeeds: it must not refresh (and so must
+    /// not trim the folder the reader has opened in the local source).
+    func testAZenDeleteThatFinishesAfterSignOutDoesNotTrimTheLocalTrail() async throws {
+        let zen = SourceSwitchingZenBookmarks()
+        var source = ZenCompanion.BookmarksSource.zen
+        let model = BookmarksModel(store: store, source: { source }, zen: zen)
+        try store.addFolder(title: "Local Folder", parentId: nil)
+        zen.onWrite = {
+            source = .local
+            await model.load()
+            if let folder = model.rows.first { model.enter(folder) }
+        }
+        await model.load()
+        model.enter(model.rows[0])
+        XCTAssertEqual(model.folderTitle, "Mobile Bookmarks")
+
+        await model.delete(id: "b1")
+
+        XCTAssertEqual(model.source, .local)
+        XCTAssertEqual(model.folderTitle, "Local Folder", "the local folder stays open")
+        XCTAssertNil(model.error)
+    }
+}
+
+/// A Zen stub that runs a side effect while a write is in flight, so a test
+/// can sign out (and switch the page to local) before it completes.
+private final class SourceSwitchingZenBookmarks: ZenCompanion.ZenBookmarksProviding {
+    var onWrite: (@MainActor () async -> Void)?
+    var writeError: Error?
+
+    func cachedTree() -> [ZenCompanion.BookmarkNode]? {
+        [ZenCompanion.BookmarkNode(
+            id: "mobile",
+            kind: .folder,
+            title: "Mobile Bookmarks",
+            children: [],
+            isRoot: true
+        )]
+    }
+
+    func fetchTree() async throws -> [ZenCompanion.BookmarkNode] { cachedTree() ?? [] }
+
+    func rename(id: String, title: String) async throws {
+        await onWrite?()
+        if let writeError { throw writeError }
+    }
+
+    func delete(id: String) async throws {
+        await onWrite?()
+        if let writeError { throw writeError }
+    }
 }
 
 /// A Zen stub whose tree the test can change between reads.
-private final class RenameableZenBookmarks: ZenCompanion.ZenBookmarksProviding {
-    var tree: [ZenCompanion.BookmarkNode]
+private final class RenameableZenBookmarks: ZenCompanion.ZenBookmarksProviding {    var tree: [ZenCompanion.BookmarkNode]
 
     init(tree: [ZenCompanion.BookmarkNode]) {
         self.tree = tree

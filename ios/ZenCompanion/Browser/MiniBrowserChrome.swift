@@ -1021,6 +1021,13 @@ struct MiniBrowserChrome<NavBar: View>: View {
     }
 
     private func runAfterMenuSheet() {
+        // The sheet can go while a finger is still on its row, and then the
+        // row's gesture never ends: nothing of it may outlive the sheet.
+        if sheetBarSwiping, !sheetBarLetGo {
+            onSwipeEnd(PageSwipeEnd(target: .stay, direction: sheetBarDirection, velocity: 0))
+        }
+        sheetBarSwiping = false
+        sheetBarPulled = false
         let action = afterMenuSheet
         afterMenuSheet = nil
         action?()

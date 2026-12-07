@@ -113,8 +113,9 @@ fun ShareScreen(
     val selectedSpace = spaces.firstOrNull { it.id == selected?.spaceId }
     val isDark = selectedSpace?.theme?.isDarkTheme ?: isSystemInDarkTheme()
     // Saving a bookmark needs no spaces, only a link that can be bookmarked.
-    val canAddBookmark = url != null &&
-        (url.startsWith("http://") || url.startsWith("https://"))
+    // The scheme check ignores case, exactly like the share activity that let
+    // an `HTTPS://…` share in.
+    val canAddBookmark = url != null && looksLikeHttpUrl(url)
     val view = LocalView.current
     var sendToDeviceOpen by remember { mutableStateOf(false) }
     if (!view.isInEditMode) {

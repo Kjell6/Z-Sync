@@ -160,7 +160,7 @@ class SyncClient internal constructor(
                     break
                 }
                 if (lastModified == null) lastModified = response.header("X-Last-Modified")
-                val result = pageFrom(response)
+                val result = pageFrom(response, strict = true)
                 records += result.page
                 pages++
                 // Only a page with no next offset ends the collection: an empty
@@ -410,17 +410,32 @@ class SyncClient internal constructor(
     private fun requestPage(path: String): PageResult =
         pageFrom(requestRaw(this.creds, "GET", path))
 
-    private fun pageFrom(raw: SyncHttpResponse): PageResult {
-        if (raw.statusCode == 404 || raw.body.isEmpty()) return PageResult(emptyList(), null)
+    private fun pageFrom(raw: SyncHttpResponse, strict: Boolean = false): PageResult {
+        // 404 means the collection does not exist: an empty collection, not an
+        // error (SPEC §7.6 rule 2).
+        if (raw.statusCode == 404) return PageResult(emptyList(), null)
+        // A successful page MUST be a JSON array of WBO objects (SPEC §7.6
+        // rule 2). A zero-byte 200 is malformed, not an empty terminal page,
+        // even when the response offers a next offset. Display reads stay
+        // lenient about the body, and both reject a non-array body below.
+        if (raw.body.isEmpty()) {
+            if (strict) throw SyncError.Network("malformed collection page")
+            return PageResult(emptyList(), null)
+        }
         val list = mutableListOf<JSONObject>()
-        // A malformed page is an error, never an empty page (SPEC §7.5).
         val arr = try {
             JSONArray(String(raw.body, Charsets.UTF_8))
         } catch (_: org.json.JSONException) {
             throw SyncError.Network("malformed collection page")
         }
         for (i in 0 until arr.length()) {
-            (arr.opt(i) as? JSONObject)?.let { list.add(it) }
+            val element = arr.opt(i)
+            when {
+                element is JSONObject -> list.add(element)
+                // `[null]` is a malformed page for a write planner: silently
+                // dropping it would plan from an incomplete collection.
+                strict -> throw SyncError.Network("malformed collection page")
+            }
         }
         return PageResult(list, raw.header("X-Weave-Next-Offset"))
     }

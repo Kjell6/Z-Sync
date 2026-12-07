@@ -209,9 +209,11 @@ internal fun BookmarksPage(
                     ) {
                         items(items = state.rows, key = { it.id }) { row ->
                             if (row.kind == BookmarkRowKind.SEPARATOR) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                                // A kept separator is a record §7.6 allows
+                                // deleting; it has no open, rename or move action.
+                                BookmarkSeparatorRow(
+                                    canDelete = state.canEdit(row),
+                                    onDelete = { holder.delete(row.id, row.kind) },
                                 )
                             } else {
                                 BookmarkListRow(
@@ -423,6 +425,64 @@ private fun BookmarksEmptyState(inFolder: Boolean) {
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             modifier = Modifier.padding(top = 6.dp),
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BookmarkSeparatorRow(
+    canDelete: Boolean,
+    onDelete: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .rowPressFeedback(source)
+            .padding(horizontal = 20.dp)
+            .padding(vertical = 8.dp)
+            .combinedClickable(
+                interactionSource = source,
+                indication = null,
+                onClick = {},
+                onLongClick = { if (canDelete) menuOpen = true },
+            ),
+    ) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f))
+        ZenMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+        ) {
+            ZenMenuGroup(index = 0, count = 1) {
+                ZenMenuItem(
+                    text = {
+                        Text(
+                            stringResource(R.string.bookmarks_delete),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onDelete()
+                    },
+                    index = 0,
+                    count = 1,
+                    colors = zenMenuItemColors(
+                        textColor = MaterialTheme.colorScheme.error,
+                        iconColor = MaterialTheme.colorScheme.error,
+                    ),
+                )
+            }
+        }
     }
 }
 

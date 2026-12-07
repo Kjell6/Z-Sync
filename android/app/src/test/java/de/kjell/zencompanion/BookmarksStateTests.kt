@@ -123,6 +123,28 @@ class BookmarksStateTests {
     }
 
     @Test
+    fun aFolderIsCreatedInTheFolderTheReaderConfirmedIt() = runTest {
+        LocalBookmarks.start(context)
+        val outer = LocalBookmarks.addFolder("Outer")!!
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        val state = BookmarksState(context, scope, StandardTestDispatcher(testScheduler))
+        state.start()
+        advanceUntilIdle()
+
+        state.openFolder(state.state.value.rows.single())
+        // The reader confirms inside Outer, then walks back out before the
+        // queued file edit runs: the new folder still belongs in Outer.
+        state.addFolder("Inner")
+        state.closeFolder()
+        advanceUntilIdle()
+
+        val file = LocalBookmarksFile(File(context.filesDir, "bookmarks.json"))
+        assertEquals(listOf("Inner"), file.children(outer.id).map { it.title })
+        assertTrue(file.children(null).none { it.title == "Inner" })
+        scope.cancel()
+    }
+
+    @Test
     fun moveDestinationsLeaveOutTheFolderBeingMoved() {
         val file = LocalBookmarksFile(File(temporary.newFolder("plain"), "bookmarks.json"))
         val outer = file.addFolder("Outer")

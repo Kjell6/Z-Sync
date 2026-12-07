@@ -1,5 +1,6 @@
 package de.kjell.zencompanion
 
+import de.kjell.zencompanion.sync.BookmarkDeleteResult
 import de.kjell.zencompanion.sync.BookmarkDropReason
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkPostResult
@@ -8,6 +9,7 @@ import de.kjell.zencompanion.sync.BookmarkWritePlan
 import de.kjell.zencompanion.sync.BookmarksSyncService
 import de.kjell.zencompanion.sync.SyncClient
 import de.kjell.zencompanion.sync.SyncCrypto
+import de.kjell.zencompanion.sync.SyncError
 import de.kjell.zencompanion.sync.SyncHttpRequest
 import de.kjell.zencompanion.sync.SyncHttpResponse
 import de.kjell.zencompanion.sync.SyncHttpTransport
@@ -92,7 +94,13 @@ class ZenBookmarksContractTests {
             if (expect.has("children")) {
                 assertEquals(label, strings(expect.getJSONArray("children")), record.children)
             }
-            assertEquals(label, expect.getLong("dateAdded"), record.dateAdded)
+            // An absent or non-number dateAdded reads as absent (rule 6); the
+            // raw wire value is asserted through `preserved`.
+            if (!expect.has("dateAdded") || expect.isNull("dateAdded")) {
+                assertNull(label, record.dateAdded)
+            } else {
+                assertEquals(label, expect.getLong("dateAdded"), record.dateAdded)
+            }
 
             if (expect.has("preserved")) {
                 val preserved = expect.getJSONObject("preserved")
@@ -182,6 +190,7 @@ class ZenBookmarksContractTests {
             "readOnly" -> assertSame("$name: read-only", BookmarkWritePlan.ReadOnly, plan)
             "alreadySaved" -> assertSame("$name: already saved", BookmarkWritePlan.AlreadySaved, plan)
             "changed" -> assertSame("$name: changed URL", BookmarkWritePlan.Changed, plan)
+            "restored" -> assertSame("$name: restored target", BookmarkWritePlan.Restored, plan)
             "notFound" -> assertSame("$name: not found", BookmarkWritePlan.NotFound, plan)
             "mobileOccupied" -> assertSame("$name: mobile occupied", BookmarkWritePlan.MobileOccupied, plan)
             "invalidTarget" -> assertSame("$name: invalid target", BookmarkWritePlan.InvalidTarget, plan)
@@ -259,6 +268,11 @@ class ZenBookmarksContractTests {
     @Test
     fun writeDeleteRewritesOnlyTheParentidFolder() {
         assertWrite("bookmarks-write-delete-parent-only")
+    }
+
+    @Test
+    fun writeDeleteSkipsAParentThatDoesNotListTheTarget() {
+        assertWrite("bookmarks-write-delete-parent-unlisted")
     }
 
     @Test
@@ -367,6 +381,184 @@ class ZenBookmarksContractTests {
         assertEquals("New", server.cleartext("newbookmark1")!!.getString("title"))
     }
 
+    /** A zero-byte 200 is a malformed planning page, not an empty terminal one. */
+    @Test
+    fun planningReadRejectsAZeroBytePage() {
+        val transport = object : SyncHttpTransport {
+            override fun execute(request: SyncHttpRequest) = SyncHttpResponse(
+                200,
+                mapOf("x-last-modified" to "1", "x-weave-next-offset" to "2500"),
+                ByteArray(0),
+            )
+        }
+        try {
+            SyncClient(creds, keys, emptyMap(), transport).getCollectionWithMetadata("bookmarks")
+            fail("a zero-byte page must be rejected")
+        } catch (expected: SyncError.Network) {
+            // A malformed page, not a complete empty collection.
+        }
+    }
+
+    /** `[null]` is not an array of WBO objects: a write may not plan from it. */
+    @Test
+    fun planningReadRejectsANonObjectPageElement() {
+        val transport = object : SyncHttpTransport {
+            override fun execute(request: SyncHttpRequest) = SyncHttpResponse(
+                200,
+                mapOf("x-last-modified" to "1"),
+                "[null]".toByteArray(Charsets.UTF_8),
+            )
+        }
+        try {
+            SyncClient(creds, keys, emptyMap(), transport).getCollectionWithMetadata("bookmarks")
+            fail("a non-object page element must be rejected")
+        } catch (expected: SyncError.Network) {
+            // Malformed page.
+        }
+    }
+
+    /** A payload that decrypts to `{}` is valid: the decoder drops it as missing-id. */
+    @Test
+    fun decryptedEmptyObjectDoesNotAbortAPlanningWrite() = runBlocking {
+        val server = BookmarksServer(keys)
+        server.metaGlobal = """{"storageVersion":5,"engines":{"bookmarks":{"version":2}}}"""
+        server.seed("places", folder("places", parentId = null, children = listOf("mobile")))
+        server.seed("mobile", folder("mobile", parentId = "places", children = emptyList()))
+        server.seedRaw("empty-record", "{}")
+
+        val result = BookmarksSyncService.add(
+            client = SyncClient(creds, keys, emptyMap(), server),
+            url = "https://new.example/",
+            title = "New",
+            id = "newbookmark1",
+            now = 1_700_000_000_000L,
+        )
+
+        assertEquals(BookmarkSaveResult.SAVED, result)
+        assertEquals(listOf("newbookmark1"), server.children("mobile"))
+    }
+
+    /** A payload that decrypts to a non-object aborts the write (SPEC §7.6 rule 2). */
+    @Test
+    fun nonObjectCleartextAbortsAPlanningWrite() = runBlocking {
+        val server = BookmarksServer(keys)
+        server.metaGlobal = """{"storageVersion":5,"engines":{"bookmarks":{"version":2}}}"""
+        server.seed("places", folder("places", parentId = null, children = listOf("mobile")))
+        server.seed("mobile", folder("mobile", parentId = "places", children = emptyList()))
+        server.seedRaw("not-an-object", "[]")
+
+        try {
+            BookmarksSyncService.add(
+                client = SyncClient(creds, keys, emptyMap(), server),
+                url = "https://new.example/",
+                title = "New",
+                id = "newbookmark1",
+            )
+            fail("a non-object cleartext must abort the write")
+        } catch (expected: SyncError.IncompleteRead) {
+            assertTrue(server.requests.none { it.method == "POST" })
+        }
+    }
+
+    /**
+     * A 401 on the planning re-read renews the credentials without restarting
+     * the edit: the accepted bookmark keeps its id and only the folder is sent.
+     */
+    @Test
+    fun aPlanningReread401KeepsTheAddsIdAndPartialResult() = runBlocking {
+        val server = BookmarksServer(keys)
+        server.metaGlobal = """{"storageVersion":5,"engines":{"bookmarks":{"version":2}}}"""
+        server.seed("places", folder("places", parentId = null, children = listOf("mobile")))
+        server.seed("mobile", folder("mobile", parentId = "places", children = emptyList()))
+        server.rejectMobileOnNextPost = true
+        server.unauthorizedGetAfterPosts = 1
+
+        val client = SyncClient(creds, keys, emptyMap(), server)
+        var renewals = 0
+        val result = BookmarksSyncService.add(
+            client = client,
+            url = "https://new.example/",
+            title = "New",
+            id = "newbookmark1",
+            now = 1_700_000_000_000L,
+            renew = {
+                renewals++
+                client
+            },
+        )
+
+        assertEquals(BookmarkSaveResult.SAVED, result)
+        assertEquals(1, renewals)
+        val posts = server.requests.filter { it.method == "POST" }
+        assertEquals(2, posts.size)
+        val retry = server.batch(posts[1])
+        assertEquals(listOf("mobile"), retry.map { it.getString("id") })
+        assertEquals(listOf("newbookmark1"), server.children("mobile"))
+        assertEquals("New", server.cleartext("newbookmark1")!!.getString("title"))
+    }
+
+    /** A 401 on the POST itself renews and retries that POST; the edit id is unchanged. */
+    @Test
+    fun aPost401RenewsWithoutAConsumingRetryAttempt() = runBlocking {
+        val server = BookmarksServer(keys)
+        server.metaGlobal = """{"storageVersion":5,"engines":{"bookmarks":{"version":2}}}"""
+        server.seed("places", folder("places", parentId = null, children = listOf("mobile")))
+        server.seed("mobile", folder("mobile", parentId = "places", children = emptyList()))
+        server.unauthorizedPosts = 1
+
+        val client = SyncClient(creds, keys, emptyMap(), server)
+        var renewals = 0
+        val result = BookmarksSyncService.add(
+            client = client,
+            url = "https://new.example/",
+            title = "New",
+            id = "newbookmark1",
+            renew = {
+                renewals++
+                client
+            },
+        )
+
+        assertEquals(BookmarkSaveResult.SAVED, result)
+        assertEquals(1, renewals)
+        assertEquals(2, server.requests.count { it.method == "POST" })
+        assertEquals(listOf("newbookmark1"), server.children("mobile"))
+    }
+
+    /**
+     * A delete keeps its accepted tombstone across a 401: the retry rewrites
+     * only the rejected parent and never re-sends the tombstone.
+     */
+    @Test
+    fun aPlanningReread401KeepsTheDeletesAcceptedTombstone() = runBlocking {
+        val server = BookmarksServer(keys)
+        server.metaGlobal = """{"storageVersion":5,"engines":{"bookmarks":{"version":2}}}"""
+        server.seed("places", folder("places", parentId = null, children = listOf("mobile")))
+        server.seed("mobile", folder("mobile", parentId = "places", children = listOf("b-1")))
+        server.seed("b-1", bookmark("b-1", "One", "https://one.example/"))
+        server.rejectMobileOnNextPost = true
+        server.unauthorizedGetAfterPosts = 1
+
+        val client = SyncClient(creds, keys, emptyMap(), server)
+        var renewals = 0
+        val result = BookmarksSyncService.delete(
+            client = client,
+            id = "b-1",
+            renew = {
+                renewals++
+                client
+            },
+        )
+
+        assertEquals(BookmarkDeleteResult.DELETED, result)
+        assertEquals(1, renewals)
+        val posts = server.requests.filter { it.method == "POST" }
+        assertEquals(2, posts.size)
+        assertEquals(listOf("mobile"), server.batch(posts[1]).map { it.getString("id") })
+        assertTrue(server.children("mobile").isEmpty())
+    }
+
+
     private fun folder(id: String, parentId: String?, children: List<String>) = JSONObject()
         .put("id", id)
         .put("type", "folder")
@@ -417,14 +609,33 @@ private class BookmarksServer(
     val requests = mutableListOf<SyncHttpRequest>()
     private val records = linkedMapOf<String, JSONObject>()
 
+    /** Records whose cleartext is arbitrary bytes, for hostile payload tests. */
+    private val rawPayloads = linkedMapOf<String, String>()
+
     var metaGlobal: String? = null
     var lastModified: String = "100.00"
         private set
     var onBeforeRequest: ((SyncHttpRequest) -> Unit)? = null
+
+    /** The next POST stores the bookmark but rejects `mobile`. */
+    var rejectMobileOnNextPost = false
+
+    /** 401 responses for the next N POSTs (a storage credential rejection). */
+    var unauthorizedPosts = 0
+
+    /** 401 responses for a GET that arrives after this many POSTs. */
+    var unauthorizedGetAfterPosts = 0
+
     private var clock = 100
+    private var posts = 0
 
     fun seed(id: String, cleartext: JSONObject) {
         records[id] = cleartext
+    }
+
+    /** Seeds a record whose decrypted payload is [cleartext] verbatim. */
+    fun seedRaw(id: String, cleartext: String) {
+        rawPayloads[id] = cleartext
     }
 
     fun cleartext(id: String): JSONObject? = records[id]?.let { JSONObject(it.toString()) }
@@ -460,8 +671,22 @@ private class BookmarksServer(
                     JSONObject().put("id", "global").put("payload", payload).toString().toByteArray(Charsets.UTF_8),
                 )
             }
-            request.method == "GET" && path.startsWith("/storage/bookmarks") -> collectionPage()
-            request.method == "POST" && path == "/storage/bookmarks" -> collectionPost(request)
+            request.method == "GET" && path.startsWith("/storage/bookmarks") -> {
+                if (posts > 0 && unauthorizedGetAfterPosts > 0) {
+                    unauthorizedGetAfterPosts--
+                    SyncHttpResponse(401, emptyMap(), ByteArray(0))
+                } else {
+                    collectionPage()
+                }
+            }
+            request.method == "POST" && path == "/storage/bookmarks" -> {
+                if (unauthorizedPosts > 0) {
+                    unauthorizedPosts--
+                    SyncHttpResponse(401, emptyMap(), ByteArray(0))
+                } else {
+                    collectionPost(request)
+                }
+            }
             else -> error("unexpected ${request.method} $path")
         }
     }
@@ -473,6 +698,13 @@ private class BookmarksServer(
                 JSONObject()
                     .put("id", id)
                     .put("payload", SyncCrypto.encryptBSO(cleartext.toString().toByteArray(Charsets.UTF_8), keys)),
+            )
+        }
+        for ((id, cleartext) in rawPayloads) {
+            page.put(
+                JSONObject()
+                    .put("id", id)
+                    .put("payload", SyncCrypto.encryptBSO(cleartext.toByteArray(Charsets.UTF_8), keys)),
             )
         }
         return SyncHttpResponse(
@@ -487,21 +719,29 @@ private class BookmarksServer(
         if (condition != null && condition != lastModified) {
             return SyncHttpResponse(412, mapOf("x-last-modified" to lastModified), ByteArray(0))
         }
+        val rejectMobile = rejectMobileOnNextPost
+        rejectMobileOnNextPost = false
         val array = JSONArray(String(request.body!!, Charsets.UTF_8))
         val success = JSONArray()
+        val failed = JSONObject()
         for (index in 0 until array.length()) {
             val bso = array.getJSONObject(index)
             val id = bso.getString("id")
+            if (rejectMobile && id == "mobile") {
+                failed.put(id, "conflict")
+                continue
+            }
             records[id] = JSONObject(
                 String(SyncCrypto.decryptBSO(bso.getString("payload"), keys), Charsets.UTF_8),
             )
             success.put(id)
         }
+        posts++
         bump()
         val body = JSONObject()
             .put("modified", lastModified)
             .put("success", success)
-            .put("failed", JSONObject())
+            .put("failed", failed)
         return SyncHttpResponse(200, emptyMap(), body.toString().toByteArray(Charsets.UTF_8))
     }
 

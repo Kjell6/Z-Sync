@@ -1,6 +1,7 @@
 package de.kjell.zencompanion.data
 
 import android.content.Context
+import de.kjell.zencompanion.sync.BookmarkDeleteResult
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkNodeKind
 import de.kjell.zencompanion.sync.BookmarkSaveResult
@@ -70,14 +71,16 @@ object BookmarksSaving {
     /**
      * Re-reads the active source after a write. The Zen tree lives in a cache
      * that a write does not touch, so the next read is what brings the new
-     * bookmark into it.
+     * bookmark into it. False when a Zen fetch failed: the cache then still
+     * holds the state from before the write.
      */
-    suspend fun refresh(context: Context) {
+    suspend fun refresh(context: Context): Boolean {
         if (source(context) == BookmarksSource.ZEN) {
-            runCatching { BookmarksSyncService.fetchTree(context) }
-            return
+            return runCatching { BookmarksSyncService.fetchTree(context) }.isSuccess
         }
-        withContext(Dispatchers.IO) { LocalBookmarks.start(context) }
+        return withContext(Dispatchers.IO) {
+            runCatching { LocalBookmarks.start(context) }.isSuccess
+        }
     }
 
     private suspend fun removeWithoutNotifying(context: Context, url: String): Boolean =
@@ -95,9 +98,14 @@ object BookmarksSaving {
                     ?: BookmarksSyncService.fetchTree(context)
                 val node = findBookmarkNode(tree, url) ?: return@withContext false
                 // The id came from a possibly stale cache: the fresh read must
-                // still carry this URL, or another device re-pointed it.
-                BookmarksSyncService.delete(context, node.id, expectedBmkUri = url)
-                return@withContext true
+                // still carry this URL, or another device re-pointed it. A
+                // record that now holds another URL was not removed, and the
+                // caller must not report a removal for it.
+                return@withContext BookmarksSyncService.delete(
+                    context,
+                    node.id,
+                    expectedBmkUri = url,
+                ) == BookmarkDeleteResult.DELETED
             }
             LocalBookmarks.start(context)
             val item = LocalBookmarks.bookmarkForUrl(url) ?: return@withContext false

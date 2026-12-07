@@ -113,8 +113,8 @@ interface BookmarkStore {
     /** False when the source held no such bookmark. */
     suspend fun remove(url: String): Boolean
 
-    /** Re-reads the source after a write, so a cached Zen tree catches up. */
-    suspend fun refresh()
+    /** Re-reads the source after a write; false when that read failed. */
+    suspend fun refresh(): Boolean
 }
 
 /**
@@ -372,7 +372,7 @@ class MiniBrowserViewModel(
             }
             // The Zen tree only learns of the write on its next read, and an
             // "already saved" result usually means this cache was stale.
-            val refreshed = runCatching { store.refresh() }.isSuccess
+            val refreshed = runCatching { store.refresh() }.getOrDefault(false)
             // A failed refresh leaves the cache without the new bookmark: the
             // saved flag stands instead of flipping back. A page that moved on
             // reads its own state now, independent of this write's refresh.
@@ -401,7 +401,7 @@ class MiniBrowserViewModel(
             } finally {
                 _state.update { it.copy(bookmarkBusy = false) }
             }
-            val refreshed = runCatching { store.refresh() }.isSuccess
+            val refreshed = runCatching { store.refresh() }.getOrDefault(false)
             if (refreshed || !removed || effectiveUrl() != url) refreshBookmarkState()
         }
     }

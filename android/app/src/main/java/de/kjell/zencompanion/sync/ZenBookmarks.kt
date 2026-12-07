@@ -133,7 +133,7 @@ object ZenBookmarksDecoder {
                 title = (cleartext.opt("title") as? String) ?: "",
                 url = url,
                 children = children,
-                dateAdded = (cleartext.opt("dateAdded") as? Number)?.toLong(),
+                dateAdded = decodedDateAdded(cleartext.opt("dateAdded")),
                 cleartext = cleartext,
             ),
         )
@@ -240,20 +240,28 @@ object ZenBookmarksTree {
     }
 }
 
-/** Local snapshot of the last fetched tree (`filesDir/bookmarks-sync-cache.json`). */
+/**
+ * Local snapshot of the last fetched tree (`filesDir/bookmarks-sync-cache.json`).
+ * The file is bound to the account that fetched it: a tree whose `account`
+ * differs from the current session's is never read (a sign-out may have
+ * cleared the cache while a fetch was still in flight).
+ */
 object ZenBookmarksCache {
-    private const val VERSION = 1
+    private const val VERSION = 2
 
-    fun encode(nodes: List<BookmarkNode>): String =
+    fun encode(nodes: List<BookmarkNode>, account: String?): String =
         JSONObject()
             .put("version", VERSION)
+            .put("account", account ?: JSONObject.NULL)
             .put("nodes", encodeNodes(nodes))
             .toString()
 
-    /** The cached tree, or null when the cache is absent or unreadable. */
-    fun decode(text: String): List<BookmarkNode>? = runCatching {
+    /** The cached tree for [account], or null when the cache is absent, unreadable or another account's. */
+    fun decode(text: String, account: String?): List<BookmarkNode>? = runCatching {
         val root = JSONObject(text)
         if (root.optInt("version", -1) != VERSION) return null
+        val cachedAccount = if (root.isNull("account")) null else root.optString("account")
+        if (cachedAccount != account) return null
         val array = root.optJSONArray("nodes") ?: return null
         decodeNodes(array)
     }.getOrNull()
@@ -296,11 +304,24 @@ object ZenBookmarksCache {
  * The per-record body of this client's immediately previous POST for the same
  * action (SPEC §7.6 `input.previous`): what the server stored, and what it
  * rejected. Recovery rules 4 and 7 are decided from it.
+ *
+ * The failure view is normalized (SPEC §7.6 rule 1): an id the server listed
+ * in `failed` keeps that reason, and an id this client's POST carried but the
+ * response did not list in `success` counts as failed with `missing`. A
+ * literal response body (`{"success": [<bookmark>], "failed": {}}`) therefore
+ * still reports `mobile` as failed.
  */
 data class BookmarkPostResult(
     val success: Set<String>,
     val failed: Map<String, String>,
-)
+) {
+    /**
+     * True when this client's POST did not store [id]. The ids passed here are
+     * always ones that POST carried: the edit id, `mobile`, or a parent folder
+     * that still lists the target.
+     */
+    fun isFailed(id: String): Boolean = id in failed || id !in success
+}
 
 /** The single POST a bookmark edit sends, or why nothing is sent (SPEC §7.6). */
 sealed interface BookmarkWritePlan {
@@ -323,6 +344,13 @@ sealed interface BookmarkWritePlan {
 
     /** The fresh record's `bmkUri` differs from the caller's expected URL. */
     object Changed : BookmarkWritePlan
+
+    /**
+     * Delete recovery found a live record under the id again: another client
+     * restored a bookmark this one already tombstoned. Nothing is sent and
+     * nothing is removed (SPEC §7.6 rule 7.1).
+     */
+    object Restored : BookmarkWritePlan
 
     /** A kept record that is not a folder occupies the `mobile` id. */
     object MobileOccupied : BookmarkWritePlan
@@ -381,20 +409,33 @@ object ZenBookmarksWriter {
         if (!isWritable(metaGlobal)) return BookmarkWritePlan.ReadOnly
         val kept = ZenBookmarksDecoder.kept(collection)
 
-        // Add recovery (rule 4): the bookmark was stored, the folder was not.
-        if (previous != null && id in previous.success && ZEN_BOOKMARKS_MOBILE in previous.failed) {
+        // Add recovery (rule 4): this client stored the bookmark but the
+        // folder was not stored. Complete only what the first POST missed,
+        // before the duplicate no-op is considered.
+        if (previous != null && id in previous.success && previous.isFailed(ZEN_BOOKMARKS_MOBILE)) {
             val own = kept.firstOrNull { it.id == id }
-            val mobile = kept.firstOrNull {
-                it.id == ZEN_BOOKMARKS_MOBILE && it.kind == BookmarkNodeKind.FOLDER
-            }
             when {
                 // Never stored: plan the normal two-record POST below.
                 own == null -> Unit
-                // Only the folder is missing: the bookmark itself is not re-sent.
-                mobile != null && own.parentId == ZEN_BOOKMARKS_MOBILE && id !in mobile.children ->
-                    return BookmarkWritePlan.Post(listOf(mobileWithChild(mobile, id)))
-                // Already listed there, or moved elsewhere: that is the reader's state.
-                else -> return BookmarkWritePlan.Saved
+                // Moved elsewhere or already listed: that is the reader's state.
+                own.parentId != ZEN_BOOKMARKS_MOBILE -> return BookmarkWritePlan.Saved
+                else -> {
+                    val mobile = kept.firstOrNull {
+                        it.id == ZEN_BOOKMARKS_MOBILE && it.kind == BookmarkNodeKind.FOLDER
+                    }
+                    if (mobile != null) {
+                        return if (id in mobile.children) {
+                            BookmarkWritePlan.Saved
+                        } else {
+                            BookmarkWritePlan.Post(listOf(mobileWithChild(mobile, id)))
+                        }
+                    }
+                    // The folder itself is absent or tombstoned: recreate it,
+                    // listing the accepted bookmark. Leaving the bookmark
+                    // parented to a missing `mobile` makes it an orphan.
+                    if (isMobileOccupied(collection)) return BookmarkWritePlan.MobileOccupied
+                    return BookmarkWritePlan.Post(listOf(newMobileRecord(id, now)))
+                }
             }
         }
 
@@ -423,14 +464,7 @@ object ZenBookmarksWriter {
             // the new id is unioned in so an idempotent retry never duplicates it.
             mobileWithChild(mobile, id)
         } else {
-            JSONObject()
-                .put("id", ZEN_BOOKMARKS_MOBILE)
-                .put("type", "folder")
-                .put("parentid", ZEN_BOOKMARKS_PLACES)
-                .put("parentName", "")
-                .put("title", ZEN_BOOKMARKS_MOBILE)
-                .put("children", stringArray(listOf(id)))
-                .put("dateAdded", now)
+            newMobileRecord(id, now)
         }
         return BookmarkWritePlan.Post(listOf(bookmark, mobileRecord))
     }
@@ -466,15 +500,13 @@ object ZenBookmarksWriter {
         if (!isWritable(metaGlobal)) return BookmarkWritePlan.ReadOnly
         if (id in ZEN_BOOKMARK_ROOT_IDS) return BookmarkWritePlan.InvalidTarget
         val kept = ZenBookmarksDecoder.kept(collection)
-        val record = kept.firstOrNull { it.id == id }
-        if (record == null) {
-            // Absent or tombstoned. Only this client's own stored tombstone
-            // makes that a recovery rather than someone else's removal.
-            if (previous != null && id in previous.success) {
-                return planDeleteRecovery(kept, id, previous)
-            }
-            return BookmarkWritePlan.NotFound
+        // Delete recovery (rule 7): this client's own tombstone was accepted by
+        // the previous POST. It is never re-sent, whatever the fresh read now
+        // shows — a live record under the id is another client's restore.
+        if (previous != null && id in previous.success) {
+            return planDeleteRecovery(kept, id, expectedBmkUri, previous)
         }
+        val record = kept.firstOrNull { it.id == id } ?: return BookmarkWritePlan.NotFound
         if (record.kind != BookmarkNodeKind.BOOKMARK && record.kind != BookmarkNodeKind.SEPARATOR) {
             return BookmarkWritePlan.InvalidTarget
         }
@@ -486,7 +518,9 @@ object ZenBookmarksWriter {
         val parent = record.parentId?.let { parentId ->
             kept.firstOrNull { it.id == parentId && it.kind == BookmarkNodeKind.FOLDER }
         }
-        if (parent != null) {
+        // Rule 6: rewrite the parent only when its `children` actually lists
+        // the id; otherwise the POST is the tombstone alone.
+        if (parent != null && id in parent.children) {
             records += JSONObject(parent.cleartext.toString())
                 .put("children", stringArray(parent.children.filter { it != id }))
         }
@@ -494,18 +528,31 @@ object ZenBookmarksWriter {
     }
 
     /**
-     * Delete recovery (SPEC §7.6 rule 7): the tombstone is stored, so only the
-     * parent folders the previous POST rejected are rewritten — and only those
-     * that still list the id.
+     * Delete recovery (SPEC §7.6 rule 7): the tombstone is stored. A live
+     * record under the id is someone else's restore and is left alone; a
+     * still-deleted target only needs the kept folders that still list it and
+     * that the previous POST did not store, in ascending id order.
      */
     private fun planDeleteRecovery(
         kept: List<ZenBookmarkRecord>,
         id: String,
+        expectedBmkUri: String?,
         previous: BookmarkPostResult,
     ): BookmarkWritePlan {
-        val failedIds = previous.failed.keys - id
+        // Rule 7.1: never delete a restored record again, and never rewrite
+        // its parents: the record keeps its listed position.
+        val restored = kept.firstOrNull { it.id == id }
+        if (restored != null) {
+            return if (expectedBmkUri != null && restored.url != expectedBmkUri) {
+                BookmarkWritePlan.Changed
+            } else {
+                BookmarkWritePlan.Restored
+            }
+        }
+        // Rule 7.2: the folders that still list the id and were not stored.
         val records = kept
-            .filter { it.kind == BookmarkNodeKind.FOLDER && it.id in failedIds && id in it.children }
+            .filter { it.kind == BookmarkNodeKind.FOLDER && id in it.children && previous.isFailed(it.id) }
+            .sortedBy { it.id }
             .map { folder ->
                 JSONObject(folder.cleartext.toString())
                     .put("children", stringArray(folder.children.filter { it != id }))
@@ -529,7 +576,44 @@ object ZenBookmarksWriter {
         val children = if (id in folder.children) folder.children else folder.children + id
         return JSONObject(folder.cleartext.toString()).put("children", stringArray(children))
     }
+
+    /** A freshly created `mobile` folder listing [childId] (SPEC §7.6 rule 3). */
+    private fun newMobileRecord(childId: String, dateAdded: Long): JSONObject = JSONObject()
+        .put("id", ZEN_BOOKMARKS_MOBILE)
+        .put("type", "folder")
+        .put("parentid", ZEN_BOOKMARKS_PLACES)
+        .put("parentName", "")
+        .put("title", ZEN_BOOKMARKS_MOBILE)
+        .put("children", stringArray(listOf(childId)))
+        .put("dateAdded", dateAdded)
 }
+
+/**
+ * `dateAdded` as milliseconds, or null for a value that is absent, not a
+ * number, or outside the signed 64-bit range (SPEC §7.6 decoding rule 6).
+ * Truncation is toward zero and never traps or saturates: an out-of-range
+ * value reads as absent. The raw wire value stays in the record's cleartext
+ * and is written back unchanged.
+ */
+internal fun decodedDateAdded(raw: Any?): Long? = when (raw) {
+    is Int -> raw.toLong()
+    is Long -> raw
+    is Short -> raw.toLong()
+    is Byte -> raw.toLong()
+    // org.json parses decimal and exponent literals as Double.
+    is Number -> {
+        val value = raw.toDouble()
+        if (!value.isFinite() || value < -LONG_LIMIT_AS_DOUBLE || value >= LONG_LIMIT_AS_DOUBLE) {
+            null
+        } else {
+            value.toLong()
+        }
+    }
+    else -> null
+}
+
+/** 2^63: the first double above the signed long range. */
+private const val LONG_LIMIT_AS_DOUBLE = 9_223_372_036_854_775_808.0
 
 /** String entries of a raw JSON list, in order; anything else is dropped (SPEC §7.5). */
 private fun stringEntries(array: JSONArray?): List<String> {

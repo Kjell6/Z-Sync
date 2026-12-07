@@ -48,6 +48,9 @@ internal data class BookmarksUiState(
     val canEditFolders: Boolean get() = source == BookmarksSource.LOCAL
 
     fun canEdit(row: BookmarkRow): Boolean =
+        // Zen folders are read-only; Zen bookmarks may still be renamed and
+        // deleted. A kept separator has a delete action of its own, not this
+        // rename/move menu.
         canEditFolders || row.kind == BookmarkRowKind.BOOKMARK
 }
 
@@ -75,6 +78,16 @@ internal class BookmarksState(
     private var localItems: List<BookmarkItem> = emptyList()
     private var zenTree: List<BookmarkNode> = emptyList()
     private var fetchJob: Job? = null
+
+    /** Numbers fetches: a superseded fetch must not clear the spinner. */
+    private var fetchGeneration = 0
+
+    /**
+     * Bumped by every [load]: a cache read that resumes after a newer load
+     * started (or after the source changed) must not publish its older answer
+     * or start a fetch the newer load cancelled.
+     */
+    private var loadGeneration = 0
 
     /** The page is the one on screen; only then does a change read the network. */
     private var active = false
@@ -124,6 +137,7 @@ internal class BookmarksState(
      */
     private suspend fun load(fetchNetwork: Boolean) {
         val source = BookmarksSaving.source(context)
+        val generation = ++loadGeneration
         if (source != _state.value.source) {
             // A different list has different folders: no stale trail.
             folderId = null
@@ -136,17 +150,25 @@ internal class BookmarksState(
                     LocalBookmarks.start(context)
                     LocalBookmarks.items.value
                 }
+                // A newer load (or a sign-out, which switches the source)
+                // started while this read waited: its answer is the current one.
+                if (generation != loadGeneration || source != BookmarksSaving.source(context)) return
                 localItems = items
-                _state.value = _state.value.copy(loading = false)
                 publishLocal()
+                clearLoadingIfIdle()
             }
             BookmarksSource.ZEN -> {
                 // The cached tree first, so the list is there before the network.
-                zenTree = withContext(ioDispatcher) {
+                val cached = withContext(ioDispatcher) {
                     BookmarksSyncService.cachedTree(context).orEmpty()
                 }
+                // Sign-out can complete a local load while this read waits: the
+                // earlier Zen load must not publish over the local list, nor
+                // restart a fetch the local load just cancelled.
+                if (generation != loadGeneration || source != BookmarksSaving.source(context)) return
+                zenTree = cached
                 publishZen()
-                if (fetchNetwork) fetch() else _state.value = _state.value.copy(loading = false)
+                if (fetchNetwork) fetch() else clearLoadingIfIdle()
             }
         }
     }
@@ -182,7 +204,10 @@ internal class BookmarksState(
 
     fun addFolder(title: String) {
         if (_state.value.source != BookmarksSource.LOCAL || title.isBlank()) return
-        editLocal { LocalBookmarks.addFolder(title.trim(), folderId) }
+        // The parent is where the reader confirmed it. The edit runs later, and
+        // they may have walked back out of the folder by then.
+        val parentId = folderId
+        editLocal { LocalBookmarks.addFolder(title.trim(), parentId) }
     }
 
     fun rename(id: String, rowKind: BookmarkRowKind, title: String) {
@@ -205,7 +230,9 @@ internal class BookmarksState(
         when (_state.value.source) {
             BookmarksSource.LOCAL -> editLocal { LocalBookmarks.delete(id) }
             BookmarksSource.ZEN -> {
-                if (rowKind != BookmarkRowKind.BOOKMARK) return
+                // §7.6 rule 6: a kept bookmark or separator may be deleted;
+                // folders and roots never can.
+                if (rowKind == BookmarkRowKind.FOLDER) return
                 zenWrite { BookmarksSyncService.delete(context, id) }
             }
         }
@@ -223,19 +250,32 @@ internal class BookmarksState(
 
     private fun fetch() {
         fetchJob?.cancel()
+        val generation = ++fetchGeneration
         _state.value = _state.value.copy(loading = true, errorRes = null)
         fetchJob = scope.launch {
             try {
-                zenTree = BookmarksSyncService.fetchTree(context)
+                val tree = BookmarksSyncService.fetchTree(context)
+                if (generation != fetchGeneration) return@launch
+                zenTree = tree
                 publishZen()
                 _state.value = _state.value.copy(loading = false, errorRes = null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
+                if (generation != fetchGeneration) return@launch
                 // A failed refresh keeps the cached tree on screen.
                 _state.value = _state.value.copy(loading = false, errorRes = errorRes(error))
             }
         }
+    }
+
+    /**
+     * A cache-only load finishes without owning the spinner: a network fetch
+     * that is still in flight keeps it up until it answers.
+     */
+    private fun clearLoadingIfIdle() {
+        if (fetchJob?.isActive == true) return
+        _state.value = _state.value.copy(loading = false)
     }
 
     private fun zenWrite(block: suspend () -> Unit) {

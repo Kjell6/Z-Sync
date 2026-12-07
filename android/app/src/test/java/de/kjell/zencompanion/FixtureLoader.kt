@@ -22,6 +22,7 @@ internal object FixtureLoader {
         "bookmarks-write-add-recovery",
         "bookmarks-write-delete",
         "bookmarks-write-delete-parent-only",
+        "bookmarks-write-delete-parent-unlisted",
         "bookmarks-write-delete-recovery",
         "bookmarks-write-delete-reserved",
         "bookmarks-write-delete-url-changed",

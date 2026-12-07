@@ -114,6 +114,30 @@ class MiniBrowserViewModelTests {
         assertEquals(MiniBrowserViewModel.Notice(R.string.bookmark_already_notice), vm.state.value.notice)
     }
 
+    /** A save whose post-write Zen refresh fails keeps the saved flag set. */
+    @Test
+    fun aFailedPostWriteRefreshKeepsTheSavedFlag() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore(refreshSucceeds = false, staleAfterWrite = true)
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+
+        vm.addBookmark()
+        runCurrent()
+
+        assertEquals(listOf("https://start.example/" to "Start"), store.saved)
+        assertTrue("a failed refresh must not flip the Save tile back", vm.state.value.bookmarked)
+        assertFalse(vm.state.value.bookmarkBusy)
+
+        // The removed state survives a failed refresh for the same reason: the
+        // cache this write did not update still names the page.
+        store.marked = true
+        vm.removeBookmark()
+        runCurrent()
+
+        assertFalse("a failed refresh must not restore the saved flag", vm.state.value.bookmarked)
+        assertEquals(MiniBrowserViewModel.Notice(R.string.bookmark_removed_notice), vm.state.value.notice)
+    }
+
     @Test
     fun aFailedBookmarkWriteShowsTheMessage() = runTest(mainDispatcherRule.testDispatcher) {
         val store = FakeBookmarkStore(failure = BookmarksReadOnlyException())
@@ -831,6 +855,10 @@ private class FakeMiniBrowserRepository(
 private class FakeBookmarkStore(
     var result: BookmarkSaveResult = BookmarkSaveResult.SAVED,
     var failure: Exception? = null,
+    /** False makes the post-write refresh fail, as a Zen fetch error does. */
+    var refreshSucceeds: Boolean = true,
+    /** True models the Zen cache: a write does not update it, only a refresh does. */
+    var staleAfterWrite: Boolean = false,
 ) : BookmarkStore {
     var marked = false
     val saved = mutableListOf<Pair<String, String>>()
@@ -841,16 +869,21 @@ private class FakeBookmarkStore(
     override suspend fun save(url: String, title: String): BookmarkSaveResult {
         failure?.let { throw it }
         saved += url to title
-        marked = true
+        if (!staleAfterWrite) marked = true
         return result
     }
 
     override suspend fun remove(url: String): Boolean {
         failure?.let { throw it }
         removed += url
-        marked = false
+        if (!staleAfterWrite) marked = false
         return true
     }
 
-    override suspend fun refresh() = Unit
+    override suspend fun refresh(): Boolean {
+        if (!refreshSucceeds) return false
+        // A successful re-read is what brings a cached tree up to date.
+        if (staleAfterWrite) marked = saved.isNotEmpty()
+        return true
+    }
 }

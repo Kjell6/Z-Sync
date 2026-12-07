@@ -35,6 +35,14 @@ enum PreferenceKeys {
     static let forceDark = "force_dark"
     static let forceDarkSchedule = "force_dark_schedule"
     static let essentialsColumns = "essentials_columns"
+    /// The essentials row in the search layer is shown.
+    static let searchEssentialsEnabled = "search_essentials_enabled"
+    /// Where that row's tiles come from: `custom` or `zen`.
+    static let searchEssentialsSource = "search_essentials_source"
+    /// The Zen container whose essentials the row shows.
+    static let searchEssentialsContainer = "search_essentials_container"
+    /// The essentials picked in this app, as JSON.
+    static let searchEssentialsCustom = "search_essentials_custom"
     /// The spaces take the whole width, with a handle back to the browser.
     static let spacesFullScreen = "spaces_full_screen"
     /// The browser's controls: two bottom bars (`standard`) or only the lower

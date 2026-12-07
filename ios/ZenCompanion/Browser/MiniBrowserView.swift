@@ -20,6 +20,8 @@ struct MiniBrowserView: View {
     /// Whether saving into a space is offered at all. Signed out the pin
     /// control is hidden and no save can be started.
     var canSave = true
+    /// The essentials row of the search layer, resolved from its source.
+    var essentials: [SearchEssential] = []
     /// Opens Settings from the overview's top corner. Nil keeps the button
     /// out; the spaces drawer hands it in.
     var onOpenSettings: (() -> Void)?
@@ -145,6 +147,7 @@ struct MiniBrowserView: View {
         allSpaces: [ZenSpace],
         allowsNormalTabs: Bool = false,
         canSave: Bool = true,
+        essentials: [SearchEssential] = [],
         onOpenSettings: (() -> Void)? = nil,
         startsInOverview: Bool = false,
         onDismiss: @escaping () -> Void
@@ -154,6 +157,7 @@ struct MiniBrowserView: View {
         self.allSpaces = allSpaces
         self.allowsNormalTabs = allowsNormalTabs
         self.canSave = canSave
+        self.essentials = essentials
         self.onOpenSettings = onOpenSettings
         self.onDismiss = onDismiss
         _startsInSearch = State(initialValue: pages.active?.model.opensWithSearch ?? false)
@@ -433,7 +437,8 @@ struct MiniBrowserView: View {
                         onPullEnd: endPagePull
                     )
                 },
-                screenWidth: windowWidth > 0 ? windowWidth : paneWidth
+                screenWidth: windowWidth > 0 ? windowWidth : paneWidth,
+                essentials: essentials
             )
             // On a wide display (iPad, the open iPhone Duo) the bar and the
             // overview's buttons keep a width the thumbs can span, centred,

@@ -553,6 +553,7 @@ struct SpacesBrowserView: View {
                     account: account,
                     loadError: model.loadError,
                     normalTabsCapability: model.snapshot.normalTabsCapability,
+                    snapshot: model.snapshot,
                     onEssentialsColumnsChange: { model.setEssentialsColumns($0) },
                     onSignIn: { onPresentSignIn() },
                     onReplayOnboarding: { replayOnboardingAfterSettings = true }
@@ -858,6 +859,7 @@ struct SpacesBrowserView: View {
             allSpaces: model.snapshot.spaces,
             allowsNormalTabs: model.snapshot.normalTabsCapability.allowsNormalTabs,
             canSave: isSignedIn,
+            essentials: SearchEssentialsStore.shared.tiles(snapshot: model.snapshot, signedIn: isSignedIn),
             onOpenSettings: { activeSheet = .account },
             startsInOverview: true,
             // On the drawer the browser never closes; it has nowhere to go.

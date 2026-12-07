@@ -1722,6 +1722,286 @@
         }
       }
     },
+    "essentials.add": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Essential"
+          }
+        }
+      }
+    },
+    "essentials.add_confirm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        }
+      }
+    },
+    "essentials.add_page": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to Essentials"
+          }
+        }
+      }
+    },
+    "essentials.add_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Essential"
+          }
+        }
+      }
+    },
+    "essentials.address_placeholder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Address"
+          }
+        }
+      }
+    },
+    "essentials.container": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Container"
+          }
+        }
+      }
+    },
+    "essentials.container.default": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        }
+      }
+    },
+    "essentials.edit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit"
+          }
+        }
+      }
+    },
+    "essentials.invalid_address": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't Add This Address"
+          }
+        }
+      }
+    },
+    "essentials.invalid_address.message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a web address like example.com."
+          }
+        }
+      }
+    },
+    "essentials.duplicate": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already an Essential"
+          }
+        }
+      }
+    },
+    "essentials.duplicate.message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This address is already one of your essentials."
+          }
+        }
+      }
+    },
+    "essentials.rename_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Essential"
+          }
+        }
+      }
+    },
+    "essentials.move_left": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Left"
+          }
+        }
+      }
+    },
+    "essentials.move_right": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Right"
+          }
+        }
+      }
+    },
+    "essentials.name_placeholder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name (optional)"
+          }
+        }
+      }
+    },
+    "essentials.preview": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview"
+          }
+        }
+      }
+    },
+    "essentials.remove": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from Essentials"
+          }
+        }
+      }
+    },
+    "essentials.show_in_search": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Search"
+          }
+        }
+      }
+    },
+    "essentials.show_in_search.footer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your essentials sit above the address field when you start a search. They make way for suggestions as soon as you type."
+          }
+        }
+      }
+    },
+    "essentials.source": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source"
+          }
+        }
+      }
+    },
+    "essentials.source.custom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom"
+          }
+        }
+      }
+    },
+    "essentials.source.footer_custom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom essentials are the ones you pick yourself. They stay on this phone. Tap + above, or open a page's menu, tap Save and choose Add to Essentials. Long-press a tile to rename, move or remove it."
+          }
+        }
+      }
+    },
+    "essentials.source.footer_signed_out": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom essentials are the ones you pick yourself. They stay on this phone. Tap + above, or open a page's menu, tap Save and choose Add to Essentials. Sign in to Zen Sync to show your Zen essentials instead."
+          }
+        }
+      }
+    },
+    "essentials.source.footer_zen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows the essentials from your Zen sidebar. Pick Custom to choose your own instead."
+          }
+        }
+      }
+    },
+    "essentials.source.zen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synced from Zen"
+          }
+        }
+      }
+    },
+    "essentials.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Essentials"
+          }
+        }
+      }
+    },
+    "essentials.zen_empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No essentials in Zen yet."
+          }
+        }
+      }
+    },
     "FEEDBACK": {},
     "folder.live.github": {
       "extractionState": "manual",

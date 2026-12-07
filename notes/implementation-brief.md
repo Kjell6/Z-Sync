@@ -1,6 +1,6 @@
 # Implementation brief — browser menu, Site Settings, Essentials
 
-Status: Phase 1 (browser menu, Site Settings), long-press Reload and permissions-after-request are **implemented in PR #131** on iOS and Android. Essentials, bookmarks and onboarding are still pending. iOS and Android ship together.
+Status: Phase 1 (browser menu, Site Settings), long-press Reload and permissions-after-request are **implemented in PR #131** on iOS and Android. Essentials are built (see below); bookmarks and onboarding are still pending. iOS and Android ship together.
 Visuals: [`browser-menu-redesign.html`](browser-menu-redesign.html) (menu, Site Settings, pressed states, long-press) and [`essentials-settings.html`](essentials-settings.html) (Essentials subpage, grid rules).
 Notes: [`browser-menu-redesign.md`](browser-menu-redesign.md).
 
@@ -68,14 +68,26 @@ Done in PR #131 (moved here from the list below): **Long-press Reload** with **H
 
 Still pending:
 
-- **Essentials** (below).
 - **Bookmarks** (later) and the shared Save model.
 - **Onboarding** for Essentials (later; sign-in to Zen happens there).
 - Address-bar shield with the blocked count (idea, not agreed).
 - Per-site **Clear Website Data** / **Reset Site Settings** (idea, not agreed).
 - **Android:** the Print row was removed from the browser menu; whether it comes back is the user's call.
 
-## Essentials (decided, build later)
+## Essentials (built)
+
+Built on iOS and Android in the Essentials PR. What changed against the plan below:
+
+- **Show in Search** switch at the top of the Essentials page (on by default). Off hides the row and the page menu tile.
+- **Add Essential tile** in the page menu, left of Find, with a square-plus icon. It shows only while the row is on, the source is Custom, and the page is a normal (not private) web page. Tapping it again removes the page. This replaces the earlier "no Add to Essentials in the page menu" decision.
+- The **+** tile on the settings page asks for an address and an optional name. Long-press on a custom tile: rename, move left/right, remove. The search layer offers only remove.
+- Up to **20** custom essentials, kept on the phone. Duplicates are matched ignoring scheme, `www.`, trailing slash and fragment.
+- The row shows while the field is empty **or still holds the page's own address**, so it also appears when editing the address of an open page.
+- Zen syncs no container names: a container is labelled by the spaces that use it ("Work, Office"); the default bucket is "Default".
+- Signed in with no choice yet, the source starts as **Synced from Zen**; signed out it is always Custom.
+- Grid: at most 5 per row, rows as even as possible (`9 = 5+4`, `11 = 4+4+3`). A short last row keeps the columns.
+
+### Original plan
 
 - Essentials sit in the **search layer**: above the address field, below the suggestion list. They appear when the field is empty; **as soon as typing/suggestions appear, the essentials row disappears**.
 - Grid: max **5** per row. `6 = 3+3`, `7 = 4+3`, `8 = 4+4`, `9 = 5+4`, `10 = 5+5`, 11+ balanced 4/5 columns. No horizontal scrolling. (You also said 3 rows at 9 is okay; the mock currently shows 5+4. Decide before building.)

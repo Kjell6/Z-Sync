@@ -112,6 +112,7 @@ internal fun SettingsSectionLabel(text: String) {
 @Composable
 internal fun SettingsBrowserSection(
     onOpenSearch: () -> Unit,
+    onOpenEssentials: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenGlobal: () -> Unit,
 ) {
@@ -128,6 +129,11 @@ internal fun SettingsBrowserSection(
                 title = stringResource(R.string.settings_search_engine),
                 icon = Icons.Outlined.Search,
                 onClick = onOpenSearch,
+            )
+            SettingsNavRow(
+                title = stringResource(R.string.essentials_title),
+                icon = Icons.Outlined.GridView,
+                onClick = onOpenEssentials,
             )
             SettingsNavRow(
                 title = stringResource(R.string.settings_global_site_settings),

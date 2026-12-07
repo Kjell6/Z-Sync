@@ -109,6 +109,8 @@ fun SettingsSheet(
     isDemo: Boolean,
     preferences: PreferencesState,
     normalTabsCapability: ZenSpaces.NormalTabsCapability,
+    /** The synced spaces, for the Essentials page's Zen preview and its containers. */
+    snapshot: ZenSpaces.ZenSnapshot,
     onSignIn: () -> Unit,
     onSetSearchEngine: (SearchEngine) -> Unit,
     onAddSearchEngine: (String, String) -> SearchEngineValidation?,
@@ -215,6 +217,16 @@ fun SettingsSheet(
                         onDeleteSearchEngine = onDeleteSearchEngine,
                         onOpenAddSearchEngine = { page = SettingsPage.ADD_ENGINE },
                     )
+                }
+                return@ZenSheet
+            }
+            SettingsPage.ESSENTIALS -> {
+                SettingsSubpage(
+                    title = stringResource(R.string.essentials_title),
+                    onBack = { page = page.parent },
+                    onDone = onDone,
+                ) {
+                    SettingsEssentialsBody(snapshot = snapshot, signedIn = signedIn)
                 }
                 return@ZenSheet
             }
@@ -347,6 +359,7 @@ fun SettingsSheet(
 
             SettingsBrowserSection(
                 onOpenSearch = { page = SettingsPage.SEARCH },
+                onOpenEssentials = { page = SettingsPage.ESSENTIALS },
                 onOpenPrivacy = { page = SettingsPage.PRIVACY },
                 onOpenGlobal = { page = SettingsPage.GLOBAL },
             )
@@ -745,7 +758,7 @@ private fun SettingsLaunchDestinationRow(
 
 /** Which screen the sheet shows; [parent] is where Back leads. */
 private enum class SettingsPage {
-    MAIN, SEARCH, TABS, GLOBAL, PRIVACY, ADD_ENGINE, ZEN_SYNC, LICENSES;
+    MAIN, SEARCH, ESSENTIALS, TABS, GLOBAL, PRIVACY, ADD_ENGINE, ZEN_SYNC, LICENSES;
 
     val parent: SettingsPage
         get() = if (this == ADD_ENGINE) SEARCH else MAIN

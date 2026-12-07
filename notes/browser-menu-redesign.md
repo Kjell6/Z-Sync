@@ -1,6 +1,6 @@
 # Browser menu and Site Settings — design notes
 
-Status: **Phase 1 (menu + Site Settings), long-press Reload and permissions-after-request are implemented in PR #131** on iOS and Android. Essentials, bookmarks and onboarding are still pending. iOS and Android ship together (see `AGENTS.md`).
+Status: **Phase 1 (menu + Site Settings), long-press Reload and permissions-after-request are implemented in PR #131** on iOS and Android. Essentials are built (see `implementation-brief.md`); bookmarks and onboarding are still pending. iOS and Android ship together (see `AGENTS.md`).
 
 Visual handoff: [`browser-menu-redesign.html`](browser-menu-redesign.html).
 > Consolidated implementation brief: [`implementation-brief.md`](implementation-brief.md). It covers Phase 1 (menu + Site Settings), removals, Android native direction, and Essentials.

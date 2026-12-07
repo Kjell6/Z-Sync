@@ -264,6 +264,118 @@
           "charset": "utf-8"
         }
       }
+    },
+    {
+      "id": "dateAdded-fractional",
+      "input": {
+        "id": "b-frac",
+        "type": "bookmark",
+        "parentid": "menu",
+        "title": "Fractional",
+        "bmkUri": "https://fractional.example/",
+        "dateAdded": 1700000000123.9
+      },
+      "expect": {
+        "dropped": false,
+        "kind": "bookmark",
+        "id": "b-frac",
+        "parentid": "menu",
+        "title": "Fractional",
+        "bmkUri": "https://fractional.example/",
+        "dateAdded": 1700000000123,
+        "preserved": {
+          "dateAdded": 1700000000123.9
+        }
+      }
+    },
+    {
+      "id": "dateAdded-negative",
+      "input": {
+        "id": "b-neg",
+        "type": "bookmark",
+        "parentid": "menu",
+        "title": "Negative",
+        "bmkUri": "https://negative.example/",
+        "dateAdded": -1700000000123.9
+      },
+      "expect": {
+        "dropped": false,
+        "kind": "bookmark",
+        "id": "b-neg",
+        "parentid": "menu",
+        "title": "Negative",
+        "bmkUri": "https://negative.example/",
+        "dateAdded": -1700000000123,
+        "preserved": {
+          "dateAdded": -1700000000123.9
+        }
+      }
+    },
+    {
+      "id": "dateAdded-out-of-range",
+      "input": {
+        "id": "b-huge",
+        "type": "bookmark",
+        "parentid": "menu",
+        "title": "Out Of Range",
+        "bmkUri": "https://huge.example/",
+        "dateAdded": 1e20
+      },
+      "expect": {
+        "dropped": false,
+        "kind": "bookmark",
+        "id": "b-huge",
+        "parentid": "menu",
+        "title": "Out Of Range",
+        "bmkUri": "https://huge.example/",
+        "preserved": {
+          "dateAdded": 1e20
+        }
+      }
+    },
+    {
+      "id": "dateAdded-string",
+      "input": {
+        "id": "b-date-string",
+        "type": "bookmark",
+        "parentid": "menu",
+        "title": "String Date",
+        "bmkUri": "https://date-string.example/",
+        "dateAdded": "1700000000123"
+      },
+      "expect": {
+        "dropped": false,
+        "kind": "bookmark",
+        "id": "b-date-string",
+        "parentid": "menu",
+        "title": "String Date",
+        "bmkUri": "https://date-string.example/",
+        "preserved": {
+          "dateAdded": "1700000000123"
+        }
+      }
+    },
+    {
+      "id": "dateAdded-boolean",
+      "input": {
+        "id": "b-date-bool",
+        "type": "bookmark",
+        "parentid": "menu",
+        "title": "Boolean Date",
+        "bmkUri": "https://date-bool.example/",
+        "dateAdded": true
+      },
+      "expect": {
+        "dropped": false,
+        "kind": "bookmark",
+        "id": "b-date-bool",
+        "parentid": "menu",
+        "title": "Boolean Date",
+        "bmkUri": "https://date-bool.example/",
+        "preserved": {
+          "dateAdded": true
+        }
+      }
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "contract": 1,
   "id": "bookmarks-write-add-recovery",
-  "purpose": "Recovery after a partial 200 that stored the new bookmark but failed the mobile folder rewrite (input.previous). The fresh read decides: still under mobile and unlisted POSTs the mobile folder alone (the bookmark is not re-sent); already listed or moved reports saved with nothing POSTed.",
+  "purpose": "Recovery after a partial 200 that stored the new bookmark but failed the mobile folder rewrite (input.previous). The fresh read decides: still under mobile and unlisted POSTs the mobile folder alone — that kept folder rewritten, or a freshly created mobile folder when it is absent or tombstoned — while an occupied mobile reports mobileOccupied. Already listed or moved reports saved with nothing POSTed. The mobile-unreported case carries no explicit failure for mobile: the normalized failure map (a requested id missing from success) is what makes the retry repair the folder.",
   "cases": [
     {
       "id": "still-under-mobile",
@@ -203,6 +203,270 @@
       },
       "expect": {
         "post": null,
+        "outcome": "saved"
+      }
+    },
+    {
+      "id": "mobile-absent",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": ["menu"],
+            "dateAdded": 0
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [],
+            "dateAdded": 10
+          },
+          {
+            "id": "newbookmark5",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Example",
+            "bmkUri": "https://example.com/",
+            "dateAdded": 1700000000000,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": { "version": 3 },
+            "bookmarks": { "version": 2 }
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark5",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000
+        },
+        "previous": {
+          "success": ["newbookmark5"],
+          "failed": { "mobile": "conflict" }
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": ["newbookmark5"],
+            "dateAdded": 1700000000000
+          }
+        ],
+        "outcome": "saved"
+      }
+    },
+    {
+      "id": "mobile-tombstoned",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": ["menu"],
+            "dateAdded": 0
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [],
+            "dateAdded": 10
+          },
+          {
+            "id": "mobile",
+            "deleted": true
+          },
+          {
+            "id": "newbookmark5",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Example",
+            "bmkUri": "https://example.com/",
+            "dateAdded": 1700000000000,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": { "version": 3 },
+            "bookmarks": { "version": 2 }
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark5",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000
+        },
+        "previous": {
+          "success": ["newbookmark5"],
+          "failed": { "mobile": "conflict" }
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": ["newbookmark5"],
+            "dateAdded": 1700000000000
+          }
+        ],
+        "outcome": "saved"
+      }
+    },
+    {
+      "id": "mobile-occupied",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": ["mobile"],
+            "dateAdded": 0
+          },
+          {
+            "id": "mobile",
+            "type": "bookmark",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Not A Folder",
+            "bmkUri": "https://occupied.example/",
+            "dateAdded": 30
+          },
+          {
+            "id": "newbookmark5",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Example",
+            "bmkUri": "https://example.com/",
+            "dateAdded": 1700000000000,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": { "version": 3 },
+            "bookmarks": { "version": 2 }
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark5",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000
+        },
+        "previous": {
+          "success": ["newbookmark5"],
+          "failed": { "mobile": "conflict" }
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "mobileOccupied"
+      }
+    },
+    {
+      "id": "mobile-unreported",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": ["mobile"],
+            "dateAdded": 0
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": ["b-old"],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-old",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Old",
+            "bmkUri": "https://old.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "newbookmark5",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Example",
+            "bmkUri": "https://example.com/",
+            "dateAdded": 1700000000000,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": { "version": 3 },
+            "bookmarks": { "version": 2 }
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark5",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000
+        },
+        "previous": {
+          "success": ["newbookmark5"],
+          "failed": {}
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": ["b-old", "newbookmark5"],
+            "dateAdded": 30
+          }
+        ],
         "outcome": "saved"
       }
     }

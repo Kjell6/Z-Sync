@@ -1,7 +1,7 @@
 {
   "contract": 1,
   "id": "bookmarks-write-delete-recovery",
-  "purpose": "Recovery after a partial 200 that stored the tombstone but failed the parent folder (input.previous): only the failed parent's children removal is planned, and the tombstone is not re-sent. Without such a previous success, an absent or tombstoned target reports notFound and nothing is POSTed.",
+  "purpose": "Recovery after a partial 200 that stored the tombstone but failed the parent folder (input.previous): only the failed parent's children removal is planned, and the tombstone is not re-sent. parent-unreported reaches the same repair through the normalized failure map (mobile missing from success). A live target re-created after our tombstone is never deleted again: restored-target reports restored, restored-url-changed reports changed, and neither rewrites the parent. Without such a previous success, an absent or tombstoned target reports notFound and nothing is POSTed.",
   "cases": [
     {
       "id": "parent-retry",
@@ -116,6 +116,197 @@
       "expect": {
         "post": null,
         "outcome": "notFound"
+      }
+    },
+    {
+      "id": "parent-unreported",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": ["mobile"],
+            "dateAdded": 0
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": ["b-1", "b-2"],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-1",
+            "deleted": true
+          },
+          {
+            "id": "b-2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Keep Me",
+            "bmkUri": "https://keep.example/",
+            "dateAdded": 50,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": { "version": 3 },
+            "bookmarks": { "version": 2 }
+          }
+        },
+        "action": {
+          "type": "delete",
+          "id": "b-1"
+        },
+        "previous": {
+          "success": ["b-1"],
+          "failed": {}
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": ["b-2"],
+            "dateAdded": 30
+          }
+        ],
+        "outcome": "deleted"
+      }
+    },
+    {
+      "id": "restored-target",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": ["mobile"],
+            "dateAdded": 0
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": ["b-1", "b-2"],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Back Again",
+            "bmkUri": "https://restored.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Keep Me",
+            "bmkUri": "https://keep.example/",
+            "dateAdded": 50,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": { "version": 3 },
+            "bookmarks": { "version": 2 }
+          }
+        },
+        "action": {
+          "type": "delete",
+          "id": "b-1"
+        },
+        "previous": {
+          "success": ["b-1"],
+          "failed": { "mobile": "conflict" }
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "restored"
+      }
+    },
+    {
+      "id": "restored-url-changed",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": ["mobile"],
+            "dateAdded": 0
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": ["b-1", "b-2"],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Back Again",
+            "bmkUri": "https://changed.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Keep Me",
+            "bmkUri": "https://keep.example/",
+            "dateAdded": 50,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": { "version": 3 },
+            "bookmarks": { "version": 2 }
+          }
+        },
+        "action": {
+          "type": "delete",
+          "id": "b-1",
+          "expectedBmkUri": "https://original.example/"
+        },
+        "previous": {
+          "success": ["b-1"],
+          "failed": { "mobile": "conflict" }
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "changed"
       }
     }
   ]

@@ -398,6 +398,14 @@ fun MiniBrowserScreen(
      * fades out: the one set of controls turns into the other in the move.
      */
     val barOverDeck = remember { Animatable(0f) }
+    /**
+     * The overview's dock stands in for the page's while the page and the
+     * deck trade places, morphing from one to the other ([dockMorph]: 0 the
+     * overview's, 1 the page's), so there is one dock that changes, never one
+     * going and another coming.
+     */
+    var dockHandoff by remember { mutableStateOf(false) }
+    val dockMorph = remember { DragValue(0f) }
     var overviewControls by remember { mutableStateOf(showOverview) }
     /** The page is above the deck, moving with the finger or landing on its card. */
     var pageFloats by remember { mutableStateOf(false) }
@@ -478,6 +486,7 @@ fun MiniBrowserScreen(
         hiddenCardId = null
         pageFloats = false
         committingPull = false
+        dockHandoff = false
     }
 
     /** The finger took hold of the page: the deck goes in behind it right away. */
@@ -509,6 +518,8 @@ fun MiniBrowserScreen(
         // Covered from this moment, before the next frame says so: a page
         // still preparing may not claim the download question behind the deck.
         page.onScreen = false
+        dockHandoff = true
+        dockMorph.snap(1f)
         showOverview = true
         pages.capture(page)
     }
@@ -529,6 +540,7 @@ fun MiniBrowserScreen(
         poseBandCut.snap(bottomBand * eased)
         overviewReveal.snap(appearing * appearing * (3f - 2f * appearing))
         chromeAlpha.snap(1f - ((progress - 0.1f) / 0.3f).coerceIn(0f, 1f))
+        dockMorph.snap(1f - appearing)
         val passed = progress > PullCommitPoint
         if (passed != pullPassedPoint) {
             pullPassedPoint = passed
@@ -547,13 +559,12 @@ fun MiniBrowserScreen(
             return
         }
         committingPull = true
+        overviewControls = true
         transition {
-            launch {
-                chromeAlpha.animateTo(0f, tween(120))
-                overviewControls = true
-            }
+            launch { chromeAlpha.animateTo(0f, tween(120)) }
             val spec = spring<Float>(stiffness = 300f, visibilityThreshold = 0.5f)
             listOf(
+                launch { dockMorph.animateTo(0f, spring(stiffness = 300f, visibilityThreshold = 0.002f)) },
                 launch { poseX.animateTo(card.x, spec) },
                 launch { poseY.animateTo(card.y, spec, initialVelocity = velocity) },
                 launch { poseScale.animateTo(card.scale, spring(stiffness = 300f, visibilityThreshold = 0.001f)) },
@@ -563,6 +574,7 @@ fun MiniBrowserScreen(
             hiddenCardId = null
             pageFloats = false
             committingPull = false
+            dockHandoff = false
             poseX.snap(0f)
             poseY.snap(0f)
             poseScale.snap(1f)
@@ -585,9 +597,11 @@ fun MiniBrowserScreen(
                 launch { poseBandCut.animateTo(0f, spec) },
                 launch { overviewReveal.animateTo(0f, spring(stiffness = 400f, visibilityThreshold = 0.002f)) },
                 launch { chromeAlpha.animateTo(1f, tween(180)) },
+                launch { dockMorph.animateTo(1f, spring(stiffness = 400f, visibilityThreshold = 0.002f)) },
                 launch { privateCoverFade.animateTo(0f, tween(250)) },
             ).joinAll()
             showOverview = false
+            dockHandoff = false
             pageFloats = false
             hiddenCardId = null
             aheadReveal.snapTo(1f)
@@ -636,6 +650,7 @@ fun MiniBrowserScreen(
         pageFloats = false
         committingPull = false
         overviewControls = true
+        dockHandoff = false
         showOverview = true
         transition {
             cardExpansion.snapTo(0f)
@@ -663,6 +678,7 @@ fun MiniBrowserScreen(
         pageFloats = false
         committingPull = false
         overviewControls = false
+        dockHandoff = false
         transition {
             overviewReveal.snap(0f)
             aheadReveal.snapTo(1f)
@@ -740,9 +756,12 @@ fun MiniBrowserScreen(
             privateCoverHolds = true
             scope.launch { privateCoverFade.snapTo(1f) }
         }
+        dockHandoff = true
+        dockMorph.snap(0f)
         transition {
             chromeAlpha.snap(1f)
             launch { barOverDeck.animateTo(1f, tween(220, delayMillis = 60)) }
+            launch { dockMorph.animateTo(1f, DeckOpenSpring) }
             if (grows) {
                 launch { overviewReveal.animateTo(0f, DeckOpenSpring) }
                 // The spring's last stretch is invisible; the page takes over
@@ -784,6 +803,8 @@ fun MiniBrowserScreen(
             }
             // The bar has been over the deck since the card began to grow.
             barOverDeck.snapTo(0f)
+            dockMorph.snap(1f)
+            dockHandoff = false
         }
         // Cut short, the bar goes back under the page as usual.
         move[0]?.invokeOnCompletion { scope.launch { barOverDeck.snapTo(0f) } }
@@ -981,6 +1002,7 @@ fun MiniBrowserScreen(
                     }
                     .then(if (showOverview) Modifier.clearAndSetSemantics { } else Modifier),
             ) {
+                CompositionLocalProvider(LocalDockStandIn provides (dockHandoff && showOverview)) {
                 BrowserPageScreen(
                     session = session,
                     pages = pages,
@@ -1006,6 +1028,7 @@ fun MiniBrowserScreen(
                     onOpenDownloads = { downloadsVisible = true },
                     onLeave = ::leaveBrowser,
                 )
+                }
                 // On its way to its card the page already is the card: the site
                 // never shows in the move.
                 if ((pageFloats || privateCoverHolds) && session.isPrivate) {
@@ -1112,9 +1135,12 @@ fun MiniBrowserScreen(
         LaunchedEffect(overviewControls) {
             dockFade.animateTo(if (overviewControls) 1f else 0f, tween(200))
         }
-        val dockAlpha = dockFade.value
+        // Standing in for the page's dock it is whole: the morph is what changes.
+        val dockAlpha = if (dockHandoff) 1f else dockFade.value
         if (showOverview && dockAlpha > 0f) {
             OverviewDock(
+                morph = if (dockHandoff) dockMorph.value else 0f,
+                pageCount = openPages.size,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .zIndex(3f)

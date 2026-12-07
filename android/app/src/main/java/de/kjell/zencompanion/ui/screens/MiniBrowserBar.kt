@@ -3,11 +3,13 @@ package de.kjell.zencompanion.ui.screens
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.lerp
 import de.kjell.zencompanion.ui.components.EyesIcons
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
@@ -211,6 +213,12 @@ private val ComposerHeight = 48.dp
 /** Glyphs in the page's slimmer rows: smaller than M3's 24, so they keep the
  *  air around them that the full-size buttons give theirs. */
 private val PageDockIcon = 20.dp
+/**
+ * The overview's dock stands in for the page's while one morphs into the
+ * other: the page's own dock keeps out of sight meanwhile.
+ */
+internal val LocalDockStandIn = compositionLocalOf { false }
+
 /** The dock's wide plus: a touch lower than the round buttons beside it, so
  *  its broad shape does not read heavier than the address bar above. */
 private val PagePlusHeight = 38.dp
@@ -732,13 +740,14 @@ internal fun MiniBrowserBar(
                 },
             ) {
                 if (dockAlpha > 0f && !dockGone) {
+                    val standIn = LocalDockStandIn.current
                     val dock: @Composable () -> Unit = {
                         Dock(
                             modifier = Modifier.graphicsLayer {
                                 // Fades out in the first part of the fold, and
                                 // sinks a little as it goes.
                                 val fold = mini()
-                                alpha = dockAlpha * (1f - fold * 1.6f).coerceIn(0f, 1f)
+                                alpha = if (standIn) 0f else dockAlpha * (1f - fold * 1.6f).coerceIn(0f, 1f)
                                 translationY = PageDockSide.toPx() * 0.35f * fold
                             },
                             ink = zen.ink,
@@ -1756,9 +1765,18 @@ internal fun OverviewDock(
     leavesToSpaces: Boolean = false,
     plusMenu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * 0 the overview's own dock, 1 the page's: sizes and glyphs morph between
+     * the two, so a card growing into its page carries one dock into the other.
+     */
+    morph: Float = 0f,
+    pageCount: Int = 0,
 ) {
     val zen = LocalZenColors.current
     val navigationInset = dockNavigationInset()
+    val p = morph.coerceIn(0f, 1f)
+    val side = lerp(DockSide, PageDockSide, p)
+    val glyph = lerp(24.dp, PageDockIcon, p)
 
     /** A tap opens a new page, a long press closes everything. */
     val plus: @Composable () -> Unit = {
@@ -1771,8 +1789,9 @@ internal fun OverviewDock(
                 // The same label the custom action carries: a long press is
                 // invisible to TalkBack, so the action has to be listed.
                 onLongClickLabel = stringResource(R.string.kept_close_all_label),
-                width = OverviewPlusWidth,
-                height = OverviewPlusHeight,
+                width = lerp(OverviewPlusWidth, CloseWidth, p),
+                height = lerp(OverviewPlusHeight, PagePlusHeight, p),
+                iconSize = glyph,
                 emphasized = true,
                 onClick = onNewPage,
             )
@@ -1796,7 +1815,26 @@ internal fun OverviewDock(
             icon = Icons.Outlined.Inventory2,
             description = stringResource(R.string.archive_title),
             tint = zen.ink,
+            width = side,
+            height = side,
             onClick = onOpenHistory,
+            face = { color ->
+                Box(contentAlignment = Alignment.Center) {
+                    if (p < 1f) {
+                        Icon(
+                            Icons.Outlined.Inventory2,
+                            contentDescription = null,
+                            tint = color,
+                            modifier = Modifier.size(glyph).graphicsLayer { alpha = 1f - p },
+                        )
+                    }
+                    if (p > 0f) {
+                        Box(Modifier.graphicsLayer { alpha = p }) {
+                            PageCountBadge(count = pageCount, color = color, small = true)
+                        }
+                    }
+                }
+            },
         )
         Spacer(Modifier.weight(1f))
         if (leavesToSpaces) {
@@ -1808,7 +1846,29 @@ internal fun OverviewDock(
                 icon = Icons.Outlined.Laptop,
                 description = "Show spaces",
                 tint = zen.ink,
+                width = side,
+                height = side,
                 onClick = onLeave,
+                face = { color ->
+                    Box(contentAlignment = Alignment.Center) {
+                        if (p < 1f) {
+                            Icon(
+                                Icons.Outlined.Laptop,
+                                contentDescription = null,
+                                tint = color,
+                                modifier = Modifier.size(glyph).graphicsLayer { alpha = 1f - p },
+                            )
+                        }
+                        if (p > 0f) {
+                            Icon(
+                                Icons.Outlined.MoreVert,
+                                contentDescription = null,
+                                tint = color,
+                                modifier = Modifier.size(PageDockIcon).graphicsLayer { alpha = p },
+                            )
+                        }
+                    }
+                },
             )
         } else {
             DockButton(

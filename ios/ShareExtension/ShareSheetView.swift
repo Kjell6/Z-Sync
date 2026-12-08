@@ -51,7 +51,6 @@ struct ShareSheetView: View {
             switch model.phase {
             case .loading:
                 ProgressView()
-                    .tint(Palette.coral(effectiveScheme))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .signedOut:
                 status(
@@ -79,7 +78,6 @@ struct ShareSheetView: View {
                 )
             case .bookmarkSaving:
                 ProgressView()
-                    .tint(Palette.coral(effectiveScheme))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .saved:
                 if model.bookmarkSaved {
@@ -360,7 +358,7 @@ struct ShareSheetView: View {
                     // title is the field, in the header's own type.
                     TextField(String(localized: "bookmarks.rename_placeholder"), text: $model.bookmarkTitle, axis: .vertical)
                         .submitLabel(.done)
-                        .tint(Palette.coral(effectiveScheme))
+                        .tint(Palette.accent(effectiveScheme))
                 } else {
                     Text(model.headlineTitle)
                 }
@@ -575,10 +573,10 @@ private struct ShareBookmarkSourceChips: View {
                         Text(BookmarkDestinationNames.shortTitle(source))
                             .zenFont(15, weight: on ? .semibold : .medium, design: .rounded)
                     }
-                    .foregroundStyle(on ? Palette.onCoral(scheme) : Palette.ink(scheme))
+                    .foregroundStyle(on ? Palette.onAccent(scheme) : Palette.ink(scheme))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: scheme, fill: on ? Palette.coral(scheme) : nil))
+                    .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: scheme, fill: on ? Palette.accent(scheme) : nil))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(PressedButtonStyle())

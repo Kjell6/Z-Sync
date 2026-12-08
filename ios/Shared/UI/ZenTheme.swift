@@ -4,11 +4,37 @@ import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
 enum Palette {
-    static func coral(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 163 / 255, green: 204 / 255, blue: 198 / 255)
-            : Color(red: 38 / 255, green: 69 / 255, blue: 64 / 255)
+    // MARK: - Accent (the one brand colour)
+    //
+    // Change the brand colour here and nowhere else. Every tinted control
+    // follows it: toggles, checkmarks, selected options, progress spinners,
+    // text-field cursors, the filled primary buttons and the onboarding wash.
+    // Android mirrors these values in `ui/theme/Palette.kt` (`AccentLight`,
+    // `AccentDark`, `OnAccentLight`, `OnAccentDark`); keep the two in step.
+
+    /// The app has no brand colour. Switches and spinners keep the system's
+    /// own; these two are only for the few places that must fill something
+    /// in (a picked option, a filled primary button). Each is the other
+    /// mode's ground: the dark background (#161917) in Light and the light
+    /// grouped background (#F2F4F3) in Dark.
+    static let accentLight = Color(red: 22 / 255, green: 25 / 255, blue: 23 / 255)
+    static let accentDark = Color(red: 242 / 255, green: 244 / 255, blue: 243 / 255)
+    /// Text and glyphs on a filled accent surface in Light Mode.
+    static let onAccentLight = Color.white
+    /// Text and glyphs on a filled accent surface in Dark Mode.
+    static let onAccentDark = Color.black
+
+    static func accent(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? accentDark : accentLight
     }
+
+    /// Foreground for content placed on a filled `accent` surface (the brand
+    /// capsule, a picked option's dot, a numbered step).
+    static func onAccent(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? onAccentDark : onAccentLight
+    }
+
+    // MARK: - Surfaces and ink
 
     /// The normal surface for chrome and pages: a very light cool white with
     /// the faintest green in it. Sheets use `sheet` below, grouped lists
@@ -39,7 +65,7 @@ enum Palette {
     /// numbers rather than a `Color`.
     static func paperValue(_ scheme: ColorScheme) -> ZenColorValue {
         scheme == .dark
-            ? ZenColorValue(r255: 17, g255: 20, b255: 18)
+            ? ZenColorValue(r255: 22, g255: 25, b255: 23)
             : ZenColorValue(r255: 243, g255: 245, b255: 244)
     }
 
@@ -57,7 +83,7 @@ enum Palette {
     /// never moves a space's own ground.
     static func groupedBackground(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 17 / 255, green: 20 / 255, blue: 18 / 255)
+            ? Color(red: 22 / 255, green: 25 / 255, blue: 23 / 255)
             : Color(red: 242 / 255, green: 244 / 255, blue: 243 / 255)
     }
 
@@ -84,15 +110,8 @@ enum Palette {
         scheme == .dark ? .white : .black
     }
 
-    /// Foreground for content placed on top of `coral` (the brand capsule):
-    /// white on the dark light-mode brand, black on the light dark-mode brand.
-    /// Both hold AA contrast regardless of what shows through the glass.
-    static func onCoral(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? .black : .white
-    }
-
     /// Labels on a filled `ink` pill. Its own token, not `paper`: the label
-    /// follows the foreground, not the surface. Its values match `onCoral` —
+    /// follows the foreground, not the surface. Its values match `onAccent` —
     /// both sit on a filled pill and use iOS's plain white/black pair.
     static func onInk(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? .black : .white
@@ -407,10 +426,10 @@ struct PrimaryCapsuleButton: View {
         Button(action: action) {
             Text(titleKey)
                 .zenFont(17, weight: .semibold, design: .rounded)
-                .foregroundStyle(Palette.onCoral(scheme))
+                .foregroundStyle(Palette.onAccent(scheme))
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 56)
-                .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: scheme, fill: Palette.coral(scheme)))
+                .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: scheme, fill: Palette.accent(scheme)))
                 .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(LiquidPressButtonStyle())

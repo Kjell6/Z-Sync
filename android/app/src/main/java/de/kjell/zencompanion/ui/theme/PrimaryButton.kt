@@ -29,7 +29,7 @@ fun ZenPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Mod
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .clip(CircleShape)
-            .background(zen.coral)
+            .background(zen.accent)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

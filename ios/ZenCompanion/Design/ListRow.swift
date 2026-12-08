@@ -112,7 +112,6 @@ struct ListToggleRow: View {
     var subtitle: Text? = nil
     let tint: Color
     let secondary: Color
-    let switchTint: Color
     @Binding var isOn: Bool
 
     var body: some View {
@@ -125,7 +124,6 @@ struct ListToggleRow: View {
                 secondary: secondary
             )
         }
-        .tint(switchTint)
         .listRowFrame()
     }
 }

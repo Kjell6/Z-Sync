@@ -123,7 +123,7 @@ private struct SignInHelpSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(24)
             }
-            .background(Palette.sheet(scheme).ignoresSafeArea())
+            .background(Palette.groupedBackground(scheme).ignoresSafeArea())
             .navigationTitle(Text("signin.help.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

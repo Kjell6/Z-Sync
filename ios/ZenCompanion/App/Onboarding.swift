@@ -175,7 +175,7 @@ struct OnboardingView: View {
     /// The app's own paper with a light wash of the brand green at the top.
     private var backdrop: some View {
         LinearGradient(
-            colors: [Palette.coral(scheme).opacity(scheme == .dark ? 0.16 : 0.09), Palette.paper(scheme)],
+            colors: [Palette.accent(scheme).opacity(scheme == .dark ? 0.16 : 0.09), Palette.paper(scheme)],
             startPoint: .top,
             endPoint: .center
         )
@@ -290,7 +290,7 @@ private struct OnboardingSpacesIllustration: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: 20, height: 20)
-                    .foregroundStyle(Palette.coral(scheme))
+                    .foregroundStyle(Palette.accent(scheme))
                 Text(verbatim: "Personal")
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundStyle(Palette.ink(scheme))
@@ -353,7 +353,7 @@ private struct OnboardingSpacesIllustration: View {
             .resizable()
             .scaledToFit()
             .frame(width: 18, height: 18)
-            .foregroundStyle(active ? Palette.coral(scheme) : Palette.ink(scheme).opacity(0.3))
+            .foregroundStyle(active ? Palette.accent(scheme) : Palette.ink(scheme).opacity(0.3))
     }
 
     private func chromeTile(_ symbol: String) -> some View {
@@ -458,7 +458,7 @@ private struct OnboardingShareIllustration: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: 18, height: 18)
-                    .foregroundStyle(Palette.coral(scheme))
+                    .foregroundStyle(Palette.accent(scheme))
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Palette.ink(scheme).opacity(0.5))

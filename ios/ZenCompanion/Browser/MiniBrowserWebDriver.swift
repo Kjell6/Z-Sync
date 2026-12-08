@@ -221,6 +221,11 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.overrideUserInterfaceStyle = model.webInterfaceStyle
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
+        // Selection highlight, handles and the text caret sit on the page, not on
+        // the app's chrome. The browser view is tinted with the app's ink (black
+        // in light mode, white in dark), which vanished on pages of the same
+        // colour, so the page keeps Safari's blue, readable on light and dark pages.
+        webView.tintColor = .systemBlue
 
         // No auto-insets and no scroll-view content inset: the page fills the
         // web view exactly, and the chrome is reserved through

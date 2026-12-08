@@ -1,9 +1,26 @@
 package de.kjell.zencompanion.ui.screens
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +88,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.ZenListGroup
+import de.kjell.zencompanion.ui.theme.ZenListItem
+import de.kjell.zencompanion.ui.theme.ZenListSectionLabel
+import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
+import de.kjell.zencompanion.ui.theme.ZenTile
+import de.kjell.zencompanion.ui.theme.ZenTileRow
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
@@ -92,7 +115,6 @@ import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.data.SiteTranslationRule
 import de.kjell.zencompanion.data.SiteTranslationRules
 import de.kjell.zencompanion.data.blockingSiteKey
-import de.kjell.zencompanion.ui.components.LocalChromeGlass
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
@@ -103,21 +125,22 @@ import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
 import de.kjell.zencompanion.ui.theme.ZenLayout
 
-/** How long the menu's two pages take to cross-fade. */
-private const val MenuPageFadeMs = 160
+/** How long Site Settings takes to push in or out, and the sheet to follow. */
+private const val MenuPushMs = 280
 
-private val MenuTileMinHeight = 76.dp
 private val MenuGroupGap = 16.dp
 
 /** The two categories Site Settings' one "Block ads and trackers" switch drives. */
 private val AdsAndTrackers = listOf(BlockCategory.ADS, BlockCategory.TRACKERS)
 
 /**
- * The page menu, as a native Material 3 modal sheet: one surface with the
- * tools, and Site Settings as its second page. Every row is a Material
- * `ListItem`, every picker a `DropdownMenu`; the app's own theme colors and
- * shapes carry over, the custom glass menu chrome does not.
+ * The page menu: a Material 3 sheet that slides up out of the browser's bar
+ * and rests on it. The bar's own buttons stay below, unchanged and usable; the
+ * page above is dimmed (see the screen). Drag the handle down, tap the page or
+ * press Back to close it. Site Settings pushes in from the side and the sheet
+ * grows or shrinks to it.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BrowserPageMenu(
     state: MiniBrowserViewModel.State,
@@ -153,39 +176,61 @@ internal fun BrowserPageMenu(
     onDismiss: () -> Unit,
     onOpenSiteSettings: () -> Unit,
     onBackToMenu: () -> Unit,
-    /** Minimal mode: the upper row's navigation, last and nearest the bar. */
-    minimalNav: (@Composable () -> Unit)? = null,
+    /**
+     * Minimal mode: the hidden upper row's address and navigation, last and
+     * nearest the dock.
+     */
+    addressRow: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
-    ZenSheet(
-        onDismiss = onDismiss,
-        skipPartiallyExpanded = true,
-        // On Site Settings, Back is the page's own: it returns to the menu
-        // instead of dismissing the whole sheet. Drag-down and the scrim still
-        // dismiss, as on every sheet.
-        dismissOnBackPress = !(state.menuSiteSettings && host != null),
+    val density = LocalDensity.current
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val dismissDistance = with(density) { 96.dp.toPx() }
+    val showsSiteSettings = state.menuSiteSettings && host != null
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge.copy(
+            bottomStart = CornerSize(0.dp),
+            bottomEnd = CornerSize(0.dp),
+        ),
+        color = LocalZenColors.current.grouped,
+        modifier = modifier
+            .widthIn(max = BottomSheetDefaults.SheetMaxWidth)
+            .fillMaxWidth()
+            .graphicsLayer { translationY = dragOffset }
+            .draggable(
+                orientation = Orientation.Vertical,
+                state = rememberDraggableState { delta ->
+                    dragOffset = (dragOffset + delta).coerceAtLeast(0f)
+                },
+                onDragStopped = {
+                    if (dragOffset > dismissDistance) onDismiss() else dragOffset = 0f
+                },
+            ),
     ) {
-        BackHandler(enabled = state.menuSiteSettings && host != null) {
-            onBackToMenu()
-        }
-        // Inside the sheet there is no page to sample: the minimal-mode row is
-        // lift on the sheet, never glass on glass.
-        CompositionLocalProvider(
-            LocalChromeGlass provides LocalChromeGlass.current?.copy(backdrop = null),
-        ) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = ZenLayout.MaxContentWidth + 32.dp)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-            ) {
-                Crossfade(
-                    targetState = state.menuSiteSettings && host != null,
-                    animationSpec = tween(MenuPageFadeMs),
-                    label = "menuPage",
-                ) { showSiteSettings ->
-                    if (showSiteSettings && host != null) {
+        Column {
+            BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
+            AnimatedContent(
+                targetState = showsSiteSettings,
+                transitionSpec = {
+                    // Forward pushes in from the end, back returns from the start.
+                    val dir = if (targetState) 1 else -1
+                    (slideInHorizontally(tween(MenuPushMs)) { it * dir } + fadeIn(tween(MenuPushMs)))
+                        .togetherWith(
+                            slideOutHorizontally(tween(MenuPushMs)) { -it * dir / 3 } +
+                                fadeOut(tween(MenuPushMs / 2)),
+                        )
+                        .using(SizeTransform(clip = true) { _, _ -> tween(MenuPushMs) })
+                },
+                contentAlignment = Alignment.BottomCenter,
+                label = "menuPage",
+            ) { siteSettings ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                ) {
+                    if (siteSettings && host != null) {
                         SiteSettingsPage(
                             host = host,
                             blockedCount = state.blockedCount,
@@ -222,12 +267,11 @@ internal fun BrowserPageMenu(
                             canTranslatePage = canTranslatePage,
                             onTranslateRow = onTranslateRow,
                             onDismiss = onDismiss,
-                            minimalNav = minimalNav,
+                            addressRow = addressRow,
                         )
                     }
                 }
             }
-        }
         }
     }
 }
@@ -258,14 +302,14 @@ private fun MenuPage(
     canTranslatePage: Boolean,
     onTranslateRow: () -> Unit,
     onDismiss: () -> Unit,
-    minimalNav: (@Composable () -> Unit)?,
+    addressRow: (@Composable () -> Unit)?,
 ) {
     // Opening the menu re-reads the active source: the setting, or the Zen
     // tree, may have changed since the page loaded.
     LaunchedEffect(Unit) { viewModel.refreshBookmarkState() }
     Column(verticalArrangement = Arrangement.spacedBy(MenuGroupGap)) {
         // Destinations: the lists the sheet and its pages open.
-        SheetGroup {
+        ZenListGroup {
             MenuRow(
                 icon = Icons.Outlined.Download,
                 title = stringResource(R.string.downloads_title),
@@ -275,7 +319,6 @@ private fun MenuPage(
                     onOpenDownloads()
                 },
             )
-            MenuDivider()
             MenuRow(
                 icon = Icons.Outlined.Tune,
                 title = stringResource(R.string.browser_site_settings),
@@ -286,7 +329,7 @@ private fun MenuPage(
         }
 
         if (canSendToDevice) {
-            SheetGroup {
+            ZenListGroup {
                 MenuRow(
                     icon = Icons.Outlined.Devices,
                     title = stringResource(R.string.send_tab_title),
@@ -297,7 +340,7 @@ private fun MenuPage(
         }
 
         // The page's tools.
-        SheetGroup {
+        ZenListGroup {
             MenuRow(
                 icon = if (state.copyConfirmed) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
                 title = stringResource(
@@ -305,25 +348,15 @@ private fun MenuPage(
                 ),
                 onClick = onCopyLink,
             )
-            MenuDivider()
-            ListItem(
-                colors = transparentRow(),
-                modifier = Modifier.toggleable(
-                    value = state.requestsDesktopSite,
-                    role = Role.Switch,
-                    onValueChange = { viewModel.toggleDesktopSite() },
-                ),
-                leadingContent = { Icon(Icons.Outlined.DesktopWindows, contentDescription = null) },
-                headlineContent = { Text(stringResource(R.string.browser_desktop_site)) },
-                trailingContent = {
-                    Switch(checked = state.requestsDesktopSite, onCheckedChange = null)
-                },
+            ZenSwitchListItem(
+                headline = stringResource(R.string.browser_desktop_site),
+                checked = state.requestsDesktopSite,
+                onCheckedChange = { viewModel.toggleDesktopSite() },
+                icon = Icons.Outlined.DesktopWindows,
             )
-            MenuDivider()
-            ListItem(
-                colors = transparentRow(),
+            ZenListItem(
+                headline = stringResource(R.string.browser_page_zoom),
                 leadingContent = { Icon(Icons.Outlined.FormatSize, contentDescription = null) },
-                headlineContent = { Text(stringResource(R.string.browser_page_zoom)) },
                 trailingContent = {
                     ZoomStepper(
                         zoom = state.pageZoom,
@@ -333,7 +366,6 @@ private fun MenuPage(
                     )
                 },
             )
-            MenuDivider()
             val readerTrailing: (@Composable () -> Unit)? = when {
                 state.readerLoading -> { { Busy() } }
                 state.readerArticle != null -> { { Icon(Icons.Outlined.Check, contentDescription = null) } }
@@ -348,8 +380,7 @@ private fun MenuPage(
                 onClick = viewModel::toggleReader,
             )
             if (canTranslatePage) {
-                MenuDivider()
-                val translateTrailing: (@Composable () -> Unit)? = when {
+                    val translateTrailing: (@Composable () -> Unit)? = when {
                     translation.isBusy -> { { Busy() } }
                     translation is PageTranslationState.Translated -> {
                         { Icon(Icons.Outlined.Check, contentDescription = null) }
@@ -371,43 +402,37 @@ private fun MenuPage(
             }
         }
 
-        // Equal tiles, one width each. Left to right: Find, Share, Save, Pin.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MenuTile(
-                icon = Icons.Outlined.Search,
-                title = stringResource(R.string.browser_find_short),
-                onClick = onFind,
-            )
-            MenuTile(
-                icon = Icons.Outlined.Share,
-                title = stringResource(R.string.browser_share),
-                onClick = onShare,
-            )
-            SaveTile(
-                state = state,
-                viewModel = viewModel,
-                canAddEssential = canAddEssential,
-                isEssential = isEssential,
-                essentialsFull = essentialsFull,
-                onToggleEssential = onToggleEssential,
-            )
+        // The quick actions: one connected row of equal tiles. Left to right:
+        // Find, Share, Save, Pin.
+        val saveTile = rememberSaveTile(
+            state = state,
+            viewModel = viewModel,
+            canAddEssential = canAddEssential,
+            isEssential = isEssential,
+            essentialsFull = essentialsFull,
+            onToggleEssential = onToggleEssential,
+        )
+        val tiles = buildList {
+            add(ZenTile(Icons.Outlined.Search, stringResource(R.string.browser_find_short), onFind))
+            add(ZenTile(Icons.Outlined.Share, stringResource(R.string.browser_share), onShare))
+            saveTile?.let(::add)
             if (pinAvailable) {
                 val effectiveKind = if (viewModel.allowsNormalTabs) state.saveKind else SaveKind.PINNED
-                MenuTile(
-                    icon = Icons.Outlined.PushPin,
-                    title = stringResource(
-                        if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_short else R.string.browser_pin_short,
+                add(
+                    ZenTile(
+                        icon = Icons.Outlined.PushPin,
+                        label = stringResource(
+                            if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_short else R.string.browser_pin_short,
+                        ),
+                        onClick = onPin,
+                        enabled = canPin,
                     ),
-                    enabled = canPin,
-                    onClick = onPin,
                 )
             }
         }
+        ZenTileRow(tiles)
 
-        minimalNav?.invoke()
+        addressRow?.invoke()
     }
 }
 
@@ -467,35 +492,19 @@ private fun SiteSettingsPage(
             }
         }
 
-        SheetGroup {
-            ListItem(
-                colors = transparentRow(),
-modifier = Modifier.toggleable(
-                    value = blockingOn,
-                    enabled = blockingEnabled,
-                    role = Role.Switch,
-                    onValueChange = onAdsTrackersChange,
-                ),
-                leadingContent = { Icon(Icons.Outlined.Shield, contentDescription = null) },
-                headlineContent = { Text(stringResource(R.string.site_settings_block_ads_trackers)) },
-                supportingContent = when {
-                    !blockingEnabled -> {
-                        { Text(stringResource(R.string.blocking_off_in_settings)) }
-                    }
-                    blockedCount > 0 -> {
-                        { Text(stringResource(R.string.site_settings_blocked, blockedCount)) }
-                    }
+        ZenListGroup {
+            ZenSwitchListItem(
+                headline = stringResource(R.string.site_settings_block_ads_trackers),
+                checked = blockingOn,
+                onCheckedChange = onAdsTrackersChange,
+                enabled = blockingEnabled,
+                icon = Icons.Outlined.Shield,
+                supportingText = when {
+                    !blockingEnabled -> stringResource(R.string.blocking_off_in_settings)
+                    blockedCount > 0 -> stringResource(R.string.site_settings_blocked, blockedCount)
                     else -> null
                 },
-                trailingContent = {
-                    Switch(
-                        checked = blockingOn,
-                        onCheckedChange = null,
-                        enabled = blockingEnabled,
-                    )
-                },
             )
-            MenuDivider()
             ChoiceRow(
                 icon = Icons.Outlined.Cookie,
                 title = stringResource(R.string.browser_cookie_banners),
@@ -521,8 +530,8 @@ modifier = Modifier.toggleable(
         // This Site: the page's own translation rule, kept out of the menu.
         if (showsTranslation) {
             Column {
-                SectionLabel(stringResource(R.string.site_settings_this_site))
-                SheetGroup {
+                ZenListSectionLabel(stringResource(R.string.site_settings_this_site))
+                ZenListGroup {
                     var rule by remember(host) { mutableStateOf(translationRules.rule(host)) }
                     ChoiceRow(
                         icon = Icons.Outlined.Translate,
@@ -544,13 +553,12 @@ modifier = Modifier.toggleable(
         // Only what this site actually asked for.
         if (askedKinds.isNotEmpty()) {
             Column {
-                SectionLabel(stringResource(R.string.site_settings_permissions))
-                SheetGroup {
+                ZenListSectionLabel(stringResource(R.string.site_settings_permissions))
+                ZenListGroup {
                     askedKinds.forEachIndexed { index, kind ->
                         // A remembered dropdown stays with its kind when the
                         // list gains a row while the sheet is open.
                         key(host, kind) {
-                            if (index > 0) MenuDivider()
                             val current = choices.let { permissions.choice(kind, host) }
                             ChoiceRow(
                                 icon = kind.icon,
@@ -577,44 +585,6 @@ modifier = Modifier.toggleable(
     }
 }
 
-/** One flat card of rows, in the app's Material shapes and colors. */
-/**
- * A group's fill: the sheet's own color with a little ink over it, so the
- * group stands off the sheet in dark mode as well as in light.
- */
-@Composable
-private fun groupColor(): Color =
-    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f).compositeOver(LocalZenColors.current.sheet)
-
-/** Rows draw on their group's fill, not a surface of their own. */
-@Composable
-private fun transparentRow() = ListItemDefaults.colors(containerColor = Color.Transparent)
-
-@Composable
-private fun SheetGroup(
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val shape = MaterialTheme.shapes.extraLarge
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = shape,
-        color = groupColor(),
-    ) {
-        // The rows' presses run edge to edge: the group clips them to its own
-        // corner, so the first and last row never square off its rounded ends.
-        Column(modifier = Modifier.clip(shape), content = content)
-    }
-}
-
-@Composable
-private fun MenuDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(start = 56.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-    )
-}
-
 @Composable
 private fun MenuRow(
     icon: ImageVector,
@@ -623,11 +593,11 @@ private fun MenuRow(
     trailing: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
 ) {
-    ListItem(
-        colors = transparentRow(),
-modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+    ZenListItem(
+        headline = title,
+        onClick = onClick,
+        enabled = enabled,
         leadingContent = { Icon(imageVector = icon, contentDescription = null) },
-        headlineContent = { Text(title) },
         trailingContent = trailing,
     )
 }
@@ -647,16 +617,6 @@ private fun Busy() {
         modifier = Modifier.size(16.dp),
         strokeWidth = 2.dp,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-@Composable
-private fun SectionLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
     )
 }
 
@@ -709,131 +669,82 @@ private fun <T> ChoiceRow(
     }
 }
 
-/** One of the menu's quick actions: icon over label, an equal share of the row. */
-@Composable
-private fun RowScope.MenuTile(
-    icon: ImageVector,
-    title: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    modifier: Modifier = Modifier.weight(1f),
-) {
-    val shape = MaterialTheme.shapes.extraLarge
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier
-            .heightIn(min = MenuTileMinHeight)
-            // The ripple follows the tile's own corner, not its rectangle.
-            .clip(shape),
-        shape = shape,
-        color = groupColor(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                // A tile that cannot act yet (no page to pin) reads dimmed.
-                .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
-                .padding(vertical = 12.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
 /**
  * The Save tile: bookmarks and the custom essentials. It only saves: its icon
  * never shows whether the page is saved already, and tapping it on a saved
  * page opens the sheet at the place the page is already in instead of
  * removing it. With both things to save to, a menu offers each.
- * Hidden when there is neither.
+ * Null when there is neither.
  */
 @Composable
-private fun RowScope.SaveTile(
+private fun rememberSaveTile(
     state: MiniBrowserViewModel.State,
     viewModel: MiniBrowserViewModel,
     canAddEssential: Boolean,
     isEssential: Boolean,
     essentialsFull: Boolean,
     onToggleEssential: () -> Unit,
-) {
+): ZenTile? {
     val canBookmark = viewModel.canBookmark
-    if (!canBookmark && !canAddEssential) return
+    var menuOpen by remember { mutableStateOf(false) }
+    if (!canBookmark && !canAddEssential) return null
     val hasPage = state.pageError == null &&
         (state.currentUrl.startsWith("http://") || state.currentUrl.startsWith("https://"))
-    var menuOpen by remember { mutableStateOf(false) }
     // The save sheet replaces the menu; the browser screen hosts it.
     val openSheet = { viewModel.beginBookmark() }
-    // Inside the Box the Row's own scope is no longer the receiver.
-    val row = this
-    Box(Modifier.weight(1f)) {
-        row.MenuTile(
-            icon = Icons.Outlined.BookmarkBorder,
-            title = stringResource(R.string.browser_save_short),
-            enabled = hasPage && !(canBookmark && !canAddEssential && state.bookmarkBusy),
-            onClick = {
-                when {
-                    canBookmark && canAddEssential -> menuOpen = true
-                    canBookmark -> openSheet()
-                    isEssential || !essentialsFull -> onToggleEssential()
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        ZenMenu(
-            expanded = menuOpen,
-            onDismissRequest = { menuOpen = false },
-            positionProvider = rememberAnchoredMenuPositionProvider(),
-        ) {
-            ZenMenuGroup(index = 0, count = 1) {
-                ZenMenuItem(
-                    text = {
-                        Text(stringResource(R.string.bookmark_add_to))
-                    },
-                    onClick = {
-                        menuOpen = false
-                        openSheet()
-                    },
-                    index = 0,
-                    count = 2,
-                    leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
-                    enabled = !state.bookmarkBusy,
-                )
-                ZenMenuItem(
-                    text = {
-                        Text(
-                            stringResource(
-                                if (isEssential) R.string.essentials_remove else R.string.essentials_add_page,
-                            ),
-                        )
-                    },
-                    onClick = {
-                        menuOpen = false
-                        onToggleEssential()
-                    },
-                    index = 1,
-                    count = 2,
-                    leadingIcon = {
-                        Icon(
-                            if (isEssential) Icons.Outlined.IndeterminateCheckBox else Icons.Outlined.AddBox,
-                            contentDescription = null,
-                        )
-                    },
-                    enabled = isEssential || !essentialsFull,
-                )
+    val addTo = stringResource(R.string.bookmark_add_to)
+    val essentialLabel = stringResource(
+        if (isEssential) R.string.essentials_remove else R.string.essentials_add_page,
+    )
+    return ZenTile(
+        icon = Icons.Outlined.BookmarkBorder,
+        label = stringResource(R.string.browser_save_short),
+        enabled = hasPage && !(canBookmark && !canAddEssential && state.bookmarkBusy),
+        onClick = {
+            when {
+                canBookmark && canAddEssential -> menuOpen = true
+                canBookmark -> openSheet()
+                isEssential || !essentialsFull -> onToggleEssential()
             }
-        }
-    }
+        },
+        anchored = {
+            ZenMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                positionProvider = rememberAnchoredMenuPositionProvider(),
+            ) {
+                ZenMenuGroup(index = 0, count = 1) {
+                    ZenMenuItem(
+                        text = { Text(addTo) },
+                        onClick = {
+                            menuOpen = false
+                            openSheet()
+                        },
+                        index = 0,
+                        count = 2,
+                        leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
+                        enabled = !state.bookmarkBusy,
+                    )
+                    ZenMenuItem(
+                        text = { Text(essentialLabel) },
+                        onClick = {
+                            menuOpen = false
+                            onToggleEssential()
+                        },
+                        index = 1,
+                        count = 2,
+                        leadingIcon = {
+                            Icon(
+                                if (isEssential) Icons.Outlined.IndeterminateCheckBox else Icons.Outlined.AddBox,
+                                contentDescription = null,
+                            )
+                        },
+                        enabled = isEssential || !essentialsFull,
+                    )
+                }
+            }
+        },
+    )
 }
 
 /** Minus, the readout that resets, plus: the site's own zoom. */

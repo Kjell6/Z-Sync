@@ -41,7 +41,13 @@ import de.kjell.zencompanion.ui.ActivityState
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListGroup
+import de.kjell.zencompanion.ui.theme.ZenEmptyState
 import de.kjell.zencompanion.ui.theme.ZenListItem
+import de.kjell.zencompanion.ui.theme.ZenListSectionLabel
+import de.kjell.zencompanion.ui.theme.ZenSearchField
+import de.kjell.zencompanion.ui.theme.zenLazySegment
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
 import de.kjell.zencompanion.ui.theme.liftBorder
 import java.net.URL
@@ -71,34 +77,11 @@ internal fun SyncedActivityContent(
             .fillMaxSize()
             .background(colors.grouped),
     ) {
-        // Search field (filled, app-toned instead of Material outline)
-        TextField(
-            value = query,
-            onValueChange = { query = it },
-            singleLine = true,
-            leadingIcon = {
-                Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.ink.copy(alpha = 0.5f))
-            },
-            placeholder = {
-                Text(
-                    stringResource(R.string.activity_search_prompt),
-                    color = colors.ink.copy(alpha = 0.4f),
-                )
-            },
-            shape = RoundedCornerShape(16.dp),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = colors.lift,
-                unfocusedContainerColor = colors.lift,
-                focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                cursorColor = colors.coral,
-                focusedTextColor = colors.ink,
-                unfocusedTextColor = colors.ink,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp)
-                .border(liftBorder(), RoundedCornerShape(16.dp)),
+        ZenSearchField(
+            query = query,
+            onQueryChange = { query = it },
+            placeholder = stringResource(R.string.activity_search_prompt),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
 
         when {
@@ -109,7 +92,7 @@ internal fun SyncedActivityContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                ZenLoadingIndicator(color = colors.coral)
+                ZenLoadingIndicator(color = colors.accent)
                 Text(
                     stringResource(R.string.activity_connecting),
                     style = MaterialTheme.typography.bodyMedium,
@@ -160,58 +143,31 @@ private fun ActivityList(
     val colors = LocalZenColors.current
 
     if (history.isEmpty()) {
-        Text(
-            stringResource(R.string.activity_empty),
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.ink.copy(alpha = 0.5f),
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 32.dp, vertical = 48.dp),
-        )
+        ZenEmptyState(title = stringResource(R.string.activity_empty))
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
-        SectionHeader(stringResource(R.string.activity_section_history))
-
-        // One grouped list for the whole history, so the card chrome (fill +
-        // rim + corner) matches the Settings sheet.
-        ZenListGroup(
-            modifier = Modifier
-                .fillMaxWidth()
-                // The card hugs a short history and only fills the sheet when
-                // the list is long enough to scroll.
-                .weight(1f, fill = false)
-                .padding(horizontal = 20.dp),
-        ) {
-            // One lazy item per row: a 400-entry history only composes what
-            // is on screen instead of one giant card item.
-            LazyColumn {
-                itemsIndexed(history) { _, entry ->
-                    HistoryRow(entry = entry, onOpenUrl = onOpenUrl)
-                }
+    // One lazy item per row: a 400-entry history only composes what is on
+    // screen, each row its own segment of one Material list.
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+    ) {
+        item { ZenListSectionLabel(stringResource(R.string.activity_section_history)) }
+        itemsIndexed(history) { index, entry ->
+            Box(Modifier.zenLazySegment(index, history.size)) {
+                HistoryRow(entry = entry, onOpenUrl = onOpenUrl)
             }
         }
-
-        Text(
-            stringResource(R.string.activity_history_footer),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.ink.copy(alpha = 0.35f),
-            modifier = Modifier.padding(horizontal = 28.dp, vertical = 10.dp),
-        )
+        item {
+            Text(
+                stringResource(R.string.activity_history_footer),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+        }
     }
-}
-
-@Composable
-private fun SectionHeader(text: String) {
-    val colors = LocalZenColors.current
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = colors.ink.copy(alpha = 0.62f),
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
-    )
 }
 
 @Composable
@@ -219,7 +175,6 @@ private fun HistoryRow(
     entry: SyncedActivityService.HistoryEntry,
     onOpenUrl: (String, String?) -> Unit,
 ) {
-    val colors = LocalZenColors.current
     ZenListItem(
         headline = entry.title.ifEmpty { entry.url },
         supportingText = historySecondary(entry),
@@ -227,12 +182,7 @@ private fun HistoryRow(
         onClick = { onOpenUrl(entry.url, entry.title.ifEmpty { null }) },
         leadingContent = {
             if (FaviconResolver.isLocalURL(entry.url)) {
-                Icon(
-                    Icons.Outlined.Settings,
-                    contentDescription = null,
-                    tint = colors.ink.copy(alpha = 0.55f),
-                    modifier = Modifier.size(24.dp),
-                )
+                Icon(Icons.Outlined.Settings, contentDescription = null)
             } else {
                 Favicon(urlString = entry.url, size = 24.dp)
             }

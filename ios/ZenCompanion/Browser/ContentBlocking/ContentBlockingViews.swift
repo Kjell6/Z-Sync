@@ -112,7 +112,6 @@ private struct BlockingSwitches: View {
             subtitle: enabled ? nil : Text("blocking.off_in_settings"),
             tint: rowInk,
             secondary: rowSecondary,
-            switchTint: Palette.coral(scheme),
             isOn: Binding(get: { isOn(category) }, set: { onChange(category, $0) })
         )
         .disabled(!enabled)
@@ -152,7 +151,6 @@ private struct BlockingSwitches: View {
             subtitle: Text(cosmeticEnabled ? "blocking.cosmetic_detail" : "blocking.off_in_settings"),
             tint: rowInk,
             secondary: rowSecondary,
-            switchTint: Palette.coral(scheme),
             isOn: Binding(get: { cosmeticOn }, set: onCosmeticChange)
         )
         .disabled(!cosmeticEnabled)
@@ -292,7 +290,6 @@ private struct SiteBlockingCard: View {
                 }
                 .foregroundStyle(Color.primary)
             }
-            .tint(Palette.coral(scheme))
             .disabled(!canChange)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
@@ -573,8 +570,8 @@ struct ContentBlockingSetupView: View {
                     .zenFont(17, weight: .semibold, design: .rounded)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 56)
-                    .foregroundStyle(Palette.onCoral(scheme))
-                    .background(Palette.coral(scheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .foregroundStyle(Palette.onAccent(scheme))
+                    .background(Palette.accent(scheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .buttonStyle(.plain)
 

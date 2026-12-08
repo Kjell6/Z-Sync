@@ -1,7 +1,6 @@
 package de.kjell.zencompanion
 
 import de.kjell.zencompanion.ui.screens.DrawerMotion
-import de.kjell.zencompanion.ui.screens.PageBottomFadeHeight
 import de.kjell.zencompanion.ui.theme.ZenLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -70,11 +69,5 @@ class WideLayoutTests {
     fun aPhoneUprightStillTakesMostOfTheWidth() {
         // 390dp: 88% is under the cap, so nothing about the drawer changes there.
         assertEquals(343.2f, DrawerMotion.travel(widthPx = 390f, maxTravelPx = 560f), eps)
-    }
-
-    @Test
-    fun thePageFadeIsNinetyTwoHigh() {
-        // iOS `PageBottomFade.height`.
-        assertEquals(92f, PageBottomFadeHeight.value, 0f)
     }
 }

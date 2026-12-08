@@ -682,7 +682,7 @@ private struct SearchSettingsPage: View {
                         title: "settings.search_engine.add",
                         systemImage: "plus",
                         scheme: scheme,
-                        color: Palette.coral(scheme)
+                        color: Palette.accent(scheme)
                     ) {
                         EmptyView()
                     }
@@ -704,7 +704,7 @@ private struct SearchSettingsPage: View {
                 HStack(spacing: 12) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Palette.coral(scheme))
+                        .foregroundStyle(Palette.accent(scheme))
                         .frame(width: 20)
                         .opacity(isSelected ? 1 : 0)
                     Text(engine.displayName)
@@ -898,7 +898,7 @@ private struct EssentialsSettingsPage: View {
             SettingsRow(title: title, systemImage: systemImage, scheme: scheme) {
                 Image(systemName: "checkmark")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Palette.coral(scheme))
+                    .foregroundStyle(Palette.accent(scheme))
                     .opacity(isSelected ? 1 : 0)
             }
             .contentShape(Rectangle())
@@ -1467,7 +1467,6 @@ private struct SettingsToggleRow: View {
             subtitle: subtitle.map { Text($0) },
             tint: Palette.ink(scheme),
             secondary: Palette.ink(scheme).opacity(0.5),
-            switchTint: Palette.coral(scheme),
             isOn: $isOn
         )
     }
@@ -1530,7 +1529,7 @@ private struct SettingsTitleRow: View {
     }
 }
 
-/// Filled coral with a check when the option is picked, an outlined dot
+/// Filled accent with a check when the option is picked, an outlined dot
 /// otherwise.
 private struct SettingsSelectionDot: View {
     let isSelected: Bool
@@ -1539,10 +1538,10 @@ private struct SettingsSelectionDot: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(isSelected ? Palette.coral(scheme) : Color.clear)
+                .fill(isSelected ? Palette.accent(scheme) : Color.clear)
             Circle()
                 .strokeBorder(
-                    isSelected ? Palette.coral(scheme) : Palette.ink(scheme).opacity(0.3),
+                    isSelected ? Palette.accent(scheme) : Palette.ink(scheme).opacity(0.3),
                     lineWidth: 1.4
                 )
             if isSelected {
@@ -1596,7 +1595,7 @@ private struct PhoneControlsPreview: View {
     let scheme: ColorScheme
 
     var body: some View {
-        let tint = isSelected ? Palette.coral(scheme) : Palette.ink(scheme).opacity(0.6)
+        let tint = isSelected ? Palette.accent(scheme) : Palette.ink(scheme).opacity(0.6)
         ZStack(alignment: .bottom) {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(tint, lineWidth: 1.4)
@@ -1660,7 +1659,7 @@ private struct TabLayoutPreview: View {
     let scheme: ColorScheme
 
     var body: some View {
-        let tint = isSelected ? Palette.coral(scheme) : Palette.ink(scheme).opacity(0.6)
+        let tint = isSelected ? Palette.accent(scheme) : Palette.ink(scheme).opacity(0.6)
         ZStack {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(tint, lineWidth: 1.4)
@@ -1789,10 +1788,10 @@ private struct AddSearchEngineView: View {
         } label: {
             Text("Add Search Engine")
                 .zenFont(15.5, weight: .semibold, design: .rounded)
-                .foregroundStyle(.white)
+                .foregroundStyle(Palette.onAccent(scheme))
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 48)
-                .modifier(DomedFill(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), scheme: scheme, fill: Palette.coral(scheme)))
+                .modifier(DomedFill(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), scheme: scheme, fill: Palette.accent(scheme)))
         }
         .buttonStyle(LiquidPressButtonStyle())
     }

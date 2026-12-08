@@ -121,7 +121,6 @@ import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuGroupGap
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
-import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 import de.kjell.zencompanion.util.Haptics
 import de.kjell.zencompanion.util.PageTitle
@@ -532,13 +531,13 @@ internal fun OpenPagesOverview(
             ) {
                 Text(
                     stringResource(R.string.kept_empty_title),
-                    style = ZenType.rounded(20, FontWeight.Medium),
+                    style = MaterialTheme.typography.titleLarge,
                     color = zen.ink,
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     stringResource(R.string.kept_empty_message),
-                    style = ZenType.rounded(15, FontWeight.Normal),
+                    style = MaterialTheme.typography.bodyLarge,
                     color = zen.ink.copy(alpha = 0.65f),
                     textAlign = TextAlign.Center,
                     lineHeight = 22.sp,
@@ -955,13 +954,13 @@ private fun OpenPagesGrid(
             ) {
                 Text(
                     stringResource(R.string.kept_empty_title),
-                    style = ZenType.rounded(20, FontWeight.Medium),
+                    style = MaterialTheme.typography.titleLarge,
                     color = zen.ink,
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     stringResource(R.string.kept_empty_message),
-                    style = ZenType.rounded(15, FontWeight.Normal),
+                    style = MaterialTheme.typography.bodyLarge,
                     color = zen.ink.copy(alpha = 0.65f),
                     textAlign = TextAlign.Center,
                     lineHeight = 22.sp,
@@ -1237,7 +1236,7 @@ private fun GridPageCard(
             Spacer(Modifier.size(6.dp))
             Text(
                 text = title,
-                style = ZenType.rounded(13, FontWeight.Medium),
+                style = MaterialTheme.typography.labelMedium,
                 color = zen.ink,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -1397,7 +1396,7 @@ private fun OpenPageCard(
             val room = if (isFrontCard) width - headerInset * 2 else width * 0.727f - 12.dp
             Text(
                 text = title,
-                style = ZenType.rounded(14, FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleSmall,
                 color = zen.ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1466,7 +1465,7 @@ internal fun PrivatePageCover(
             Spacer(Modifier.height(10.dp))
             Text(
                 text = stringResource(R.string.browser_incognito),
-                style = ZenType.rounded(17, FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleMedium,
                 color = PrivateInk,
                 maxLines = 1,
                 softWrap = false,

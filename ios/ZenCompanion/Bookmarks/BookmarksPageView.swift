@@ -63,6 +63,8 @@ struct BookmarksPageView: View {
     /// card inside it.
     static let cardBottom: CGFloat = 6
     static let cardRadius: CGFloat = 18
+    /// How far each nested card stays in from its parent card's right edge.
+    static let cardTrailingStep: CGFloat = 8
 
     init(
         model: BookmarksModel,
@@ -196,6 +198,9 @@ struct BookmarksPageView: View {
                     .onDrop(of: [UTType.text], delegate: EndDropDelegate(page: self))
             }
             .padding(.horizontal, Self.sideMargin)
+            // Room for a top-level card, which reaches a little above its
+            // row, when the first folder is open.
+            .padding(.top, Self.cardMargin(level: 0))
             .padding(.bottom, 10)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
             .animation(.snappy(duration: 0.28), value: model.expanded)
@@ -213,7 +218,9 @@ struct BookmarksPageView: View {
         AnyView(
             ForEach(Array(list.enumerated()), id: \.element.id) { index, node in
                 let row = row(for: node, parent: parent, index: index, level: level)
-                if row.isExpanded {
+                // A folder is the same view open or closed, so its row is not
+                // swapped (and cross-faded) for a new one when it toggles.
+                if row.isFolder {
                     folderCard(node, row: row, level: level)
                 } else {
                     rowWithGaps(row)
@@ -222,29 +229,57 @@ struct BookmarksPageView: View {
         )
     }
 
+    /// A folder's row and, while it is open, its contents on a card. The card
+    /// is only drawn behind the row: it reaches above it and steps in at the
+    /// sides without moving the row, so the folder's icon and title stay put
+    /// while it opens and closes.
     private func folderCard(_ node: BookmarkNode, row: BookmarkRow, level: Int) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let isOpen = row.isExpanded
+        let margin = Self.cardMargin(level: level)
+        let insets = Self.cardInsets(level: level)
+        return VStack(alignment: .leading, spacing: 0) {
             rowWithGaps(row)
-            if node.children.isEmpty {
-                Text("bookmarks.folder_empty")
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.45))
-                    .padding(.leading, Self.rowPadding + 28 + 13 + Self.levelIndent)
-                    .frame(height: 36)
-            } else {
-                nodes(node.children, parent: node.id, level: level + 1)
+            if isOpen {
+                if node.children.isEmpty {
+                    Text("bookmarks.folder_empty")
+                        .font(.subheadline)
+                        .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+                        .padding(.leading, Self.rowPadding + 28 + 13 + CGFloat(level + 1) * Self.levelIndent)
+                        .frame(height: 36)
+                } else {
+                    nodes(node.children, parent: node.id, level: level + 1)
+                }
             }
         }
-        .padding(.bottom, Self.cardBottom)
-        .background(
+        // Air under the last row inside the card, then twice the margin
+        // outside it: the next card reaches one margin up into that.
+        .padding(.bottom, isOpen ? Self.cardBottom + 2 * margin : 0)
+        .background(alignment: .top) {
             RoundedRectangle(cornerRadius: level == 0 ? Self.cardRadius : Self.cardRadius - 4, style: .continuous)
                 .fill(Palette.ink(scheme).opacity(scheme == .dark ? 0.07 : 0.045))
-        )
-        // A nested card steps in from its parent's left edge, and in a little
-        // from the right, so both edges of the outer card stay visible.
-        .padding(.leading, level == 0 ? 0 : Self.levelIndent)
-        .padding(.trailing, level == 0 ? 0 : 8)
-        .padding(.vertical, level == 0 ? 4 : 2)
+                .padding(.top, -margin)
+                .padding(.bottom, 2 * margin)
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
+                .opacity(isOpen ? 1 : 0)
+        }
+    }
+
+    /// How far a card of `level` reaches above its folder's row.
+    static func cardMargin(level: Int) -> CGFloat { level == 0 ? 4 : 2 }
+
+    /// Where a card of `level` sits inside the list's width. A nested card
+    /// steps in from its parent's left edge, and in a little from the right,
+    /// so both edges of the outer card stay visible.
+    static func cardInsets(level: Int) -> (leading: CGFloat, trailing: CGFloat) {
+        (CGFloat(level) * levelIndent, CGFloat(level) * cardTrailingStep)
+    }
+
+    /// The card a row sits on: its own while it is an open folder, otherwise
+    /// its parent's. Nil for a row at the top level.
+    private func enclosingCardInsets(_ row: BookmarkRow) -> (leading: CGFloat, trailing: CGFloat)? {
+        let cardLevel = row.isExpanded ? row.level : row.level - 1
+        return cardLevel < 0 ? nil : Self.cardInsets(level: cardLevel)
     }
 
     /// A row with the translucent gap above or below it while a drag would
@@ -268,6 +303,7 @@ struct BookmarksPageView: View {
             .frame(height: Self.rowHeight - 6)
             .padding(.vertical, 3)
             .padding(.leading, CGFloat(level) * Self.levelIndent)
+            .padding(.trailing, CGFloat(level) * Self.cardTrailingStep)
             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             .onDrop(of: [UTType.text], delegate: GapDropDelegate(target: target, page: self))
     }
@@ -315,7 +351,13 @@ struct BookmarksPageView: View {
                 } label: {
                     rowLabel(row)
                 }
-                .buttonStyle(BookmarkRowPressStyle(scheme: scheme))
+                .buttonStyle(BookmarkRowPressStyle(
+                    scheme: scheme,
+                    insets: highlightInsets(row),
+                    // A folder answers a tap with its card, so a press
+                    // highlight would only be a second background.
+                    highlights: !row.isFolder
+                ))
                 .accessibilityLabel(Text(displayTitle(row)))
                 .accessibilityHint(Text(row.url ?? ""))
                 .accessibilityAddTraits(row.isFolder && row.isExpanded ? [.isSelected] : [])
@@ -359,12 +401,13 @@ struct BookmarksPageView: View {
             }
         }
         .padding(.leading, leadingInset(row))
-        .padding(.trailing, Self.rowPadding + 4)
+        .padding(.trailing, Self.rowPadding + 4 + CGFloat(row.level) * Self.cardTrailingStep)
         .frame(height: Self.rowHeight)
         .background {
             if intoTarget {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(Palette.accent(scheme).opacity(0.2))
+                    .padding(highlightInsets(row))
             }
         }
         .contentShape(Rectangle())
@@ -372,6 +415,12 @@ struct BookmarksPageView: View {
 
     private func leadingInset(_ row: BookmarkRow) -> CGFloat {
         Self.rowPadding + CGFloat(row.level) * Self.levelIndent
+    }
+
+    /// A row's press and drop highlight stays inside the card it sits on.
+    private func highlightInsets(_ row: BookmarkRow) -> EdgeInsets {
+        guard let card = enclosingCardInsets(row) else { return EdgeInsets() }
+        return EdgeInsets(top: 0, leading: card.leading, bottom: 0, trailing: card.trailing)
     }
 
     private func dragPreview(_ row: BookmarkRow) -> some View {
@@ -677,12 +726,16 @@ struct BookmarksPageView: View {
 /// grows.
 private struct BookmarkRowPressStyle: ButtonStyle {
     let scheme: ColorScheme
+    /// Keeps the highlight on the card the row sits on.
+    var insets = EdgeInsets()
+    var highlights = true
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Palette.ink(scheme).opacity(configuration.isPressed ? 0.08 : 0))
+                    .fill(Palette.ink(scheme).opacity(highlights && configuration.isPressed ? 0.08 : 0))
+                    .padding(insets)
             )
     }
 }

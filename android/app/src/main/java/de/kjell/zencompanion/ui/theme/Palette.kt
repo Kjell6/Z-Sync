@@ -31,11 +31,11 @@ import androidx.compose.ui.graphics.Color
 // `ios/Shared/UI/ZenTheme.swift` (`Palette.accentLight` …); keep the two in step.
 
 /** The app has no brand colour. Material's components still need a primary
- *  (switches, checkboxes, the cursor), so it is near black in light mode and
- *  near white in dark, each with a breath of the fog's green. No dynamic
- *  colour: the wallpaper's would not sit with the Nebelwald. */
-val AccentLight = Color(0xFF111412)
-val AccentDark = Color(0xFFF0F5F1)
+ *  (switches, checkboxes, the cursor), so each mode takes the other's ground:
+ *  the dark background in light mode, the light grouped background in dark.
+ *  No dynamic colour: the wallpaper's would not sit with the Nebelwald. */
+val AccentLight = Color(0xFF161917)
+val AccentDark = Color(0xFFF2F4F3)
 /** Text and glyphs on a filled accent surface in light mode. Never a surface. */
 val OnAccentLight = Color(0xFFFFFFFF)
 /** Text and glyphs on a filled accent surface in dark mode. Never a surface. */
@@ -50,10 +50,10 @@ val BackgroundLight = Color(0xFFF8FAF9)
 val BackgroundDark = Color(0xFF1A1D1B)
 /** The ground under a space without its own colour (iOS `paper`). */
 val SpaceLight = Color(0xFFF3F5F4)
-val SpaceDark = Color(0xFF111412)
+val SpaceDark = Color(0xFF161917)
 /** A grouped page behind its cards: settings, history, downloads (iOS `groupedBackground`). */
 val GroupedLight = Color(0xFFF2F4F3)
-val GroupedDark = Color(0xFF111412)
+val GroupedDark = Color(0xFF161917)
 /** An opaque plain sheet (iOS `sheet`). */
 val SheetLight = Color(0xFFFFFFFF)
 val SheetDark = Color(0xFF1A1D1B)

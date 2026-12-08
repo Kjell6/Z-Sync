@@ -14,10 +14,11 @@ enum Palette {
 
     /// The app has no brand colour. Switches and spinners keep the system's
     /// own; these two are only for the few places that must fill something
-    /// in (a picked option, a filled primary button): near black (#111412)
-    /// and near white (#F0F5F1), each with a breath of the fog's green.
-    static let accentLight = Color(red: 17 / 255, green: 20 / 255, blue: 18 / 255)
-    static let accentDark = Color(red: 240 / 255, green: 245 / 255, blue: 241 / 255)
+    /// in (a picked option, a filled primary button). Each is the other
+    /// mode's ground: the dark background (#161917) in Light and the light
+    /// grouped background (#F2F4F3) in Dark.
+    static let accentLight = Color(red: 22 / 255, green: 25 / 255, blue: 23 / 255)
+    static let accentDark = Color(red: 242 / 255, green: 244 / 255, blue: 243 / 255)
     /// Text and glyphs on a filled accent surface in Light Mode.
     static let onAccentLight = Color.white
     /// Text and glyphs on a filled accent surface in Dark Mode.
@@ -56,7 +57,7 @@ enum Palette {
     /// numbers rather than a `Color`.
     static func paperValue(_ scheme: ColorScheme) -> ZenColorValue {
         scheme == .dark
-            ? ZenColorValue(r255: 17, g255: 20, b255: 18)
+            ? ZenColorValue(r255: 22, g255: 25, b255: 23)
             : ZenColorValue(r255: 243, g255: 245, b255: 244)
     }
 
@@ -74,7 +75,7 @@ enum Palette {
     /// never moves a space's own ground.
     static func groupedBackground(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 17 / 255, green: 20 / 255, blue: 18 / 255)
+            ? Color(red: 22 / 255, green: 25 / 255, blue: 23 / 255)
             : Color(red: 242 / 255, green: 244 / 255, blue: 243 / 255)
     }
 

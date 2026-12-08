@@ -80,6 +80,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -295,6 +299,8 @@ internal fun OpenPagesOverview(
     saveKind: SaveKind,
     /** The app switcher (default) or a two-column grid of the same pages. */
     tabLayout: TabLayout = TabLayout.APP_SWITCHER,
+    /** Where the grid's cells are, for the page to fly into and out of. */
+    gridFrames: GridCardFrames = remember { GridCardFrames() },
     /** The card the page itself stands in for right now. */
     hiddenCardId: String?,
     /** The card growing back into its page, and how far it has got. */
@@ -304,12 +310,6 @@ internal fun OpenPagesOverview(
     excludedCardId: String?,
     /** 0 with only the page on screen, 1 with the deck fully there. */
     reveal: () -> Float,
-    /**
-     * The fog behind the cards. The deck's is its reveal; the grid brings its
-     * own, which holds at full strength while a sleeping page paints, so no
-     * empty view shows around the card that stays there.
-     */
-    gridBackdrop: () -> Float = reveal,
     /**
      * Cards that lie on top of the page's own card wait until it has landed:
      * the page flies above the deck and could not pass under them.
@@ -372,8 +372,10 @@ internal fun OpenPagesOverview(
             activeId = activeId,
             hiddenCardId = hiddenCardId,
             expandingCardId = expandingCardId,
+            expansion = expansion,
+            gridFrames = gridFrames,
             reveal = reveal,
-            backdrop = gridBackdrop,
+            topInsetPx = topInsetPx,
             bottomBandPx = bottomBandPx,
             spaces = spaces,
             canPin = signedIn && spaces.isNotEmpty(),
@@ -897,17 +899,18 @@ private fun OpenPagesGrid(
     pages: BrowserPages,
     openPages: List<OpenPage>,
     activeId: String?,
-    /** The card the page itself stands in for: its cell goes while the page floats. */
-    hiddenCardId: String?,
-    /** The tapped card: it stays in place, at full opacity, until the page shows. */
-    expandingCardId: String?,
-    reveal: () -> Float,
     /**
-     * The fog alone. The cards fade with [reveal] while a sleeping page
-     * paints; the fog waits at full strength until it has, so the page's
-     * empty view never shows around the tapped card.
+     * The card the page itself stands in for: its cell keeps its place, empty,
+     * while the page flies into it.
      */
-    backdrop: () -> Float,
+    hiddenCardId: String?,
+    /** The tapped card, growing out of its cell into the page. */
+    expandingCardId: String?,
+    expansion: () -> Float,
+    gridFrames: GridCardFrames,
+    reveal: () -> Float,
+    /** Status bar height: the page starts below it. */
+    topInsetPx: Float,
     /** The strip under the page, so the grid ends above the dock. */
     bottomBandPx: Float,
     spaces: List<ZenSpaces.ZenSpace>,
@@ -925,9 +928,9 @@ private fun OpenPagesGrid(
     val drawer = LocalSpacesDrawer.current
     // The card whose menu is up, as in the deck.
     var menuCardId by remember { mutableStateOf<String?>(null) }
-    // The page that floats over the grid has no cell of its own: the same page
-    // twice is the page and its picture.
-    val cells = openPages.filter { it.id != hiddenCardId }
+    // Every page keeps its cell, the one the page floats over too: the page
+    // lands in it, and the cells around it must not move up to fill it.
+    val cells = openPages
     // The grid lands on the page in use: it can be taller than a screen, and
     // the card that matters must not wait below the fold when it comes up.
     val gridState = rememberLazyGridState()
@@ -937,11 +940,13 @@ private fun OpenPagesGrid(
     }
     val cellPadding = 16.dp
     val cellSpacing = 12.dp
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned { gridFrames.grid = it }) {
         NebelwaldBackground(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = backdrop() },
+                // While a card grows into its page the fog stays whole behind
+                // it; the page takes over in a cut once the card is there.
+                .graphicsLayer { alpha = if (expandingCardId != null) 1f else reveal() },
             dark = zen.isDark,
         )
         if (cells.isEmpty()) {
@@ -994,10 +999,11 @@ private fun OpenPagesGrid(
                         pages = pages,
                         // A card on its way to being the page is not the page.
                         isCurrent = page.id == activeId && page.id != expandingCardId,
-                        // The grid has no card to grow: the tapped one stays
-                        // where it is while the rest fades, and is taken away
-                        // once the page has painted.
-                        alpha = { if (page.id == expandingCardId) 1f else reveal() },
+                        alpha = reveal,
+                        // The page itself, or its growing card, stands in for
+                        // the picture while it is on its way.
+                        hidesPicture = page.id == hiddenCardId || page.id == expandingCardId,
+                        gridFrames = gridFrames,
                         spaces = spaces,
                         canPin = canPin,
                         pinsIntoFolders = pinsIntoFolders,
@@ -1018,6 +1024,20 @@ private fun OpenPagesGrid(
                 }
             }
         }
+        val flying = expandingCardId?.let { id -> cells.firstOrNull { it.id == id } }
+        val from = remember(expandingCardId) { expandingCardId?.let(gridFrames::bounds) }
+        if (flying != null && from != null) {
+            GridCardFlight(
+                page = flying,
+                pages = pages,
+                from = from,
+                to = gridFrames.grid?.size?.let {
+                    Rect(0f, topInsetPx, it.width.toFloat(), it.height - bottomBandPx)
+                } ?: from,
+                cornerPx = with(density) { GridCardCorner.toPx() },
+                expansion = expansion,
+            )
+        }
         // The same one-row gesture as the deck's: the cards and the spaces
         // behind them, so a swipe off their right edge pulls the spaces in.
         if (drawer != null) {
@@ -1027,6 +1047,85 @@ private fun OpenPagesGrid(
                 bottomBandPx = bottomBandPx,
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
+        }
+    }
+}
+
+/** A grid card's corner on screen. */
+internal val GridCardCorner = 14.dp
+
+/**
+ * Where the grid's cells are, for the browser to fly its page into and out
+ * of. Plain fields, not state: the cells write them on every scroll, and only
+ * the start of a flight reads them.
+ */
+internal class GridCardFrames {
+    var grid: LayoutCoordinates? = null
+    val cells = mutableMapOf<String, LayoutCoordinates>()
+
+    /** A cell's picture in the grid's own space (the browser's screen), unclipped. */
+    fun bounds(id: String): Rect? {
+        val grid = grid ?: return null
+        val cell = cells[id] ?: return null
+        if (!grid.isAttached || !cell.isAttached) return null
+        return grid.localBoundingBoxOf(cell, clipBounds = false).takeIf { it.width > 1f }
+    }
+}
+
+/**
+ * A tapped grid card growing out of its cell into the whole page. The picture
+ * keeps the page's shape and its top edge, so the cell's crop opens up into
+ * the full page as the card grows; the live page takes over under it.
+ */
+@Composable
+private fun GridCardFlight(
+    page: OpenPage,
+    pages: BrowserPages,
+    from: Rect,
+    to: Rect,
+    cornerPx: Float,
+    expansion: () -> Float,
+) {
+    val surface = MaterialTheme.colorScheme.surface
+    val session = remember(page.id) { pages.session(page.id) }
+    fun rect(): Rect {
+        val t = expansion()
+        return Rect(
+            from.left + (to.left - from.left) * t,
+            from.top + (to.top - from.top) * t,
+            from.right + (to.right - from.right) * t,
+            from.bottom + (to.bottom - from.bottom) * t,
+        )
+    }
+    Box(
+        Modifier
+            .offset { rect().let { IntOffset(it.left.roundToInt(), it.top.roundToInt()) } }
+            .layout { measurable, _ ->
+                val r = rect()
+                val w = r.width.roundToInt().coerceAtLeast(1)
+                val h = r.height.roundToInt().coerceAtLeast(1)
+                val placeable = measurable.measure(Constraints.fixed(w, h))
+                layout(w, h) { placeable.place(0, 0) }
+            }
+            .graphicsLayer {
+                shape = RoundedCornerShape(cornerPx * (1f - expansion()))
+                clip = true
+            },
+    ) {
+        Box(
+            Modifier.layout { measurable, constraints ->
+                val w = constraints.maxWidth
+                // The page's own shape at this width: never shorter than the box.
+                val pageHeight = if (to.width > 0f) (w * to.height / to.width).roundToInt() else constraints.maxHeight
+                val placeable = measurable.measure(Constraints.fixed(w, max(constraints.maxHeight, pageHeight)))
+                layout(w, constraints.maxHeight) { placeable.place(0, 0) }
+            },
+        ) {
+            if (page.isPrivate) {
+                PrivatePageCover()
+            } else {
+                OpenPageShot(page = page, session = session, surface = surface)
+            }
         }
     }
 }
@@ -1044,6 +1143,9 @@ private fun GridPageCard(
      * tapped card keeps 1 while the rest go.
      */
     alpha: () -> Float,
+    /** The page, or its growing card, is on its way into or out of this cell. */
+    hidesPicture: Boolean,
+    gridFrames: GridCardFrames,
     spaces: List<ZenSpaces.ZenSpace>,
     canPin: Boolean,
     pinsIntoFolders: Boolean,
@@ -1068,14 +1170,17 @@ private fun GridPageCard(
     val closeLabel = stringResource(R.string.kept_close_page)
     // The same words the deck's card says for the page on screen.
     val currentLabel = stringResource(R.string.kept_current_page)
-    val corner = 14.dp
+    val corner = GridCardCorner
     val shape = remember(corner) { RoundedCornerShape(corner) }
     // A picture dropped while the page was off screen comes back from disk,
     // and a card scrolled out of the grid lets go of its own the way a card
     // far from the deck's focus does.
     LaunchedEffect(page.id) { session?.let(pages::loadShot) }
     DisposableEffect(page.id) {
-        onDispose { session?.let(pages::dropShot) }
+        onDispose {
+            gridFrames.cells.remove(page.id)
+            session?.let(pages::dropShot)
+        }
     }
     // A swipe to the right throws the card away, the way Safari's tab grid
     // closes a tab with a swipe; iOS does the same. Left stays still: on iOS
@@ -1133,6 +1238,11 @@ private fun GridPageCard(
                     .fillMaxWidth()
                     // Portrait, as the page itself is on a phone.
                     .aspectRatio(0.75f)
+                    // The browser flies the page into this picture and grows
+                    // it back out of it, so it has to know where it is.
+                    .onGloballyPositioned { gridFrames.cells[page.id] = it }
+                    // The page itself stands in for the picture on its way.
+                    .graphicsLayer { if (hidesPicture) this.alpha = 0f }
                     .clip(shape)
                     .background(surface)
                     .combinedClickable(onClick = onOpen, onLongClick = onMenuOpen)

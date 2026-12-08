@@ -445,12 +445,8 @@ fun MiniBrowserScreen(
     /** The card the page stands in for; it shows once the page lands. */
     var hiddenCardId by remember { mutableStateOf<String?>(null) }
     var expandingCardId by remember { mutableStateOf<String?>(null) }
-    /**
-     * A sleeping page opened from the grid: the fog holds at full strength
-     * until the page paints, so the empty view never shows around the card
-     * that stays there.
-     */
-    var gridBackdropHolds by remember { mutableStateOf(false) }
+    /** Where the grid's cells sit, for the page to fly into and out of. */
+    val gridFrames = remember { GridCardFrames() }
     /** A page that must not join the deck while it goes. */
     var excludedCardId by remember { mutableStateOf<String?>(null) }
     /** A new deck each time the page leaves for it, with the order fresh. */
@@ -478,9 +474,30 @@ fun MiniBrowserScreen(
             ?: (ordered.size - 1).coerceAtLeast(0)
     }
 
+    /**
+     * Where the page has to be to lie exactly on its grid cell: the cell's
+     * width, its top edge, and only as much of the page as the cell shows.
+     * Null until the grid has laid the cell out.
+     */
+    fun gridCardPose(): PageCardPose? {
+        val id = pages.active?.id ?: return null
+        val cell = gridFrames.bounds(id) ?: return null
+        val scale = cell.width / screen.width
+        return PageCardPose(
+            x = cell.center.x - screen.width / 2f,
+            // Scaled about the bottom edge: the page's top below the status
+            // bar's strip lands on the cell's top.
+            y = cell.top - topBand * scale + screen.height * scale - screen.height,
+            scale = scale,
+            corner = with(density) { GridCardCorner.toPx() } / scale,
+            cut = (screen.height - topBand - cell.height / scale).coerceAtLeast(0f),
+        )
+    }
+
     /** Where the page has to be to lie exactly on its card. */
     fun cardPose(): PageCardPose? {
         if (screen.width <= 0f || screen.height <= 0f) return null
+        if (tabLayout == TabLayout.GRID) return gridCardPose()
         val deck = PageDeckGeometry(screen, pages.store.pages.value.size, bottomBand, topBand, density.density)
         val place = activeDeckIndex().toFloat()
         val card = deck.frame(place, place)
@@ -491,6 +508,7 @@ fun MiniBrowserScreen(
             y = card.bottom + bottomBand * scale - screen.height,
             scale = scale,
             corner = deckCardCorner / scale,
+            cut = bottomBand,
         )
     }
 
@@ -518,7 +536,11 @@ fun MiniBrowserScreen(
         pullPassedPoint = false
         // A card may still be growing into this page, and that deck has its
         // focus and order from before. A page coming back keeps its deck.
-        if (!pageFloats) deckGeneration++
+        if (!pageFloats) {
+            deckGeneration++
+            // The new grid lays its cells out afresh; the old places are stale.
+            gridFrames.cells.clear()
+        }
         expandingCardId = null
         excludedCardId = null
         scope.launch {
@@ -553,12 +575,19 @@ fun MiniBrowserScreen(
         val progress = (-translation.y / travel).coerceIn(0f, 1f)
         val eased = 1f - (1f - progress).pow(1.7f)
         val appearing = ((progress - 0.03f) / 0.52f).coerceIn(0f, 1f)
+        val scale = 1f - (1f - card.scale) * eased
+        // A grid cell cuts more off than the bar's strip; the bottom that
+        // still shows stays with the finger.
+        val extraCut = (card.cut - bottomBand) * eased
+        // The page's corner is the card's from the first point on.
+        floatCorner = card.corner
+        floatCardScale = card.scale
         // All of these in this frame: a launch per pointer event queued them
         // behind each other, and the page trailed the finger.
         poseX.snap(translation.x * 0.6f)
-        poseY.snap(min(0f, translation.y))
-        poseScale.snap(1f - (1f - card.scale) * eased)
-        poseBandCut.snap(bottomBand * eased)
+        poseY.snap(min(0f, translation.y) + extraCut * scale)
+        poseScale.snap(scale)
+        poseBandCut.snap(card.cut * eased)
         overviewReveal.snap(appearing * appearing * (3f - 2f * appearing))
         chromeAlpha.snap(1f - ((progress - 0.1f) / 0.3f).coerceIn(0f, 1f))
         dockMorph.snap(1f - appearing)
@@ -581,6 +610,8 @@ fun MiniBrowserScreen(
         }
         committingPull = true
         overviewControls = true
+        floatCorner = card.corner
+        floatCardScale = card.scale
         transition {
             launch { chromeAlpha.animateTo(0f, tween(120)) }
             val spec = spring<Float>(stiffness = 300f, visibilityThreshold = 0.5f)
@@ -589,7 +620,7 @@ fun MiniBrowserScreen(
                 launch { poseX.animateTo(card.x, spec) },
                 launch { poseY.animateTo(card.y, spec, initialVelocity = velocity) },
                 launch { poseScale.animateTo(card.scale, spring(stiffness = 300f, visibilityThreshold = 0.001f)) },
-                launch { poseBandCut.animateTo(bottomBand, spec) },
+                launch { poseBandCut.animateTo(card.cut, spec) },
                 launch { overviewReveal.animateTo(1f, spring(stiffness = 300f, visibilityThreshold = 0.002f)) },
             ).joinAll()
             hiddenCardId = null
@@ -642,9 +673,12 @@ fun MiniBrowserScreen(
     fun openOverview() {
         beginPagePull()
         scope.launch {
-            // The deck has to be on screen for its way in to animate.
+            // The deck has to be on screen for its way in to animate, and the
+            // grid has to have laid out the cell the page lands on.
             withFrameNanos { }
             withFrameNanos { }
+            var waited = 0
+            while (cardPose() == null && waited++ < 15) withFrameNanos { }
             if (pageFloats && !committingPull) landOnCard(0f)
         }
     }
@@ -768,10 +802,8 @@ fun MiniBrowserScreen(
         pages.activate(page.id)
         pages.finishSwitching(afterMs = BrowserPages.CHOSEN_SETTLE_MS)
         overviewControls = false
-        // The grid has no card that grows into the page: the tapped cell stays
-        // where it is, at full opacity, while the others and the backdrop fade
-        // (see `OpenPagesOverview`), and is taken away once the page shows.
-        val grows = tabLayout != TabLayout.GRID
+        // In the grid the card grows out of its cell the same way, while the
+        // other cells fade (see `OpenPagesOverview`).
         expandingCardId = page.id
         if (page.isPrivate) {
             privateCoverHolds = true
@@ -783,35 +815,14 @@ fun MiniBrowserScreen(
             chromeAlpha.snap(1f)
             launch { barOverDeck.animateTo(1f, tween(220, delayMillis = 60)) }
             launch { dockMorph.animateTo(1f, DeckOpenSpring) }
-            if (grows) {
-                launch { overviewReveal.animateTo(0f, DeckOpenSpring) }
-                // The spring's last stretch is invisible; the page takes over
-                // once the card fills the screen to the eye, not when the
-                // spring rests.
-                val expanding = launch { cardExpansion.animateTo(1f, DeckOpenSpring) }
-                snapshotFlow { cardExpansion.value >= CardFilledScreen }.first { it }
-                if (wasAsleep && target != null) awaitFirstPaint(target, paintsBefore)
-                expanding.cancel()
-            } else {
-                // The tapped cell stays where it is and the other cards fade.
-                // A sleeping page paints late, and until it does its empty
-                // view would show around the card: the fog holds at full
-                // strength meanwhile. Then fog and card go away together.
-                val others = launch { overviewReveal.animateTo(0f, DeckOpenSpring) }
-                if (wasAsleep && target != null) {
-                    gridBackdropHolds = true
-                    try {
-                        awaitFirstPaint(target, paintsBefore)
-                        // The fog waits for the cards' fade to end, so it
-                        // leaves in the same frame the card does.
-                        others.join()
-                    } finally {
-                        gridBackdropHolds = false
-                    }
-                } else {
-                    others.join()
-                }
-            }
+            launch { overviewReveal.animateTo(0f, DeckOpenSpring) }
+            // The spring's last stretch is invisible; the page takes over
+            // once the card fills the screen to the eye, not when the
+            // spring rests.
+            val expanding = launch { cardExpansion.animateTo(1f, DeckOpenSpring) }
+            snapshotFlow { cardExpansion.value >= CardFilledScreen }.first { it }
+            if (wasAsleep && target != null) awaitFirstPaint(target, paintsBefore)
+            expanding.cancel()
             showOverview = false
             expandingCardId = null
             cardExpansion.snapTo(0f)
@@ -857,7 +868,10 @@ fun MiniBrowserScreen(
         overviewControls = false
         val count = pages.store.pages.value.size
         val last = (count - 1).coerceAtLeast(0).toFloat()
-        val card = PageDeckGeometry(screen, count, bottomBand, topBand, density.density).frame(last, last - 1f)
+        // The grid has no card after the last one beside the focus: there the
+        // new page grows out of the middle of the screen instead.
+        val beside = if (tabLayout == TabLayout.GRID) last else last - 1f
+        val card = PageDeckGeometry(screen, count, bottomBand, topBand, density.density).frame(last, beside)
         val scale = if (screen.width > 0f) card.width / screen.width else 1f
         floatCorner = deckCardCorner / scale
         floatCardScale = scale
@@ -1095,12 +1109,12 @@ fun MiniBrowserScreen(
                         spaces = allSpaces,
                         saveKind = saveKind,
                         tabLayout = tabLayout,
+                        gridFrames = gridFrames,
                         hiddenCardId = hiddenCardId,
                         expandingCardId = expandingCardId,
                         expansion = { cardExpansion.value },
                         excludedCardId = excludedCardId,
                         reveal = { overviewReveal.value },
-                        gridBackdrop = { if (gridBackdropHolds) 1f else overviewReveal.value },
                         aheadReveal = { aheadReveal.value },
                         topInsetPx = topBand,
                         bottomBandPx = bottomBand,
@@ -1432,7 +1446,14 @@ private class PageCardClip(
 }
 
 /** The live page between full screen and its card, scaled about the bottom edge. */
-private class PageCardPose(val x: Float, val y: Float, val scale: Float, val corner: Float)
+private class PageCardPose(
+    val x: Float,
+    val y: Float,
+    val scale: Float,
+    val corner: Float,
+    /** What is cut off the page's bottom: the bar's strip, or all a grid cell does not show. */
+    val cut: Float,
+)
 
 private const val PullCommitPoint = 0.16f
 

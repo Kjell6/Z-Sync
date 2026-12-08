@@ -99,10 +99,8 @@ struct MiniBrowserView: View {
     /// The card growing back into its page, and how far it has got.
     @State private var expandingCardID: String?
     @State private var cardExpansion: CGFloat = 0
-    /// The grid card whose page is opening. The grid has no growth to carry
-    /// the eye, so its tapped card stays whole while the rest of the overview
-    /// fades and the page comes up under it (see `OpenPagesOverview`).
-    @State private var openingCardID: String?
+    /// Where the grid's cards sit, for the page to fly into and out of.
+    @State private var gridFrames = GridCardFrames()
     /// The browser's own history is up. It belongs to the browser, not to a
     /// page: the overview has no page behind it when it is opened from home.
     @State private var historyShown = false
@@ -523,6 +521,9 @@ struct MiniBrowserView: View {
                     .transition(.opacity)
                 }
             }
+            // A grid cell is shorter than the page: on its way there the page
+            // loses its bottom, the way the cell crops its picture.
+            .clipShape(PageBottomCut(cut: pagePose.cut, radius: pagePose.corner))
             .overlay {
                 // On its way to its card the page already is the
                 // card: the site never shows in the move, nor does
@@ -896,7 +897,7 @@ struct MiniBrowserView: View {
             hiddenCardID: hiddenCardID,
             expandingCardID: expandingCardID,
             expansion: cardExpansion,
-            openingCardID: openingCardID,
+            gridFrames: gridFrames,
             excludedCardID: overviewHoldsCards ? pages.activeID : nil,
             reveal: overviewReveal,
             aheadReveal: aheadReveal,
@@ -910,14 +911,8 @@ struct MiniBrowserView: View {
 
     /// The flying page's outline: its bottom corners round with the card, its
     /// top ones only as it nears the card's size, as the web view clips them.
-    private var floatingPageShape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(
-            topLeadingRadius: pageTopCorner,
-            bottomLeadingRadius: pagePose.corner,
-            bottomTrailingRadius: pagePose.corner,
-            topTrailingRadius: pageTopCorner,
-            style: .continuous
-        )
+    private var floatingPageShape: FloatingPageOutline {
+        FloatingPageOutline(top: pageTopCorner, bottom: pagePose.corner, cut: pagePose.cut)
     }
 
     /// The same shadow the card has, there from the moment the page leaves
@@ -1164,6 +1159,7 @@ private extension MiniBrowserView {
     /// Where the page has to be to lie exactly on its card.
     private func cardPose() -> PageCardPose? {
         guard screenSize.width > 0, screenSize.height > 0 else { return nil }
+        if TabLayout.stored(in: AppServices.preferences) == .grid { return gridCardPose() }
         let deck = PageDeckGeometry(
             screen: screenSize,
             count: CGFloat(pages.pages.count),
@@ -1177,6 +1173,22 @@ private extension MiniBrowserView {
             y: card.maxY - screenSize.height,
             scale: scale,
             corner: PageDeckGeometry.cornerRadius / scale
+        )
+    }
+
+    /// Where the page has to be to lie exactly on its grid cell: the cell's
+    /// width, its top edge, and only as much of the page as the cell shows.
+    /// Nil until the grid has laid the cell out.
+    private func gridCardPose() -> PageCardPose? {
+        guard let id = pages.activeID, let cell = gridFrames.frames[id], cell.width > 1 else { return nil }
+        let pageHeight = max(1, screenSize.height - pageFrame.minY)
+        let scale = cell.width / screenSize.width
+        return PageCardPose(
+            x: cell.midX - screenSize.width / 2,
+            y: cell.minY + pageHeight * scale - screenSize.height,
+            scale: scale,
+            corner: OpenPagesOverview.gridCorner / scale,
+            cut: max(0, pageHeight - cell.height / scale)
         )
     }
 
@@ -1194,10 +1206,13 @@ private extension MiniBrowserView {
         pullPassedPoint = false
         // A card may still be growing into this page, and that deck has its
         // focus and order from before. A page coming back keeps its deck.
-        if !pageFloats { deckGeneration += 1 }
+        if !pageFloats {
+            deckGeneration += 1
+            // The new grid lays its cells out afresh; the old places are stale.
+            gridFrames.frames = [:]
+        }
         expandingCardID = nil
         cardExpansion = 0
-        openingCardID = nil
         overviewHoldsCards = false
         if !keepsMenu {
             withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { model.collapseMenu() }
@@ -1227,11 +1242,15 @@ private extension MiniBrowserView {
         guard pageFloats, !committingPull, let card = cardPose() else { return }
         let progress = min(1, max(0, -translation.height / pullTravel))
         let eased = 1 - pow(1 - progress, 1.7)
+        let scale = 1 - (1 - card.scale) * eased
+        let cut = card.cut * eased
         pagePose = PageCardPose(
             x: translation.width * 0.6,
-            y: min(0, translation.height),
-            scale: 1 - (1 - card.scale) * eased,
-            corner: card.corner
+            // The bottom that still shows stays with the finger.
+            y: min(0, translation.height) + cut * scale,
+            scale: scale,
+            corner: card.corner,
+            cut: cut
         )
         let appearing = min(1, max(0, (progress - 0.03) / 0.52))
         overviewReveal = appearing * appearing * (3 - 2 * appearing)
@@ -1341,8 +1360,12 @@ private extension MiniBrowserView {
         beginPagePull()
         let epoch = transitionEpoch
         Task { @MainActor in
-            // The deck has to be on screen for its way in to animate.
+            // The deck has to be on screen for its way in to animate, and the
+            // grid has to have laid out the cell the page lands on.
             try? await Task.sleep(for: .milliseconds(30))
+            for _ in 0..<15 where cardPose() == nil {
+                try? await Task.sleep(for: .milliseconds(16))
+            }
             guard epoch == transitionEpoch, pageFloats else { return }
             landOnCard(velocity: 0)
         }
@@ -1362,7 +1385,6 @@ private extension MiniBrowserView {
             overviewHoldsCards = false
             expandingCardID = nil
             cardExpansion = 0
-            openingCardID = nil
             pageFloats = false
             pagePose = .identity
             hiddenCardID = nil
@@ -1412,9 +1434,10 @@ private extension MiniBrowserView {
 
     /// The tapped card grows to the whole screen inside the deck, so the
     /// cards lying on it run off over it instead of it jumping in front of them.
-    /// The live page takes over under the finished card.
+    /// In the grid it grows out of its cell while the other cells fade. The
+    /// live page takes over under the finished card.
     private func closeOverview(to page: OpenPage) {
-        guard expandingCardID == nil, openingCardID == nil else { return }
+        guard expandingCardID == nil else { return }
         if pageFloats {
             // Tapped while the page was still landing.
             if page.id == pages.activeID {
@@ -1430,15 +1453,6 @@ private extension MiniBrowserView {
         pages.beginSwitching()
         pages.activate(page.id)
         pages.finishSwitching(after: .seconds(1.5))
-        // The grid's cards never grow: a card in place that swelled to the
-        // whole screen would read as the deck's move, and the page under it has
-        // nothing to take over from. Its tapped card stays whole while the rest
-        // goes, until the page itself is there. Reduced motion keeps the card
-        // still too, only without the fade.
-        if TabLayout.stored(in: AppServices.preferences) == .grid {
-            openGridCard(page, wasAsleep: wasAsleep)
-            return
-        }
         guard !reduceMotion else {
             fadeOverviewOut()
             return
@@ -1454,65 +1468,47 @@ private extension MiniBrowserView {
                 privateCoverFade = 1
             }
         }
-        withAnimation(PageDeckGeometry.openMotion) {
+        let grow = {
+            withAnimation(PageDeckGeometry.openMotion) {
+                expandingCardID = page.id
+                cardExpansion = 1
+                overviewReveal = 0
+            } completion: {
+                guard epoch == transitionEpoch else { return }
+                Task { @MainActor in
+                    if wasAsleep { await waitForFirstPaint(of: page) }
+                    guard epoch == transitionEpoch else { return }
+                    // A cut, not a fade: the card shows this very page, and the
+                    // two blended into each other dimmed for a few frames.
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        showOverview = false
+                        expandingCardID = nil
+                        cardExpansion = 0
+                    }
+                    // The card's cover is the page's now, and fades into the site.
+                    if privateCoverHolds { releasePrivateCover() }
+                }
+            }
+        }
+        guard TabLayout.stored(in: AppServices.preferences) == .grid else {
+            grow()
+            return
+        }
+        // The grid's growing card is a view of its own, there only while it
+        // grows: it goes on screen in its cell first and grows from there on
+        // the next turn. Put in and grown in one update, it would only fade in
+        // where it ends.
+        var placed = Transaction()
+        placed.disablesAnimations = true
+        withTransaction(placed) {
             expandingCardID = page.id
-            cardExpansion = 1
-            overviewReveal = 0
-        } completion: {
-            guard epoch == transitionEpoch else { return }
-            Task { @MainActor in
-                if wasAsleep { await waitForFirstPaint(of: page) }
-                guard epoch == transitionEpoch else { return }
-                // A cut, not a fade: the card shows this very page, and the
-                // two blended into each other dimmed for a few frames.
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    showOverview = false
-                    expandingCardID = nil
-                    cardExpansion = 0
-                }
-                // The card's cover is the page's now, and fades into the site.
-                if privateCoverHolds { releasePrivateCover() }
-            }
+            cardExpansion = 0
         }
-    }
-
-    /// A page tapped in the grid. Nothing grows: the tapped card holds its
-    /// place at full size while the other cards and the fog fade away, and the
-    /// grid is cut away once the page underneath has painted. The page is at
-    /// once the one on screen, so what shows through as the fog goes is the
-    /// page the card was showing.
-    private func openGridCard(_ page: OpenPage, wasAsleep: Bool) {
-        transitionEpoch += 1
-        let epoch = transitionEpoch
-        overviewControls = false
-        if page.model.isPrivate {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                privateCoverHolds = true
-                privateCoverFade = 1
-            }
-        }
-        withAnimation(reduceMotion ? nil : Animation.easeOut(duration: 0.2)) {
-            openingCardID = page.id
-            overviewReveal = 0
-        } completion: {
+        DispatchQueue.main.async {
             guard epoch == transitionEpoch else { return }
-            Task { @MainActor in
-                // A sleeping page has an empty web view at first: the card
-                // stays over it until the page has painted.
-                if wasAsleep { await waitForFirstPaint(of: page) }
-                guard epoch == transitionEpoch else { return }
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    showOverview = false
-                    openingCardID = nil
-                }
-                if privateCoverHolds { releasePrivateCover() }
-            }
+            grow()
         }
     }
 
@@ -1614,7 +1610,10 @@ private extension MiniBrowserView {
             topInset: pageFrame.minY
         )
         let last = CGFloat(max(0, count - 1))
-        let card = deck.frame(index: last, focus: last - 1)
+        // The grid has no card after the last one beside the focus: the new
+        // page grows out of the middle of the screen instead.
+        let grid = TabLayout.stored(in: AppServices.preferences) == .grid
+        let card = deck.frame(index: last, focus: grid ? last : last - 1)
         let scale = card.width / screenSize.width
         return PageCardPose(
             x: card.midX - screenSize.width / 2,
@@ -2093,8 +2092,68 @@ struct PageCardPose: Equatable {
     var y: CGFloat
     var scale: CGFloat
     var corner: CGFloat
+    /// How much of the page's bottom is cut away, in the page's own points:
+    /// a grid cell shows only the top of its page.
+    var cut: CGFloat = 0
 
     static let identity = PageCardPose(x: 0, y: 0, scale: 1, corner: 0)
+}
+
+/// The flying page's outline: its own top and bottom corners, and its bottom
+/// raised by what a grid cell cuts away.
+struct FloatingPageOutline: Shape {
+    var top: CGFloat
+    var bottom: CGFloat
+    var cut: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(top, AnimatablePair(bottom, cut)) }
+        set {
+            top = newValue.first
+            bottom = newValue.second.first
+            cut = newValue.second.second
+        }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var shown = rect
+        shown.size.height = max(0, rect.height - cut)
+        return UnevenRoundedRectangle(
+            topLeadingRadius: top,
+            bottomLeadingRadius: bottom,
+            bottomTrailingRadius: bottom,
+            topTrailingRadius: top,
+            style: .continuous
+        ).path(in: shown)
+    }
+}
+
+/// Cuts the page's bottom off on its way into a grid cell, with the cell's
+/// round corners there. Uncut, it clips nothing: the page reaches up into the
+/// status bar's strip, and its own corners are drawn by the web view.
+private struct PageBottomCut: Shape {
+    var cut: CGFloat
+    var radius: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(cut, radius) }
+        set {
+            cut = newValue.first
+            radius = newValue.second
+        }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        guard cut > 0.5 else { return Path(rect.insetBy(dx: -2000, dy: -2000)) }
+        let shown = CGRect(x: rect.minX, y: rect.minY - 2000, width: rect.width, height: rect.height + 2000 - cut)
+        return UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: radius,
+            bottomTrailingRadius: radius,
+            topTrailingRadius: 0,
+            style: .continuous
+        ).path(in: shown)
+    }
 }
 
 // MARK: - Reading view

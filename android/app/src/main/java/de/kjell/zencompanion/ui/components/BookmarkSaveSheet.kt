@@ -102,8 +102,16 @@ internal fun BookmarkSaveSheet(
 
     // One fill for the whole sheet, handle included: the grouped page the
     // cards sit on, as iOS's inset-grouped list.
-    ZenSheet(onDismiss = onDismiss, containerColor = zen.grouped, dismissible = !isSaving) {
-        Column(modifier = Modifier.fillMaxSize()) {
+    // Sized to its content and opened all the way: a half-open sheet over a
+    // full-height list hid the list's bottom spacing under the screen edge,
+    // so the last row sat right on the gesture bar.
+    ZenSheet(
+        onDismiss = onDismiss,
+        skipPartiallyExpanded = true,
+        containerColor = zen.grouped,
+        dismissible = !isSaving,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             // The downloads sheet's own top bar: the title between a close on
             // the left and the one confirming action on the right.
             Box(
@@ -164,7 +172,7 @@ internal fun BookmarkSaveSheet(
             }
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {

@@ -351,7 +351,13 @@ struct BookmarksPageView: View {
                 } label: {
                     rowLabel(row)
                 }
-                .buttonStyle(BookmarkRowPressStyle(scheme: scheme, insets: highlightInsets(row)))
+                .buttonStyle(BookmarkRowPressStyle(
+                    scheme: scheme,
+                    insets: highlightInsets(row),
+                    // A folder answers a tap with its card, so a press
+                    // highlight would only be a second background.
+                    highlights: !row.isFolder
+                ))
                 .accessibilityLabel(Text(displayTitle(row)))
                 .accessibilityHint(Text(row.url ?? ""))
                 .accessibilityAddTraits(row.isFolder && row.isExpanded ? [.isSelected] : [])
@@ -722,12 +728,13 @@ private struct BookmarkRowPressStyle: ButtonStyle {
     let scheme: ColorScheme
     /// Keeps the highlight on the card the row sits on.
     var insets = EdgeInsets()
+    var highlights = true
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Palette.ink(scheme).opacity(configuration.isPressed ? 0.08 : 0))
+                    .fill(Palette.ink(scheme).opacity(highlights && configuration.isPressed ? 0.08 : 0))
                     .padding(insets)
             )
     }

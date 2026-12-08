@@ -40,9 +40,9 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
     }
 
     /// True when this node or any descendant is a bookmark for `target`
-    /// (an exact, already-trimmed address).
+    /// (already trimmed; see `BookmarkURL.same`).
     func containsBookmark(url target: String) -> Bool {
-        if kind == .bookmark, url == target { return true }
+        if kind == .bookmark, BookmarkURL.same(url, target) { return true }
         return children.contains { $0.containsBookmark(url: target) }
     }
 
@@ -65,6 +65,79 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
             if let found = child.node(withID: target) { return found }
         }
         return nil
+    }
+}
+
+/// Tree edits for the visible tree: the demo account's writes and the
+/// page's optimistic moves. Never used to plan a sync write.
+extension Array where Element == BookmarkNode {
+    /// The tree without `id`, and the removed node.
+    func removing(_ id: String) -> (tree: [BookmarkNode], node: BookmarkNode?) {
+        var found: BookmarkNode?
+        var result: [BookmarkNode] = []
+        for node in self {
+            if node.id == id, found == nil {
+                found = node
+                continue
+            }
+            if found == nil, !node.children.isEmpty {
+                let nested = node.children.removing(id)
+                if let removed = nested.node {
+                    found = removed
+                    result.append(node.replacingChildren(nested.tree))
+                    continue
+                }
+            }
+            result.append(node)
+        }
+        return (result, found)
+    }
+
+    /// The tree with `child` inserted into folder `folderID` at `index`
+    /// (clamped, nil is the end). Nil when no such folder exists.
+    func inserting(_ child: BookmarkNode, into folderID: String, at index: Int?) -> [BookmarkNode]? {
+        var inserted = false
+        let result = map { node -> BookmarkNode in
+            guard !inserted else { return node }
+            if node.id == folderID, node.kind == .folder {
+                inserted = true
+                var children = node.children
+                let position = Swift.min(Swift.max(index ?? children.count, 0), children.count)
+                children.insert(child, at: position)
+                return node.replacingChildren(children)
+            }
+            guard !node.children.isEmpty, let nested = node.children.inserting(child, into: folderID, at: index) else {
+                return node
+            }
+            inserted = true
+            return node.replacingChildren(nested)
+        }
+        return inserted ? result : nil
+    }
+
+    /// The tree with `id` moved into `folderID` at `index` (position among
+    /// the folder's children once `id` is out). Nil when the move is not
+    /// possible: an unknown id or folder, or a folder into its own subtree.
+    func moving(_ id: String, into folderID: String, at index: Int?) -> [BookmarkNode]? {
+        guard id != folderID else { return nil }
+        let removal = removing(id)
+        guard let node = removal.node, node.node(withID: folderID) == nil else { return nil }
+        return removal.tree.inserting(node, into: folderID, at: index)
+    }
+
+    /// The folder holding `id` and its position there; nil parent is the top.
+    func location(of id: String, parent: String? = nil) -> (parent: String?, index: Int)? {
+        for (offset, node) in enumerated() {
+            if node.id == id { return (parent, offset) }
+            if let found = node.children.location(of: id, parent: node.id) { return found }
+        }
+        return nil
+    }
+}
+
+extension BookmarkNode {
+    func replacingChildren(_ children: [BookmarkNode]) -> BookmarkNode {
+        BookmarkNode(id: id, kind: kind, title: title, url: url, children: children, isRoot: isRoot)
     }
 }
 
@@ -424,10 +497,24 @@ enum ZenBookmarksWriter {
         bmkUri: String,
         title: String,
         dateAdded: Int64,
+        parentid: String? = nil,
         previous: BookmarkWriteResponse? = nil
     ) -> BookmarkWritePlan {
         guard allowsWrites(metaGlobal: metaGlobal) else { return .readOnly }
         let kept = keptRecords(collection)
+        // §7.6 rule 9: a named folder other than `mobile`.
+        if let parentid, !parentid.isEmpty, parentid != "mobile" {
+            return planAddToFolder(
+                collection: collection,
+                kept: kept,
+                folderID: parentid,
+                id: id,
+                bmkUri: bmkUri,
+                title: title,
+                dateAdded: dateAdded,
+                previous: previous
+            )
+        }
 
         // §7.6 rule 4 (recovery), evaluated before the duplicate no-op: a half
         // applied add must be finished even though its own bookmark now
@@ -484,6 +571,126 @@ enum ZenBookmarksWriter {
         if isOccupied(collection, id: "mobile") { return .mobileOccupied }
 
         return .post([bookmark, freshMobile(id: id, dateAdded: dateAdded)])
+    }
+
+    /// §7.6 rule 9: an add into a kept folder other than `mobile`. Recovery
+    /// follows rule 4 with that folder, but only `mobile` is ever created.
+    private static func planAddToFolder(
+        collection: [[String: Any]],
+        kept: [String: ZenBookmarkRecord],
+        folderID: String,
+        id: String,
+        bmkUri: String,
+        title: String,
+        dateAdded: Int64,
+        previous: BookmarkWriteResponse?
+    ) -> BookmarkWritePlan {
+        if let previous,
+           previous.success.contains(id),
+           previous.normalizedFailures(requested: [id, folderID])[folderID] != nil,
+           let bookmark = kept[id] {
+            guard bookmark.kind == .bookmark, bookmark.parentid == folderID else { return .nothingToDo }
+            guard let folder = kept[folderID] else { return .notFound }
+            guard folder.kind == .folder else { return .invalidTarget }
+            guard !folder.children.contains(id) else { return .nothingToDo }
+            return .post([appending(id, to: folder)])
+        }
+
+        guard folderID != "places" else { return .invalidTarget }
+        guard let folder = kept[folderID] else { return .notFound }
+        guard folder.kind == .folder else { return .invalidTarget }
+
+        if kept.values.contains(where: { $0.kind == .bookmark && $0.url == bmkUri }) {
+            return .alreadySaved
+        }
+
+        let bookmark: [String: Any] = [
+            "id": id,
+            "type": "bookmark",
+            "parentid": folderID,
+            "parentName": parentName(of: folder),
+            "title": title,
+            "bmkUri": bmkUri,
+            "dateAdded": dateAdded,
+            "tags": [] as [String],
+        ]
+        return .post([bookmark, appending(id, to: folder)])
+    }
+
+    /// §7.6 rule 10: move a kept bookmark, separator or folder into a kept
+    /// folder at `index` (nil is the end). `from` is the parent the caller saw
+    /// when it planned the move, so a retry still clears it.
+    static func planMove(
+        collection: [[String: Any]],
+        metaGlobal: [String: Any]?,
+        id: String,
+        parentid destinationID: String,
+        index: Int? = nil,
+        from: String? = nil
+    ) -> BookmarkWritePlan {
+        guard allowsWrites(metaGlobal: metaGlobal) else { return .readOnly }
+        guard !ZenBookmarksTree.allRootIDs.contains(id) else { return .invalidTarget }
+        guard destinationID != "places", destinationID != id else { return .invalidTarget }
+        let kept = keptRecords(collection)
+        guard let target = kept[id] else { return .notFound }
+        guard let destination = kept[destinationID] else { return .notFound }
+        guard destination.kind == .folder else { return .invalidTarget }
+        if target.kind == .folder, descendantIDs(of: id, in: kept).contains(destinationID) {
+            return .invalidTarget
+        }
+
+        var writes: [[String: Any]] = []
+        if target.parentid != destinationID {
+            var rewritten = target.cleartext
+            rewritten["parentid"] = destinationID
+            rewritten["parentName"] = parentName(of: destination)
+            writes.append(rewritten)
+        }
+
+        var sources: [String] = []
+        for candidate in [target.parentid, from].compactMap({ $0 }) where
+            candidate != destinationID && !sources.contains(candidate) {
+            sources.append(candidate)
+        }
+        for sourceID in sources {
+            guard let source = kept[sourceID], source.kind == .folder, source.children.contains(id) else {
+                continue
+            }
+            var rewritten = source.cleartext
+            rewritten["children"] = ZenBookmarksDecoder.stringEntries(rewritten["children"]).filter { $0 != id }
+            writes.append(rewritten)
+        }
+
+        let current = ZenBookmarksDecoder.stringEntries(destination.cleartext["children"])
+        var children = current.filter { $0 != id }
+        let position = min(max(index ?? children.count, 0), children.count)
+        children.insert(id, at: position)
+        if children != current {
+            var rewritten = destination.cleartext
+            rewritten["children"] = children
+            writes.append(rewritten)
+        }
+
+        return writes.isEmpty ? .nothingToDo : .post(writes)
+    }
+
+    /// The `parentName` a child of `folder` carries: a root's id, otherwise
+    /// the folder's title (§7.6 rule 9).
+    private static func parentName(of folder: ZenBookmarkRecord) -> String {
+        ZenBookmarksTree.allRootIDs.contains(folder.id) ? folder.id : folder.title
+    }
+
+    /// Every id reachable from `id` through kept folders' children.
+    private static func descendantIDs(of id: String, in kept: [String: ZenBookmarkRecord]) -> Set<String> {
+        var result: Set<String> = []
+        var pending = [id]
+        while let current = pending.popLast() {
+            guard let folder = kept[current], folder.kind == .folder else { continue }
+            for child in folder.children where result.insert(child).inserted {
+                pending.append(child)
+            }
+        }
+        return result
     }
 
     /// Rename: re-upload the kept bookmark with only `title` changed.
@@ -628,5 +835,28 @@ enum ZenBookmarksWriter {
             if kept[record.id] == nil { kept[record.id] = record }
         }
         return kept
+    }
+}
+
+/// How the app decides two addresses are the same bookmark: exact, except a
+/// bare origin matches with or without its trailing slash
+/// (`https://www.wikipedia.org` is `https://www.wikipedia.org/`). The Sync
+/// write rules (SPEC §7.6) still compare `bmkUri` exactly.
+///
+/// Android port: `BookmarkUrl` in `sync/ZenBookmarks.kt`.
+enum BookmarkURL {
+    static func same(_ a: String?, _ b: String?) -> Bool {
+        guard let a, let b else { return false }
+        return a == b || key(a) == key(b)
+    }
+
+    /// The address with a bare origin's trailing slash dropped.
+    static func key(_ url: String) -> String {
+        guard url.hasSuffix("/"),
+              let parts = URLComponents(string: url),
+              parts.host != nil, parts.path == "/",
+              parts.query == nil, parts.fragment == nil
+        else { return url }
+        return String(url.dropLast())
     }
 }

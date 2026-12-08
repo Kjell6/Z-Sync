@@ -46,7 +46,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.data.BookmarkDestination
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.SaveKind
+import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.ui.bookmarks.BookmarkDestinationNames
+import de.kjell.zencompanion.ui.components.BookmarkDestinationPicker
+import de.kjell.zencompanion.ui.components.BookmarkDestinationPickerStyle
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.components.Favicon
@@ -104,8 +110,20 @@ fun ShareScreen(
     onSelectDestination: (PinDestination) -> Unit,
     onSelectSaveKind: (SaveKind) -> Unit = {},
     onSave: () -> Unit,
-    /** Bookmarks work signed out too, so this is offered in every state. */
+    /** A bookmark source is on: "Add to Bookmarks" is offered (signed out too). */
+    canBookmark: Boolean = true,
+    /** The sheet shows the bookmark form instead of the pin form. */
+    bookmarkMode: Boolean = false,
+    /** The bookmark form's second button is "Back" (true) or "Cancel". */
+    bookmarkModeCanGoBack: Boolean = false,
+    bookmarkSources: List<BookmarksSource> = emptyList(),
+    bookmarkDestination: BookmarkDestination? = null,
+    bookmarkTrees: Map<BookmarksSource, List<BookmarkNode>> = emptyMap(),
+    /** Switches into the bookmark form. */
     onAddToBookmark: () -> Unit,
+    onSelectBookmarkDestination: (BookmarkDestination) -> Unit = {},
+    onSaveBookmark: () -> Unit = {},
+    onExitBookmarkMode: () -> Unit = {},
     onCancel: () -> Unit,
     /** Send Tab's provider; null hides the third action. */
     sendTabProvider: SendTabProvider? = null,
@@ -115,7 +133,7 @@ fun ShareScreen(
     // Saving a bookmark needs no spaces, only a link that can be bookmarked.
     // The scheme check ignores case, exactly like the share activity that let
     // an `HTTPS://…` share in.
-    val canAddBookmark = url != null && looksLikeHttpUrl(url)
+    val canAddBookmark = canBookmark && url != null && looksLikeHttpUrl(url)
     val view = LocalView.current
     var sendToDeviceOpen by remember { mutableStateOf(false) }
     if (!view.isInEditMode) {
@@ -140,7 +158,23 @@ fun ShareScreen(
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-            when (phase) {
+            val showsBookmarkForm = bookmarkMode && canAddBookmark &&
+                phase != SharePhase.saved && phase != SharePhase.bookmarkSaving
+            if (showsBookmarkForm || (bookmarkMode && phase == SharePhase.bookmarkSaving)) {
+                BookmarkForm(
+                    url = url,
+                    pageTitle = pageTitle,
+                    sources = bookmarkSources,
+                    destination = bookmarkDestination,
+                    trees = bookmarkTrees,
+                    saving = phase == SharePhase.bookmarkSaving,
+                    canGoBack = bookmarkModeCanGoBack,
+                    onSelectDestination = onSelectBookmarkDestination,
+                    onSave = onSaveBookmark,
+                    onBack = onExitBookmarkMode,
+                    onCancel = onCancel,
+                )
+            } else when (phase) {
                 SharePhase.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     ZenLoadingIndicator(color = colors.coral)
                 }
@@ -180,7 +214,9 @@ fun ShareScreen(
                                     R.string.bookmark_saved_title
                                 },
                             ),
-                            detail = headlineTitle(pageTitle, url),
+                            detail = bookmarkDestination?.let {
+                                BookmarkDestinationNames.title(it, bookmarkTrees, showsSource = bookmarkSources.size > 1)
+                            } ?: headlineTitle(pageTitle, url),
                             systemImageRes = R.drawable.ic_checkmark,
                         )
                     } else {
@@ -214,6 +250,7 @@ fun ShareScreen(
                     onSelectDestination = onSelectDestination,
                     onSelectSaveKind = onSelectSaveKind,
                     onSave = onSave,
+                    bookmarkAvailable = canAddBookmark,
                     onAddToBookmark = onAddToBookmark,
                     onSendToDevice = { sendToDeviceOpen = true },
                     onCancel = onCancel,
@@ -329,6 +366,7 @@ private fun Picker(
     saveKind: SaveKind,
     allowsNormalTabs: Boolean,
     sendAvailable: Boolean,
+    bookmarkAvailable: Boolean,
     onSelectDestination: (PinDestination) -> Unit,
     onSelectSaveKind: (SaveKind) -> Unit,
     onSave: () -> Unit,
@@ -345,21 +383,24 @@ private fun Picker(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxSize(),
     ) {
-        // The sheet's own actions, in one menu: a bookmark always, and the
-        // device list only when there is somewhere to send the tab.
+        // The sheet's own actions, in one menu: a bookmark when a source is
+        // on, and the device list only when there is somewhere to send the tab.
         Row(
             horizontalArrangement = Arrangement.End,
             modifier = Modifier
                 .fillMaxWidth()
+                .height(56.dp)
                 .padding(start = 20.dp, end = 20.dp, top = 16.dp),
         ) {
-            ShareActionsButton(
-                bookmarkAvailable = url != null,
-                sendAvailable = sendAvailable && url != null,
-                enabled = !saving,
-                onAddToBookmark = onAddToBookmark,
-                onSendToDevice = onSendToDevice,
-            )
+            if (bookmarkAvailable || (sendAvailable && url != null)) {
+                ShareActionsButton(
+                    bookmarkAvailable = bookmarkAvailable,
+                    sendAvailable = sendAvailable && url != null,
+                    enabled = !saving,
+                    onAddToBookmark = onAddToBookmark,
+                    onSendToDevice = onSendToDevice,
+                )
+            }
         }
 
         Spacer(Modifier.height(20.dp).weight(0.6f))
@@ -478,6 +519,119 @@ private fun Picker(
     }
 }
 
+/**
+ * The sheet's bookmark form: the pin form's layout with the bookmark
+ * destination pill in the space pill's place and "Save Bookmark" in the Pin
+ * button's place. Under it, "Back" returns to the pin form; without one
+ * (signed out, no spaces) it is "Cancel", which closes the sheet.
+ */
+@Composable
+private fun BookmarkForm(
+    url: String?,
+    pageTitle: String,
+    sources: List<BookmarksSource>,
+    destination: BookmarkDestination?,
+    trees: Map<BookmarksSource, List<BookmarkNode>>,
+    saving: Boolean,
+    canGoBack: Boolean,
+    onSelectDestination: (BookmarkDestination) -> Unit,
+    onSave: () -> Unit,
+    onBack: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val colors = LocalZenColors.current
+    val context = LocalContext.current
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        // Same height as the pin form's action row, so nothing jumps.
+        Spacer(Modifier.height(56.dp))
+        Spacer(Modifier.height(20.dp).weight(0.6f))
+
+        Favicon(urlString = url ?: "", size = 72.dp)
+        Spacer(Modifier.height(18.dp))
+
+        Text(
+            text = headlineTitle(pageTitle, url),
+            style = ZenType.rounded(22, FontWeight.SemiBold),
+            color = colors.ink,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 28.dp),
+        )
+
+        url?.let { urlText ->
+            Text(
+                text = urlText,
+                style = ZenType.rounded(14, FontWeight.Normal),
+                color = colors.ink45,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 32.dp).padding(top = 6.dp),
+            )
+        }
+
+        BookmarkDestinationPicker(
+            destination = destination,
+            sources = sources,
+            trees = trees,
+            onSelect = {
+                Haptics.perform(context, Haptics.Kind.SELECTION)
+                onSelectDestination(it)
+            },
+            modifier = Modifier.padding(horizontal = 24.dp).padding(top = 28.dp),
+            style = BookmarkDestinationPickerStyle.ShareCapsule,
+            enabled = !saving,
+        )
+
+        Spacer(Modifier.weight(1f))
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp),
+        ) {
+            Button(
+                onClick = onSave,
+                enabled = url != null && destination != null && !saving,
+                shapes = ButtonDefaults.shapes(shape = Capsule),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.ink,
+                    contentColor = colors.paper,
+                    disabledContainerColor = colors.ink28,
+                    disabledContentColor = colors.paper,
+                ),
+                contentPadding = PaddingValues(vertical = 16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (saving) {
+                    ZenLoadingIndicator(color = colors.paper, modifier = Modifier.size(22.dp))
+                } else {
+                    Text(
+                        text = stringResource(R.string.share_save_bookmark),
+                        style = ZenType.rounded(17, FontWeight.SemiBold),
+                    )
+                }
+            }
+
+            TextButton(
+                onClick = if (canGoBack) onBack else onCancel,
+                enabled = !saving,
+                shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.ink50),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = stringResource(if (canGoBack) R.string.common_back else R.string.common_cancel),
+                    style = ZenType.rounded(16, FontWeight.Medium),
+                )
+            }
+        }
+    }
+}
+
 /** Port of `headlineTitle`: real page title, otherwise the host. */
 internal fun headlineTitle(pageTitle: String, url: String?): String =
     PageTitle.headline(pageTitle, url)
@@ -519,9 +673,9 @@ private fun ShareActionsButton(
             }
         }
         ZenMenu(expanded = open, onDismissRequest = { open = false }) {
-            val count = if (sendAvailable) 2 else 1
-            ZenMenuGroup(index = 0, count = count) {
-                ZenMenuItem(
+            val count = listOf(bookmarkAvailable, sendAvailable).count { it }
+            ZenMenuGroup(index = 0, count = 1) {
+                if (bookmarkAvailable) ZenMenuItem(
                     text = {
                         Text(
                             text = stringResource(R.string.bookmark_add_to),
@@ -534,7 +688,6 @@ private fun ShareActionsButton(
                     },
                     index = 0,
                     count = count,
-                    enabled = bookmarkAvailable,
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Outlined.BookmarkAdd,
@@ -557,7 +710,7 @@ private fun ShareActionsButton(
                             open = false
                             onSendToDevice()
                         },
-                        index = 1,
+                        index = count - 1,
                         count = count,
                         leadingIcon = {
                             Icon(

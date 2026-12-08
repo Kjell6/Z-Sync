@@ -1,24 +1,24 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
-/// The Bookmarks page: the pager's first page, before the first space, and
-/// the same page as a sheet when there is no pager (signed out, no spaces).
+/// A bookmarks page: one per source that is on, before the first space in the
+/// pager, and the same page as a sheet when there is no pager (signed out, no
+/// spaces).
 ///
-/// Layout follows the main app rather than the Essentials grid: a page title
-/// like a space's, plain TabRow-like rows at 20pt insets, and hairline
-/// separators between them.
+/// It reads like a plain native list: a favicon and a title per row, hairline
+/// separators, no card behind the rows. Folders open in place; an open
+/// folder's children sit on a rounded background right under it, like an
+/// inset grouped section, without being indented. A row can be dragged onto a
+/// folder (into it) or between rows (to that spot).
 struct BookmarksPageView: View {
     let scheme: ColorScheme
-    /// Opens a bookmark in the mini-browser, the same way a tab row does.
+    /// The page title: "Bookmarks", or the source's own name when both
+    /// sources have a page.
+    var title: String = String(localized: "bookmarks.title")
     var onOpen: (BookmarkRow) -> Void = { _ in }
-    /// Shown as a sheet: the page gets a Done button and its own background.
     var onClose: (() -> Void)? = nil
-    /// The pager's page draws over the shared blended background; the sheet
-    /// draws the app's own page surface (not bare paper: dark mode shows the
-    /// same neutral the rest of the app's pages use).
     var drawsBackground = false
-    /// The page is the one on screen: Zen refreshes from the network only
-    /// then, like Android's `isActive`. The sheet is always active.
     var isActive = true
 
     @State private var model: BookmarksModel
@@ -28,10 +28,27 @@ struct BookmarksPageView: View {
     @State private var renameDraft = ""
     @State private var isAddingFolder = false
     @State private var folderDraft = ""
+    /// The row being dragged, and where a drop would land right now.
+    @State private var draggedID: String?
+    @State private var dropTarget: DropTarget?
+
+    /// Where a drop lands: into a folder, or before / after a row.
+    struct DropTarget: Equatable {
+        enum Zone: Equatable { case before, into, after }
+        let rowID: String
+        let zone: Zone
+    }
+
+    static let rowHeight: CGFloat = 46
+    /// The side inset of an open folder's background; nested ones step in a
+    /// little each, so the layers stay visible without indenting the text.
+    private static let groupInset: CGFloat = 10
+    private static let nestedStep: CGFloat = 5
 
     init(
         model: BookmarksModel,
         scheme: ColorScheme,
+        title: String = String(localized: "bookmarks.title"),
         onOpen: @escaping (BookmarkRow) -> Void = { _ in },
         onClose: (() -> Void)? = nil,
         drawsBackground: Bool = false,
@@ -39,6 +56,7 @@ struct BookmarksPageView: View {
     ) {
         _model = State(initialValue: model)
         self.scheme = scheme
+        self.title = title
         self.onOpen = onOpen
         self.onClose = onClose
         self.drawsBackground = drawsBackground
@@ -53,7 +71,7 @@ struct BookmarksPageView: View {
                 errorLine(error)
             }
 
-            if model.loading && model.rows.isEmpty {
+            if model.loading && model.tree.isEmpty {
                 ProgressView()
                     .controlSize(.large)
                     .tint(Palette.coral(scheme))
@@ -62,7 +80,7 @@ struct BookmarksPageView: View {
             } else if model.showsEmptyState {
                 emptyState
             } else {
-                rows
+                list
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -72,8 +90,6 @@ struct BookmarksPageView: View {
             }
         }
         .task(id: isActive) { await model.setActive(isActive) }
-        // The page left the screen (pager, sheet dismissed): Zen must not
-        // fetch for it any more.
         .onDisappear { Task { await model.setActive(false) } }
         // A write from the Share Extension lands in another process: coming
         // back to the app reads the file again, if this page is the visible one.
@@ -113,57 +129,31 @@ struct BookmarksPageView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            // The icon occupies the same 28pt leading slot and 12pt gap as a
-            // tab row's favicon, so header and rows share one text column.
-            if model.canGoBack {
-                Button {
-                    model.goBack()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Palette.ink(scheme).opacity(0.7))
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressedButtonStyle())
-                .accessibilityLabel(Text("common.back"))
-            } else {
-                Image(systemName: "bookmark")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Palette.ink(scheme))
-                    .frame(width: 28, height: 28)
-            }
+            Image(systemName: "bookmark")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Palette.ink(scheme))
+                .frame(width: 28, height: 28)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.folderTitle ?? String(localized: "bookmarks.title"))
-                    .zenFont(20, weight: .bold, design: .rounded)
-                    .tracking(-0.3)
-                    .foregroundStyle(Palette.ink(scheme))
-                    .lineLimit(1)
-                if model.folderTitle == nil {
-                    Text(model.sourceCaption)
-                        .zenFont(12, design: .rounded)
-                        .foregroundStyle(Palette.ink(scheme).opacity(0.45))
-                }
-            }
+            Text(title)
+                .zenFont(20, weight: .bold, design: .rounded)
+                .tracking(-0.3)
+                .foregroundStyle(Palette.ink(scheme))
+                .lineLimit(1)
 
             Spacer(minLength: 0)
 
             if model.isLocal {
-                Menu {
-                    Button {
-                        folderDraft = ""
-                        isAddingFolder = true
-                    } label: {
-                        Label(String(localized: "bookmarks.new_folder"), systemImage: "folder.badge.plus")
-                    }
+                Button {
+                    folderDraft = ""
+                    isAddingFolder = true
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: "folder.badge.plus")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Palette.ink(scheme).opacity(0.7))
-                        .frame(width: 28, height: 28)
+                        .frame(width: 32, height: 28)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(PressedButtonStyle())
                 .accessibilityLabel(Text("bookmarks.new_folder"))
             }
 
@@ -183,81 +173,184 @@ struct BookmarksPageView: View {
         .accessibilityElement(children: .contain)
     }
 
-    // MARK: - Rows
+    // MARK: - List
 
-    private var rows: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+    private var list: some View {
+        let rows = model.rows
+        return ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(model.rows) { row in
-                    if row.kind == .separator {
-                        Rectangle()
-                            .fill(Palette.ink(scheme).opacity(0.2))
-                            .frame(height: 1)
-                            .padding(.vertical, 8)
-                            .padding(.horizontal, 20)
-                            .contentShape(Rectangle())
-                            // A separator is a kept record §7.6 allows deleting;
-                            // it has no rename, open or move action.
-                            .contextMenu { menu(for: row) }
-                            .accessibilityElement()
-                            .accessibilityLabel(Text(row.title.isEmpty
-                                ? String(localized: "bookmarks.untitled")
-                                : row.title))
-                    } else {
-                        rowView(row)
-                        if row.id != model.rows.last?.id {
-                            Rectangle()
-                                .fill(Palette.separator(scheme))
-                                .frame(height: 0.5)
-                                .padding(.leading, 60)
-                                .padding(.trailing, 20)
-                        }
-                    }
+                ForEach(Array(rows.enumerated()), id: \.element.id) { offset, row in
+                    let next = offset + 1 < rows.count ? rows[offset + 1] : nil
+                    rowView(row, next: next)
                 }
+                // Room under the last row to drop at the end of the top level.
+                Color.clear
+                    .frame(height: 80)
+                    .contentShape(Rectangle())
+                    .onDrop(of: [UTType.text], delegate: EndDropDelegate(page: self))
             }
             .padding(.top, 4)
             .padding(.bottom, 10)
+            .animation(.spring(response: 0.3, dampingFraction: 0.86), value: model.expanded)
+            .animation(.spring(response: 0.3, dampingFraction: 0.86), value: model.tree)
         }
         .scrollBounceBehavior(.always, axes: .vertical)
         .refreshable { await model.refresh() }
     }
 
-    private func rowView(_ row: BookmarkRow) -> some View {
-        Button {
-            if row.isFolder { model.enter(row) } else { onOpen(row) }
-        } label: {
-            HStack(spacing: 12) {
-                icon(for: row)
-                Text(row.title.isEmpty ? String(localized: "bookmarks.untitled") : row.title)
-                    .zenFont(17, weight: .medium)
-                    .foregroundStyle(Palette.ink(scheme))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if row.isFolder {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Palette.ink(scheme).opacity(0.3))
+    @ViewBuilder
+    private func rowView(_ row: BookmarkRow, next: BookmarkRow?) -> some View {
+        Group {
+            if row.kind == .separator {
+                Rectangle()
+                    .fill(Palette.ink(scheme).opacity(0.2))
+                    .frame(height: 1)
+                    .padding(.horizontal, 20)
+                    .frame(height: 17)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .accessibilityElement()
+                    .accessibilityLabel(Text("bookmarks.separator"))
+            } else {
+                Button {
+                    if row.isFolder {
+                        model.toggle(row)
+                    } else {
+                        onOpen(row)
+                    }
+                } label: {
+                    rowLabel(row, next: next)
+                }
+                .buttonStyle(BookmarkRowPressStyle(scheme: scheme))
+                .accessibilityLabel(Text(displayTitle(row)))
+                .accessibilityHint(Text(row.url ?? ""))
+                .accessibilityAddTraits(row.isFolder && row.isExpanded ? [.isSelected] : [])
+            }
+        }
+        .background(alignment: .center) { groupBackground(row) }
+        .overlay(alignment: .top) { insertionLine(row, zone: .before) }
+        .overlay(alignment: .bottom) { insertionLine(row, zone: .after) }
+        .contextMenu { menu(for: row) }
+        .onDrag {
+            draggedID = row.id
+            return NSItemProvider(object: row.id as NSString)
+        } preview: {
+            dragPreview(row)
+        }
+        .onDrop(of: [UTType.text], delegate: RowDropDelegate(row: row, page: self))
+    }
+
+    private func rowLabel(_ row: BookmarkRow, next: BookmarkRow?) -> some View {
+        let intoTarget = dropTarget == DropTarget(rowID: row.id, zone: .into)
+        return HStack(spacing: 12) {
+            icon(for: row)
+            Text(displayTitle(row))
+                .font(.body)
+                .foregroundStyle(Palette.ink(scheme))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if row.isFolder {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.3))
+                    .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
+            }
+        }
+        .padding(.horizontal, 20)
+        .frame(height: Self.rowHeight)
+        .background {
+            if intoTarget {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Palette.coral(scheme).opacity(0.18))
+                    .padding(.horizontal, Self.groupInset)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            // A hairline under the row, inset to the text column, unless the
+            // next row starts or ends an open folder's background.
+            if showsSeparator(row, next: next) {
+                Rectangle()
+                    .fill(Palette.separator(scheme))
+                    .frame(height: 0.5)
+                    .padding(.leading, 60)
+                    .padding(.trailing, 20)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func showsSeparator(_ row: BookmarkRow, next: BookmarkRow?) -> Bool {
+        guard let next, next.kind != .separator, row.kind != .separator else { return false }
+        if row.isExpanded { return false }
+        return next.groups == row.groups
+    }
+
+    /// One rounded layer per open folder the row sits in. Each layer rounds
+    /// its top on the folder's first child and its bottom on the last.
+    @ViewBuilder
+    private func groupBackground(_ row: BookmarkRow) -> some View {
+        if row.level > 0 {
+            ZStack {
+                ForEach(0..<row.level, id: \.self) { k in
+                    let inset = Self.groupInset + CGFloat(k) * Self.nestedStep
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: row.opensGroup[k] ? 12 : 0,
+                        bottomLeadingRadius: row.closesGroup[k] ? 12 : 0,
+                        bottomTrailingRadius: row.closesGroup[k] ? 12 : 0,
+                        topTrailingRadius: row.opensGroup[k] ? 12 : 0,
+                        style: .continuous
+                    )
+                    .fill(Palette.ink(scheme).opacity(scheme == .dark ? 0.07 : 0.045))
+                    .padding(.horizontal, inset)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 9)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(PressedButtonStyle())
-        .contextMenu { menu(for: row) }
-        .accessibilityLabel(Text(row.title.isEmpty
-            ? String(localized: "bookmarks.untitled")
-            : row.title))
-        .accessibilityHint(Text(row.url ?? ""))
+    }
+
+    @ViewBuilder
+    private func insertionLine(_ row: BookmarkRow, zone: DropTarget.Zone) -> some View {
+        if dropTarget == DropTarget(rowID: row.id, zone: zone) {
+            Capsule()
+                .fill(Palette.coral(scheme))
+                .frame(height: 3)
+                .padding(.leading, 56)
+                .padding(.trailing, 20)
+                .offset(y: zone == .before ? -1.5 : 1.5)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func dragPreview(_ row: BookmarkRow) -> some View {
+        HStack(spacing: 12) {
+            icon(for: row)
+            Text(displayTitle(row))
+                .font(.body)
+                .foregroundStyle(Palette.ink(scheme))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: Self.rowHeight)
+        .background(Palette.background(scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func displayTitle(_ row: BookmarkRow) -> String {
+        if row.kind == .separator { return String(localized: "bookmarks.separator") }
+        if row.title.isEmpty {
+            return String(localized: row.isFolder ? "bookmarks.untitled_folder" : "bookmarks.untitled")
+        }
+        return row.title
     }
 
     @ViewBuilder
     private func icon(for row: BookmarkRow) -> some View {
         if row.isFolder {
-            ZenFolderSidebarIcon(isExpanded: false, scheme: scheme)
+            Image(systemName: row.isExpanded ? "folder.fill" : "folder")
+                .font(.system(size: 19, weight: .regular))
+                .foregroundStyle(Palette.ink(scheme).opacity(0.75))
                 .frame(width: 28, height: 28)
         } else if let url = row.url {
-            Favicon(urlString: url, size: 28)
+            Favicon(urlString: url, size: 24)
+                .frame(width: 28, height: 28)
         } else {
             Image(systemName: "bookmark")
                 .font(.system(size: 15, weight: .semibold))
@@ -266,54 +359,125 @@ struct BookmarksPageView: View {
         }
     }
 
+    // MARK: - Drag and drop
+
+    /// The zone of a row the finger is over: a folder takes the middle half
+    /// as "into"; any row splits the rest into before and after.
+    fileprivate func zone(for row: BookmarkRow, y: CGFloat) -> DropTarget.Zone {
+        let height = row.kind == .separator ? 17 : Self.rowHeight
+        let fraction = y / max(height, 1)
+        if row.isFolder, fraction > 0.25, fraction < 0.75 { return .into }
+        return fraction < 0.5 ? .before : .after
+    }
+
+    /// Where `zone` of `row` puts the dragged entry: its parent and index,
+    /// or nil when nothing can land there.
+    fileprivate func placement(for row: BookmarkRow, zone: DropTarget.Zone) -> (parent: String?, index: Int?)? {
+        guard let dragged = draggedID, dragged != row.id else { return nil }
+        switch zone {
+        case .into:
+            guard row.isFolder, model.canDrop(dragged, into: row.id) else { return nil }
+            return (row.id, nil)
+        case .before, .after:
+            // Dropping right under an open folder's row lands at its top.
+            if zone == .after, row.isExpanded {
+                guard model.canDrop(dragged, into: row.id) else { return nil }
+                return (row.id, 0)
+            }
+            guard model.canDrop(dragged, into: row.parentId) else { return nil }
+            var index = row.index + (zone == .after ? 1 : 0)
+            // The index counts the parent's children once the dragged entry
+            // is out of them.
+            if let current = model.tree.location(of: dragged), current.parent == row.parentId, current.index < index {
+                index -= 1
+            }
+            return (row.parentId, index)
+        }
+    }
+
+    fileprivate func updateTarget(_ target: DropTarget?) {
+        guard dropTarget != target else { return }
+        dropTarget = target
+        if target != nil { UISelectionFeedbackGenerator().selectionChanged() }
+    }
+
+    fileprivate func performDrop(row: BookmarkRow?, zone: DropTarget.Zone) -> Bool {
+        defer {
+            dropTarget = nil
+            draggedID = nil
+        }
+        guard let dragged = draggedID else { return false }
+        if let row {
+            guard let place = placement(for: row, zone: zone) else { return false }
+            Task { await model.move(id: dragged, toParent: place.parent, index: place.index) }
+        } else {
+            guard model.canDrop(dragged, into: nil) else { return false }
+            Task { await model.move(id: dragged, toParent: nil, index: nil) }
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        return true
+    }
+
+    fileprivate func endDragHover() {
+        dropTarget = nil
+    }
+
+    fileprivate var hasDrag: Bool { draggedID != nil }
+
+    fileprivate func canDropAtEnd() -> Bool {
+        guard let dragged = draggedID else { return false }
+        return model.canDrop(dragged, into: nil)
+    }
+
     // MARK: - Menus
 
     @ViewBuilder
     private func menu(for row: BookmarkRow) -> some View {
-        if row.kind != .separator {
-            if !row.isFolder {
+        if row.kind == .bookmark {
+            Button {
+                onOpen(row)
+            } label: {
+                Label(String(localized: "bookmarks.open"), systemImage: "safari")
+            }
+            if let url = row.url {
                 Button {
-                    onOpen(row)
+                    UIPasteboard.general.string = url
                 } label: {
-                    Label(String(localized: "bookmarks.open"), systemImage: "safari")
-                }
-                if let url = row.url {
-                    Button {
-                        UIPasteboard.general.string = url
-                    } label: {
-                        Label(String(localized: "bookmarks.copy_link"), systemImage: "doc.on.doc")
-                    }
+                    Label(String(localized: "bookmarks.copy_link"), systemImage: "doc.on.doc")
                 }
             }
-            // Zen folders are read-only; Zen bookmarks may still be renamed
-            // and deleted. Local folders and bookmarks are fully editable.
-            let editable = row.isFolder ? model.isLocal : true
-            if !row.isRoot && editable {
-                Button {
-                    renameDraft = row.title
-                    renameRow = row
-                } label: {
-                    Label(String(localized: "bookmarks.rename"), systemImage: "pencil")
-                }
+        }
+        if model.canRename(row) {
+            Button {
+                renameDraft = row.title
+                renameRow = row
+            } label: {
+                Label(String(localized: "bookmarks.rename"), systemImage: "pencil")
             }
-            if model.isLocal {
+        }
+        if model.canMove(row) {
+            let destinations = model.moveDestinations(for: row.id)
+            if !destinations.isEmpty {
                 Menu {
-                    ForEach(model.moveDestinations(for: row.id)) { destination in
+                    ForEach(destinations) { destination in
                         Button {
-                            model.move(id: row.id, toParent: destination.id.isEmpty ? nil : destination.id)
+                            Task { await model.move(id: row.id, toParent: destination.folderId) }
                         } label: {
-                            Text(destination.title)
+                            let indent = String(repeating: "\u{2003}", count: destination.depth)
+                            if destination.isCurrent {
+                                Label(indent + destination.title, systemImage: "checkmark")
+                            } else {
+                                Text(indent + destination.title)
+                            }
                         }
+                        .disabled(destination.isCurrent)
                     }
                 } label: {
                     Label(String(localized: "bookmarks.move"), systemImage: "folder")
                 }
             }
         }
-        // §7.6 rule 6: a kept bookmark or separator may be deleted; roots and
-        // folders never can.
-        let deletable = !row.isRoot && (row.isFolder ? model.isLocal : true)
-        if deletable {
+        if model.canDelete(row) {
             Button(role: .destructive) {
                 Task { await model.delete(id: row.id) }
             } label: {
@@ -351,14 +515,11 @@ struct BookmarksPageView: View {
     }
 
     private var emptyState: some View {
-        // Inside a folder the top-level copy is wrong: nothing is "yet" about
-        // an empty folder the reader just opened (Android: inFolder).
-        let inFolder = model.folderTitle != nil
-        return VStack(spacing: 8) {
-            Text(inFolder ? "bookmarks.folder_empty_title" : "bookmarks.empty_title")
+        VStack(spacing: 8) {
+            Text("bookmarks.empty_title")
                 .zenFont(17, weight: .semibold, design: .rounded)
                 .foregroundStyle(Palette.ink(scheme))
-            Text(inFolder ? "bookmarks.folder_empty_body" : "bookmarks.empty_body")
+            Text("bookmarks.empty_body")
                 .zenFont(13, design: .rounded)
                 .foregroundStyle(Palette.ink(scheme).opacity(0.5))
                 .multilineTextAlignment(.center)
@@ -368,4 +529,52 @@ struct BookmarksPageView: View {
         .padding(.horizontal, 32)
         .padding(.top, 60)
     }
+}
+
+/// A row's press: a soft highlight across the row, like a list cell.
+private struct BookmarkRowPressStyle: ButtonStyle {
+    let scheme: ColorScheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Palette.ink(scheme).opacity(configuration.isPressed ? 0.06 : 0))
+    }
+}
+
+/// Drops over a row: into a folder, or before / after it.
+private struct RowDropDelegate: DropDelegate {
+    let row: BookmarkRow
+    let page: BookmarksPageView
+
+    func validateDrop(info: DropInfo) -> Bool { page.hasDrag }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let zone = page.zone(for: row, y: info.location.y)
+        if page.placement(for: row, zone: zone) != nil {
+            page.updateTarget(.init(rowID: row.id, zone: zone))
+            return DropProposal(operation: .move)
+        }
+        page.updateTarget(nil)
+        return DropProposal(operation: .forbidden)
+    }
+
+    func dropExited(info: DropInfo) { page.endDragHover() }
+
+    func performDrop(info: DropInfo) -> Bool {
+        page.performDrop(row: row, zone: page.zone(for: row, y: info.location.y))
+    }
+}
+
+/// The space under the last row: the end of the top level.
+private struct EndDropDelegate: DropDelegate {
+    let page: BookmarksPageView
+
+    func validateDrop(info: DropInfo) -> Bool { page.hasDrag }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        page.updateTarget(nil)
+        return DropProposal(operation: page.canDropAtEnd() ? .move : .forbidden)
+    }
+
+    func performDrop(info: DropInfo) -> Bool { page.performDrop(row: nil, zone: .after) }
 }

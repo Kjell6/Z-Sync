@@ -702,7 +702,7 @@ final class BrowserModelTests: XCTestCase {
 
         XCTAssertTrue(model.isShowingBookmarks)
         XCTAssertEqual(model.selectedIndex, 2, "the bookmarks page leaves the space index alone")
-        XCTAssertEqual(model.pagerPosition, BrowserModel.bookmarksPage)
+        XCTAssertEqual(model.pagerPosition, (model.firstBookmarksPage ?? -1))
         XCTAssertEqual(
             prefs.string(PreferenceKeys.lastSpaceId, scope: .appGroup),
             "c",
@@ -716,7 +716,7 @@ final class BrowserModelTests: XCTestCase {
         let model = makeModel(FakeSpacesRepository())
         model.snapshot = snapshot(["a", "b", "c"])
         model.pagerMoved(to: 1)
-        model.pagerMoved(to: BrowserModel.bookmarksPage)
+        model.pagerMoved(to: (model.firstBookmarksPage ?? -1))
 
         model.pagerMoved(to: 1)
 

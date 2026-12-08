@@ -6,16 +6,31 @@ extension Notification.Name {
     static let bookmarksDidChange = Notification.Name("de.kjell.zencompanion.bookmarksDidChange")
 }
 
-/// What the browser's Save tile needs from the active source, with no UI and
-/// no settings of its own. Tests hand in their own, so they never touch the
-/// real bookmark file.
+/// What the browser's Save tile needs from the bookmark sources, with no UI
+/// and no settings of its own. Tests hand in their own, so they never touch
+/// the real bookmark file.
 @MainActor
 protocol BrowserBookmarksProviding {
-    /// Whether the active source already holds this address; never networked.
-    func isBookmarked(url: String) -> Bool
-    func save(url: String, title: String) async throws -> BookmarkSaveResult
+    /// The sources switched on and usable right now, Custom first.
+    func effectiveSources() -> [BookmarksSource]
+    /// Where the page is saved in `source`, if it is; never networked.
+    func destination(of url: String, in source: BookmarksSource) -> BookmarkDestination?
+    /// Where the next save goes.
+    func defaultDestination() -> BookmarkDestination?
+    func save(url: String, title: String, to destination: BookmarkDestination) async throws -> BookmarkSaveResult
     /// False when the source held no such bookmark.
-    func remove(url: String) async throws -> Bool
+    func remove(url: String, from source: BookmarksSource) async throws -> Bool
+    /// Moves the saved page to another place, across sources too.
+    func move(url: String, title: String, from: BookmarkDestination, to: BookmarkDestination) async throws
+    /// A source's tree without the network, for the destination menu.
+    func tree(for source: BookmarksSource) -> [BookmarkNode]
+}
+
+extension BrowserBookmarksProviding {
+    /// Every effective source that holds the page.
+    func sources(holding url: String) -> [BookmarksSource] {
+        effectiveSources().filter { destination(of: url, in: $0) != nil }
+    }
 }
 
 /// The real sources behind `BrowserBookmarksProviding`.
@@ -23,58 +38,131 @@ protocol BrowserBookmarksProviding {
 struct LiveBrowserBookmarks: BrowserBookmarksProviding {
     nonisolated init() {}
 
-    func isBookmarked(url: String) -> Bool { BookmarksSaving.isBookmarked(url: url) }
+    func effectiveSources() -> [BookmarksSource] { BookmarksSaving.effectiveSources() }
 
-    func save(url: String, title: String) async throws -> BookmarkSaveResult {
-        try await BookmarksSaving.save(url: url, title: title)
+    func destination(of url: String, in source: BookmarksSource) -> BookmarkDestination? {
+        BookmarksSaving.destination(of: url, in: source)
     }
 
-    func remove(url: String) async throws -> Bool {
-        try await BookmarksSaving.remove(url: url)
+    func defaultDestination() -> BookmarkDestination? { BookmarksSaving.lastDestination() }
+
+    func save(url: String, title: String, to destination: BookmarkDestination) async throws -> BookmarkSaveResult {
+        try await BookmarksSaving.save(url: url, title: title, to: destination)
+    }
+
+    func remove(url: String, from source: BookmarksSource) async throws -> Bool {
+        try await BookmarksSaving.remove(url: url, from: source)
+    }
+
+    func move(url: String, title: String, from: BookmarkDestination, to: BookmarkDestination) async throws {
+        try await BookmarksSaving.move(url: url, title: title, from: from, to: to)
+    }
+
+    func tree(for source: BookmarksSource) -> [BookmarkNode] {
+        BookmarksSaving.tree(for: source) ?? []
     }
 }
 
-/// One entry point for "save this page as a bookmark": writes to whichever
-/// source the settings choose. Local is the default and always available;
-/// Zen routes through Firefox Sync. The stored choice is read from the App
-/// Group first so the Share Extension sees the same setting.
+/// One entry point for "save this page as a bookmark", for either source:
+/// Custom (the app's own file) or Zen (Firefox Sync). Each source has its own
+/// switch; both, one or none can be on. The switches live in the App Group so
+/// the Share Extension sees the same settings.
 ///
-/// Android port: the bookmarks source switch in `BrowserSettings` and the
-/// equivalent repository call.
+/// Android port: `BookmarksSaving` in `data/BookmarksSaving.kt`.
 enum BookmarksSaving {
-    /// `PreferenceKeys.bookmarksSource` in the app target, which the Share
-    /// Extension does not compile.
-    static let sourceKey = "bookmarksSource"
+    /// The single source choice before the two switches. Read once to seed
+    /// them: a stored `zen` turns Zen on and Custom off.
+    static let legacySourceKey = "bookmarksSource"
+    static let customEnabledKey = "bookmarksCustomEnabled"
+    static let zenEnabledKey = "bookmarksZenEnabled"
+    static let lastDestinationKey = "bookmarksLastDestination"
 
-    /// The source the user actually gets right now: a stored `zen` falls back
-    /// to local while signed out (SPEC §7.6 / design B).
-    static func activeSource() -> BookmarksSource {
-        let stored: BookmarksSource
-        if let raw = AppGroup.defaults.string(forKey: sourceKey), let value = BookmarksSource(rawValue: raw) {
-            stored = value
-        } else if let raw = UserDefaults.standard.string(forKey: sourceKey),
-                  let value = BookmarksSource(rawValue: raw) {
-            stored = value
-        } else {
-            stored = .local
-        }
-        return BookmarksSource.effective(
-            stored: stored,
-            isSignedIn: AccountStore.isSignedIn,
-            isDemo: AccountStore.isDemo
-        )
+    private static func storedBool(_ key: String) -> Bool? {
+        if AppGroup.defaults.object(forKey: key) != nil { return AppGroup.defaults.bool(forKey: key) }
+        if UserDefaults.standard.object(forKey: key) != nil { return UserDefaults.standard.bool(forKey: key) }
+        return nil
     }
 
-    /// Saves a page to the active source. `.alreadySaved` means the address
-    /// was already there and nothing was written. Throws when the write or a
-    /// local file write failed, so no caller reports a save that did not land.
-    static func save(url: String, title: String) async throws -> BookmarkSaveResult {
-        let source = activeSource()
-        let result = try await saveWithoutNotifying(url: url, title: title, source: source)
+    private static var legacyZen: Bool {
+        let raw = AppGroup.defaults.string(forKey: legacySourceKey)
+            ?? UserDefaults.standard.string(forKey: legacySourceKey)
+        return raw == BookmarksSource.zen.rawValue
+    }
+
+    /// The switch as stored, before the account is looked at. Custom is on
+    /// and Zen off by default; a phone that used the old single choice keeps
+    /// what it had.
+    static func isEnabled(_ source: BookmarksSource) -> Bool {
+        switch source {
+        case .local: return storedBool(customEnabledKey) ?? !legacyZen
+        case .zen: return storedBool(zenEnabledKey) ?? legacyZen
+        }
+    }
+
+    static func setEnabled(_ source: BookmarksSource, _ enabled: Bool) {
+        let key = source == .local ? customEnabledKey : zenEnabledKey
+        AppGroup.defaults.set(enabled, forKey: key)
+        UserDefaults.standard.set(enabled, forKey: key)
+        notifyChanged()
+    }
+
+    /// The sources switched on and usable now, Custom first. Zen needs an
+    /// account (or demo mode).
+    static func effectiveSources() -> [BookmarksSource] {
+        BookmarksSource.allCases.filter {
+            BookmarksSource.isEffective(
+                $0,
+                enabled: isEnabled($0),
+                isSignedIn: AccountStore.isSignedIn,
+                isDemo: AccountStore.isDemo
+            )
+        }
+    }
+
+    /// Where the next save goes: the last place used, while its source is
+    /// still on and its folder still there; otherwise the first effective
+    /// source's root. Nil when no source is on.
+    static func lastDestination() -> BookmarkDestination? {
+        let sources = effectiveSources()
+        guard let first = sources.first else { return nil }
+        if let raw = AppGroup.defaults.string(forKey: lastDestinationKey),
+           let stored = BookmarkDestination(storageValue: raw),
+           sources.contains(stored.source) {
+            if let folderId = stored.folderId {
+                if tree(for: stored.source)?.contains(where: { $0.node(withID: folderId)?.kind == .folder }) == true {
+                    return stored
+                }
+                return BookmarkDestination(source: stored.source)
+            }
+            return stored
+        }
+        return BookmarkDestination(source: first)
+    }
+
+    static func rememberDestination(_ destination: BookmarkDestination) {
+        AppGroup.defaults.set(destination.storageValue, forKey: lastDestinationKey)
+    }
+
+    /// The tree a source shows without touching the network: the Custom file,
+    /// or the cached Zen tree. Nil when Zen has nothing cached yet.
+    static func tree(for source: BookmarksSource) -> [BookmarkNode]? {
+        switch source {
+        case .local: return LocalBookmarksStore.shared.tree()
+        case .zen: return BookmarksSyncService.cachedTree()
+        }
+    }
+
+    /// Saves a page to `destination` and remembers it as the next default.
+    /// `.alreadySaved` means the address was already in that source and
+    /// nothing was written. Throws when the write failed, so no caller
+    /// reports a save that did not land.
+    static func save(url: String, title: String, to destination: BookmarkDestination) async throws -> BookmarkSaveResult {
+        let result = try await saveWithoutNotifying(url: url, title: title, destination: destination)
+        rememberDestination(destination)
         if result == .saved || result == .alreadySaved {
             // `.alreadySaved` refreshes too: the server holds the page but
             // this cache may not, and the Save tile reads the cache.
-            if source == .zen, !runsInShareExtension {
+            if destination.source == .zen, !runsInShareExtension {
                 await refreshZenCache(pending: .saved(url))
             }
             if result == .saved { notifyChanged() }
@@ -82,10 +170,9 @@ enum BookmarksSaving {
         return result
     }
 
-    /// Removes a page from the active source; false when it held no such
-    /// bookmark. Zen can throw (a read-only account, the network), like `save`.
-    static func remove(url: String) async throws -> Bool {
-        let source = activeSource()
+    /// Removes a page from `source`; false when it held no such bookmark. Zen
+    /// can throw (a read-only account, the network), like `save`.
+    static func remove(url: String, from source: BookmarksSource) async throws -> Bool {
         let removed = try await removeWithoutNotifying(url: url, source: source)
         if removed {
             if source == .zen, !runsInShareExtension {
@@ -97,6 +184,38 @@ enum BookmarksSaving {
             notifyChanged()
         }
         return removed
+    }
+
+    /// Moves a saved page to another place. Inside one source it is that
+    /// source's move; across sources the page is saved in the new one first
+    /// and only then removed from the old one, so a failure never loses it.
+    static func move(url: String, title: String, from: BookmarkDestination, to: BookmarkDestination) async throws {
+        guard from != to else { return }
+        rememberDestination(to)
+        if from.source == to.source {
+            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            switch to.source {
+            case .local:
+                guard let item = LocalBookmarksStore.shared.bookmark(forURL: trimmed) else { return }
+                try LocalBookmarksStore.shared.move(id: item.id, toParent: to.folderId)
+            case .zen:
+                let tree = try await zenTree()
+                guard let id = bookmarkID(in: tree, url: trimmed) else { throw BookmarksSyncError.notFound }
+                let parent = tree.location(of: id)?.parent
+                try await BookmarksSyncService.move(id: id, parentid: to.zenParentID, from: parent)
+                if !runsInShareExtension { await refreshZenCache(pending: nil) }
+            }
+            notifyChanged()
+            return
+        }
+        _ = try await save(url: url, title: title, to: to)
+        _ = try await remove(url: url, from: from.source)
+    }
+
+    /// The cached Zen tree, or a fresh read when nothing is cached.
+    private static func zenTree() async throws -> [BookmarkNode] {
+        if let cached = BookmarksSyncService.cachedTree() { return cached }
+        return try await BookmarksSyncService.fetchTree()
     }
 
     /// True inside the Share Extension. There the post-write tree refresh is
@@ -115,7 +234,7 @@ enum BookmarksSaving {
     /// This is the single owner of the post-write refresh: the sync service's
     /// write paths do not fetch the collection themselves.
     static func refresh() async {
-        if activeSource() == .zen { await refreshZenCache(pending: nil) }
+        if effectiveSources().contains(.zen) { await refreshZenCache(pending: nil) }
     }
 
     /// A bookmark write's failure, as the browser toast and the sheet show it.
@@ -223,17 +342,17 @@ enum BookmarksSaving {
     private static func saveWithoutNotifying(
         url: String,
         title: String,
-        source: BookmarksSource
+        destination: BookmarkDestination
     ) async throws -> BookmarkSaveResult {
-        switch source {
+        switch destination.source {
         case .local:
             if LocalBookmarksStore.shared.bookmark(forURL: url) != nil {
                 return .alreadySaved
             }
-            try LocalBookmarksStore.shared.addBookmark(url: url, title: title)
+            try LocalBookmarksStore.shared.addBookmark(url: url, title: title, parentId: destination.folderId)
             return .saved
         case .zen:
-            return try await BookmarksSyncService.add(url: url, title: title)
+            return try await BookmarksSyncService.add(url: url, title: title, parentid: destination.folderId)
         }
     }
 
@@ -311,29 +430,35 @@ enum BookmarksSaving {
     /// The first bookmark node for `url`, its children included.
     private static func bookmarkID(in nodes: [BookmarkNode], url: String) -> String? {
         for node in nodes {
-            if node.kind == .bookmark, node.url == url { return node.id }
+            if node.kind == .bookmark, BookmarkURL.same(node.url, url) { return node.id }
             if let found = bookmarkID(in: node.children, url: url) { return found }
         }
         return nil
     }
 
-    /// Whether the active source already holds this address. The Zen source
-    /// answers from the last cached tree and this process's unconfirmed
-    /// writes; no network is touched.
-    static func isBookmarked(url: String) -> Bool {
-        switch activeSource() {
+    /// Where `source` holds this address, if it does. The Zen source answers
+    /// from the last cached tree and this process's unconfirmed writes; no
+    /// network is touched.
+    static func destination(of url: String, in source: BookmarksSource) -> BookmarkDestination? {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch source {
         case .local:
-            return LocalBookmarksStore.shared.isBookmarked(url: url)
+            guard let item = LocalBookmarksStore.shared.bookmark(forURL: trimmed) else { return nil }
+            return BookmarkDestination(source: .local, folderId: item.parentId)
         case .zen:
-            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
             // A removal whose refresh failed wins over the stale cache: the
             // page is not bookmarked here any more.
-            if isPendingZenRemoval(trimmed) { return false }
+            if isPendingZenRemoval(trimmed) { return nil }
             if let tree = BookmarksSyncService.cachedTree(),
-               tree.contains(where: { $0.containsBookmark(url: trimmed) }) {
-                return true
+               let id = bookmarkID(in: tree, url: trimmed) {
+                return BookmarkDestination(source: .zen, folderId: tree.location(of: id)?.parent)
             }
-            return isPendingZenSave(trimmed)
+            return isPendingZenSave(trimmed) ? BookmarkDestination(source: .zen) : nil
         }
+    }
+
+    /// Whether any effective source holds this address.
+    static func isBookmarked(url: String) -> Bool {
+        effectiveSources().contains { destination(of: url, in: $0) != nil }
     }
 }

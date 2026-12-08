@@ -30,6 +30,19 @@ final class LocalBookmarksStoreTests: XCTestCase {
         XCTAssertEqual(store.children(of: nil).map(\.title), ["A", "B"])
     }
 
+    func testABareOriginMatchesWithOrWithoutItsTrailingSlash() throws {
+        let store = makeStore()
+        let saved = try store.addBookmark(url: "https://www.wikipedia.org", title: "Wikipedia")
+
+        XCTAssertEqual(store.bookmark(forURL: "https://www.wikipedia.org/"), saved)
+        XCTAssertEqual(try store.addBookmark(url: "https://www.wikipedia.org/", title: "Again"), saved)
+        XCTAssertEqual(store.children(of: nil).count, 1)
+        // A path keeps its exact match.
+        XCTAssertNil(store.bookmark(forURL: "https://www.wikipedia.org/wiki/"))
+        XCTAssertFalse(BookmarkURL.same("https://a.example/x", "https://a.example/x/"))
+        XCTAssertFalse(BookmarkURL.same("https://a.example/?q=1", "https://a.example?q=1"))
+    }
+
     func testAnEmptyTitleBecomesTheAddressHost() throws {
         let store = makeStore()
         let item = try store.addBookmark(url: "https://www.example.com/page", title: "   ")
@@ -258,50 +271,82 @@ final class LocalBookmarksStoreTests: XCTestCase {
         XCTAssertFalse(store.isBookmarked(url: "https://b.example"))
     }
 
-    // MARK: - Source setting
+    // MARK: - Moving with an index
 
-    func testZenIsTheEffectiveSourceOnlyWithAnAccount() {
-        XCTAssertEqual(
-            BookmarksSource.effective(stored: .zen, isSignedIn: true, isDemo: false),
-            .zen
-        )
-        XCTAssertEqual(
-            BookmarksSource.effective(stored: .zen, isSignedIn: false, isDemo: false),
-            .local
-        )
-        XCTAssertEqual(
-            BookmarksSource.effective(stored: .zen, isSignedIn: false, isDemo: true),
-            .zen
-        )
-        XCTAssertEqual(
-            BookmarksSource.effective(stored: .local, isSignedIn: true, isDemo: false),
-            .local
-        )
+    func testMoveWithAnIndexPlacesTheEntryAmongItsNewSiblings() throws {
+        let store = makeStore()
+        let folder = try store.addFolder(title: "F", parentId: nil)
+        let a = try store.addBookmark(url: "https://a.example", title: "A", parentId: folder.id)
+        try store.addBookmark(url: "https://b.example", title: "B", parentId: folder.id)
+        let c = try store.addBookmark(url: "https://c.example", title: "C")
+
+        try store.move(id: c.id, toParent: folder.id, index: 1)
+        XCTAssertEqual(store.children(of: folder.id).map(\.title), ["A", "C", "B"])
+
+        try store.move(id: a.id, toParent: folder.id, index: 99)
+        XCTAssertEqual(store.children(of: folder.id).map(\.title), ["C", "B", "A"])
     }
 
-    func testBookmarksSourceIsLocalByDefaultAndPersists() {
+    func testTheTreeMirrorsTheFile() throws {
+        let store = makeStore()
+        let folder = try store.addFolder(title: "F", parentId: nil)
+        try store.addBookmark(url: "https://a.example", title: "A", parentId: folder.id)
+        try store.addBookmark(url: "https://b.example", title: "B")
+
+        let tree = store.tree()
+
+        XCTAssertEqual(tree.map(\.title), ["F", "B"])
+        XCTAssertEqual(tree.first?.children.map(\.title), ["A"])
+        XCTAssertEqual(tree.first?.kind, .folder)
+    }
+
+    // MARK: - Source switches
+
+    func testZenIsEffectiveOnlyWithAnAccount() {
+        XCTAssertTrue(BookmarksSource.isEffective(.zen, enabled: true, isSignedIn: true, isDemo: false))
+        XCTAssertFalse(BookmarksSource.isEffective(.zen, enabled: true, isSignedIn: false, isDemo: false))
+        XCTAssertTrue(BookmarksSource.isEffective(.zen, enabled: true, isSignedIn: false, isDemo: true))
+        XCTAssertFalse(BookmarksSource.isEffective(.zen, enabled: false, isSignedIn: true, isDemo: false))
+        XCTAssertTrue(BookmarksSource.isEffective(.local, enabled: true, isSignedIn: false, isDemo: false))
+    }
+
+    func testCustomIsOnAndZenOffByDefaultAndBothPersist() {
         let preferences = BookmarksTestPreferences()
         let model = makeSettingsModel(preferences)
-        XCTAssertEqual(model.bookmarksSource, .local)
+        XCTAssertTrue(model.bookmarksCustomEnabled)
+        XCTAssertFalse(model.bookmarksZenEnabled)
 
-        model.bookmarksSource = .zen
+        model.bookmarksZenEnabled = true
+        model.bookmarksCustomEnabled = false
 
-        XCTAssertEqual(
-            preferences.string(PreferenceKeys.bookmarksSource, scope: .appGroup),
-            "zen"
-        )
-        XCTAssertEqual(
-            preferences.string(PreferenceKeys.bookmarksSource, scope: .standard),
-            "zen"
-        )
-        XCTAssertEqual(makeSettingsModel(preferences).bookmarksSource, .zen)
+        XCTAssertTrue(preferences.bool(BookmarksSaving.zenEnabledKey, scope: .appGroup))
+        XCTAssertFalse(preferences.bool(BookmarksSaving.customEnabledKey, scope: .appGroup))
+        let reloaded = makeSettingsModel(preferences)
+        XCTAssertTrue(reloaded.bookmarksZenEnabled)
+        XCTAssertFalse(reloaded.bookmarksCustomEnabled)
     }
 
-    func testAStoredBookmarksSourceWinsOverTheDefault() {
+    func testTheOldZenChoiceTurnsZenOnAndCustomOff() {
         let preferences = BookmarksTestPreferences()
         preferences.setString(BookmarksSource.zen.rawValue, PreferenceKeys.bookmarksSource, scope: .appGroup)
 
-        XCTAssertEqual(makeSettingsModel(preferences).bookmarksSource, .zen)
+        let model = makeSettingsModel(preferences)
+
+        XCTAssertTrue(model.bookmarksZenEnabled)
+        XCTAssertFalse(model.bookmarksCustomEnabled)
+    }
+
+    func testDestinationsRoundTripThroughStorage() {
+        let values = [
+            BookmarkDestination(source: .local),
+            BookmarkDestination(source: .local, folderId: "abc"),
+            BookmarkDestination(source: .zen),
+            BookmarkDestination(source: .zen, folderId: "f:1"),
+        ]
+        for value in values {
+            XCTAssertEqual(BookmarkDestination(storageValue: value.storageValue), value)
+        }
+        XCTAssertEqual(BookmarkDestination(source: .zen, folderId: "mobile"), BookmarkDestination(source: .zen))
     }
 
     private func makeSettingsModel(_ preferences: BookmarksTestPreferences) -> SettingsModel {

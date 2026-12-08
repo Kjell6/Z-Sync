@@ -153,7 +153,7 @@ internal fun SettingsEssentialsBody(
                 SettingsSectionLabel(stringResource(R.string.essentials_source))
                 ZenListGroup {
                     SourceRow(
-                        title = stringResource(R.string.essentials_source_custom),
+                        title = stringResource(R.string.app_name),
                         icon = Icons.Outlined.GridView,
                         selected = source == SearchEssentialsSource.CUSTOM,
                         enabled = true,
@@ -175,13 +175,11 @@ internal fun SettingsEssentialsBody(
                     }
                 }
                 Footnote(
-                    stringResource(
-                        when {
-                            !signedIn -> R.string.essentials_source_footer_signed_out
-                            source == SearchEssentialsSource.CUSTOM -> R.string.essentials_source_footer_custom
-                            else -> R.string.essentials_source_footer_zen
-                        },
-                    ),
+                    when {
+                        !signedIn -> stringResource(R.string.essentials_source_footer_signed_out)
+                        source == SearchEssentialsSource.CUSTOM -> stringResource(R.string.essentials_source_footer_custom)
+                        else -> stringResource(R.string.essentials_source_footer_zen, stringResource(R.string.app_name))
+                    },
                 )
             }
         }

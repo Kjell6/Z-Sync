@@ -6,10 +6,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.AccountStore
+import de.kjell.zencompanion.data.BookmarkDestination
 import de.kjell.zencompanion.data.BookmarksSaving
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SnapshotCache
+import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkSaveResult
 import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.SpacesSyncService
@@ -20,6 +23,7 @@ import de.kjell.zencompanion.ui.components.PinDestinationModel
 import de.kjell.zencompanion.util.FriendlyError
 import de.kjell.zencompanion.util.PageTitle
 import de.kjell.zencompanion.util.fetchRemotePageTitle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -54,8 +58,15 @@ interface ShareRepository {
     fun noSpacesErrorText(): String
     /** Global pinned/normal choice for newly saved tabs. */
     fun saveKind(): SaveKind
-    /** Saves [url] as a bookmark in the source the user chose (Zen falls back to local). */
-    suspend fun saveBookmark(url: String, title: String): BookmarkSaveResult
+    /** The bookmark sources switched on and usable now, Custom first. Empty hides bookmarks. */
+    fun bookmarkSources(): List<BookmarksSource> = listOf(BookmarksSource.LOCAL)
+    /** Where the next bookmark goes: the last destination, or the first source's root. */
+    suspend fun defaultBookmarkDestination(): BookmarkDestination? =
+        bookmarkSources().firstOrNull()?.let { BookmarkDestination(it, null) }
+    /** Each source's folder tree, for the destination menu. */
+    suspend fun bookmarkTrees(sources: List<BookmarksSource>): Map<BookmarksSource, List<BookmarkNode>> = emptyMap()
+    /** Saves [url] as a bookmark at [destination]. */
+    suspend fun saveBookmark(url: String, title: String, destination: BookmarkDestination): BookmarkSaveResult
     /** A bookmark write's failure, as the sheet shows it. */
     fun bookmarkErrorText(error: Exception): String =
         if (error is BookmarksReadOnlyException) ZEN_BOOKMARKS_READ_ONLY_MESSAGE else errorText(error)
@@ -81,8 +92,19 @@ internal class AndroidShareRepository(context: Context) : ShareRepository {
         appContext.getString(FriendlyError.messageRes(error))
     override fun noSpacesErrorText(): String = appContext.getString(R.string.share_no_spaces)
     override fun saveKind(): SaveKind = BrowserSettings.getSaveKind(appContext)
-    override suspend fun saveBookmark(url: String, title: String): BookmarkSaveResult =
-        BookmarksSaving.save(appContext, url, title)
+    override fun bookmarkSources(): List<BookmarksSource> = BookmarksSaving.effectiveSources(appContext)
+    override suspend fun defaultBookmarkDestination(): BookmarkDestination? =
+        withContext(Dispatchers.IO) { BookmarksSaving.defaultDestination(appContext) }
+    override suspend fun bookmarkTrees(
+        sources: List<BookmarksSource>,
+    ): Map<BookmarksSource, List<BookmarkNode>> = withContext(Dispatchers.IO) {
+        sources.mapNotNull { source -> BookmarksSaving.tree(appContext, source)?.let { source to it } }.toMap()
+    }
+    override suspend fun saveBookmark(
+        url: String,
+        title: String,
+        destination: BookmarkDestination,
+    ): BookmarkSaveResult = BookmarksSaving.save(appContext, url, title, destination)
     override fun bookmarkErrorText(error: Exception): String =
         if (error is BookmarksReadOnlyException) {
             appContext.getString(R.string.bookmark_zen_read_only)
@@ -128,7 +150,22 @@ class ShareViewModel(
         val bookmarkSaved: Boolean = false,
         /** That bookmark was already there. */
         val bookmarkAlreadySaved: Boolean = false,
+        /** The sheet shows the bookmark form instead of the pin form. */
+        val bookmarkMode: Boolean = false,
+        /** Effective bookmark sources; empty hides "Add to Bookmarks". */
+        val bookmarkSources: List<BookmarksSource> = emptyList(),
+        /** Where "Save Bookmark" writes. */
+        val bookmarkDestination: BookmarkDestination? = null,
+        /** Folder trees for the destination menu. */
+        val bookmarkTrees: Map<BookmarksSource, List<BookmarkNode>> = emptyMap(),
     ) {
+        /** Whether "Add to Bookmarks" is offered at all. */
+        val canBookmark: Boolean get() = bookmarkSources.isNotEmpty()
+
+        /** Bookmark mode's second button: back to the pin form when there is one, else close. */
+        val bookmarkModeCanGoBack: Boolean
+            get() = spaces.isNotEmpty() && phase != SharePhase.signedOut && phase != SharePhase.failed
+
         /** Normal saves always target the space root, so folders are hidden. */
         val hideFolders: Boolean get() = saveKind == SaveKind.NORMAL
 
@@ -146,6 +183,7 @@ class ShareViewModel(
             url = initialUrl,
             pageTitle = initialPageTitle,
             normalTabsCapability = initialCapability,
+            bookmarkSources = repository.bookmarkSources(),
             saveKind = if (initialCapability == ZenSpaces.NormalTabsCapability.ENABLED) {
                 repository.saveKind()
             } else {
@@ -245,10 +283,34 @@ class ShareViewModel(
     }
 
     /**
-     * The sheet's "Add to Bookmarks": no destination and no space involved, so
-     * it works signed out too. The confirmation is the same one a tab save
-     * shows, and it closes the sheet on the same beat.
+     * The sheet's "Add to Bookmarks": switches the sheet into its bookmark
+     * form (favicon, title, destination pill, "Save Bookmark"). Works signed
+     * out too, as long as a bookmark source is on.
      */
+    fun enterBookmarkMode() {
+        val sources = repository.bookmarkSources()
+        if (sources.isEmpty()) return
+        _state.update { it.copy(bookmarkMode = true, bookmarkSources = sources) }
+        viewModelScope.launch {
+            val trees = repository.bookmarkTrees(sources)
+            val destination = _state.value.bookmarkDestination
+                ?.takeIf { it.source in sources }
+                ?: repository.defaultBookmarkDestination()
+            _state.update { it.copy(bookmarkTrees = trees, bookmarkDestination = destination) }
+        }
+    }
+
+    fun selectBookmarkDestination(destination: BookmarkDestination) {
+        _state.update { it.copy(bookmarkDestination = destination) }
+    }
+
+    /** "Back" in the bookmark form: the pin form again. */
+    fun exitBookmarkMode() {
+        if (_state.value.phase == SharePhase.bookmarkSaving) return
+        _state.update { it.copy(bookmarkMode = false) }
+    }
+
+    /** "Save Bookmark": writes to the chosen destination, then closes on the confirmation. */
     fun saveBookmark() {
         viewModelScope.launch { performBookmarkSave() }
     }
@@ -429,8 +491,12 @@ class ShareViewModel(
             return
         }
         val currentUrl = current.url ?: return
+        val destination = current.bookmarkDestination
+            ?: repository.defaultBookmarkDestination()
+            ?: return
         _state.update {
             it.copy(
+                bookmarkDestination = destination,
                 phase = SharePhase.bookmarkSaving,
                 errorText = null,
                 bookmarkSaved = false,
@@ -442,7 +508,9 @@ class ShareViewModel(
         val title = headlineTitle(_state.value.pageTitle, currentUrl)
         try {
             // Leaving the sheet mid-write must not abort it halfway.
-            val result = withContext(NonCancellable) { repository.saveBookmark(currentUrl, title) }
+            val result = withContext(NonCancellable) {
+                repository.saveBookmark(currentUrl, title, destination)
+            }
             _state.update {
                 it.copy(
                     phase = SharePhase.saved,
@@ -461,6 +529,7 @@ class ShareViewModel(
                 it.copy(
                     errorText = repository.bookmarkErrorText(e),
                     phase = SharePhase.failed,
+                    bookmarkMode = false,
                 )
             }
         }

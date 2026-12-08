@@ -117,6 +117,23 @@ class DemoCatalogTests {
         assertNull(demo.bookmark("https://www.weather.gov"))
     }
 
+    @Test
+    fun demoBookmarksAddIntoAFolderAndMove() {
+        val demo = DemoBookmarks()
+        assertEquals(BookmarkSaveResult.SAVED, demo.add("https://folder.example/", "In folder", "demo-folder-reading"))
+        val reading = flattenBookmarks(demo.tree()).first { it.id == "demo-folder-reading" }
+        assertEquals("https://folder.example/", reading.children.last().url)
+
+        // Into the folder at the front, then out again.
+        assertTrue(demo.move("demo-bm-hn", "demo-folder-reading", 0))
+        val moved = flattenBookmarks(demo.tree()).first { it.id == "demo-folder-reading" }
+        assertEquals("demo-bm-hn", moved.children.first().id)
+
+        // A folder never goes into itself, and an unknown target is refused.
+        assertFalse(demo.move("demo-folder-reading", "demo-folder-reading"))
+        assertFalse(demo.move("demo-bm-hn", "missing"))
+    }
+
     private fun flattenBookmarks(nodes: List<BookmarkNode>): List<BookmarkNode> =
         nodes + nodes.flatMap { flattenBookmarks(it.children) }
 }

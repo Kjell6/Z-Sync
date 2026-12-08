@@ -1,5 +1,7 @@
 package de.kjell.zencompanion
 
+import de.kjell.zencompanion.data.BookmarkDestination
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.share.SharePhase
 import de.kjell.zencompanion.share.ShareRepository
@@ -587,6 +589,107 @@ class ShareViewModelTests {
         assertFalse(vm.state.value.bookmarkSaved)
         advanceUntilIdle()
     }
+
+    @Test
+    fun addToBookmarksOpensTheBookmarkFormAtTheRememberedDestination() = runTest(mainDispatcherRule.testDispatcher) {
+        val space = testSpace("s1")
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(space)),
+            fresh = ZenSpaces.ZenSnapshot(listOf(space)),
+        )
+        repository.sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN)
+        repository.lastBookmarkDestination = BookmarkDestination(BookmarksSource.ZEN, "folder-1")
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        assertTrue(vm.state.value.canBookmark)
+        vm.enterBookmarkMode()
+        runCurrent()
+
+        assertTrue(vm.state.value.bookmarkMode)
+        assertTrue("signed in with spaces, the second button is Back", vm.state.value.bookmarkModeCanGoBack)
+        assertEquals(BookmarkDestination(BookmarksSource.ZEN, "folder-1"), vm.state.value.bookmarkDestination)
+
+        val custom = BookmarkDestination(BookmarksSource.LOCAL)
+        vm.selectBookmarkDestination(custom)
+        vm.saveBookmark()
+        runCurrent()
+
+        assertEquals(listOf(custom), repository.bookmarkDestinations)
+        assertEquals(SharePhase.saved, vm.state.value.phase)
+        assertTrue(repository.added.isEmpty())
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun backLeavesTheBookmarkFormForThePinForm() = runTest(mainDispatcherRule.testDispatcher) {
+        val space = testSpace("s1")
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(space)),
+            fresh = ZenSpaces.ZenSnapshot(listOf(space)),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        vm.enterBookmarkMode()
+        runCurrent()
+        vm.exitBookmarkMode()
+
+        assertFalse(vm.state.value.bookmarkMode)
+        assertEquals(SharePhase.pick, vm.state.value.phase)
+        assertTrue(repository.bookmarked.isEmpty())
+    }
+
+    @Test
+    fun signedOutTheBookmarkFormOffersCancelNotBack() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = false,
+            cached = null,
+            fresh = ZenSpaces.ZenSnapshot(emptyList()),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        vm.enterBookmarkMode()
+        runCurrent()
+
+        assertTrue(vm.state.value.bookmarkMode)
+        assertFalse(vm.state.value.bookmarkModeCanGoBack)
+    }
+
+    @Test
+    fun noEffectiveSourceHidesAddToBookmarks() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = false,
+            cached = null,
+            fresh = ZenSpaces.ZenSnapshot(emptyList()),
+        )
+        repository.sources = emptyList()
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        assertFalse(vm.state.value.canBookmark)
+        vm.enterBookmarkMode()
+        assertFalse(vm.state.value.bookmarkMode)
+    }
 }
 
 private fun testSpace(id: String, folderId: String? = null): ZenSpaces.ZenSpace = ZenSpaces.ZenSpace(
@@ -687,10 +790,24 @@ private class FakeShareRepository(
     var bookmarkFailure: Exception? = null
 
     val bookmarked = mutableListOf<Pair<String, String>>()
+    val bookmarkDestinations = mutableListOf<BookmarkDestination>()
+    var sources: List<BookmarksSource> = listOf(BookmarksSource.LOCAL)
+    var lastBookmarkDestination: BookmarkDestination? = null
 
-    override suspend fun saveBookmark(url: String, title: String): BookmarkSaveResult {
+    override fun bookmarkSources(): List<BookmarksSource> = sources
+
+    override suspend fun defaultBookmarkDestination(): BookmarkDestination? =
+        lastBookmarkDestination?.takeIf { it.source in sources }
+            ?: sources.firstOrNull()?.let { BookmarkDestination(it) }
+
+    override suspend fun saveBookmark(
+        url: String,
+        title: String,
+        destination: BookmarkDestination,
+    ): BookmarkSaveResult {
         bookmarkFailure?.let { throw it }
         bookmarked += url to title
+        bookmarkDestinations += destination
         return bookmarkResult
     }
 }

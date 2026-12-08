@@ -410,9 +410,14 @@ object ZenBookmarksWriter {
         id: String = newBookmarkId(),
         now: Long = System.currentTimeMillis(),
         previous: BookmarkPostResult? = null,
+        parentId: String? = null,
     ): BookmarkWritePlan {
         if (!isWritable(metaGlobal)) return BookmarkWritePlan.ReadOnly
         val kept = ZenBookmarksDecoder.kept(collection)
+        // Rule 9: a named folder other than `mobile`.
+        if (!parentId.isNullOrEmpty() && parentId != ZEN_BOOKMARKS_MOBILE) {
+            return planAddToFolder(kept, parentId, bmkUri, title, id, now, previous)
+        }
 
         // Add recovery (rule 4): this client stored the bookmark but the
         // folder was not stored. Complete only what the first POST missed,
@@ -472,6 +477,125 @@ object ZenBookmarksWriter {
             newMobileRecord(id, now)
         }
         return BookmarkWritePlan.Post(listOf(bookmark, mobileRecord))
+    }
+
+    /**
+     * Rule 9: an add into a kept folder other than `mobile`. Recovery follows
+     * rule 4 with that folder, but only `mobile` is ever created.
+     */
+    private fun planAddToFolder(
+        kept: List<ZenBookmarkRecord>,
+        folderId: String,
+        bmkUri: String,
+        title: String,
+        id: String,
+        now: Long,
+        previous: BookmarkPostResult?,
+    ): BookmarkWritePlan {
+        val byId = keptById(kept)
+        val own = byId[id]
+        if (previous != null && id in previous.success && previous.isFailed(folderId) && own != null) {
+            if (own.kind != BookmarkNodeKind.BOOKMARK || own.parentId != folderId) return BookmarkWritePlan.Saved
+            val folder = byId[folderId] ?: return BookmarkWritePlan.NotFound
+            if (folder.kind != BookmarkNodeKind.FOLDER) return BookmarkWritePlan.InvalidTarget
+            if (id in folder.children) return BookmarkWritePlan.Saved
+            return BookmarkWritePlan.Post(listOf(mobileWithChild(folder, id)))
+        }
+
+        if (folderId == ZEN_BOOKMARKS_PLACES) return BookmarkWritePlan.InvalidTarget
+        val folder = byId[folderId] ?: return BookmarkWritePlan.NotFound
+        if (folder.kind != BookmarkNodeKind.FOLDER) return BookmarkWritePlan.InvalidTarget
+
+        if (kept.any { it.kind == BookmarkNodeKind.BOOKMARK && it.url == bmkUri }) {
+            return BookmarkWritePlan.AlreadySaved
+        }
+
+        val bookmark = JSONObject()
+            .put("id", id)
+            .put("type", "bookmark")
+            .put("parentid", folderId)
+            .put("parentName", parentName(folder))
+            .put("title", title)
+            .put("bmkUri", bmkUri)
+            .put("dateAdded", now)
+            .put("tags", JSONArray())
+        return BookmarkWritePlan.Post(listOf(bookmark, mobileWithChild(folder, id)))
+    }
+
+    /**
+     * Rule 10: moves a kept bookmark, separator or folder into a kept folder
+     * at [index] (null is the end). [from] is the parent the caller saw when
+     * it planned the move, so a retry still clears it. A move that changes
+     * nothing is [BookmarkWritePlan.Saved].
+     */
+    fun planMove(
+        collection: List<JSONObject>,
+        metaGlobal: String?,
+        id: String,
+        parentId: String,
+        index: Int? = null,
+        from: String? = null,
+    ): BookmarkWritePlan {
+        if (!isWritable(metaGlobal)) return BookmarkWritePlan.ReadOnly
+        if (id in ZEN_BOOKMARK_ROOT_IDS) return BookmarkWritePlan.InvalidTarget
+        if (parentId == ZEN_BOOKMARKS_PLACES || parentId == id) return BookmarkWritePlan.InvalidTarget
+        val byId = keptById(ZenBookmarksDecoder.kept(collection))
+        val target = byId[id] ?: return BookmarkWritePlan.NotFound
+        val destination = byId[parentId] ?: return BookmarkWritePlan.NotFound
+        if (destination.kind != BookmarkNodeKind.FOLDER) return BookmarkWritePlan.InvalidTarget
+        if (target.kind == BookmarkNodeKind.FOLDER && parentId in descendantIds(id, byId)) {
+            return BookmarkWritePlan.InvalidTarget
+        }
+
+        val writes = mutableListOf<JSONObject>()
+        if (target.parentId != parentId) {
+            writes += JSONObject(target.cleartext.toString())
+                .put("parentid", parentId)
+                .put("parentName", parentName(destination))
+        }
+
+        val sources = listOfNotNull(target.parentId, from)
+            .filter { it != parentId }
+            .distinct()
+        for (sourceId in sources) {
+            val source = byId[sourceId] ?: continue
+            if (source.kind != BookmarkNodeKind.FOLDER || id !in source.children) continue
+            writes += JSONObject(source.cleartext.toString())
+                .put("children", stringArray(source.children.filter { it != id }))
+        }
+
+        val current = destination.children
+        val children = current.filter { it != id }.toMutableList()
+        val position = (index ?: children.size).coerceIn(0, children.size)
+        children.add(position, id)
+        if (children != current) {
+            writes += JSONObject(destination.cleartext.toString()).put("children", stringArray(children))
+        }
+
+        return if (writes.isEmpty()) BookmarkWritePlan.Saved else BookmarkWritePlan.Post(writes)
+    }
+
+    /** The `parentName` a child of [folder] carries: a root's id, otherwise its title (rule 9). */
+    private fun parentName(folder: ZenBookmarkRecord): String =
+        if (folder.id in ZEN_BOOKMARK_ROOT_IDS) folder.id else folder.title
+
+    /** Every id reachable from [id] through kept folders' children, each visited once. */
+    private fun descendantIds(id: String, byId: Map<String, ZenBookmarkRecord>): Set<String> {
+        val result = mutableSetOf<String>()
+        val pending = ArrayDeque(listOf(id))
+        while (pending.isNotEmpty()) {
+            val folder = byId[pending.removeLast()] ?: continue
+            if (folder.kind != BookmarkNodeKind.FOLDER) continue
+            for (child in folder.children) if (result.add(child)) pending.addLast(child)
+        }
+        return result
+    }
+
+    /** The first kept record under each id. */
+    private fun keptById(kept: List<ZenBookmarkRecord>): Map<String, ZenBookmarkRecord> {
+        val byId = LinkedHashMap<String, ZenBookmarkRecord>()
+        for (record in kept) byId.putIfAbsent(record.id, record)
+        return byId
     }
 
     /** The same record with only `title` changed; folders and roots are refused. */
@@ -619,6 +743,27 @@ internal fun decodedDateAdded(raw: Any?): Long? = when (raw) {
 
 /** 2^63: the first double above the signed long range. */
 private const val LONG_LIMIT_AS_DOUBLE = 9_223_372_036_854_775_808.0
+
+/**
+ * Two addresses are the same bookmark: exact, except a bare origin matches
+ * with or without its trailing slash. SPEC §7.6 write rules still compare
+ * `bmkUri` exactly.
+ *
+ * iOS: `BookmarkURL` in `Shared/Sync/ZenBookmarks.swift`.
+ */
+object BookmarkUrl {
+    fun same(a: String?, b: String?): Boolean =
+        a != null && b != null && (a == b || key(a) == key(b))
+
+    /** The address with a bare origin's trailing slash dropped. */
+    fun key(url: String): String {
+        if (!url.endsWith("/")) return url
+        val parts = runCatching { java.net.URI(url) }.getOrNull() ?: return url
+        if (parts.host == null || parts.path != "/") return url
+        if (parts.query != null || parts.fragment != null) return url
+        return url.dropLast(1)
+    }
+}
 
 /** String entries of a raw JSON list, in order; anything else is dropped (SPEC §7.5). */
 private fun stringEntries(array: JSONArray?): List<String> {

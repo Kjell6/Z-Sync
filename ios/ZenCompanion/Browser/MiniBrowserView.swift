@@ -238,6 +238,7 @@ struct MiniBrowserView: View {
               model.pinNotice == nil,
               downloads.tasks.isEmpty,
               !model.showPinBanner,
+              !model.showBookmarkBanner,
               model.pageError == nil,
               model.readerArticle == nil,
               model.dialogs.isEmpty,

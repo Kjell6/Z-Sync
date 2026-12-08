@@ -89,9 +89,23 @@ struct SpacesBrowserView: View {
     /// and the content's tone. A swipe moves it every frame; nothing else here
     /// reads it, so the pages are not rebuilt per frame.
     @State private var swipe = SpaceSwipeState()
-    /// The bookmarks page's state, shared by the pager's leading page and the
-    /// sheet used when there is no pager to put it in.
-    @State private var bookmarks = BookmarksModel()
+    /// One model per bookmarks page: Custom and Zen. The pager shows the
+    /// sources that are on; the sheet used when there is no pager shows the
+    /// first of them.
+    @State private var customBookmarks = BookmarksModel(source: .local)
+    @State private var zenBookmarks = BookmarksModel(source: .zen)
+
+    private func bookmarksModel(for source: BookmarksSource) -> BookmarksModel {
+        source == .local ? customBookmarks : zenBookmarks
+    }
+
+    /// "Bookmarks" while one source has a page; each source's own name once
+    /// both do, so the two pages can be told apart.
+    private func bookmarksTitle(for source: BookmarksSource) -> String {
+        model.bookmarkSources.count > 1
+            ? BookmarkDestinationNames.sourceTitle(source)
+            : String(localized: "bookmarks.title")
+    }
 
     /// A page to open once the content-blocking question is answered.
     private struct PendingPage {
@@ -213,7 +227,8 @@ struct SpacesBrowserView: View {
                 // bookmarks page is that first page now: at it, the swipe
                 // closes the drawer again.
                 .drawerClosePan(drawer) { [model, isSignedIn] in
-                    !isSignedIn || model.snapshot.spaces.isEmpty || model.isShowingBookmarks
+                    !isSignedIn || model.snapshot.spaces.isEmpty
+                        || model.pagerPosition == (model.firstBookmarksPage ?? 0)
                 }
                 .modifier(DrawerBackLayer(drawer: drawer))
 
@@ -268,7 +283,7 @@ struct SpacesBrowserView: View {
                     // page has no place to swipe to, so a quiet row opens it
                     // as a sheet. With a pager the page sits before the first
                     // space and the switcher's leading glyph reaches it.
-                    if !isSignedIn || model.snapshot.spaces.isEmpty {
+                    if (!isSignedIn || model.snapshot.spaces.isEmpty), !model.bookmarkSources.isEmpty {
                         bookmarksRow(scheme: effectiveScheme)
                     }
 
@@ -315,20 +330,24 @@ struct SpacesBrowserView: View {
                             ScrollViewReader { pager in
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyHStack(spacing: 0) {
-                                    // The bookmarks page sits before the first
-                                    // space: swiping right from it finds this.
-                                    BookmarksPageView(
-                                        model: bookmarks,
-                                        scheme: swipe.scheme ?? scheme,
-                                        onOpen: { openBookmark($0) },
-                                        // A write from the browser (or another
-                                        // process) must not read the whole Zen
-                                        // collection for a page nobody sees.
-                                        isActive: model.isShowingBookmarks && drawer.isOpen
-                                    )
-                                    .frame(maxWidth: SpacesLayout.maxWidth)
-                                    .frame(width: width, height: height)
-                                    .id(BrowserModel.bookmarksPage)
+                                    // The bookmarks pages sit before the first
+                                    // space: one per source that is on.
+                                    ForEach(model.bookmarkSources, id: \.self) { source in
+                                        let pageID = model.bookmarksPageID(for: source)
+                                        BookmarksPageView(
+                                            model: bookmarksModel(for: source),
+                                            scheme: swipe.scheme ?? scheme,
+                                            title: bookmarksTitle(for: source),
+                                            onOpen: { openBookmark($0) },
+                                            // A write from the browser (or another
+                                            // process) must not read the whole Zen
+                                            // collection for a page nobody sees.
+                                            isActive: model.bookmarkPage == pageID && drawer.isOpen
+                                        )
+                                        .frame(maxWidth: SpacesLayout.maxWidth)
+                                        .frame(width: width, height: height)
+                                        .id(pageID)
+                                    }
 
                                     ForEach(Array(model.snapshot.spaces.enumerated()), id: \.element.id) { index, space in
                                         let spaceScheme = SpaceBackgroundBlend.tone(of: space, system: scheme)
@@ -413,10 +432,8 @@ struct SpacesBrowserView: View {
                                     spaces: model.snapshot.spaces,
                                     systemScheme: scheme,
                                     darkenDots: scheme == .dark,
-                                    fallback: model.isShowingBookmarks
-                                        ? BrowserModel.bookmarksPage
-                                        : model.selectedIndex,
-                                    leadingPages: 1
+                                    fallback: model.pagerPosition,
+                                    leadingPages: model.bookmarkSources.count
                                 )
                             }
                             // A tone change without a swipe: the system's
@@ -481,10 +498,11 @@ struct SpacesBrowserView: View {
                                 set: { model.pagerMoved(to: $0) }
                             ),
                             scheme: effectiveScheme,
-                            isShowingBookmarks: model.isShowingBookmarks,
-                            onSelectBookmarks: {
+                            bookmarkSources: model.bookmarkSources,
+                            showingBookmarkSource: model.bookmarkSource(forPage: model.pagerPosition),
+                            onSelectBookmarks: { source in
                                 withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                    model.showBookmarks()
+                                    model.pagerMoved(to: model.bookmarksPageID(for: source))
                                 }
                             }
                         )
@@ -580,7 +598,7 @@ struct SpacesBrowserView: View {
                 // page, so the drawer row opens it here. The page keeps its
                 // own title and Done.
                 BookmarksPageView(
-                    model: bookmarks,
+                    model: bookmarksModel(for: model.bookmarkSources.first ?? .local),
                     scheme: scheme,
                     onOpen: { openBookmark($0) },
                     onClose: { activeSheet = nil },
@@ -639,6 +657,17 @@ struct SpacesBrowserView: View {
                   whatsNew.shouldPresent else { return }
             whatsNew.markPresented()
             activeSheet = .whatsNew
+        }
+        // A source switched on or off, or the account changed: the pager's
+        // bookmarks pages follow.
+        .onReceive(NotificationCenter.default.publisher(for: .bookmarksDidChange)) { _ in
+            model.setBookmarkSources(BookmarksSaving.effectiveSources())
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .zenCompanionSignedOut)) { _ in
+            model.setBookmarkSources(BookmarksSaving.effectiveSources())
+        }
+        .onChange(of: isSignedIn) { _, _ in
+            model.setBookmarkSources(BookmarksSaving.effectiveSources())
         }
         .onReceive(NotificationCenter.default.publisher(for: .zenCompanionSnapshotStale)) { _ in
             // A pin inside the browser happens while the browser is up; the

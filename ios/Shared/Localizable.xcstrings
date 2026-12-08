@@ -357,16 +357,6 @@
         }
       }
     },
-    "bookmark.save_to_zen": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save to Zen…"
-          }
-        }
-      }
-    },
     "bookmark.saved": {
       "localizations": {
         "en": {
@@ -437,26 +427,6 @@
         }
       }
     },
-    "bookmarks.folder_empty_body": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bookmarks you save into this folder show up here."
-          }
-        }
-      }
-    },
-    "bookmarks.folder_empty_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Folder Is Empty"
-          }
-        }
-      }
-    },
     "bookmarks.move": {
       "localizations": {
         "en": {
@@ -523,56 +493,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rename"
-          }
-        }
-      }
-    },
-    "bookmarks.source_caption.local": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In This App"
-          }
-        }
-      }
-    },
-    "bookmarks.source_caption.zen": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zen"
-          }
-        }
-      }
-    },
-    "bookmarks.source_footer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zen bookmarks sync with Firefox Sync. App bookmarks stay on this device."
-          }
-        }
-      }
-    },
-    "bookmarks.source_option.local": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In This App"
-          }
-        }
-      }
-    },
-    "bookmarks.source_option.zen": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zen (Firefox Sync)"
           }
         }
       }
@@ -1932,22 +1852,12 @@
         }
       }
     },
-    "essentials.source.custom": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Custom"
-          }
-        }
-      }
-    },
     "essentials.source.footer_custom": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Custom essentials are the ones you pick yourself. They stay on this phone. Tap + above, or open a page's menu, tap Save and choose Add to Essentials. Long-press a tile to rename, move or remove it."
+            "value": "These are the essentials you pick yourself. They stay on this phone. Tap + above, or open a page's menu, tap Save and choose Add to Essentials. Long-press a tile to rename, move or remove it."
           }
         }
       }
@@ -1957,17 +1867,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Custom essentials are the ones you pick yourself. They stay on this phone. Tap + above, or open a page's menu, tap Save and choose Add to Essentials. Sign in to Zen Sync to show your Zen essentials instead."
-          }
-        }
-      }
-    },
-    "essentials.source.footer_zen": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shows the essentials from your Zen sidebar. Pick Custom to choose your own instead."
+            "value": "These are the essentials you pick yourself. They stay on this phone. Tap + above, or open a page's menu, tap Save and choose Add to Essentials. Sign in to Zen Sync to show your Zen essentials instead."
           }
         }
       }
@@ -4541,6 +4441,136 @@
           "stringUnit": {
             "state": "translated",
             "value": "Made by Kjell Behrens"
+          }
+        }
+      }
+    },
+    "bookmark.save_button": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Bookmark"
+          }
+        }
+      }
+    },
+    "bookmarks.app_title %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Bookmarks"
+          }
+        }
+      }
+    },
+    "bookmarks.custom_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kept on this phone"
+          }
+        }
+      }
+    },
+    "bookmarks.destination": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bookmark destination"
+          }
+        }
+      }
+    },
+    "bookmarks.separator": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Separator"
+          }
+        }
+      }
+    },
+    "bookmarks.sources_footer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each bookmark source you turn on gets its own page before your first space."
+          }
+        }
+      }
+    },
+    "bookmarks.untitled_folder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Untitled Folder"
+          }
+        }
+      }
+    },
+    "bookmarks.zen_short": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zen"
+          }
+        }
+      }
+    },
+    "bookmarks.zen_signed_out": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to Zen Sync to use Zen bookmarks."
+          }
+        }
+      }
+    },
+    "bookmarks.zen_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synced with Zen through Firefox Sync"
+          }
+        }
+      }
+    },
+    "bookmarks.zen_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zen Bookmarks"
+          }
+        }
+      }
+    },
+    "essentials.source.footer_zen %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows the essentials from your Zen sidebar. Pick %@ to choose your own instead."
+          }
+        }
+      }
+    },
+    "settings.saved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved"
           }
         }
       }

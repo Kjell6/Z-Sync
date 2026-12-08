@@ -8,6 +8,8 @@ enum BookmarksSyncError: LocalizedError, Equatable {
     case readOnly
     case notFound
     case notDeletable
+    /// A move the contract refuses: a root, or a folder into itself.
+    case notMovable
     /// A URL-based removal found the record under another address: nothing
     /// was deleted (SPEC §7.6 rule 6).
     case changed
@@ -27,6 +29,7 @@ enum BookmarksSyncError: LocalizedError, Equatable {
         case .readOnly: "Zen bookmarks are read-only for this account."
         case .notFound: "That bookmark is no longer there."
         case .notDeletable: "That item cannot be deleted."
+        case .notMovable: "That item cannot be moved there."
         case .changed: "That bookmark has changed since it was read."
         case .restored: "That bookmark was restored on another device."
         case .mobileOccupied: "The Mobile Bookmarks folder is in an unexpected state."
@@ -114,6 +117,15 @@ enum BookmarksSyncService {
     /// The tree from the last successful read or write, or nil when none is
     /// cached yet (or the cache is from another schema).
     static func cachedTree() -> [BookmarkNode]? {
+        // Demo mode never fetches, so its tree is the cache: the Save tile and
+        // the destination menus see the demo folders from the first launch.
+        if AccountStore.isDemo { return demoTree() }
+        return readCacheFile()
+    }
+
+    /// The tree on disk, without the demo shortcut (the demo tree seeds
+    /// itself from here).
+    private static func readCacheFile() -> [BookmarkNode]? {
         cacheLock.lock()
         defer { cacheLock.unlock() }
         guard let data = try? Data(contentsOf: cacheURL),
@@ -195,14 +207,16 @@ enum BookmarksSyncService {
 
     // MARK: - Writing
 
-    static func add(url: String, title: String) async throws -> BookmarkSaveResult {
+    /// `parentid` nil (or `mobile`) saves into Mobile Bookmarks; any other
+    /// kept folder is §7.6 rule 9.
+    static func add(url: String, title: String, parentid: String? = nil) async throws -> BookmarkSaveResult {
         let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        if AccountStore.isDemo { return demoAdd(url: trimmedURL, title: title) }
+        if AccountStore.isDemo { return demoAdd(url: trimmedURL, title: title, parentid: parentid) }
         // Not `withClient`: a 401 must renew the credentials for the rejected
         // request, not restart the edit (a new id would lose the partial POST
         // result the recovery rules need, §7.6 rule 4).
         return try await AccountStore.withClientWithoutRestart { client in
-            try await add(client: client, url: trimmedURL, title: title)
+            try await add(client: client, url: trimmedURL, title: title, parentid: parentid)
         }
     }
 
@@ -210,6 +224,7 @@ enum BookmarksSyncService {
         client: SyncClient,
         url: String,
         title: String,
+        parentid: String? = nil,
         renewal: @escaping (SyncClient) async throws -> SyncClient = BookmarkEditSession.renewCredentials
     ) async throws -> BookmarkSaveResult {
         let bmkUri = url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -231,6 +246,7 @@ enum BookmarksSyncService {
                 bmkUri: bmkUri,
                 title: title,
                 dateAdded: now,
+                parentid: parentid,
                 previous: previous
             )
 
@@ -264,6 +280,63 @@ enum BookmarksSyncService {
                     if attempt == 1 { throw SyncError.conflict }
                 case .partial(let response):
                     previous = response
+                    if attempt == 1 { throw SyncError.conflict }
+                }
+            }
+        }
+        throw SyncError.conflict
+    }
+
+    /// Moves a bookmark, separator or non-root folder into `parentid` at
+    /// `index` (nil is the end), §7.6 rule 10. `from` is the parent the
+    /// caller saw, so a retry still clears it.
+    static func move(id: String, parentid: String, index: Int? = nil, from: String? = nil) async throws {
+        if AccountStore.isDemo {
+            demoMove(id: id, parentid: parentid, index: index)
+            return
+        }
+        try await AccountStore.withClientWithoutRestart { client in
+            try await move(client: client, id: id, parentid: parentid, index: index, from: from)
+        }
+    }
+
+    static func move(
+        client: SyncClient,
+        id: String,
+        parentid: String,
+        index: Int?,
+        from: String?,
+        renewal: @escaping (SyncClient) async throws -> SyncClient = BookmarkEditSession.renewCredentials
+    ) async throws {
+        var session = BookmarkEditSession(client: client, renew: renewal)
+        for attempt in 0..<2 {
+            let read = try await planningRead(&session)
+            switch ZenBookmarksWriter.planMove(
+                collection: read.cleartexts,
+                metaGlobal: read.meta,
+                id: id,
+                parentid: parentid,
+                index: index,
+                from: from
+            ) {
+            case .readOnly:
+                throw BookmarksSyncError.readOnly
+            case .notFound:
+                throw BookmarksSyncError.notFound
+            case .invalidTarget, .changed, .restored, .mobileOccupied:
+                throw BookmarksSyncError.notMovable
+            case .alreadySaved, .nothingToDo:
+                return
+            case .post(let objects):
+                let result = try await session.run {
+                    try await post(objects, client: $0, ifUnmodifiedSince: read.lastModified)
+                }
+                switch result {
+                case .applied:
+                    return
+                case .conflict, .partial:
+                    // The next read re-plans the same move; `from` keeps the
+                    // original parent in view (§7.6 rule 10).
                     if attempt == 1 { throw SyncError.conflict }
                 }
             }
@@ -507,7 +580,7 @@ enum BookmarksSyncService {
         // (`cachedTree`) and a page's first read agree with the list. A real
         // account's cache cannot leak in here: signing out drops it (see
         // `LiveSessionSigningOut.endAccount`).
-        let seeded = cachedTree() ?? DemoCatalog.bookmarks
+        let seeded = readCacheFile() ?? DemoCatalog.bookmarks
         demoTreeStorage = seeded
         return seeded
     }
@@ -515,7 +588,7 @@ enum BookmarksSyncService {
     private static func updateDemoTree(_ change: (inout [BookmarkNode]) -> Void) {
         demoLock.lock()
         defer { demoLock.unlock() }
-        var tree = demoTreeStorage ?? cachedTree() ?? DemoCatalog.bookmarks
+        var tree = demoTreeStorage ?? readCacheFile() ?? DemoCatalog.bookmarks
         change(&tree)
         demoTreeStorage = tree
         // One store, not two: without this the app's next read (the browser's
@@ -524,7 +597,7 @@ enum BookmarksSyncService {
         cache(tree)
     }
 
-    private static func demoAdd(url: String, title: String) -> BookmarkSaveResult {
+    private static func demoAdd(url: String, title: String, parentid: String?) -> BookmarkSaveResult {
         if demoTree().contains(where: { $0.containsBookmark(url: url) }) {
             return .alreadySaved
         }
@@ -534,12 +607,19 @@ enum BookmarksSyncService {
             title: title,
             url: url
         )
+        let target = (parentid?.isEmpty ?? true) ? "mobile" : parentid!
         updateDemoTree { tree in
-            tree = tree.map { root in
+            tree = tree.inserting(bookmark, into: target, at: nil) ?? tree.map { root in
                 root.id == "mobile" ? root.appendingChild(bookmark) : root
             }
         }
         return .saved
+    }
+
+    private static func demoMove(id: String, parentid: String, index: Int?) {
+        updateDemoTree { tree in
+            tree = tree.moving(id, into: parentid, at: index) ?? tree
+        }
     }
 
     private static func demoRename(id: String, title: String) {

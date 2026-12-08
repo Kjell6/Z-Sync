@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
@@ -112,7 +113,6 @@ internal fun SettingsSectionLabel(text: String) {
 @Composable
 internal fun SettingsBrowserSection(
     onOpenSearch: () -> Unit,
-    onOpenEssentials: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenGlobal: () -> Unit,
 ) {
@@ -129,11 +129,6 @@ internal fun SettingsBrowserSection(
                 title = stringResource(R.string.settings_search_engine),
                 icon = Icons.Outlined.Search,
                 onClick = onOpenSearch,
-            )
-            SettingsNavRow(
-                title = stringResource(R.string.essentials_title),
-                icon = Icons.Outlined.GridView,
-                onClick = onOpenEssentials,
             )
             SettingsNavRow(
                 title = stringResource(R.string.settings_global_site_settings),
@@ -712,75 +707,77 @@ internal fun SettingsEssentialsColumnsRow(
 }
 
 /**
- * "Bookmarks": where the list comes from. The app's own bookmarks are always
- * there; Zen needs an account, so that choice is disabled signed out.
- *
- * The footer belongs to the block, not to the sheet around it: the menu is
- * anchored under it, so opening the picker never hides the explanation.
+ * "Saved": what the app keeps for later. Each row opens its own page.
  */
 @Composable
-internal fun SettingsBookmarksSourceRow(
-    source: BookmarksSource,
-    signedIn: Boolean,
-    footer: String,
-    onSetBookmarksSource: (BookmarksSource) -> Unit,
+internal fun SettingsSavedSection(
+    onOpenEssentials: () -> Unit,
+    onOpenBookmarks: () -> Unit,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
-    // Signed out the stored choice is ignored: the list shown is this app's.
-    val displayed = BookmarksSource.effective(source, isSignedIn = signedIn, isDemo = false)
-    // A short list, but it still keeps the row as its anchor instead of
-    // centring itself in the window.
-    val positionProvider = rememberAnchoredMenuPositionProvider()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsSectionLabel(stringResource(R.string.settings_saved_section))
 
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Column {
-            // The card, then its explanation outside it — the Settings page's
-            // own footer look, not a line on the white block.
-            ZenListGroup(modifier = Modifier.fillMaxWidth()) {
-                SettingsMenuRow(
-                    title = stringResource(R.string.settings_bookmarks),
-                    value = stringResource(displayed.labelRes()),
-                    icon = Icons.Outlined.BookmarkBorder,
-                    onClick = { menuExpanded = true },
-                )
-            }
-            Text(
-                text = footer,
-                style = ZenType.rounded(12, FontWeight.Normal),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp),
+        ZenListGroup {
+            SettingsNavRow(
+                title = stringResource(R.string.essentials_title),
+                icon = Icons.Outlined.GridView,
+                onClick = onOpenEssentials,
             )
-        }
-        Box(modifier = Modifier.align(Alignment.BottomEnd)) {
-            ZenMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                positionProvider = positionProvider,
-            ) {
-                ZenMenuGroup(index = 0, count = 1) {
-                    BookmarksSource.entries.forEachIndexed { index, option ->
-                        ZenSelectableMenuItem(
-                            selected = option == displayed,
-                            onClick = {
-                                onSetBookmarksSource(option)
-                                menuExpanded = false
-                            },
-                            text = { Text(stringResource(option.labelRes())) },
-                            index = index,
-                            count = BookmarksSource.entries.size,
-                            enabled = option == BookmarksSource.LOCAL || signedIn,
-                            selectedLeadingIcon = { ZenMenuCheck() },
-                        )
-                    }
-                }
-            }
+            SettingsNavRow(
+                title = stringResource(R.string.settings_bookmarks),
+                icon = Icons.Outlined.BookmarkBorder,
+                onClick = onOpenBookmarks,
+            )
         }
     }
 }
 
-private fun BookmarksSource.labelRes(): Int = when (this) {
-    BookmarksSource.LOCAL -> R.string.settings_bookmarks_local
-    BookmarksSource.ZEN -> R.string.settings_bookmarks_zen
+/**
+ * The Bookmarks page: one switch per source. The first is the app's own list,
+ * named after the app itself; Zen needs an account, so its switch is
+ * off-limits signed out. Each source
+ * that is on gets its own page before the first space.
+ */
+@Composable
+internal fun SettingsBookmarksBody(
+    preferences: PreferencesState,
+    /** Signed in or in demo: Zen bookmarks can be read. */
+    signedIn: Boolean,
+    onSetEnabled: (BookmarksSource, Boolean) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ZenListGroup {
+            ZenSwitchListItem(
+                headline = stringResource(R.string.bookmarks_app_title, stringResource(R.string.app_name)),
+                supportingText = stringResource(R.string.settings_bookmarks_custom_detail),
+                icon = Icons.Outlined.BookmarkBorder,
+                checked = preferences.bookmarksCustomEnabled,
+                onCheckedChange = { onSetEnabled(BookmarksSource.LOCAL, it) },
+            )
+            ZenSwitchListItem(
+                headline = stringResource(R.string.settings_bookmarks_zen),
+                supportingText = stringResource(R.string.settings_bookmarks_zen_detail),
+                icon = Icons.Outlined.CollectionsBookmark,
+                checked = preferences.bookmarksZenEnabled && signedIn,
+                enabled = signedIn,
+                onCheckedChange = { onSetEnabled(BookmarksSource.ZEN, it) },
+            )
+        }
+        if (!signedIn) {
+            SettingsFootnote(stringResource(R.string.settings_bookmarks_zen_signed_out))
+        }
+        SettingsFootnote(stringResource(R.string.settings_bookmarks_footer))
+    }
+}
+
+@Composable
+private fun SettingsFootnote(text: String) {
+    Text(
+        text = text,
+        style = ZenType.rounded(12, FontWeight.Normal),
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        modifier = Modifier.padding(horizontal = 4.dp),
+    )
 }
 
 /**

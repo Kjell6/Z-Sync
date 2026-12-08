@@ -67,12 +67,13 @@ data class BrowserState(
     val snapshot: ZenSpaces.ZenSnapshot = ZenSpaces.ZenSnapshot.empty,
     val selectedIndex: Int = 0,
     /**
-     * The bookmarks page (page 0 of the pager, before the first space) is
-     * showing. [selectedIndex] keeps meaning "space" either way, so it is
-     * never touched while bookmarks are up. Never persisted: a launch restores
-     * the last space.
+     * The bookmarks page showing, as its index among the bookmark pages that
+     * sit before space 0 (Custom, then Zen); null while a space shows.
+     * [selectedIndex] keeps meaning "space" either way, so it is never
+     * touched while bookmarks are up. Never persisted: a launch restores the
+     * last space.
      */
-    val showingBookmarks: Boolean = false,
+    val bookmarksPage: Int? = null,
     val loading: Boolean = false,
     val loadErrorRes: Int? = null,
     val zeroSpaces: Boolean = false,
@@ -80,6 +81,9 @@ data class BrowserState(
     /** Reason a delete just failed, shown briefly in the status line. */
     @StringRes val deleteErrorRes: Int? = null,
 ) {
+    /** A bookmarks page is showing, not a space. */
+    val showingBookmarks: Boolean get() = bookmarksPage != null
+
     /**
      * Setup card while spaces synced but nothing in them: pinned/normal tabs
      * and essentials only sync when Zen's "Sync your sidebar across devices"
@@ -195,8 +199,10 @@ data class PreferencesState(
     val essentialsColumns: EssentialsColumns = EssentialsColumns.AUTOMATIC,
     /** Pinned (default) or normal tab for tabs saved from share/mini browser. */
     val saveKind: SaveKind = SaveKind.PINNED,
-    /** Where bookmarks come from: this app (default) or Zen via Firefox Sync. */
-    val bookmarksSource: BookmarksSource = BookmarksSource.LOCAL,
+    /** The app's own bookmarks are on: their page sits before the first space. */
+    val bookmarksCustomEnabled: Boolean = true,
+    /** Zen (Firefox Sync) bookmarks are on; effective only with an account or demo. */
+    val bookmarksZenEnabled: Boolean = false,
     /** What a cold start opens: the tab switcher (default), search, last tab or spaces. */
     val launchDestination: LaunchDestination = LaunchDestination.TABS,
     /** The spaces open over the whole width, with a handle at the start edge to go back. */
@@ -232,7 +238,7 @@ interface PreferencesRepository {
     fun setOpenSpaceLinksExternally(enabled: Boolean)
     fun setEssentialsColumns(columns: EssentialsColumns)
     fun setSaveKind(kind: SaveKind)
-    fun setBookmarksSource(source: BookmarksSource)
+    fun setBookmarkSourceEnabled(source: BookmarksSource, enabled: Boolean)
     fun setLaunchDestination(destination: LaunchDestination)
     fun setSpacesFullScreen(enabled: Boolean)
     fun setPeekSpaceTabs(enabled: Boolean)
@@ -262,7 +268,8 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         openSpaceLinksExternally = BrowserSettings.getOpenSpaceLinksExternally(context),
         essentialsColumns = BrowserSettings.getEssentialsColumns(context),
         saveKind = BrowserSettings.getSaveKind(context),
-        bookmarksSource = BrowserSettings.getBookmarksSource(context),
+        bookmarksCustomEnabled = BrowserSettings.getBookmarkSourceSwitches(context).customEnabled,
+        bookmarksZenEnabled = BrowserSettings.getBookmarkSourceSwitches(context).zenEnabled,
         launchDestination = BrowserSettings.getLaunchDestination(context),
         spacesFullScreen = BrowserSettings.getSpacesFullScreen(context),
         peekSpaceTabs = BrowserSettings.getPeekSpaceTabs(context),
@@ -289,8 +296,8 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
 
     override fun setSaveKind(kind: SaveKind) = BrowserSettings.setSaveKind(context, kind)
 
-    override fun setBookmarksSource(source: BookmarksSource) =
-        BrowserSettings.setBookmarksSource(context, source)
+    override fun setBookmarkSourceEnabled(source: BookmarksSource, enabled: Boolean) =
+        BrowserSettings.setBookmarkSourceEnabled(context, source, enabled)
 
     override fun setLaunchDestination(destination: LaunchDestination) =
         BrowserSettings.setLaunchDestination(context, destination)
@@ -662,18 +669,21 @@ class AppViewModel(
 
     fun selectSpace(index: Int) {
         val space = _browser.value.snapshot.spaces.getOrNull(index) ?: return
-        _browser.value = _browser.value.copy(selectedIndex = index, showingBookmarks = false)
+        _browser.value = _browser.value.copy(selectedIndex = index, bookmarksPage = null)
         browserRepository.setLastSpaceId(space.id)
     }
 
-    /** Goes to the bookmarks page without changing (or persisting) the space. */
-    fun showBookmarks() {
-        _browser.value = _browser.value.copy(showingBookmarks = true)
+    /**
+     * Goes to bookmark page [page] (0: the first one shown) without changing
+     * (or persisting) the space.
+     */
+    fun showBookmarks(page: Int = 0) {
+        _browser.value = _browser.value.copy(bookmarksPage = page.coerceAtLeast(0))
     }
 
-    /** Leaves the bookmarks page for the space that was selected before it. */
+    /** Leaves the bookmarks pages for the space that was selected before them. */
     fun hideBookmarks() {
-        _browser.value = _browser.value.copy(showingBookmarks = false)
+        _browser.value = _browser.value.copy(bookmarksPage = null)
     }
 
     fun initialLoad() {
@@ -747,7 +757,7 @@ class AppViewModel(
                     loading = false,
                     loadErrorRes = null,
                     zeroSpaces = true,
-                    showingBookmarks = false,
+                    bookmarksPage = null,
                     snapshot = fresh,
                 )
                 return
@@ -1002,10 +1012,17 @@ class AppViewModel(
         _preferences.value = _preferences.value.copy(saveKind = kind)
     }
 
-    fun setBookmarksSource(source: BookmarksSource) {
-        preferencesRepository.setBookmarksSource(source)
-        _preferences.value = _preferences.value.copy(bookmarksSource = source)
-        // An open bookmarks page re-reads the source it should show now.
+    fun setBookmarkSourceEnabled(source: BookmarksSource, enabled: Boolean) {
+        preferencesRepository.setBookmarkSourceEnabled(source, enabled)
+        _preferences.value = when (source) {
+            BookmarksSource.LOCAL -> _preferences.value.copy(bookmarksCustomEnabled = enabled)
+            BookmarksSource.ZEN -> _preferences.value.copy(bookmarksZenEnabled = enabled)
+        }
+        // The pager's bookmark pages change count: start again from a space.
+        if (_browser.value.bookmarksPage != null) {
+            _browser.value = _browser.value.copy(bookmarksPage = null)
+        }
+        // Open bookmarks pages and the Save tile re-read what is on now.
         BookmarksSaving.notifyChanged()
     }
 

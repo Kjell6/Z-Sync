@@ -81,6 +81,7 @@ import de.kjell.zencompanion.ui.sheets.SignInHelpSheet
 import de.kjell.zencompanion.ui.sheets.SyncedActivityContent
 import de.kjell.zencompanion.ui.sheets.WhatsNewSheet
 import de.kjell.zencompanion.ui.sheets.ContentBlockingSetupScreen
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.LaunchDestination
@@ -227,6 +228,15 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     val whatsNewVisible by viewModel.whatsNewVisible.collectAsState()
     val blockingAsked by ContentBlocking.asked.collectAsState()
     val signedIn = session != null
+    // One bookmarks page per source that is on and usable, Custom first.
+    val bookmarkSources = remember(preferences.bookmarksCustomEnabled, preferences.bookmarksZenEnabled, session) {
+        BookmarksSource.effectiveSources(
+            customEnabled = preferences.bookmarksCustomEnabled,
+            zenEnabled = preferences.bookmarksZenEnabled,
+            isSignedIn = session != null,
+            isDemo = session?.isDemo == true,
+        )
+    }
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showSignIn by remember { mutableStateOf(false) }
@@ -566,12 +576,13 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onOpenSignInHelp = { showSignInHelp = true },
             onEnterDemo = { viewModel.enterDemo() },
             onSelectSpace = { viewModel.selectSpace(it) },
-            onShowBookmarks = {
-                // With a pager, the drawer's row animates to page 0. Without
-                // one (signed out, no spaces) the same page opens on its own.
+            bookmarkSources = bookmarkSources,
+            onShowBookmarks = { page ->
+                // With a pager, the switcher animates to that page. Without
+                // one (signed out, no spaces) the first source opens on its own.
                 if (signedIn && spaces.isNotEmpty()) {
-                    viewModel.showBookmarks()
-                } else {
+                    viewModel.showBookmarks(page)
+                } else if (bookmarkSources.isNotEmpty()) {
                     showBookmarksSheet = true
                 }
             },
@@ -593,7 +604,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                         // its leftmost page (bookmarks, or the first space);
                         // without one, nothing does.
                         pager = signedIn && spaces.isNotEmpty(),
-                        canStart = !signedIn || spaces.isEmpty() || browser.showingBookmarks,
+                        canStart = !signedIn || spaces.isEmpty() || browser.bookmarksPage == 0 ||
+                            (bookmarkSources.isEmpty() && browser.selectedIndex == 0),
                     ),
                 )
                 .then(behindPeek),
@@ -774,7 +786,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onSetOpenSpaceLinksExternally = { viewModel.setOpenSpaceLinksExternally(it) },
             onSetEssentialsColumns = { viewModel.setEssentialsColumns(it) },
             onSetSaveKind = { viewModel.setSaveKind(it) },
-            onSetBookmarksSource = { viewModel.setBookmarksSource(it) },
+            onSetBookmarkSourceEnabled = { source, enabled -> viewModel.setBookmarkSourceEnabled(source, enabled) },
             onSetLaunchDestination = { viewModel.setLaunchDestination(it) },
             onSetSpacesFullScreen = { viewModel.setSpacesFullScreen(it) },
             onSetPeekSpaceTabs = { viewModel.setPeekSpaceTabs(it) },
@@ -839,12 +851,15 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         )
     }
 
-    if (showBookmarksSheet) {
+    val sheetSource = bookmarkSources.firstOrNull()
+    if (showBookmarksSheet && sheetSource != null) {
         ZenSheet(
             onDismiss = { showBookmarksSheet = false },
             skipPartiallyExpanded = true,
         ) {
             BookmarksPage(
+                source = sheetSource,
+                showsSourceInTitle = false,
                 onOpenUrl = { url, title ->
                     showBookmarksSheet = false
                     openBrowser(url, title)

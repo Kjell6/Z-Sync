@@ -753,10 +753,22 @@ final class MiniBrowserModel {
     @ObservationIgnored var peekingLink: URL?
 
     // MARK: Bookmarks
-    /// The page is in the active bookmark source: the Save tile reads filled.
+    /// The page is in an effective bookmark source: the Save tile reads filled.
     private(set) var isBookmarked = false
     /// A bookmark write is running: the Save tile's bookmark row stays quiet.
     private(set) var bookmarkBusy = false
+    /// The bookmark sources switched on and usable, Custom first.
+    private(set) var bookmarkSources: [BookmarksSource] = []
+    /// Where the page is saved (the first source holding it).
+    private(set) var bookmarkDestination: BookmarkDestination?
+    /// The "Saved to Bookmarks" row under the menu's tiles, with the place it
+    /// went and the menu that moves it. Never shown together with the pin row.
+    var showBookmarkBanner = false
+    /// The banner reports a page that was already saved.
+    private(set) var bookmarkBannerAlreadySaved = false
+    /// The sources' folders for the banner's destination menu.
+    private(set) var bookmarkTrees: [BookmarksSource: [BookmarkNode]] = [:]
+    @ObservationIgnored private var bookmarkBannerTask: Task<Void, Never>?
 
     // MARK: Page translation
     /// This page's translation, on the device. Nothing it keeps leaves memory:
@@ -1365,15 +1377,25 @@ final class MiniBrowserModel {
         return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
     }
 
-    /// Re-reads whether the page is in the active source. Cheap: the Zen
-    /// source answers from its cached tree, nothing is fetched.
+    /// Whether the Save tile offers a bookmark at all.
+    var offersBookmarks: Bool { !bookmarkSources.isEmpty }
+
+    /// Re-reads the sources and whether the page is in one of them. Cheap:
+    /// the Zen source answers from its cached tree, nothing is fetched.
     func refreshBookmarkState() {
-        let marked: Bool
+        let sources = bookmarks.effectiveSources()
+        if bookmarkSources != sources { bookmarkSources = sources }
+        var found: BookmarkDestination?
         if canBookmarkPage, let url = effectiveURL {
-            marked = bookmarks.isBookmarked(url: url.absoluteString)
-        } else {
-            marked = false
+            for source in sources {
+                if let place = bookmarks.destination(of: url.absoluteString, in: source) {
+                    found = place
+                    break
+                }
+            }
         }
+        if bookmarkDestination != found { bookmarkDestination = found }
+        let marked = found != nil
         if isBookmarked != marked { isBookmarked = marked }
     }
 
@@ -1381,22 +1403,22 @@ final class MiniBrowserModel {
         if isBookmarked { removeBookmark() } else { addBookmark() }
     }
 
+    /// Saves the page where the last bookmark went, then shows the row that
+    /// says where and lets the place change.
     func addBookmark() {
-        guard canBookmarkPage, let url = effectiveURL, !bookmarkBusy else { return }
+        guard canBookmarkPage, let url = effectiveURL, !bookmarkBusy,
+              let destination = bookmarks.defaultDestination() else { return }
         bookmarkBusy = true
         haptics.selectionChanged()
         let title = pageTitle
         bookmarkTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let result = try await bookmarks.save(url: url.absoluteString, title: title)
+                let result = try await bookmarks.save(url: url.absoluteString, title: title, to: destination)
                 isBookmarked = true
-                showNotice(
-                    result == .saved
-                        ? String(localized: "bookmark.saved")
-                        : String(localized: "bookmark.already"),
-                    symbol: "bookmark.fill"
-                )
+                bookmarkDestination = bookmarks.destination(of: url.absoluteString, in: destination.source)
+                    ?? destination
+                presentBookmarkBanner(alreadySaved: result == .alreadySaved)
             } catch {
                 showNotice(BookmarksSaving.errorText(error), symbol: "bookmark.slash")
             }
@@ -1406,14 +1428,21 @@ final class MiniBrowserModel {
         }
     }
 
+    /// Takes the page out of every source that holds it.
     func removeBookmark() {
         guard canBookmarkPage, let url = effectiveURL, !bookmarkBusy else { return }
         bookmarkBusy = true
         haptics.selectionChanged()
+        hideBookmarkBanner()
+        let holding = bookmarks.sources(holding: url.absoluteString)
         bookmarkTask = Task { [weak self] in
             guard let self else { return }
             do {
-                if try await bookmarks.remove(url: url.absoluteString) {
+                var removedAny = false
+                for source in holding where try await bookmarks.remove(url: url.absoluteString, from: source) {
+                    removedAny = true
+                }
+                if removedAny {
                     isBookmarked = false
                     showNotice(String(localized: "bookmark.removed"), symbol: "bookmark.slash")
                 }
@@ -1422,6 +1451,77 @@ final class MiniBrowserModel {
             }
             bookmarkBusy = false
             refreshBookmarkState()
+        }
+    }
+
+    /// The banner's menu picked another place: the saved page moves there,
+    /// into another folder or across to the other source.
+    func selectBookmarkDestination(_ destination: BookmarkDestination) {
+        guard let url = effectiveURL, let current = bookmarkDestination, current != destination,
+              !bookmarkBusy else { return }
+        bookmarkBusy = true
+        bookmarkDestination = destination
+        haptics.selectionChanged()
+        let title = pageTitle
+        bookmarkTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await bookmarks.move(url: url.absoluteString, title: title, from: current, to: destination)
+            } catch {
+                bookmarkDestination = current
+                showNotice(BookmarksSaving.errorText(error), symbol: "bookmark.slash")
+            }
+            bookmarkBusy = false
+            refreshBookmarkState()
+            reloadBookmarkTrees()
+            restartBookmarkBannerTimer(after: 1.2)
+        }
+    }
+
+    private func reloadBookmarkTrees() {
+        var trees: [BookmarksSource: [BookmarkNode]] = [:]
+        for source in bookmarkSources { trees[source] = bookmarks.tree(for: source) }
+        bookmarkTrees = trees
+    }
+
+    private func presentBookmarkBanner(alreadySaved: Bool) {
+        // One confirmation row at a time: a pending pin commits now.
+        if showPinBanner {
+            pinBannerDismissTask?.cancel()
+            commitPendingPinSave()
+            showPinBanner = false
+        }
+        reloadBookmarkTrees()
+        bookmarkBannerAlreadySaved = alreadySaved
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            showBookmarkBanner = true
+        }
+        restartBookmarkBannerTimer(after: 5.0)
+    }
+
+    func hideBookmarkBanner() {
+        bookmarkBannerTask?.cancel()
+        guard showBookmarkBanner else { return }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            showBookmarkBanner = false
+        }
+    }
+
+    /// Keep the row while its menu is open.
+    func bookmarkMenuWillOpen() {
+        bookmarkBannerTask?.cancel()
+    }
+
+    func bookmarkMenuDidDismiss() {
+        restartBookmarkBannerTimer(after: 1.5)
+    }
+
+    private func restartBookmarkBannerTimer(after seconds: Double) {
+        bookmarkBannerTask?.cancel()
+        bookmarkBannerTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.hideBookmarkBanner()
         }
     }
 
@@ -1990,7 +2090,10 @@ final class MiniBrowserModel {
         let movedToAnotherAddress = currentURL != url
         currentURL = url
         // The Save tile asks the new page's source only when the page changed.
-        if movedToAnotherAddress { refreshBookmarkState() }
+        if movedToAnotherAddress {
+            hideBookmarkBanner()
+            refreshBookmarkState()
+        }
         if url != nil { host?.pageDidChange(self) }
         // A single-page site changes its address without loading anything. The
         // web view is asked too: WebKit publishes its new address and its
@@ -2349,6 +2452,7 @@ final class MiniBrowserModel {
         }
         hasPendingPinSave = true
         pendingPin = (url: url, title: pageTitle)
+        hideBookmarkBanner()
 
         haptics.pinSucceeded()
 

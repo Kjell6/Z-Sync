@@ -1,7 +1,6 @@
 package de.kjell.zencompanion.ui.bookmarks
 
-import de.kjell.zencompanion.data.BookmarkItem
-import de.kjell.zencompanion.data.BookmarkKind
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkNodeKind
 
@@ -10,150 +9,282 @@ internal enum class BookmarkRowKind {
     BOOKMARK,
     FOLDER,
     SEPARATOR,
+
+    /** The line an expanded folder with nothing in it shows. */
+    EMPTY,
 }
 
 /**
- * One row of the bookmarks list, from either source: the app's own file or the
- * Zen tree. Pure data, so the page renders both alike.
+ * One edge of the rounded group an expanded folder draws around its
+ * children: whether this row opens it (round top) or closes it (round bottom).
+ */
+internal data class BookmarkGroupEdge(val top: Boolean, val bottom: Boolean)
+
+/**
+ * One visible row of the bookmarks list: the tree flattened with every
+ * expanded folder's children right under it. Pure data, so the page renders
+ * both sources alike and the drop logic stays testable.
  */
 internal data class BookmarkRow(
     val id: String,
     val kind: BookmarkRowKind,
     val title: String,
-    /** The address of a bookmark; null for folders and separators. */
+    /** The address of a bookmark; null otherwise. */
     val url: String? = null,
+    /** The folder holding it; null at the top level. */
+    val parentId: String? = null,
+    /** How many expanded folders it sits in. */
+    val depth: Int = 0,
+    /** Its position among its parent's children. */
+    val indexInParent: Int = 0,
+    val expanded: Boolean = false,
+    /** A Zen root (toolbar, menu, mobile, unfiled): never renamed, moved or deleted. */
+    val isRoot: Boolean = false,
+    /** One edge per enclosing group, outermost first ([depth] entries). */
+    val groups: List<BookmarkGroupEdge> = emptyList(),
+    /** A hairline under the row: the next row is a sibling in the same list. */
+    val showsSeparator: Boolean = false,
 )
 
-/** One open folder in the header trail, root first. */
-internal data class BookmarkCrumb(val id: String, val title: String)
-
-/** A folder a bookmark can move into; a null [id] is the top level. */
+/** A folder a row can move into; a null [id] is the Custom top level. */
 internal data class BookmarkFolderEntry(val id: String?, val name: String, val depth: Int)
 
+/** Where a drop lands relative to the row under the finger. */
+internal enum class BookmarkDropZone { BEFORE, INTO, AFTER }
+
+/** A drop's result: the new parent (null: top level) and the index in it (null: the end). */
+internal data class BookmarkDropPlacement(val parentId: String?, val index: Int?)
+
 /**
- * The bookmarks list as plain functions: which rows sit in a folder, the trail
- * of open folders, and the move destinations. Shared by both sources so the
- * page and the state holder stay free of tree walking.
+ * The bookmarks list as plain functions: the visible rows, the edit rules
+ * per source, the move destinations and the drop placement. Shared by both
+ * sources so the page and the state holder stay free of tree walking.
  */
 internal object BookmarksModel {
-    // MARK: - The app's own bookmarks
-
-    fun rows(items: List<BookmarkItem>, folderId: String?): List<BookmarkRow> =
-        items.filter { it.parentId == folderId }.map { item ->
-            BookmarkRow(
-                id = item.id,
-                kind = if (item.kind == BookmarkKind.FOLDER) {
-                    BookmarkRowKind.FOLDER
-                } else {
-                    BookmarkRowKind.BOOKMARK
-                },
-                title = item.title,
-                url = item.url,
-            )
-        }
-
-    /** The trail to [folderId], root first. A dangling id is cut short. */
-    fun path(items: List<BookmarkItem>, folderId: String?): List<BookmarkCrumb> {
-        if (folderId == null) return emptyList()
-        val byId = items.associateBy { it.id }
-        val trail = ArrayDeque<BookmarkCrumb>()
-        val seen = mutableSetOf<String>()
-        var current = byId[folderId]
-        while (current != null && seen.add(current.id)) {
-            trail.addFirst(BookmarkCrumb(current.id, current.title))
-            current = current.parentId?.let(byId::get)
-        }
-        return trail.toList()
-    }
-
-    /** [id] and every folder below it. */
-    fun subtreeIds(items: List<BookmarkItem>, id: String): Set<String> {
-        val doomed = mutableSetOf(id)
-        var added = true
-        while (added) {
-            added = false
-            items.forEach { item ->
-                val parentId = item.parentId
-                if (parentId != null && parentId in doomed && doomed.add(item.id)) added = true
-            }
-        }
-        return doomed
-    }
-
-    /**
-     * Every folder, depth first, with the top-level entry first. Folders in
-     * [excludeSubtreeOf] are left out: moving into them (or into the item
-     * itself) would build a cycle.
-     */
-    fun folderEntries(
-        items: List<BookmarkItem>,
-        excludeSubtreeOf: String? = null,
-        topLevelName: String,
-    ): List<BookmarkFolderEntry> {
-        val excluded = excludeSubtreeOf?.let { subtreeIds(items, it) }.orEmpty()
-        val foldersByParent = items
-            .filter { it.kind == BookmarkKind.FOLDER }
-            .groupBy { it.parentId }
-        val out = mutableListOf(BookmarkFolderEntry(id = null, name = topLevelName, depth = 0))
+    /** The rows on screen: [tree] with every folder in [expanded] opened inline. */
+    fun rows(tree: List<BookmarkNode>, expanded: Set<String>): List<BookmarkRow> {
+        val out = mutableListOf<BookmarkRow>()
         val visited = mutableSetOf<String>()
 
-        fun walk(parentId: String?, depth: Int) {
-            for (folder in foldersByParent[parentId].orEmpty()) {
-                if (!visited.add(folder.id) || folder.id in excluded) continue
-                out.add(BookmarkFolderEntry(folder.id, folder.title, depth))
-                walk(folder.id, depth + 1)
+        fun walk(nodes: List<BookmarkNode>, parentId: String?, depth: Int) {
+            nodes.forEachIndexed { index, node ->
+                if (!visited.add(node.id)) return@forEachIndexed
+                val isFolder = node.kind == BookmarkNodeKind.FOLDER
+                val open = isFolder && node.id in expanded
+                out += BookmarkRow(
+                    id = node.id,
+                    kind = when (node.kind) {
+                        BookmarkNodeKind.FOLDER -> BookmarkRowKind.FOLDER
+                        BookmarkNodeKind.BOOKMARK -> BookmarkRowKind.BOOKMARK
+                        BookmarkNodeKind.SEPARATOR -> BookmarkRowKind.SEPARATOR
+                    },
+                    title = node.title,
+                    url = node.url,
+                    parentId = parentId,
+                    depth = depth,
+                    indexInParent = index,
+                    expanded = open,
+                    isRoot = node.isRoot,
+                )
+                if (open) {
+                    if (node.children.isEmpty()) {
+                        out += BookmarkRow(
+                            id = emptyRowId(node.id),
+                            kind = BookmarkRowKind.EMPTY,
+                            title = "",
+                            parentId = node.id,
+                            depth = depth + 1,
+                        )
+                    } else {
+                        walk(node.children, node.id, depth + 1)
+                    }
+                }
             }
         }
-        walk(null, 1)
-        return out
+        walk(tree, null, 0)
+
+        // Each expanded folder's group is the run of deeper rows after it.
+        val edges = out.map { MutableList<BookmarkGroupEdge?>(it.depth) { null } }
+        out.forEachIndexed { start, row ->
+            if (!row.expanded) return@forEachIndexed
+            var end = start
+            while (end + 1 < out.size && out[end + 1].depth > row.depth) end++
+            for (inside in start + 1..end) {
+                edges[inside][row.depth] = BookmarkGroupEdge(top = inside == start + 1, bottom = inside == end)
+            }
+        }
+        return out.mapIndexed { index, row ->
+            val next = out.getOrNull(index + 1)
+            row.copy(
+                groups = edges[index].map { it ?: BookmarkGroupEdge(top = false, bottom = false) },
+                showsSeparator = next != null && next.depth == row.depth && row.kind != BookmarkRowKind.EMPTY,
+            )
+        }
     }
 
-    // MARK: - The Zen tree
+    fun emptyRowId(folderId: String): String = "empty:$folderId"
 
-    fun zenFolder(nodes: List<BookmarkNode>, id: String): BookmarkNode? {
-        for (node in nodes) {
+    // MARK: - Edit rules
+
+    /** Custom rows rename freely; Zen renames bookmarks only. */
+    fun canRename(source: BookmarksSource, row: BookmarkRow): Boolean = when (source) {
+        BookmarksSource.LOCAL -> row.kind == BookmarkRowKind.BOOKMARK || row.kind == BookmarkRowKind.FOLDER
+        BookmarksSource.ZEN -> row.kind == BookmarkRowKind.BOOKMARK
+    }
+
+    /** Custom rows delete freely; Zen deletes bookmarks and separators (SPEC §7.6 rule 6). */
+    fun canDelete(source: BookmarksSource, row: BookmarkRow): Boolean = when (source) {
+        BookmarksSource.LOCAL -> row.kind == BookmarkRowKind.BOOKMARK || row.kind == BookmarkRowKind.FOLDER
+        BookmarksSource.ZEN -> row.kind == BookmarkRowKind.BOOKMARK || row.kind == BookmarkRowKind.SEPARATOR
+    }
+
+    /** Everything but a Zen root moves (SPEC §7.6 rule 10). */
+    fun canMove(source: BookmarksSource, row: BookmarkRow): Boolean = when (row.kind) {
+        BookmarkRowKind.EMPTY -> false
+        BookmarkRowKind.SEPARATOR -> source == BookmarksSource.ZEN
+        BookmarkRowKind.BOOKMARK, BookmarkRowKind.FOLDER -> !(source == BookmarksSource.ZEN && row.isRoot)
+    }
+
+    // MARK: - Tree helpers
+
+    fun node(tree: List<BookmarkNode>, id: String): BookmarkNode? {
+        for (node in tree) {
             if (node.id == id) return node
-            zenFolder(node.children, id)?.let { return it }
+            node(node.children, id)?.let { return it }
         }
         return null
     }
 
-    fun zenRows(nodes: List<BookmarkNode>, folderId: String?): List<BookmarkRow> {
-        val children = if (folderId == null) nodes else zenFolder(nodes, folderId)?.children.orEmpty()
-        return children.mapNotNull { node ->
-            when (node.kind) {
-                BookmarkNodeKind.FOLDER ->
-                    BookmarkRow(node.id, BookmarkRowKind.FOLDER, node.title)
-                BookmarkNodeKind.BOOKMARK ->
-                    BookmarkRow(node.id, BookmarkRowKind.BOOKMARK, node.title, node.url)
-                BookmarkNodeKind.SEPARATOR ->
-                    BookmarkRow(node.id, BookmarkRowKind.SEPARATOR, "")
-            }
+    /** [id] and every id below it. */
+    fun subtreeIds(tree: List<BookmarkNode>, id: String): Set<String> {
+        val root = node(tree, id) ?: return setOf(id)
+        val out = mutableSetOf<String>()
+        fun walk(node: BookmarkNode) {
+            if (!out.add(node.id)) return
+            node.children.forEach(::walk)
         }
+        walk(root)
+        return out
     }
 
-    /** The trail to [folderId] in the Zen tree, root first. */
-    fun zenPath(nodes: List<BookmarkNode>, folderId: String?): List<BookmarkCrumb> {
-        val target = folderId ?: return emptyList()
-        val trail = mutableListOf<BookmarkCrumb>()
-
-        fun walk(list: List<BookmarkNode>): Boolean {
-            for (node in list) {
-                if (node.id == target) {
-                    trail.add(BookmarkCrumb(node.id, node.title))
-                    return true
-                }
-                if (walk(node.children)) {
-                    trail.add(0, BookmarkCrumb(node.id, node.title))
-                    return true
-                }
+    /** The id of the folder that holds [id], or null at the top level. */
+    fun parentOf(tree: List<BookmarkNode>, id: String): String? {
+        fun walk(nodes: List<BookmarkNode>, parent: String?): Pair<Boolean, String?> {
+            for (node in nodes) {
+                if (node.id == id) return true to parent
+                val found = walk(node.children, node.id)
+                if (found.first) return found
             }
-            return false
+            return false to null
         }
-        walk(nodes)
-        return trail
+        return walk(tree, null).second
     }
 
-    /** The folder one level above [folderId], or null at the top level. */
-    fun parentOf(path: List<BookmarkCrumb>): String? = path.dropLast(1).lastOrNull()?.id
+    /**
+     * [tree] with [id] moved into [parentId] (null: top level) at [index]
+     * (its position once it is out of the list; null: the end). The page
+     * shows a move at once with this while the write runs.
+     */
+    fun moved(tree: List<BookmarkNode>, id: String, parentId: String?, index: Int?): List<BookmarkNode> {
+        val target = node(tree, id) ?: return tree
+        if (parentId != null && parentId in subtreeIds(tree, id)) return tree
+        fun remove(nodes: List<BookmarkNode>): List<BookmarkNode> =
+            nodes.filterNot { it.id == id }.map { it.copy(children = remove(it.children)) }
+        fun insertInto(list: List<BookmarkNode>): List<BookmarkNode> {
+            val children = list.toMutableList()
+            children.add((index ?: children.size).coerceIn(0, children.size), target)
+            return children
+        }
+        val without = remove(tree)
+        if (parentId == null) return insertInto(without)
+        fun walk(nodes: List<BookmarkNode>): List<BookmarkNode> = nodes.map { node ->
+            if (node.id == parentId) node.copy(children = insertInto(node.children)) else node.copy(children = walk(node.children))
+        }
+        return walk(without)
+    }
+
+    /**
+     * Where a row may move from the menu: Custom offers its top level and
+     * every folder; Zen every root and folder (its top level holds only
+     * roots). The moving folder and everything below it are left out.
+     */
+    fun moveDestinations(
+        tree: List<BookmarkNode>,
+        source: BookmarksSource,
+        movingId: String,
+        topLevelName: String,
+        folderFallback: String,
+    ): List<BookmarkFolderEntry> {
+        val excluded = subtreeIds(tree, movingId)
+        val out = mutableListOf<BookmarkFolderEntry>()
+        if (source == BookmarksSource.LOCAL) out += BookmarkFolderEntry(null, topLevelName, 0)
+        val base = if (source == BookmarksSource.LOCAL) 1 else 0
+        val visited = mutableSetOf<String>()
+        fun walk(nodes: List<BookmarkNode>, depth: Int) {
+            for (node in nodes) {
+                if (node.kind != BookmarkNodeKind.FOLDER || node.id in excluded || !visited.add(node.id)) continue
+                out += BookmarkFolderEntry(node.id, node.title.trim().ifEmpty { folderFallback }, depth)
+                walk(node.children, depth + 1)
+            }
+        }
+        walk(tree, base)
+        return out
+    }
+
+    // MARK: - Drag and drop
+
+    /**
+     * Where dropping [draggedId] on [target] in [zone] puts it, or null when
+     * that drop is not allowed: into itself or below itself, onto an empty
+     * line's own folder only, or anywhere at Zen's top level (it holds only
+     * the roots). The index is the position among the new parent's children
+     * once the dragged row is out of them.
+     */
+    fun dropPlacement(
+        rows: List<BookmarkRow>,
+        tree: List<BookmarkNode>,
+        source: BookmarksSource,
+        draggedId: String,
+        target: BookmarkRow,
+        zone: BookmarkDropZone,
+    ): BookmarkDropPlacement? {
+        val dragged = rows.firstOrNull { it.id == draggedId } ?: return null
+        if (!canMove(source, dragged)) return null
+        val excluded = subtreeIds(tree, draggedId)
+        if (target.id in excluded) return null
+
+        val placement = when {
+            target.kind == BookmarkRowKind.EMPTY -> BookmarkDropPlacement(target.parentId, null)
+            target.kind == BookmarkRowKind.FOLDER && zone == BookmarkDropZone.INTO ->
+                BookmarkDropPlacement(target.id, null)
+            // Below an open folder is its first child's slot.
+            target.kind == BookmarkRowKind.FOLDER && target.expanded && zone == BookmarkDropZone.AFTER ->
+                BookmarkDropPlacement(target.id, 0)
+            else -> {
+                val siblings = siblingIds(tree, target.parentId).filter { it != draggedId }
+                val position = siblings.indexOf(target.id).takeIf { it >= 0 } ?: return null
+                BookmarkDropPlacement(
+                    target.parentId,
+                    if (zone == BookmarkDropZone.AFTER) position + 1 else position,
+                )
+            }
+        }
+        if (placement.parentId != null && placement.parentId in excluded) return null
+        if (source == BookmarksSource.ZEN && placement.parentId == null) return null
+        return placement
+    }
+
+    /** The zone a finger at [fraction] of a row's height (0 top … 1 bottom) points at. */
+    fun dropZone(kind: BookmarkRowKind, fraction: Float): BookmarkDropZone = when (kind) {
+        BookmarkRowKind.FOLDER -> when {
+            fraction < 0.25f -> BookmarkDropZone.BEFORE
+            fraction > 0.75f -> BookmarkDropZone.AFTER
+            else -> BookmarkDropZone.INTO
+        }
+        BookmarkRowKind.EMPTY -> BookmarkDropZone.INTO
+        else -> if (fraction < 0.5f) BookmarkDropZone.BEFORE else BookmarkDropZone.AFTER
+    }
+
+    private fun siblingIds(tree: List<BookmarkNode>, parentId: String?): List<String> =
+        (if (parentId == null) tree else node(tree, parentId)?.children.orEmpty()).map { it.id }
 }

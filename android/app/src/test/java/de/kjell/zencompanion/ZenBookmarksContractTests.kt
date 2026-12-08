@@ -164,6 +164,15 @@ class ZenBookmarksContractTests {
                 id = action.getString("id"),
                 now = action.getLong("dateAdded"),
                 previous = previous,
+                parentId = if (action.has("parentid")) action.getString("parentid") else null,
+            )
+            "move" -> ZenBookmarksWriter.planMove(
+                collection = collection,
+                metaGlobal = meta,
+                id = action.getString("id"),
+                parentId = action.getString("parentid"),
+                index = if (action.has("index")) action.getInt("index") else null,
+                from = if (action.has("from")) action.getString("from") else null,
             )
             "rename" -> ZenBookmarksWriter.planRename(
                 collection = collection,
@@ -194,7 +203,7 @@ class ZenBookmarksContractTests {
             "notFound" -> assertSame("$name: not found", BookmarkWritePlan.NotFound, plan)
             "mobileOccupied" -> assertSame("$name: mobile occupied", BookmarkWritePlan.MobileOccupied, plan)
             "invalidTarget" -> assertSame("$name: invalid target", BookmarkWritePlan.InvalidTarget, plan)
-            "saved" -> if (expected == null) {
+            "saved", "moved" -> if (expected == null) {
                 assertSame("$name: already applied", BookmarkWritePlan.Saved, plan)
             } else {
                 assertPost(name, plan, expected)
@@ -253,6 +262,16 @@ class ZenBookmarksContractTests {
     @Test
     fun writeAddRecoveryCompletesOnlyTheFolder() {
         assertWriteCases("bookmarks-write-add-recovery")
+    }
+
+    @Test
+    fun writeAddIntoANamedFolder() {
+        assertWriteCases("bookmarks-write-add-folder")
+    }
+
+    @Test
+    fun writeMoveReparentsAndReorders() {
+        assertWriteCases("bookmarks-write-move")
     }
 
     @Test

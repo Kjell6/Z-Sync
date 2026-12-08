@@ -41,6 +41,9 @@ struct ShareSheetView: View {
 
     var body: some View {
         Group {
+            if model.isPickingBookmark, model.phase != .saved {
+                bookmarkPicker
+            } else {
             switch model.phase {
             case .loading:
                 ProgressView()
@@ -52,9 +55,10 @@ struct ShareSheetView: View {
                     detail: String(localized: "share.signed_out.detail"),
                     action: String(localized: "common.done"),
                     run: finish,
-                    // A bookmark is the app's own: it needs no account.
-                    secondary: String(localized: "bookmark.add_to"),
-                    runSecondary: { Task { await model.saveBookmark() } }
+                    // A Custom bookmark is the app's own: it needs no account.
+                    secondary: model.offersBookmarks ? String(localized: "bookmark.add_to") : nil,
+                    runSecondary: { model.startBookmark() },
+                    secondaryEnabled: model.canBookmark
                 )
             case .failed:
                 // Local bookmark saving needs no spaces: keep it reachable
@@ -65,8 +69,8 @@ struct ShareSheetView: View {
                     detail: model.error ?? "Unknown error",
                     action: String(localized: "common.done"),
                     run: finish,
-                    secondary: model.canBookmark ? String(localized: "bookmark.add_to") : nil,
-                    runSecondary: { Task { await model.saveBookmark() } },
+                    secondary: model.offersBookmarks ? String(localized: "bookmark.add_to") : nil,
+                    runSecondary: { model.startBookmark() },
                     secondaryEnabled: model.canBookmark
                 )
             case .bookmarkSaving:
@@ -77,7 +81,7 @@ struct ShareSheetView: View {
                 if model.bookmarkSaved {
                     status(
                         title: String(localized: model.bookmarkAlreadySaved ? "bookmark.already" : "bookmark.saved"),
-                        detail: model.headlineTitle,
+                        detail: model.savedBookmarkDestinationName,
                         systemImage: "checkmark",
                         action: nil,
                         run: {}
@@ -99,6 +103,7 @@ struct ShareSheetView: View {
                 } else {
                     picker
                 }
+            }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -159,25 +164,7 @@ struct ShareSheetView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 20)
 
-            Favicon(urlString: model.url?.absoluteString ?? "", size: 72)
-                .padding(.bottom, 18)
-
-            Text(model.headlineTitle)
-                .zenFont(22, weight: .semibold, design: .rounded)
-                .foregroundStyle(Palette.ink(effectiveScheme))
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .padding(.horizontal, 28)
-
-            if let urlText = model.url?.absoluteString {
-                Text(urlText)
-                    .zenFont(14, weight: .regular, design: .rounded)
-                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.55))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .padding(.horizontal, 32)
-                    .padding(.top, 6)
-            }
+            pageHeader
 
             HStack(spacing: 10) {
                 PinDestinationMenuButton(
@@ -260,17 +247,140 @@ struct ShareSheetView: View {
         }
     }
 
+    /// The bookmark picker: the pin picker's layout with a bookmark
+    /// destination where the space was, and Save Bookmark where Pin was.
+    private var bookmarkPicker: some View {
+        ViewThatFits(in: .vertical) {
+            bookmarkPickerContent
+            ScrollView { bookmarkPickerContent }
+        }
+    }
+
+    private var pageHeader: some View {
+        VStack(spacing: 0) {
+            Favicon(urlString: model.url?.absoluteString ?? "", size: 72)
+                .padding(.bottom, 18)
+
+            Text(model.headlineTitle)
+                .zenFont(22, weight: .semibold, design: .rounded)
+                .foregroundStyle(Palette.ink(effectiveScheme))
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .padding(.horizontal, 28)
+
+            if let urlText = model.url?.absoluteString {
+                Text(urlText)
+                    .zenFont(14, weight: .regular, design: .rounded)
+                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.55))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 6)
+            }
+        }
+    }
+
+    private var bookmarkPickerContent: some View {
+        let saving = model.phase == .bookmarkSaving
+        return VStack(spacing: 0) {
+            Spacer(minLength: 20)
+
+            pageHeader
+
+            if let error = model.error {
+                Text(error)
+                    .zenFont(13, design: .rounded)
+                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 10)
+            }
+
+            BookmarkDestinationMenuButton(
+                destination: model.bookmarkDestination,
+                sources: model.bookmarkSources,
+                trees: model.bookmarkTrees,
+                scheme: effectiveScheme,
+                titleSize: 17,
+                isEnabled: !saving,
+                inkColor: UIColor(Palette.ink(effectiveScheme)),
+                onSelect: { model.selectBookmarkDestination($0) }
+            )
+            .padding(.leading, 17)
+            .padding(.trailing, 18)
+            .padding(.vertical, 11)
+            .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: effectiveScheme))
+            .glassRimCapsule()
+            .padding(.top, 28)
+            .padding(.horizontal, 24)
+            .opacity(saving ? 0.55 : 1)
+            .allowsHitTesting(!saving)
+            .accessibilityLabel(Text("bookmarks.destination"))
+
+            Spacer()
+
+            VStack(spacing: 14) {
+                Button {
+                    Task { await model.saveBookmark() }
+                } label: {
+                    Group {
+                        if saving {
+                            ProgressView().tint(Palette.onInk(effectiveScheme))
+                        } else {
+                            Text("bookmark.save_button")
+                                .zenFont(17, weight: .semibold, design: .rounded)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .foregroundStyle(Palette.onInk(effectiveScheme))
+                    .modifier(DomedFill(
+                        shape: Capsule(),
+                        scheme: effectiveScheme,
+                        fill: model.canSaveBookmark || saving
+                            ? Palette.ink(effectiveScheme)
+                            : Palette.ink(effectiveScheme).opacity(0.28)
+                    ))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(LiquidPressButtonStyle())
+                .disabled(!model.canSaveBookmark)
+
+                Button {
+                    if model.bookmarkPickerReturnsToSpaces {
+                        model.cancelBookmark()
+                    } else {
+                        cancel()
+                    }
+                } label: {
+                    Text(model.bookmarkPickerReturnsToSpaces ? "common.back" : "common.cancel")
+                        .zenFont(16, weight: .medium, design: .rounded)
+                        .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressedButtonStyle())
+                .disabled(saving)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 28)
+        }
+    }
+
     /// The sheet's corner chip: one menu for what it can do besides a save.
     /// "Add to Bookmarks" always, "Send to Device" where a tab may go. Small
     /// and round, filled like the destination pill.
     private var moreActions: some View {
         Menu {
-            Button {
-                Task { await model.saveBookmark() }
-            } label: {
-                Label("bookmark.add_to", systemImage: "bookmark")
+            if model.offersBookmarks {
+                Button {
+                    model.startBookmark()
+                } label: {
+                    Label("bookmark.add_to", systemImage: "bookmark")
+                }
+                .disabled(!model.canBookmark)
             }
-            .disabled(!model.canBookmark)
 
             Button {
                 guard let url = model.url else { return }

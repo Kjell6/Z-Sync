@@ -1157,12 +1157,18 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 // No opacity transition. The sheet just grows by this card.
                 pinSavedSection
                     .transition(.identity)
+            } else if model.showBookmarkBanner, model.offersBookmarks {
+                bookmarkSavedSection
+                    .transition(.identity)
             }
         }
     }
 
-    /// Bottom row, trailing edge first for the thumb: Save sits on the right.
-    /// Left to right: Find, Share, Save.
+    /// The saved setting, unless the capability forbids normal tabs.
+    private var effectiveSaveKind: SaveKind { model.allowsNormalTabs ? model.saveKind : .pinned }
+
+    /// Bottom row, trailing edge first for the thumb: Pin sits on the right.
+    /// Left to right: Find, Share, Save, Pin.
     private var actionRow: some View {
         HStack(spacing: 8) {
             tile(
@@ -1173,86 +1179,143 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 closeMenu(then: model.presentFindOnPage)
             }
             shareTile
-            saveTile
+            if model.offersBookmarks || offersAddToEssentials {
+                saveTile
+            }
+            if canSave {
+                tile(
+                    systemName: "pin",
+                    // Without the capability the save lands as a pin, whatever
+                    // the setting says.
+                    title: effectiveSaveKind == .normal ? "browser.save_short" : "browser.pin_short",
+                    accessibility: effectiveSaveKind == .normal ? "browser.save_short" : "browser.pin_to_space",
+                    // A page that failed to load has nothing worth pinning.
+                    enabled: model.pageError == nil
+                ) {
+                    // Stay open. The saved-to row grows the sheet instead of a banner.
+                    model.triggerPinBanner(spaces: allSpaces, fallbackSpace: space)
+                }
+            }
         }
     }
 
-    /// The one Save tile: a bookmark icon filled when the page is in the
-    /// active source. With more than one thing to save to it opens a menu
-    /// (bookmark, the custom essentials, the existing Zen save); otherwise a
-    /// tap toggles the bookmark straight away. A page that failed to load has
-    /// nothing worth saving.
+    /// The page is in the custom essentials.
+    private var isEssential: Bool { essentialsStore.containsCustom(url: model.pageURL) }
+
+    /// The Save tile: bookmarks and essentials only. It only saves: its icon
+    /// never shows whether the page is saved already, and a second tap on a
+    /// saved page shows where it is instead of removing it. With both on it
+    /// opens a menu; with one, a tap saves.
     @ViewBuilder
     private var saveTile: some View {
-        if canSave || offersAddToEssentials {
+        if model.offersBookmarks && offersAddToEssentials {
             Menu {
                 Button {
-                    model.toggleBookmark()
+                    model.addBookmark()
                 } label: {
-                    Label(
-                        model.isBookmarked ? "bookmark.remove" : "bookmark.add",
-                        systemImage: model.isBookmarked ? "bookmark.slash" : "bookmark"
-                    )
+                    Label("bookmark.add", systemImage: "bookmark")
                 }
                 .disabled(model.bookmarkBusy)
 
-                if offersAddToEssentials {
-                    essentialMenuButton
-                }
-
-                if canSave {
-                    Button {
-                        model.triggerPinBanner(spaces: allSpaces, fallbackSpace: space)
-                    } label: {
-                        Label("bookmark.save_to_zen", systemImage: "pin")
-                    }
-                }
+                essentialMenuButton
             } label: {
                 saveTileLabel
             }
             .disabled(!model.canBookmarkPage)
             .accessibilityLabel(Text("browser.save_short"))
-        } else {
+        } else if model.offersBookmarks {
             Button {
-                model.toggleBookmark()
+                model.addBookmark()
             } label: {
                 saveTileLabel
             }
             .buttonStyle(TilePressStyle())
-            .disabled(!model.canBookmarkPage)
-            .accessibilityLabel(Text("browser.save_short"))
+            .disabled(!model.canBookmarkPage || model.bookmarkBusy)
+            .accessibilityLabel(Text("bookmark.add"))
+        } else {
+            Button {
+                toggleEssential()
+            } label: {
+                saveTileLabel
+            }
+            .buttonStyle(TilePressStyle())
+            .disabled(!model.canBookmarkPage || (!isEssential && essentialsFull))
+            .accessibilityLabel(Text(isEssential ? "essentials.remove" : "essentials.add_page"))
         }
+    }
+
+    private var essentialsFull: Bool {
+        essentialsStore.custom.count >= SearchEssentialsStore.customLimit
+    }
+
+    private func toggleEssential() {
+        guard let url = model.pageURL else { return }
+        if isEssential {
+            essentialsStore.removeCustom(url: url)
+        } else {
+            essentialsStore.addCustom(url: url, title: model.pageTitle)
+        }
+        AppServices.haptics.selectionChanged()
     }
 
     /// Adds the page to the custom essentials, or takes it out again. Shown
     /// in the Save menu only while the custom set is what the search shows.
     private var essentialMenuButton: some View {
-        let added = essentialsStore.containsCustom(url: model.pageURL)
-        let full = essentialsStore.custom.count >= SearchEssentialsStore.customLimit
+        let added = isEssential
         return Button {
-            guard let url = model.pageURL else { return }
-            if added {
-                essentialsStore.removeCustom(url: url)
-            } else {
-                essentialsStore.addCustom(url: url, title: model.pageTitle)
-            }
-            AppServices.haptics.selectionChanged()
+            toggleEssential()
         } label: {
             Label(
                 added ? "essentials.remove" : "essentials.add_page",
                 systemImage: added ? "minus.square" : "plus.square"
             )
         }
-        .disabled(!added && full)
+        .disabled(!added && essentialsFull)
     }
 
     private var saveTileLabel: some View {
         tileLabel(
-            systemName: model.isBookmarked ? "bookmark.fill" : "bookmark",
+            systemName: "bookmark",
             title: "browser.save_short"
         )
         // A page with nothing to save reads dimmed, like Share without a link.
         .opacity(model.canBookmarkPage ? 1 : 0.4)
+    }
+
+    /// Where the bookmark went, and the menu that moves it: the pin row's
+    /// shape, with the bookmark destination in place of the space.
+    private var bookmarkSavedSection: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "bookmark.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 24)
+                .foregroundStyle(Color.primary)
+            Text("bookmark.saved")
+                .zenFont(16, weight: .medium, design: .rounded)
+                .foregroundStyle(Color.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: 8)
+            BookmarkDestinationMenuButton(
+                destination: model.bookmarkDestination,
+                sources: model.bookmarkSources,
+                trees: model.bookmarkTrees,
+                scheme: scheme,
+                titleSize: 15,
+                compact: true,
+                isEnabled: !model.bookmarkBusy,
+                onSelect: { model.selectBookmarkDestination($0) },
+                onMenuWillOpen: { model.bookmarkMenuWillOpen() },
+                onMenuDidDismiss: { model.bookmarkMenuDidDismiss() }
+            )
+            // The place wins the width: the label shrinks first.
+            .layoutPriority(1)
+        }
+        .frame(minHeight: 44)
+        // Room above and below: the row reads as its own card, not a strip.
+        .padding(.vertical, 6)
+        .padding(.horizontal, 14)
+        .menuCard(scheme)
     }
 
     /// Where the page was saved, and the control that changes that place.
@@ -1300,6 +1363,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
             )
         }
         .frame(minHeight: 44)
+        // Room above and below: the row reads as its own card, not a strip.
+        .padding(.vertical, 6)
         .padding(.horizontal, 14)
         .menuCard(scheme)
     }

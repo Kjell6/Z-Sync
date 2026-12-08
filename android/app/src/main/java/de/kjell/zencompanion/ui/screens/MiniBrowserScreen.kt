@@ -186,7 +186,9 @@ import de.kjell.zencompanion.ui.browser.translation.showTranslationFailure
 import de.kjell.zencompanion.ui.browser.translation.siteRuleAction
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.data.BlockCategory
+import de.kjell.zencompanion.data.BookmarkDestination
 import de.kjell.zencompanion.data.BookmarksSaving
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.ForceDarkSchedule
@@ -1384,10 +1386,22 @@ private fun BrowserPageScreen(
         val appContext = context.applicationContext
         viewModel.installBookmarks(
             object : BookmarkStore {
+                override fun effectiveSources() = BookmarksSaving.effectiveSources(appContext)
                 override fun isBookmarked(url: String) = BookmarksSaving.isBookmarked(appContext, url)
-                override suspend fun save(url: String, title: String) =
-                    BookmarksSaving.save(appContext, url, title)
-                override suspend fun remove(url: String) = BookmarksSaving.remove(appContext, url)
+                override fun defaultDestination() = BookmarksSaving.defaultDestination(appContext)
+                override fun destination(url: String, source: BookmarksSource) =
+                    BookmarksSaving.destination(appContext, url, source)
+                override fun trees() = BookmarksSaving.effectiveSources(appContext)
+                    .associateWith { BookmarksSaving.tree(appContext, it).orEmpty() }
+                override suspend fun save(url: String, title: String, destination: BookmarkDestination) =
+                    BookmarksSaving.save(appContext, url, title, destination)
+                override suspend fun remove(url: String) = BookmarksSaving.removeEverywhere(appContext, url)
+                override suspend fun move(
+                    url: String,
+                    title: String,
+                    from: BookmarkDestination,
+                    to: BookmarkDestination,
+                ) = BookmarksSaving.move(appContext, url, title, from, to)
                 override suspend fun refresh() = BookmarksSaving.refresh(appContext)
             },
         )
@@ -2421,6 +2435,7 @@ private fun BrowserPageScreen(
                         },
                         // A page that failed to load has nothing worth pinning.
                         canPin = signedIn && allSpaces.isNotEmpty() && state.pageError == null,
+                        pinAvailable = signedIn && allSpaces.isNotEmpty(),
                         onBack = { webView?.goBack() },
                         onForward = { webView?.goForward() },
                         onReload = { reloadPage() },

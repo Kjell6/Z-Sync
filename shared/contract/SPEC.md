@@ -874,6 +874,47 @@ this client's own POST already carried.
       with no request, typically discovered after a 412.
 8. **Touch nothing else.** No other folder, root or bookmark is modified and no record
    outside the edit is included in the POST.
+9. **Add into a folder.** An add MAY name a target folder (`parentid` in the action).
+   Absent, or equal to `mobile`, it is rule 3 unchanged. Any other value MUST name a
+   kept `folder` that is not `places`; a missing or tombstoned id is `notFound` and any
+   other kind, or `places`, is `invalidTarget`, both with no request. The POST then
+   carries the new bookmark with `parentid` set to that folder and `parentName` set to
+   the folder's **parent name** (below), followed by that folder rewritten with the id
+   appended to `children`; every other field is unchanged
+   (`bookmarks-write-add-folder`). The duplicate-`bmkUri` no-op of rule 3 applies
+   unchanged. Rule 4's recovery applies with the named folder in place of `mobile`:
+   the previous POST's requested ids are the new id and that folder, a kept folder
+   that does not list the id is sent alone with the id appended, and a folder that is
+   no longer a kept folder reports `notFound` with no request (only `mobile` is ever
+   created fresh).
+
+   The **parent name** of a folder is its id for a root (`toolbar`, `menu`, `mobile`,
+   `unfiled`) and its `title` otherwise.
+10. **Move.** A move (`{type: "move", id, parentid, index?, from?}`) puts a kept record
+    into a kept folder at a position. The target MUST NOT be reserved and MUST be a
+    kept `bookmark`, `separator` or `folder`; the destination MUST be a kept `folder`
+    other than `places` and other than the target. Moving a folder into itself or
+    into one of its descendants (reached through kept folders' `children`, each id
+    visited once) is refused. A missing target or destination is `notFound`; every
+    other refusal is `invalidTarget`; neither sends a request. Otherwise the POST
+    carries, in this order and only when the record changes:
+    - the target rewritten with `parentid` set to the destination and `parentName` set
+      to the destination's parent name (rule 9), when its `parentid` differs;
+    - each **source folder**, rewritten with the id removed from `children`. The
+      source folders are the kept folders named by the target's current `parentid`
+      and by the action's `from` (the parent the client saw when it planned the
+      move), in that order, each at most once, excluding the destination, and only
+      when its `children` lists the id;
+    - the destination, rewritten with the id removed from its `children` and then
+      inserted at `index` (clamped to `0…count` of the remaining children; absent
+      means the end), when that changes its `children`.
+
+    Every other field of every rewritten record is unchanged. A move whose records
+    would all stay unchanged sends nothing and still reports `moved`. Re-planning
+    after a 412 or a partial 200 (rule 1) is the same computation against the fresh
+    read: because `from` keeps naming the original parent, a retry after the target
+    and destination were stored still repairs a source folder that kept listing the
+    id (`bookmarks-write-move`).
 
 **Fixtures.** `shared/contract/fixtures/bookmarks/` holds cleartext wire-level
 vectors; they are not platform models.
@@ -895,11 +936,12 @@ vectors; they are not platform models.
   collection has orphans but no kept `unfiled` record.
 - `bookmarks-write-*` are `input.collection` (the records as read),
   `input.metaGlobal` (the parsed meta/global payload, or `null`) and `input.action`
-  (`{type: "add", id, bmkUri, title, dateAdded}` for add, `{type: "rename", id,
-  title}` for rename, `{type: "delete", id, expectedBmkUri?}` for delete;
-  `expectedBmkUri` is the optional expected URL of rule 6). `expect.post` is the
+  (`{type: "add", id, bmkUri, title, dateAdded, parentid?}` for add, `{type: "rename",
+  id, title}` for rename, `{type: "delete", id, expectedBmkUri?}` for delete,
+  `{type: "move", id, parentid, index?, from?}` for move; `expectedBmkUri` is the
+  optional expected URL of rule 6 and `parentid` on an add the folder of rule 9). `expect.post` is the
   records of the single POST in order, or `null` when nothing is sent, and
-  `expect.outcome` is one of `saved`, `alreadySaved`, `renamed`, `deleted`, `changed`,
+  `expect.outcome` is one of `saved`, `alreadySaved`, `renamed`, `deleted`, `moved`, `changed`,
   `restored`, `notFound`, `mobileOccupied`, `invalidTarget`, `readOnly`. The action
   carries `id` and `dateAdded` explicitly in place of the random id and clock, so
   tests are deterministic.
@@ -999,6 +1041,11 @@ fixtures, but fixtures do not pin them and future work SHOULD remove them:
 
 ## 11. Changelog
 
+- **2026-12-07 — Bookmark folders and moves.** §7.6 rules 9 and 10: an add may name
+  a kept folder other than `mobile` (`bookmarks-write-add-folder`), and a move
+  re-parents or reorders a kept bookmark, separator or folder with one POST of the
+  target, its source folders and the destination (`bookmarks-write-move`). Folder
+  `parentName` is the root id or the folder title.
 - **2026-12-07 — Bookmarks second round.** §7.6 now pins the remaining edge cases:
   `dateAdded` decodes identically everywhere (finite signed-64-bit numbers truncated
   toward zero; non-numbers, booleans, NaN, ±infinity and out-of-range values decode

@@ -559,8 +559,9 @@ final class ShareModelTests: XCTestCase {
 
     // MARK: - Bookmarks
 
-    /// Signed out, "Add to Bookmarks" still works: it needs no account and no
-    /// space, and it closes the sheet on the same beat as a save.
+    /// Signed out, "Add to Bookmarks" still works: it opens the bookmark
+    /// picker at the last destination, saves there and closes the sheet on
+    /// the same beat as a save.
     func testBookmarkSaveWorksSignedOutAndCloses() async {
         let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
         let model = makeModel(
@@ -569,6 +570,10 @@ final class ShareModelTests: XCTestCase {
             pageTitle: "Page"
         )
 
+        model.startBookmark()
+        XCTAssertTrue(model.isPickingBookmark)
+        XCTAssertEqual(model.bookmarkDestination, ZenCompanion.BookmarkDestination(source: .local))
+        XCTAssertFalse(model.bookmarkPickerReturnsToSpaces, "signed out, Cancel closes the sheet")
         await model.saveBookmark()
 
         XCTAssertEqual(model.phase, .saved)
@@ -579,11 +584,35 @@ final class ShareModelTests: XCTestCase {
         XCTAssertTrue(model.didFinish)
     }
 
+    func testThePickedFolderIsWhereTheBookmarkGoes() async {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.sources = [.local, .zen]
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+
+        model.startBookmark()
+        model.selectBookmarkDestination(ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+        await model.saveBookmark()
+
+        XCTAssertEqual(session.bookmarked.first?.destination, ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+        XCTAssertEqual(model.bookmarkSources, [.local, .zen])
+    }
+
+    func testNoSourceOnHidesBookmarks() {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.sources = []
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+
+        XCTAssertFalse(model.offersBookmarks)
+        model.startBookmark()
+        XCTAssertFalse(model.isPickingBookmark)
+    }
+
     func testAlreadyBookmarkedPageSaysSo() async {
         let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
         session.bookmarkResult = .alreadySaved
         let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
 
+        model.startBookmark()
         await model.saveBookmark()
 
         XCTAssertEqual(model.phase, .saved)
@@ -597,6 +626,7 @@ final class ShareModelTests: XCTestCase {
         session.failBookmark = true
         let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
 
+        model.startBookmark()
         await model.saveBookmark()
 
         XCTAssertEqual(model.phase, .failed)
@@ -676,14 +706,27 @@ private final class FakeShareSession: ZenCompanion.ShareSessioning {
     struct Bookmarked: Equatable {
         let url: String
         let title: String
+        let destination: ZenCompanion.BookmarkDestination
     }
+    var sources: [ZenCompanion.BookmarksSource] = [.local]
     var bookmarkResult: ZenCompanion.BookmarkSaveResult = .saved
     var failBookmark = false
     private(set) var bookmarked: [Bookmarked] = []
 
-    func saveBookmark(url: URL, title: String) async throws -> ZenCompanion.BookmarkSaveResult {
+    func bookmarkSources() -> [ZenCompanion.BookmarksSource] { sources }
+    func bookmarkTree(for source: ZenCompanion.BookmarksSource) -> [ZenCompanion.BookmarkNode] { [] }
+    func refreshZenBookmarks() async -> [ZenCompanion.BookmarkNode]? { nil }
+    func defaultBookmarkDestination() -> ZenCompanion.BookmarkDestination? {
+        sources.first.map { ZenCompanion.BookmarkDestination(source: $0) }
+    }
+
+    func saveBookmark(
+        url: URL,
+        title: String,
+        to destination: ZenCompanion.BookmarkDestination
+    ) async throws -> ZenCompanion.BookmarkSaveResult {
         if failBookmark { throw ZenCompanion.BookmarksSyncError.readOnly }
-        bookmarked.append(Bookmarked(url: url.absoluteString, title: title))
+        bookmarked.append(Bookmarked(url: url.absoluteString, title: title, destination: destination))
         return bookmarkResult
     }
 

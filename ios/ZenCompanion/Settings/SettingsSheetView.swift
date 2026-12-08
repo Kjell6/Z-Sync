@@ -56,6 +56,7 @@ struct SettingsSheet: View {
                 VStack(spacing: 20) {
                     zenSyncRow
                     controlsCard
+                    savedSection
                     browsingSection
                     feedbackSection
                     aboutSection
@@ -263,19 +264,6 @@ struct SettingsSheet: View {
                 }
             }
 
-            // Where the bookmarks page reads from. Signed out, Zen still shows
-            // so the choice is discoverable, but it cannot be picked.
-            VStack(alignment: .leading, spacing: 8) {
-                bookmarksSourceRow
-                    .groupedCard(scheme)
-
-                Text("bookmarks.source_footer")
-                    .zenFont(12, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.45))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
-            }
-
             if access.isSignedIn {
                 SettingsSection(title: "settings.spaces", scheme: scheme) {
                     VStack(spacing: 0) {
@@ -332,34 +320,6 @@ struct SettingsSheet: View {
             Button("common.cancel", role: .cancel) {}
         } message: {
             Text(LocalizedStringKey(account?.isDemo == true ? "demo.exit.message" : "settings.sign_out.message"))
-        }
-    }
-
-    /// The bookmarks page's source. Signed out, a stored Zen choice reads as
-    /// "In This App" and Zen cannot be picked: it needs an account. The stored
-    /// value stays, so signing back in brings the choice back.
-    private var displayedBookmarksSource: BookmarksSource {
-        account == nil && model.bookmarksSource == .zen ? .local : model.bookmarksSource
-    }
-
-    private var bookmarksSourceRow: some View {
-        SettingsRow(title: "bookmarks.title", systemImage: "bookmark", scheme: scheme) {
-            Menu {
-                ForEach(BookmarksSource.allCases, id: \.self) { source in
-                    Button {
-                        model.bookmarksSource = source
-                    } label: {
-                        if displayedBookmarksSource == source {
-                            Label(source.title, systemImage: "checkmark")
-                        } else {
-                            Text(source.title)
-                        }
-                    }
-                    .disabled(source == .zen && account == nil)
-                }
-            } label: {
-                SettingsMenuValue(text: displayedBookmarksSource.title, scheme: scheme)
-            }
         }
     }
 
@@ -475,6 +435,49 @@ struct SettingsSheet: View {
         }
     }
 
+    // MARK: Saved
+
+    /// What the browser keeps for later: the essentials above the search and
+    /// the bookmarks pages. Each row opens its own page.
+    private var savedSection: some View {
+        SettingsSection(title: "settings.saved", scheme: scheme) {
+            VStack(spacing: 0) {
+                NavigationLink {
+                    EssentialsSettingsPage(
+                        snapshot: snapshot,
+                        isSignedIn: access.isSignedIn,
+                        scheme: scheme
+                    )
+                } label: {
+                    SettingsRow(
+                        title: "essentials.title",
+                        systemImage: "square.grid.3x2",
+                        scheme: scheme
+                    ) {
+                        SettingsChevron(scheme: scheme)
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
+
+                SettingsHairline(scheme: scheme)
+
+                NavigationLink {
+                    BookmarksSettingsPage(model: model, isSignedIn: access.isSignedIn, scheme: scheme)
+                } label: {
+                    SettingsRow(
+                        title: "bookmarks.title",
+                        systemImage: "bookmark",
+                        scheme: scheme
+                    ) {
+                        SettingsChevron(scheme: scheme)
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
+            }
+            .groupedCard(scheme)
+        }
+    }
+
     // MARK: Browsing
 
     /// Three rows, each opening its own page. No values on the right: the
@@ -510,24 +513,6 @@ struct SettingsSheet: View {
                 }
                 .buttonStyle(PressedButtonStyle())
 
-                SettingsHairline(scheme: scheme)
-
-                NavigationLink {
-                    EssentialsSettingsPage(
-                        snapshot: snapshot,
-                        isSignedIn: access.isSignedIn,
-                        scheme: scheme
-                    )
-                } label: {
-                    SettingsRow(
-                        title: "essentials.title",
-                        systemImage: "square.grid.3x2",
-                        scheme: scheme
-                    ) {
-                        SettingsChevron(scheme: scheme)
-                    }
-                }
-                .buttonStyle(PressedButtonStyle())
 
                 SettingsHairline(scheme: scheme)
 
@@ -882,7 +867,7 @@ private struct EssentialsSettingsPage: View {
 
     private var sourceCard: some View {
         VStack(spacing: 0) {
-            sourceRow(.custom, title: "essentials.source.custom", systemImage: "square.grid.2x2")
+            sourceRow(.custom, title: LocalizedStringKey(AppBrand.name), systemImage: "square.grid.2x2")
 
             SettingsHairline(scheme: scheme)
 
@@ -942,7 +927,7 @@ private struct EssentialsSettingsPage: View {
 
     private var sourceFooter: LocalizedStringKey {
         if !isSignedIn { return "essentials.source.footer_signed_out" }
-        return source == .custom ? "essentials.source.footer_custom" : "essentials.source.footer_zen"
+        return source == .custom ? "essentials.source.footer_custom" : "essentials.source.footer_zen \(AppBrand.name)"
     }
 
     private func footnote(_ text: LocalizedStringKey) -> some View {
@@ -1406,6 +1391,61 @@ private struct SettingsRow<Trailing: View>: View {
 }
 
 /// The same row shape, but the whole row toggles and the switch sits right.
+// MARK: - Bookmarks page
+
+/// The two bookmark sources, each with its own switch. Every source that is
+/// on gets its own page before the first space and a place in the save menus.
+private struct BookmarksSettingsPage: View {
+    @Bindable var model: SettingsModel
+    let isSignedIn: Bool
+    let scheme: ColorScheme
+
+    var body: some View {
+        SettingsSubpage(title: "bookmarks.title", scheme: scheme) {
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(spacing: 0) {
+                    SettingsToggleRow(
+                        title: "bookmarks.app_title \(AppBrand.name)",
+                        systemImage: "bookmark",
+                        scheme: scheme,
+                        subtitle: "bookmarks.custom_subtitle",
+                        isOn: $model.bookmarksCustomEnabled
+                    )
+
+                    SettingsHairline(scheme: scheme)
+
+                    SettingsToggleRow(
+                        title: "bookmarks.zen_title",
+                        systemImage: "arrow.triangle.2.circlepath",
+                        scheme: scheme,
+                        subtitle: "bookmarks.zen_subtitle",
+                        isOn: Binding(
+                            get: { isSignedIn && model.bookmarksZenEnabled },
+                            set: { model.bookmarksZenEnabled = $0 }
+                        )
+                    )
+                    .disabled(!isSignedIn)
+                    .opacity(isSignedIn ? 1 : 0.5)
+                }
+                .groupedCard(scheme)
+
+                if !isSignedIn {
+                    note("bookmarks.zen_signed_out")
+                }
+                note("bookmarks.sources_footer")
+            }
+        }
+    }
+
+    private func note(_ key: LocalizedStringKey) -> some View {
+        Text(key)
+            .zenFont(12, design: .rounded)
+            .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 4)
+    }
+}
+
 private struct SettingsToggleRow: View {
     let title: LocalizedStringKey
     let systemImage: String

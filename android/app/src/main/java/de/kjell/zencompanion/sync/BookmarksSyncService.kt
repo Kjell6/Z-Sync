@@ -110,10 +110,11 @@ object BookmarksSyncService {
 
     // MARK: - Write
 
-    suspend fun add(context: Context, url: String, title: String): BookmarkSaveResult {
-        if (AccountStore.isDemo(context)) return DemoCatalog.bookmarks.add(url, title)
+    /** Adds [url] to [parentId] (null or `mobile`: Mobile Bookmarks), SPEC §7.6 rules 3 and 9. */
+    suspend fun add(context: Context, url: String, title: String, parentId: String? = null): BookmarkSaveResult {
+        if (AccountStore.isDemo(context)) return DemoCatalog.bookmarks.add(url, title, parentId)
         return AccountStore.withRenewingClient(context) { client, renew ->
-            add(client, url, title, renew = renew)
+            add(client, url, title, parentId = parentId, renew = renew)
         }
     }
 
@@ -123,16 +124,48 @@ object BookmarksSyncService {
         title: String,
         id: String = ZenBookmarksWriter.newBookmarkId(),
         now: Long = System.currentTimeMillis(),
+        parentId: String? = null,
         renew: (suspend () -> SyncClient)? = null,
     ): BookmarkSaveResult = write(
         session = EditSession(client, renew),
         detail = "add bookmark '$id'",
         plan = { records, meta, previous ->
-            ZenBookmarksWriter.planAdd(records, meta, url, title, id, now, previous)
+            ZenBookmarksWriter.planAdd(records, meta, url, title, id, now, previous, parentId)
         },
         onSaved = { BookmarkSaveResult.SAVED },
         onAlreadySaved = { BookmarkSaveResult.ALREADY_SAVED },
     )
+
+    /**
+     * Moves [id] into [parentId] at [index] (null: the end), SPEC §7.6 rule 10.
+     * [from] is the parent the caller saw, so a retry still clears it.
+     */
+    suspend fun move(context: Context, id: String, parentId: String, index: Int? = null, from: String? = null) {
+        if (AccountStore.isDemo(context)) {
+            if (!DemoCatalog.bookmarks.move(id, parentId, index)) throw SyncError.TargetMissing
+            return
+        }
+        AccountStore.withRenewingClient(context) { client, renew ->
+            move(client, id, parentId, index, from, renew)
+        }
+    }
+
+    suspend fun move(
+        client: SyncClient,
+        id: String,
+        parentId: String,
+        index: Int? = null,
+        from: String? = null,
+        renew: (suspend () -> SyncClient)? = null,
+    ) {
+        write(
+            session = EditSession(client, renew),
+            detail = "move bookmark '$id'",
+            plan = { records, meta, _ -> ZenBookmarksWriter.planMove(records, meta, id, parentId, index, from) },
+            onSaved = { Unit },
+            onAlreadySaved = { Unit },
+        )
+    }
 
     suspend fun rename(context: Context, id: String, title: String) {
         if (AccountStore.isDemo(context)) {

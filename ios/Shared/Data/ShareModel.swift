@@ -19,8 +19,16 @@ protocol ShareSessioning {
     func errorText(_ error: Error) -> String
     func noSpacesErrorText() -> String
     func saveKind() -> SaveKind
-    /// Saves the link as a bookmark in the source the settings choose.
-    func saveBookmark(url: URL, title: String) async throws -> BookmarkSaveResult
+    /// The bookmark sources switched on and usable, Custom first.
+    func bookmarkSources() -> [BookmarksSource]
+    /// A source's folders as far as they are known without the network.
+    func bookmarkTree(for source: BookmarksSource) -> [BookmarkNode]
+    /// Reads the Zen tree again (and caches it), for the folder menu.
+    func refreshZenBookmarks() async -> [BookmarkNode]?
+    /// Where the last bookmark went, or the first source's root.
+    func defaultBookmarkDestination() -> BookmarkDestination?
+    /// Saves the link as a bookmark at `destination`.
+    func saveBookmark(url: URL, title: String, to destination: BookmarkDestination) async throws -> BookmarkSaveResult
     /// A bookmark write's failure, as the sheet shows it.
     func bookmarkErrorText(_ error: Error) -> String
 }
@@ -95,8 +103,20 @@ struct LiveShareSession: ShareSessioning {
 
     /// The extension shares the App Group, so the local file is the same one
     /// the app writes; Zen falls back to local while signed out, as in the app.
-    func saveBookmark(url: URL, title: String) async throws -> BookmarkSaveResult {
-        try await BookmarksSaving.save(url: url.absoluteString, title: title)
+    func bookmarkSources() -> [BookmarksSource] { BookmarksSaving.effectiveSources() }
+
+    func bookmarkTree(for source: BookmarksSource) -> [BookmarkNode] {
+        BookmarksSaving.tree(for: source) ?? []
+    }
+
+    func refreshZenBookmarks() async -> [BookmarkNode]? {
+        try? await BookmarksSyncService.fetchTree()
+    }
+
+    func defaultBookmarkDestination() -> BookmarkDestination? { BookmarksSaving.lastDestination() }
+
+    func saveBookmark(url: URL, title: String, to destination: BookmarkDestination) async throws -> BookmarkSaveResult {
+        try await BookmarksSaving.save(url: url.absoluteString, title: title, to: destination)
     }
 }
 
@@ -213,6 +233,12 @@ final class ShareModel {
     var bookmarkSaved = false
     /// That bookmark was already there.
     var bookmarkAlreadySaved = false
+    /// The sheet shows the bookmark picker instead of the space picker: the
+    /// same layout, with a bookmark destination in place of the space.
+    var isPickingBookmark = false
+    var bookmarkDestination: BookmarkDestination?
+    private(set) var bookmarkSources: [BookmarksSource] = []
+    private(set) var bookmarkTrees: [BookmarksSource: [BookmarkNode]] = [:]
     /// The synced browser's normal-tabs capability. Normal is impossible
     /// unless this is `.enabled` (SPEC §7), so the per-share choice is hidden
     /// until the browser proves it can write normal records.
@@ -232,9 +258,34 @@ final class ShareModel {
         !destination.spaceId.isEmpty && url != nil && phase != .saving && phase != .bookmarkSaving
     }
 
-    /// "Add to Bookmarks" needs only the link: no account, no space.
+    /// "Add to Bookmarks" needs only the link and a source switched on: no
+    /// account, no space.
     var canBookmark: Bool {
-        url != nil && phase != .saving && phase != .bookmarkSaving && phase != .saved
+        url != nil && !session.bookmarkSources().isEmpty
+            && phase != .saving && phase != .bookmarkSaving && phase != .saved
+    }
+
+    /// Whether "Add to Bookmarks" is offered at all.
+    var offersBookmarks: Bool { !session.bookmarkSources().isEmpty }
+
+    /// The bookmark picker's Save is ready.
+    var canSaveBookmark: Bool {
+        url != nil && bookmarkDestination != nil && phase != .bookmarkSaving && phase != .saved
+    }
+
+    /// Back from the bookmark picker leads to the space picker only when
+    /// there is one; otherwise the sheet closes.
+    var bookmarkPickerReturnsToSpaces: Bool {
+        !spaces.isEmpty && session.isSignedIn()
+    }
+
+    var savedBookmarkDestinationName: String {
+        guard let bookmarkDestination else { return "" }
+        return BookmarkDestinationNames.title(
+            for: bookmarkDestination,
+            trees: bookmarkTrees,
+            showsSource: bookmarkSources.count > 1
+        )
     }
 
     var savedDestinationName: String {
@@ -419,11 +470,43 @@ final class ShareModel {
         }
     }
 
-    /// Saves the link as a bookmark. No destination and no space involved, so
-    /// it works signed out too. The confirmation is the same one a tab save
-    /// shows, and it closes the sheet on the same beat.
+    /// Opens the bookmark picker: the last bookmark destination, the
+    /// sources' folders, and Zen's folders read again in the background.
+    func startBookmark() {
+        guard canBookmark else { return }
+        error = nil
+        bookmarkSources = session.bookmarkSources()
+        var trees: [BookmarksSource: [BookmarkNode]] = [:]
+        for source in bookmarkSources { trees[source] = session.bookmarkTree(for: source) }
+        bookmarkTrees = trees
+        bookmarkDestination = session.defaultBookmarkDestination()
+        isPickingBookmark = true
+        if bookmarkSources.contains(.zen) {
+            Task { [weak self] in
+                guard let self, let fresh = await self.session.refreshZenBookmarks() else { return }
+                self.bookmarkTrees[.zen] = fresh
+            }
+        }
+    }
+
+    /// Back to the space picker.
+    func cancelBookmark() {
+        guard phase != .bookmarkSaving else { return }
+        isPickingBookmark = false
+        if phase == .failed, !spaces.isEmpty { phase = .pick }
+    }
+
+    func selectBookmarkDestination(_ destination: BookmarkDestination) {
+        guard phase != .bookmarkSaving else { return }
+        bookmarkDestination = destination
+    }
+
+    /// Saves the link as a bookmark at the chosen destination. No account or
+    /// space is needed for Custom. The confirmation is the same one a tab
+    /// save shows, and it closes the sheet on the same beat.
     func saveBookmark() async {
-        guard let url, phase != .saving, phase != .bookmarkSaving, phase != .saved else { return }
+        guard let url, let destination = bookmarkDestination,
+              phase != .saving, phase != .bookmarkSaving, phase != .saved else { return }
         phase = .bookmarkSaving
         error = nil
         bookmarkSaved = false
@@ -431,16 +514,17 @@ final class ShareModel {
         await resolveSharedTitle()
         let title = headlineTitle
         do {
-            let result = try await session.saveBookmark(url: url, title: title)
+            let result = try await session.saveBookmark(url: url, title: title, to: destination)
             savedAsPinnedFallback = false
             bookmarkSaved = true
             bookmarkAlreadySaved = result == .alreadySaved
             phase = .saved
-            await sleep(.milliseconds(480))
+            await sleep(.milliseconds(result == .alreadySaved ? 1400 : 700))
             didFinish = true
             onFinished?()
         } catch {
             self.error = session.bookmarkErrorText(error)
+            isPickingBookmark = false
             phase = .failed
         }
     }

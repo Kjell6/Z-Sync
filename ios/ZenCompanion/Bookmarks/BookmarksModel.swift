@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// The Zen (Firefox Sync) side of the bookmarks page, as the model needs it.
+/// The Zen (Firefox Sync) side of a bookmarks page, as the model needs it.
 /// A protocol so the page's model can be tested without a network or a cached
 /// tree in the App Group.
 protocol ZenBookmarksProviding {
@@ -9,6 +9,7 @@ protocol ZenBookmarksProviding {
     func fetchTree() async throws -> [BookmarkNode]
     func rename(id: String, title: String) async throws
     func delete(id: String) async throws
+    func move(id: String, parentid: String, placement: BookmarkMovePlacement, from: String?) async throws
 }
 
 /// The real Zen bookmarks: the cached tree first, then the sync service.
@@ -21,10 +22,14 @@ struct LiveZenBookmarks: ZenBookmarksProviding {
     func delete(id: String) async throws {
         try await BookmarksSyncService.delete(id: id)
     }
+    func move(id: String, parentid: String, placement: BookmarkMovePlacement, from: String?) async throws {
+        try await BookmarksSyncService.move(id: id, parentid: parentid, placement: placement, from: from)
+    }
 }
 
-/// One row of the bookmarks page, whichever source it comes from. Folders
-/// open in place; bookmarks open in the browser.
+/// One visible row of a bookmarks page. Folders expand in place, so a row
+/// knows the chain of open folders around it: the page draws one rounded
+/// background per open folder, without indenting the rows.
 struct BookmarkRow: Identifiable, Equatable {
     enum Kind: Equatable {
         case bookmark
@@ -37,16 +42,32 @@ struct BookmarkRow: Identifiable, Equatable {
     let title: String
     let url: String?
     /// A Zen contract root (`toolbar`, `menu`, …). Roots read like folders and
-    /// never rename or delete.
+    /// never rename, move or delete.
     let isRoot: Bool
+    /// The folder holding the row; nil is the page's top level.
+    var parentId: String? = nil
+    /// The tree appends it under `unfiled` as an orphan: no writable sibling slot.
+    var isAppended = false
+    /// The row's position among its parent's children.
+    var index: Int = 0
+    /// The open folders the row sits in, outermost first. Empty at the top.
+    var groups: [String] = []
+    /// Per entry of `groups`: the row opens / closes that folder's background.
+    var opensGroup: [Bool] = []
+    var closesGroup: [Bool] = []
+    /// A folder row that is open.
+    var isExpanded = false
+    /// The row has children (folders only).
+    var hasChildren = false
 
     var isFolder: Bool { kind == .folder }
+    var level: Int { groups.count }
 }
 
-/// The bookmarks page's state: which source is shown, the folder the reader
-/// is inside, the rows of that folder and the Zen tree behind them.
+/// One bookmarks page: a single source (Custom or Zen), its whole tree, and
+/// which folders are open.
 ///
-/// Local bookmarks are read from the App Group file again on every load
+/// Custom bookmarks are read from the App Group file again on every load
 /// because the Share Extension is a second process that may have written in
 /// the meantime. Zen bookmarks show the cached tree at once and then refresh
 /// from Firefox Sync; a failed refresh keeps the tree on screen and only adds
@@ -54,11 +75,10 @@ struct BookmarkRow: Identifiable, Equatable {
 @MainActor
 @Observable
 final class BookmarksModel {
+    let source: BookmarksSource
     private let store: LocalBookmarksStore
-    private let sourceProvider: () -> BookmarksSource
     private let zen: any ZenBookmarksProviding
-    /// Holds the change observer. A small box so the observer is removed when
-    /// the model goes, without touching actor state from `deinit`.
+
     private final class ChangeObserver {
         var token: NSObjectProtocol?
         var signedOutToken: NSObjectProtocol?
@@ -73,41 +93,39 @@ final class BookmarksModel {
     /// one must not publish its tree, error or loading state.
     private var refreshGeneration = 0
 
-    /// The source in effect right now (a stored `zen` while signed out reads
-    /// as local, see `BookmarksSource.effective`).
-    private(set) var source: BookmarksSource
+    /// Bumped when the account ends. A write that was in flight for the
+    /// departing account must not touch the page when it comes back.
+    private var sessionToken = 0
 
-    /// The folder the reader has opened, outermost first. Empty is the root.
-    private(set) var trail: [BookmarkRow] = []
+    /// Failed Zen moves whose undo no fresh tree has confirmed yet, oldest
+    /// first: two moves can fail and their rereads overlap, and the last
+    /// failing read is what puts every one of them back.
+    private var pendingReverts: [(id: String, origin: (parent: String?, index: Int))] = []
 
-    /// The rows directly inside the open folder, in saved order.
-    private(set) var localRows: [BookmarkItem] = []
-    private(set) var zenRows: [BookmarkNode] = []
-    private(set) var zenTree: [BookmarkNode] = []
+    private(set) var tree: [BookmarkNode] = []
+    /// Open folders. Kept while the app runs; a folder that disappears just
+    /// stops matching.
+    private(set) var expanded: Set<String> = []
 
     private(set) var loading = false
     private(set) var error: String?
 
     /// The page is the one on screen. Zen bookmarks go to the network only
-    /// while it is: a write from the browser or the Share Extension while the
-    /// page is closed only marks the tree stale, and the fetch happens when
-    /// the page appears (Android gates on `isActive` the same way).
+    /// while it is (Android gates on `isActive` the same way).
     private(set) var isActive = false
 
     init(
+        source: BookmarksSource,
         store: LocalBookmarksStore = .shared,
-        source: @escaping () -> BookmarksSource = { BookmarksSaving.activeSource() },
         zen: any ZenBookmarksProviding = LiveZenBookmarks()
     ) {
+        self.source = source
         self.store = store
-        self.sourceProvider = source
         self.zen = zen
-        self.source = source()
-        if self.source == .zen {
-            self.zenTree = zen.cachedTree() ?? []
-            self.zenRows = self.zenTree
+        switch source {
+        case .local: tree = store.tree()
+        case .zen: tree = zen.cachedTree() ?? []
         }
-        localRows = store.children(of: nil)
         changeObserver.token = NotificationCenter.default.addObserver(
             forName: .bookmarksDidChange,
             object: nil,
@@ -115,94 +133,111 @@ final class BookmarksModel {
         ) { [weak self] _ in
             Task { @MainActor in await self?.bookmarksChanged() }
         }
-        // Signing out (or a session expiring) changes the effective source:
-        // a Zen sheet that is open must switch to local at once, not keep
-        // showing the departed account's rows until it is closed.
+        // Signing out ends the Zen page's account: the departed account's rows
+        // must not stay on screen.
         changeObserver.signedOutToken = NotificationCenter.default.addObserver(
             forName: .zenCompanionSignedOut,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in await self?.sessionChanged() }
+            Task { @MainActor in self?.sessionEnded() }
         }
     }
 
     // MARK: - What the page draws
 
-    var rows: [BookmarkRow] {
-        switch source {
-        case .local:
-            return localRows.map { item in
-                BookmarkRow(
-                    id: item.id,
-                    kind: item.kind == .folder ? .folder : .bookmark,
-                    title: item.title,
-                    url: item.url,
-                    isRoot: false
-                )
-            }
-        case .zen:
-            return zenRows.map { node in
-                BookmarkRow(
-                    id: node.id,
-                    kind: node.kind == .separator
-                        ? .separator
-                        : (node.kind == .folder ? .folder : .bookmark),
-                    title: node.title,
-                    url: node.url,
-                    isRoot: node.isRoot
-                )
-            }
-        }
-    }
-
-    var folderTitle: String? { trail.last?.title }
-
-    var canGoBack: Bool { !trail.isEmpty }
-
-    /// The small caption under the page title: the local source's own name
-    /// reads as "In This App", Zen's as "Zen".
-    var sourceCaption: String {
-        switch source {
-        case .local: return String(localized: "bookmarks.source_caption.local")
-        case .zen: return String(localized: "bookmarks.source_caption.zen")
-        }
-    }
-
-    /// Only local bookmarks can be edited from this page; Zen folders are
-    /// read-only, and local folders get the full menu.
     var isLocal: Bool { source == .local }
 
-    var showsEmptyState: Bool {
-        !loading && rows.isEmpty && error == nil
+    /// The visible rows: the tree with every open folder's children right
+    /// under it.
+    var rows: [BookmarkRow] {
+        var out: [BookmarkRow] = []
+        func walk(_ nodes: [BookmarkNode], parent: String?, groups: [String]) {
+            for (index, node) in nodes.enumerated() {
+                let open = node.kind == .folder && expanded.contains(node.id)
+                out.append(BookmarkRow(
+                    id: node.id,
+                    kind: Self.kind(node.kind),
+                    title: node.title,
+                    url: node.url,
+                    isRoot: node.isRoot,
+                    parentId: parent,
+                    isAppended: node.isAppended,
+                    index: index,
+                    groups: groups,
+                    isExpanded: open,
+                    hasChildren: !node.children.isEmpty
+                ))
+                if open {
+                    walk(node.children, parent: node.id, groups: groups + [node.id])
+                }
+            }
+        }
+        walk(tree, parent: nil, groups: [])
+        // Where each open folder's background starts and ends.
+        for i in out.indices {
+            let groups = out[i].groups
+            let previous = i > 0 ? out[i - 1].groups : []
+            let next = i + 1 < out.count ? out[i + 1].groups : []
+            out[i].opensGroup = groups.indices.map { k in !(previous.count > k && previous[k] == groups[k]) }
+            out[i].closesGroup = groups.indices.map { k in !(next.count > k && next[k] == groups[k]) }
+        }
+        return out
     }
+
+    private static func kind(_ kind: BookmarkNode.Kind) -> BookmarkRow.Kind {
+        switch kind {
+        case .folder: return .folder
+        case .bookmark: return .bookmark
+        case .separator: return .separator
+        }
+    }
+
+    var showsEmptyState: Bool {
+        !loading && tree.allSatisfy { $0.isRoot && $0.children.isEmpty } && error == nil
+    }
+
+    func toggle(_ row: BookmarkRow) {
+        guard row.isFolder else { return }
+        if expanded.contains(row.id) { expanded.remove(row.id) } else { expanded.insert(row.id) }
+    }
+
+    func expand(_ id: String) { expanded.insert(id) }
+
+    // MARK: - What each row allows
+
+    /// Custom: everything but roots (there are none). Zen: bookmarks only;
+    /// Zen folders keep their names.
+    func canRename(_ row: BookmarkRow) -> Bool {
+        guard !row.isRoot, row.kind != .separator else { return false }
+        return isLocal || row.kind == .bookmark
+    }
+
+    /// Zen never deletes a folder (§7.6 rule 6).
+    func canDelete(_ row: BookmarkRow) -> Bool {
+        guard !row.isRoot else { return false }
+        return isLocal || row.kind != .folder
+    }
+
+    /// Roots never move (§7.6 rule 10).
+    func canMove(_ row: BookmarkRow) -> Bool { !row.isRoot }
 
     // MARK: - Loading
 
-    /// Reads the active source: the local file straight away, Zen from the
-    /// cached tree first and then the network.
+    /// Reads the source: the Custom file straight away, Zen from the cached
+    /// tree first and then the network.
     func load() async {
-        let active = sourceProvider()
-        if active != source {
-            source = active
-            trail = []
-        }
         switch source {
         case .local:
             loading = false
             error = nil
-            reloadLocal()
+            tree = store.tree()
         case .zen:
-            if zenTree.isEmpty, let cached = zen.cachedTree() {
-                zenTree = cached
-            }
-            reloadZen()
+            if tree.isEmpty, let cached = zen.cachedTree() { tree = cached }
             await refreshZen()
         }
     }
 
-    /// The page came on screen (the pager settled on it, or the sheet opened)
-    /// or went off it. Becoming visible is when a stale Zen tree refreshes.
     func setActive(_ active: Bool) async {
         guard isActive != active else { return }
         isActive = active
@@ -210,193 +245,72 @@ final class BookmarksModel {
         await load()
     }
 
-    /// A write happened somewhere in the app (the browser menu, the share
-    /// sheet's own in-process path, another page). The local file is cheap to
-    /// read back; Zen waits for the page to be on screen, so a save from the
-    /// mini-browser never reads the whole collection for a page nobody sees.
+    /// A write happened somewhere in the app. The Custom file is cheap to read
+    /// back; Zen waits for the page to be on screen.
     func bookmarksChanged() async {
         guard isActive else {
-            if source == .local { reloadLocal() }
+            if source == .local { tree = store.tree() }
             return
         }
         await load()
     }
 
-    /// The account ended somewhere in the app. Re-resolve the source right
-    /// away; a stored `zen` now reads as local, and the sheet shows this
-    /// phone's own bookmarks instead of the departed account's tree.
-    private func sessionChanged() async {
-        let active = sourceProvider()
-        guard active != source else { return }
-        source = active
-        trail = []
+    private func sessionEnded() {
+        guard source == .zen else { return }
+        sessionToken += 1
+        refreshGeneration += 1
+        pendingReverts.removeAll()
+        tree = []
         error = nil
-        await load()
+        loading = false
     }
 
-    /// Pull-to-refresh for the Zen source. Local bookmarks have no server to
-    /// ask, so a pull only reads the file again.
+    /// Pull to refresh. Custom bookmarks have no server to ask.
     func refresh() async {
         switch source {
-        case .local:
-            reloadLocal()
-        case .zen:
-            await refreshZen()
+        case .local: tree = store.tree()
+        case .zen: await refreshZen()
         }
     }
 
     private func refreshZen() async {
-        // Only the Zen source reads the collection: a completion that arrives
-        // after the model switched to local must not show a Zen error or trim
-        // a local trail against `zenTree`.
-        guard source == .zen else { return }
         refreshGeneration += 1
         let generation = refreshGeneration
-        // The source that asked for this read: a completion after switching to
-        // local must not apply the Zen tree or the trail cleanup.
-        let capturedSource = source
-        loading = zenTree.isEmpty && zenRows.isEmpty
+        loading = tree.isEmpty
         error = nil
         do {
-            let tree = try await zen.fetchTree()
-            guard generation == refreshGeneration, source == capturedSource else { return }
-            zenTree = tree
+            let fresh = try await zen.fetchTree()
+            guard generation == refreshGeneration else { return }
+            tree = fresh
+            pendingReverts.removeAll()
         } catch {
-            guard generation == refreshGeneration, source == capturedSource else { return }
+            guard generation == refreshGeneration else { return }
             self.error = error.zenUserMessage
         }
-        guard generation == refreshGeneration, source == capturedSource else { return }
+        guard generation == refreshGeneration else { return }
         loading = false
-        reloadZen()
-        trimTrailToExistingFolders()
-    }
-
-    private func reloadLocal() {
-        trimLocalTrail()
-        let parent = trail.last?.id
-        localRows = store.children(of: parent)
-    }
-
-    private func reloadZen() {
-        let parent = trail.last?.id
-        if let parent {
-            zenRows = node(in: zenTree, id: parent)?.children ?? []
-        } else {
-            zenRows = zenTree
-        }
-    }
-
-    private func node(in nodes: [BookmarkNode], id: String) -> BookmarkNode? {
-        for node in nodes {
-            if node.id == id { return node }
-            if let found = self.node(in: node.children, id: id) { return found }
-        }
-        return nil
-    }
-
-    /// A folder may have been renamed or deleted elsewhere: keep the trail but
-    /// drop the folders that are no longer in the tree, so the page never
-    /// shows a folder that does not exist. Comparing the whole trail (not its
-    /// count) also picks up a folder that was renamed without its depth
-    /// changing.
-    private func trimTrailToExistingFolders() {
-        guard !trail.isEmpty else { return }
-        var valid: [BookmarkRow] = []
-        for entry in trail {
-            guard let node = node(in: zenTree, id: entry.id), node.kind == .folder else { break }
-            valid.append(BookmarkRow(
-                id: node.id,
-                kind: .folder,
-                title: node.title,
-                url: nil,
-                isRoot: node.isRoot
-            ))
-        }
-        if valid != trail {
-            trail = valid
-            reloadZen()
-        }
-    }
-
-    /// The same for the local file: the Share Extension (or another delete)
-    /// can take a folder away under the reader.
-    private func trimLocalTrail() {
-        guard !trail.isEmpty else { return }
-        var valid: [BookmarkRow] = []
-        var parent: String?
-        for entry in trail {
-            guard let item = store.children(of: parent).first(where: { $0.id == entry.id && $0.kind == .folder })
-            else { break }
-            valid.append(BookmarkRow(
-                id: item.id,
-                kind: .folder,
-                title: item.title,
-                url: nil,
-                isRoot: false
-            ))
-            parent = item.id
-        }
-        if valid != trail {
-            trail = valid
-        }
-    }
-
-    // MARK: - Folder navigation
-
-    func enter(_ row: BookmarkRow) {
-        guard row.isFolder else { return }
-        trail.append(row)
-        switch source {
-        case .local: reloadLocal()
-        case .zen: reloadZen()
-        }
-    }
-
-    func goBack() {
-        guard !trail.isEmpty else { return }
-        trail.removeLast()
-        switch source {
-        case .local: reloadLocal()
-        case .zen: reloadZen()
-        }
-    }
-
-    func goToRoot() {
-        guard !trail.isEmpty else { return }
-        trail = []
-        switch source {
-        case .local: reloadLocal()
-        case .zen: reloadZen()
-        }
     }
 
     // MARK: - Writes
 
     func rename(id: String, title: String) async {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
         switch source {
         case .local:
             do {
-                try store.rename(id: id, title: title)
-                reloadLocal()
+                try store.rename(id: id, title: trimmed)
+                tree = store.tree()
                 BookmarksSaving.notifyChanged()
             } catch {
-                // A failed write stays visible: the error is set and no
-                // change notification reloads it away.
                 self.error = BookmarksSaving.errorText(error)
             }
         case .zen:
-            // The source that issued the write: a completion after a sign-out
-            // switched the page to local must not refresh (that would show a
-            // Zen error and trim the local trail against the Zen tree).
-            let origin = source
             do {
-                try await zen.rename(id: id, title: title)
-                // The write landed either way, so other views still reload.
+                try await zen.rename(id: id, title: trimmed)
                 BookmarksSaving.notifyChanged()
-                guard source == origin else { return }
                 await refreshZen()
             } catch {
-                guard source == origin else { return }
                 self.error = BookmarksSaving.errorText(error)
             }
         }
@@ -407,45 +321,153 @@ final class BookmarksModel {
         case .local:
             do {
                 try store.delete(id: id)
-                reloadLocal()
+                tree = store.tree()
                 BookmarksSaving.notifyChanged()
             } catch {
                 self.error = BookmarksSaving.errorText(error)
             }
         case .zen:
-            let origin = source
             do {
                 try await zen.delete(id: id)
                 BookmarksSaving.notifyChanged()
-                guard source == origin else { return }
                 await refreshZen()
             } catch {
-                guard source == origin else { return }
                 self.error = BookmarksSaving.errorText(error)
             }
         }
     }
 
-    /// Local only: the Zen source is read-only apart from rename and delete.
-    func move(id: String, toParent parentId: String?) {
-        guard source == .local else { return }
-        do {
-            try store.move(id: id, toParent: parentId)
-            reloadLocal()
-            BookmarksSaving.notifyChanged()
-        } catch {
-            self.error = BookmarksSaving.errorText(error)
+    /// Whether `id` may land in `parent` (nil is the top level). A folder
+    /// never goes into itself or its own subtree; Zen's top level holds only
+    /// its roots.
+    func canDrop(_ id: String, into parent: String?) -> Bool {
+        guard id != parent else { return false }
+        if source == .zen, parent == nil { return false }
+        guard let node = tree.lazy.compactMap({ $0.node(withID: id) }).first, !node.isRoot else { return false }
+        if let parent, node.node(withID: parent) != nil { return false }
+        return true
+    }
+
+    /// Moves an entry into `parent` at `index` (its position among the
+    /// parent's children once it is out of them; nil is the end), or next to
+    /// `anchor` when the drag flow sends the sibling relation it dropped on —
+    /// an index read off the page does not survive a fresh read whose order
+    /// changed, while "after this row" does (§7.6 rule 10). The page shows the
+    /// move at once; a Zen write that fails puts the tree back.
+    func move(id: String, toParent parent: String?, index: Int? = nil, anchor: BookmarkMovePlacement? = nil) async {
+        guard canDrop(id, into: parent) else { return }
+        let before = tree
+        let from = tree.location(of: id)?.parent
+        let origin = before.location(of: id)
+        // The relation is read from the page as drawn: the optimistic move
+        // below already puts the entry where it will be.
+        let placement = anchor ?? parent.map { movePlacement(of: id, in: $0, at: index, tree: before) } ?? .end
+        if let parent {
+            guard let moved = tree.moving(id, into: parent, at: index) else { return }
+            tree = moved
+            expanded.insert(parent)
+        } else {
+            let removal = tree.removing(id)
+            guard let node = removal.node else { return }
+            var top = removal.tree
+            top.insert(node, at: min(max(index ?? top.count, 0), top.count))
+            tree = top
+        }
+        switch source {
+        case .local:
+            do {
+                try store.move(id: id, toParent: parent, index: index)
+                tree = store.tree()
+                BookmarksSaving.notifyChanged()
+            } catch {
+                tree = before
+                self.error = BookmarksSaving.errorText(error)
+            }
+        case .zen:
+            guard let parent else { return }
+            let session = sessionToken
+            do {
+                try await zen.move(id: id, parentid: parent, placement: placement, from: from)
+                // Signing out meanwhile: the page is gone and the departed
+                // account's tree must not be published by this completion.
+                guard session == sessionToken else { return }
+                BookmarksSaving.notifyChanged()
+                await refreshZen()
+            } catch {
+                guard session == sessionToken else { return }
+                // A failed write may still have landed in part on the other
+                // devices, and another move may have run meanwhile: a whole
+                // tree snapshot is never put back. The server is read again;
+                // when that read fails too, every failed move still pending is
+                // undone, one entry at a time.
+                if let origin { pendingReverts.append((id: id, origin: origin)) }
+                await reconcileFailedMove()
+                self.error = BookmarksSaving.errorText(error)
+            }
         }
     }
 
-    /// Local only: a new folder inside the folder the reader has open.
-    func newFolder(title: String) {
+    /// The sibling relation `index` means among `parent`'s displayed children,
+    /// with the moved entry out of them: the row it lands before, or the end.
+    /// The page sends the relation rather than the position, so the user's
+    /// choice survives an order change on the server (§7.6 rule 10).
+    private func movePlacement(
+        of id: String,
+        in parent: String,
+        at index: Int?,
+        tree: [BookmarkNode]
+    ) -> BookmarkMovePlacement {
+        let siblings = (tree.lazy.compactMap { $0.node(withID: parent) }.first?.children ?? [])
+            .map(\.id)
+            .filter { $0 != id }
+        guard let index, index >= 0, index < siblings.count else { return .end }
+        if index == 0 { return .start }
+        return .before(siblings[index])
+    }
+
+    /// A failed Zen move's tree: the server's answer when it can be read
+    /// (authoritative), otherwise every failed move still pending is put back
+    /// where it was, against the tree on screen, so another move's placement
+    /// survives.
+    private func reconcileFailedMove() async {
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        do {
+            let fresh = try await zen.fetchTree()
+            guard generation == refreshGeneration else { return }
+            tree = fresh
+            pendingReverts.removeAll()
+            return
+        } catch {
+            // An earlier, now-superseded reconciliation left its move in
+            // `pendingReverts`: no fresh tree was published, so this one
+            // undoes them all instead of dropping an undo on the floor.
+            guard generation == refreshGeneration else { return }
+        }
+        var reverted = tree
+        // Newest failure first: a later move recorded its origin index in a
+        // tree the earlier moves were already out of, so undoing them in
+        // failure order would reverse same-index siblings ([b-m1, b-m2]
+        // would come back as [b-m2, b-m1]).
+        for pending in pendingReverts.reversed() {
+            guard let parent = pending.origin.parent,
+                  let moved = reverted.moving(pending.id, into: parent, at: pending.origin.index)
+            else { continue }
+            reverted = moved
+        }
+        pendingReverts.removeAll()
+        tree = reverted
+    }
+
+    /// Custom only: a new folder, at the top level or inside `parentId`.
+    func newFolder(title: String, parentId: String? = nil) {
         guard source == .local else { return }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         do {
-            try store.addFolder(title: trimmed, parentId: trail.last?.id)
-            reloadLocal()
+            try store.addFolder(title: trimmed, parentId: parentId)
+            if let parentId { expanded.insert(parentId) }
+            tree = store.tree()
             BookmarksSaving.notifyChanged()
         } catch {
             self.error = BookmarksSaving.errorText(error)
@@ -454,58 +476,41 @@ final class BookmarksModel {
 
     // MARK: - Move destinations
 
-    /// Every folder a local bookmark or folder can move into: the top level
-    /// first, then the whole folder tree with its path as the title. The moved
-    /// item and everything under it are left out (nothing can move into
-    /// itself).
-    func moveDestinations(for id: String?) -> [BookmarkRow] {
-        guard source == .local else { return [] }
-        let excluded: Set<String> = {
-            guard let id else { return [] }
-            var ids: Set<String> = [id]
-            var pending = [id]
-            while let current = pending.popLast() {
-                for item in store.children(of: current) {
-                    if ids.insert(item.id).inserted { pending.append(item.id) }
-                }
-            }
-            return ids
-        }()
-
-        var destinations: [BookmarkRow] = [
-            BookmarkRow(
-                id: "",
-                kind: .folder,
-                title: String(localized: "bookmarks.top_level"),
-                url: nil,
-                isRoot: false
-            )
-        ]
-        func walk(_ parentId: String?, path: String) {
-            for item in store.children(of: parentId) where item.kind == .folder {
-                guard !excluded.contains(item.id) else { continue }
-                let title = path.isEmpty ? item.title : "\(path) / \(item.title)"
-                destinations.append(BookmarkRow(
-                    id: item.id,
-                    kind: .folder,
-                    title: title,
-                    url: nil,
-                    isRoot: false
-                ))
-                walk(item.id, path: title)
-            }
-        }
-        walk(nil, path: "")
-        return destinations
+    /// One place in the Move menu: nil id is the Custom top level.
+    struct MoveDestination: Identifiable, Equatable {
+        let folderId: String?
+        let title: String
+        let depth: Int
+        let isCurrent: Bool
+        var id: String { folderId ?? "" }
     }
-}
 
-extension BookmarksSource {
-    /// The settings choice's own label.
-    var title: String {
-        switch self {
-        case .local: return String(localized: "bookmarks.source_option.local")
-        case .zen: return String(localized: "bookmarks.source_option.zen")
+    /// Every folder the entry can move into, outer folders first; the entry
+    /// itself and its subtree are left out. Custom starts with the top level.
+    func moveDestinations(for id: String) -> [MoveDestination] {
+        let current = tree.location(of: id)?.parent
+        var out: [MoveDestination] = []
+        if source == .local {
+            out.append(MoveDestination(
+                folderId: nil,
+                title: String(localized: "bookmarks.top_level"),
+                depth: 0,
+                isCurrent: current == nil
+            ))
         }
+        var visited = Set<String>()
+        func walk(_ nodes: [BookmarkNode], depth: Int) {
+            for node in nodes where node.kind == .folder && node.id != id && visited.insert(node.id).inserted {
+                out.append(MoveDestination(
+                    folderId: node.id,
+                    title: BookmarkDestinationNames.folderName(node),
+                    depth: depth,
+                    isCurrent: node.id == current
+                ))
+                walk(node.children, depth: depth + 1)
+            }
+        }
+        walk(tree, depth: 0)
+        return out
     }
 }

@@ -6,12 +6,16 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.AccountStore
+import de.kjell.zencompanion.data.BookmarkDestination
 import de.kjell.zencompanion.data.BookmarksSaving
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SnapshotCache
+import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkSaveResult
 import de.kjell.zencompanion.sync.BookmarksReadOnlyException
+import de.kjell.zencompanion.sync.BookmarksSyncService
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.ZEN_BOOKMARKS_READ_ONLY_MESSAGE
 import de.kjell.zencompanion.sync.ZenSpaces
@@ -20,6 +24,7 @@ import de.kjell.zencompanion.ui.components.PinDestinationModel
 import de.kjell.zencompanion.util.FriendlyError
 import de.kjell.zencompanion.util.PageTitle
 import de.kjell.zencompanion.util.fetchRemotePageTitle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -54,11 +59,27 @@ interface ShareRepository {
     fun noSpacesErrorText(): String
     /** Global pinned/normal choice for newly saved tabs. */
     fun saveKind(): SaveKind
-    /** Saves [url] as a bookmark in the source the user chose (Zen falls back to local). */
-    suspend fun saveBookmark(url: String, title: String): BookmarkSaveResult
+    /** The bookmark sources switched on and usable now, Custom first. Empty hides bookmarks. */
+    fun bookmarkSources(): List<BookmarksSource> = listOf(BookmarksSource.LOCAL)
+    /** Where the next bookmark goes: the last destination, or the first source's root. */
+    suspend fun defaultBookmarkDestination(): BookmarkDestination? =
+        bookmarkSources().firstOrNull()?.let { BookmarkDestination(it, null) }
+    /** Each source's folder tree, for the destination menu. */
+    suspend fun bookmarkTrees(sources: List<BookmarksSource>): Map<BookmarksSource, List<BookmarkNode>> = emptyMap()
+    /**
+     * Each source's folder tree from the cache only (no network), so the form
+     * is usable before a Zen read. A source with nothing cached is absent.
+     */
+    suspend fun cachedBookmarkTrees(sources: List<BookmarksSource>): Map<BookmarksSource, List<BookmarkNode>> =
+        bookmarkTrees(sources)
+    /** Saves [url] as a bookmark at [destination]. */
+    suspend fun saveBookmark(url: String, title: String, destination: BookmarkDestination): BookmarkSaveResult
     /** A bookmark write's failure, as the sheet shows it. */
     fun bookmarkErrorText(error: Exception): String =
         if (error is BookmarksReadOnlyException) ZEN_BOOKMARKS_READ_ONLY_MESSAGE else errorText(error)
+    /** The last share was saved as a bookmark: the next one opens there. */
+    fun lastShareWasBookmark(): Boolean = false
+    fun setLastShareWasBookmark(value: Boolean) {}
 }
 
 internal class AndroidShareRepository(context: Context) : ShareRepository {
@@ -81,14 +102,46 @@ internal class AndroidShareRepository(context: Context) : ShareRepository {
         appContext.getString(FriendlyError.messageRes(error))
     override fun noSpacesErrorText(): String = appContext.getString(R.string.share_no_spaces)
     override fun saveKind(): SaveKind = BrowserSettings.getSaveKind(appContext)
-    override suspend fun saveBookmark(url: String, title: String): BookmarkSaveResult =
-        BookmarksSaving.save(appContext, url, title)
+    override fun bookmarkSources(): List<BookmarksSource> = BookmarksSaving.effectiveSources(appContext)
+    override suspend fun defaultBookmarkDestination(): BookmarkDestination? =
+        withContext(Dispatchers.IO) { BookmarksSaving.defaultDestination(appContext) }
+    override suspend fun bookmarkTrees(
+        sources: List<BookmarksSource>,
+    ): Map<BookmarksSource, List<BookmarkNode>> = withContext(Dispatchers.IO) {
+        sources.mapNotNull { source ->
+            val cached = BookmarksSaving.tree(appContext, source)
+            // No cached Zen tree yet: read the folders now, so a signed-in
+            // account's Work folder is selectable. A failed read falls back
+            // to the root (the empty map entry is simply absent).
+            val tree = cached ?: if (source == BookmarksSource.ZEN) {
+                runCatching { BookmarksSyncService.fetchTree(appContext) }.getOrNull()
+            } else {
+                null
+            }
+            tree?.let { source to it }
+        }.toMap()
+    }
+    override suspend fun cachedBookmarkTrees(
+        sources: List<BookmarksSource>,
+    ): Map<BookmarksSource, List<BookmarkNode>> = withContext(Dispatchers.IO) {
+        sources.mapNotNull { source ->
+            BookmarksSaving.tree(appContext, source)?.let { source to it }
+        }.toMap()
+    }
+    override suspend fun saveBookmark(
+        url: String,
+        title: String,
+        destination: BookmarkDestination,
+    ): BookmarkSaveResult = BookmarksSaving.save(appContext, url, title, destination)
     override fun bookmarkErrorText(error: Exception): String =
         if (error is BookmarksReadOnlyException) {
             appContext.getString(R.string.bookmark_zen_read_only)
         } else {
             errorText(error)
         }
+    override fun lastShareWasBookmark(): Boolean = BrowserSettings.getShareLastWasBookmark(appContext)
+    override fun setLastShareWasBookmark(value: Boolean) =
+        BrowserSettings.setShareLastWasBookmark(appContext, value)
 }
 
 /**
@@ -128,13 +181,39 @@ class ShareViewModel(
         val bookmarkSaved: Boolean = false,
         /** That bookmark was already there. */
         val bookmarkAlreadySaved: Boolean = false,
+        /** The sheet shows the bookmark form instead of the pin form. */
+        val bookmarkMode: Boolean = false,
+        /** Effective bookmark sources; empty hides "Add to Bookmarks". */
+        val bookmarkSources: List<BookmarksSource> = emptyList(),
+        /** Where "Save Bookmark" writes. */
+        val bookmarkDestination: BookmarkDestination? = null,
+        /** Each source's folders, for the save sheet's places. */
+        val bookmarkTrees: Map<BookmarksSource, List<BookmarkNode>> = emptyMap(),
+        /** The bookmark form's title field; seeded from the page's name. */
+        val bookmarkTitle: String = "",
     ) {
+        /** Whether "Add to Bookmarks" is offered at all. */
+        val canBookmark: Boolean get() = bookmarkSources.isNotEmpty()
+
         /** Normal saves always target the space root, so folders are hidden. */
         val hideFolders: Boolean get() = saveKind == SaveKind.NORMAL
 
         /** Whether the sheet may offer the per-share normal option. */
         val allowsNormalTabs: Boolean
             get() = normalTabsCapability == ZenSpaces.NormalTabsCapability.ENABLED
+
+        /** The bookmark form's Save is ready. */
+        val canSaveBookmark: Boolean
+            get() = url != null &&
+                bookmarkDestination != null &&
+                phase != SharePhase.bookmarkSaving &&
+                phase != SharePhase.saved
+
+        /**
+         * Back from the bookmark form leads to the space picker only when
+         * there is one: spaces exist only while signed in.
+         */
+        val canReturnToPin: Boolean get() = spaces.isNotEmpty()
     }
 
     /** One cached read for both initial fields, so they cannot disagree. */
@@ -146,6 +225,7 @@ class ShareViewModel(
             url = initialUrl,
             pageTitle = initialPageTitle,
             normalTabsCapability = initialCapability,
+            bookmarkSources = repository.bookmarkSources(),
             saveKind = if (initialCapability == ZenSpaces.NormalTabsCapability.ENABLED) {
                 repository.saveKind()
             } else {
@@ -163,10 +243,19 @@ class ShareViewModel(
     private var resolveJob: Job? = null
     /** True once the user picks a kind for this share; never persisted. */
     private var hasChosenSaveKind = false
+    /** The title the bookmark form's field started from; edited means saved as typed. */
+    private var bookmarkTitleSeed = ""
+    /**
+     * A spaces read that failed while the bookmark form owned the screen: its
+     * error and phase are shown when the user goes back to Pin, never applied
+     * over the bookmark form's own progress.
+     */
+    private var pendingSpacesFailure: Pair<String, SharePhase>? = null
 
     init {
         viewModelScope.launch { bootstrap() }
         ensureTitleResolution()
+        restoreLastMode()
     }
 
     /**
@@ -185,7 +274,15 @@ class ShareViewModel(
                 if (currentUrl != null && PageTitle.usable(current.pageTitle, currentUrl) != null) {
                     current
                 } else {
-                    current.copy(pageTitle = resolved)
+                    val next = current.copy(pageTitle = resolved)
+                    // Opened on the bookmarks before the title came in: the
+                    // untouched field follows it; an edited one keeps the edit.
+                    if (next.bookmarkMode && bookmarkTitleSeed == next.bookmarkTitle) {
+                        bookmarkTitleSeed = headlineTitle(next.pageTitle, currentUrl)
+                        next.copy(bookmarkTitle = bookmarkTitleSeed)
+                    } else {
+                        next
+                    }
                 }
             }
         }
@@ -245,9 +342,87 @@ class ShareViewModel(
     }
 
     /**
-     * The sheet's "Add to Bookmarks": no destination and no space involved, so
-     * it works signed out too. The confirmation is the same one a tab save
-     * shows, and it closes the sheet on the same beat.
+     * The sheet's "Add to Bookmarks": switches the sheet into its bookmark
+     * form (page header with an editable title, the source's places, "Save
+     * Bookmark"). Works signed out too, as long as a source is on.
+     */
+    fun enterBookmarkMode() {
+        val sources = repository.bookmarkSources()
+        if (sources.isEmpty()) return
+        val title = headlineTitle(_state.value.pageTitle, _state.value.url)
+        bookmarkTitleSeed = title
+        _state.update {
+            it.copy(
+                bookmarkMode = true,
+                bookmarkSources = sources,
+                bookmarkTitle = title,
+                errorText = null,
+            )
+        }
+        viewModelScope.launch {
+            // What the cache already knows goes up first: with both sources on
+            // and no Zen cache, waiting for the Zen read would leave Custom's
+            // root unusable (Save stays disabled until a destination is set).
+            val cached = repository.cachedBookmarkTrees(sources)
+            if (cached.isNotEmpty()) {
+                _state.update { it.copy(bookmarkTrees = cached) }
+            }
+            val remembered = repository.defaultBookmarkDestination()
+            _state.update { current ->
+                val picked = current.bookmarkDestination?.takeIf { it.source in sources }
+                if (picked != null) current else current.copy(bookmarkDestination = remembered)
+            }
+            // Only a source with no cached tree costs a network read (Zen
+            // before the first fetch). A destination picked meanwhile stays.
+            val trees = repository.bookmarkTrees(sources)
+            if (trees.isNotEmpty()) {
+                _state.update { it.copy(bookmarkTrees = trees) }
+            }
+        }
+    }
+
+    /**
+     * The last share went to the bookmarks: this one opens there too, once
+     * the link is known. Pinning stays one tap away in the corner menu.
+     */
+    private fun restoreLastMode() {
+        if (_state.value.bookmarkMode || _state.value.url == null) return
+        if (!repository.lastShareWasBookmark()) return
+        enterBookmarkMode()
+    }
+
+    /** The bookmark form's title field. */
+    fun updateBookmarkTitle(title: String) {
+        _state.update { it.copy(bookmarkTitle = title) }
+    }
+
+    fun selectBookmarkDestination(destination: BookmarkDestination) {
+        _state.update { it.copy(bookmarkDestination = destination) }
+    }
+
+    /** "Back" in the bookmark form: the pin form again. */
+    fun exitBookmarkMode() {
+        if (_state.value.phase == SharePhase.bookmarkSaving) return
+        val pending = pendingSpacesFailure
+        pendingSpacesFailure = null
+        _state.update { current ->
+            when {
+                // A spaces read failed while the bookmark form was up: the
+                // Pin form is where that error belongs.
+                pending != null && current.spaces.isEmpty() ->
+                    current.copy(bookmarkMode = false, phase = pending.second, errorText = pending.first)
+                // Leaving a failed bookmark draft with spaces to pin into:
+                // the Pin form again, not a dead failure screen.
+                current.phase == SharePhase.failed && current.canReturnToPin ->
+                    current.copy(bookmarkMode = false, phase = SharePhase.pick, errorText = null)
+                else -> current.copy(bookmarkMode = false)
+            }
+        }
+    }
+
+    /**
+     * "Save Bookmark": writes to the chosen destination under the form's
+     * (possibly edited) title, then closes on the confirmation.
      */
     fun saveBookmark() {
         viewModelScope.launch { performBookmarkSave() }
@@ -290,9 +465,7 @@ class ShareViewModel(
                 // Nothing cached and nothing synced: say so instead of
                 // spinning forever.
                 if (_state.value.spaces.isEmpty()) {
-                    _state.update {
-                        it.copy(errorText = repository.noSpacesErrorText(), phase = SharePhase.failed)
-                    }
+                    showSpacesFailure(repository.noSpacesErrorText(), SharePhase.failed)
                 }
                 return
             }
@@ -336,16 +509,33 @@ class ShareViewModel(
                     },
                 )
             }
+            // Spaces are here again: a failure held back for the Pin form is
+            // no longer true.
+            pendingSpacesFailure = null
         } catch (e: Exception) {
             if (_state.value.spaces.isEmpty()) {
-                _state.update {
-                    it.copy(
-                        errorText = repository.errorText(e),
-                        phase = if (repository.isSignedIn()) SharePhase.failed else SharePhase.signedOut,
-                    )
-                }
+                val phase = if (repository.isSignedIn()) SharePhase.failed else SharePhase.signedOut
+                showSpacesFailure(repository.errorText(e), phase)
             }
         }
+    }
+
+    /**
+     * Shows a spaces failure on the Pin form. While the bookmark form is up
+     * (or a bookmark write is in flight or just confirmed) it is kept aside:
+     * that form's own state must not be replaced by the Pin view's.
+     */
+    private fun showSpacesFailure(error: String, phase: SharePhase) {
+        val current = _state.value
+        if (
+            current.bookmarkMode ||
+            current.phase == SharePhase.bookmarkSaving ||
+            current.phase == SharePhase.saved
+        ) {
+            pendingSpacesFailure = error to phase
+            return
+        }
+        _state.update { it.copy(errorText = error, phase = phase) }
     }
 
     /**
@@ -398,6 +588,7 @@ class ShareViewModel(
                 )
             }
             repository.setLastSpaceId(targetSpace.id)
+            repository.setLastShareWasBookmark(false)
             _state.update {
                 it.copy(
                     phase = SharePhase.saved,
@@ -429,20 +620,34 @@ class ShareViewModel(
             return
         }
         val currentUrl = current.url ?: return
+        val destination = current.bookmarkDestination
+            ?: repository.defaultBookmarkDestination()
+            ?: return
         _state.update {
             it.copy(
+                bookmarkDestination = destination,
                 phase = SharePhase.bookmarkSaving,
                 errorText = null,
                 bookmarkSaved = false,
                 bookmarkAlreadySaved = false,
             )
         }
-        ensureTitleResolution()
-        resolveJob?.join()
-        val title = headlineTitle(_state.value.pageTitle, currentUrl)
+        // The field's own title wins once it was edited; left as it started,
+        // the page title resolved at save time is the name.
+        val edited = current.bookmarkTitle.trim()
+        val title = if (current.bookmarkTitle != bookmarkTitleSeed && edited.isNotEmpty()) {
+            edited
+        } else {
+            ensureTitleResolution()
+            resolveJob?.join()
+            headlineTitle(_state.value.pageTitle, currentUrl)
+        }
         try {
             // Leaving the sheet mid-write must not abort it halfway.
-            val result = withContext(NonCancellable) { repository.saveBookmark(currentUrl, title) }
+            val result = withContext(NonCancellable) {
+                repository.saveBookmark(currentUrl, title, destination)
+            }
+            repository.setLastShareWasBookmark(true)
             _state.update {
                 it.copy(
                     phase = SharePhase.saved,

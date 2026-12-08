@@ -21,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.IndeterminateCheckBox
@@ -86,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.data.SitePermissionChoice
 import de.kjell.zencompanion.data.SitePermissionStore
@@ -99,7 +99,6 @@ import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
-import de.kjell.zencompanion.ui.theme.ZenMenuGroupGap
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
 import de.kjell.zencompanion.ui.theme.ZenLayout
@@ -137,6 +136,8 @@ internal fun BrowserPageMenu(
     canSendToDevice: Boolean,
     onSendToDevice: () -> Unit,
     canPin: Boolean,
+    /** Signed in with spaces: the Pin tile is there (enabled by [canPin]). */
+    pinAvailable: Boolean = false,
     onCopyLink: () -> Unit,
     onFind: () -> Unit,
     onShare: () -> Unit,
@@ -205,6 +206,7 @@ internal fun BrowserPageMenu(
                             canSendToDevice = canSendToDevice,
                             onSendToDevice = onSendToDevice,
                             canPin = canPin,
+                            pinAvailable = pinAvailable,
                             onCopyLink = onCopyLink,
                             onFind = onFind,
                             onShare = onShare,
@@ -238,6 +240,8 @@ private fun MenuPage(
     canSendToDevice: Boolean,
     onSendToDevice: () -> Unit,
     canPin: Boolean,
+    /** Signed in with spaces: the Pin tile is there (enabled by [canPin]). */
+    pinAvailable: Boolean = false,
     onCopyLink: () -> Unit,
     onFind: () -> Unit,
     onShare: () -> Unit,
@@ -367,7 +371,7 @@ private fun MenuPage(
             }
         }
 
-        // Equal tiles, one width each. Left to right: Find, Share, Save.
+        // Equal tiles, one width each. Left to right: Find, Share, Save, Pin.
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -385,14 +389,22 @@ private fun MenuPage(
             SaveTile(
                 state = state,
                 viewModel = viewModel,
-                canPin = canPin,
-                onPin = onPin,
-                signedIn = signedIn,
                 canAddEssential = canAddEssential,
                 isEssential = isEssential,
                 essentialsFull = essentialsFull,
                 onToggleEssential = onToggleEssential,
             )
+            if (pinAvailable) {
+                val effectiveKind = if (viewModel.allowsNormalTabs) state.saveKind else SaveKind.PINNED
+                MenuTile(
+                    icon = Icons.Outlined.PushPin,
+                    title = stringResource(
+                        if (effectiveKind == SaveKind.NORMAL) R.string.browser_save_short else R.string.browser_pin_short,
+                    ),
+                    enabled = canPin,
+                    onClick = onPin,
+                )
+            }
         }
 
         minimalNav?.invoke()
@@ -579,10 +591,13 @@ private fun groupColor(): Color =
 private fun transparentRow() = ListItemDefaults.colors(containerColor = Color.Transparent)
 
 @Composable
-private fun SheetGroup(content: @Composable ColumnScope.() -> Unit) {
+private fun SheetGroup(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val shape = MaterialTheme.shapes.extraLarge
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = groupColor(),
     ) {
@@ -737,39 +752,41 @@ private fun RowScope.MenuTile(
 }
 
 /**
- * The third quick action: everything that saves the page. One tile, a
- * bookmark icon filled when the page is in the active source. With more than
- * one place to save to it opens a menu (bookmark, the custom essentials, the
- * Zen save); otherwise a tap toggles the bookmark straight away.
+ * The Save tile: bookmarks and the custom essentials. It only saves: its icon
+ * never shows whether the page is saved already, and tapping it on a saved
+ * page opens the sheet at the place the page is already in instead of
+ * removing it. With both things to save to, a menu offers each.
+ * Hidden when there is neither.
  */
 @Composable
 private fun RowScope.SaveTile(
     state: MiniBrowserViewModel.State,
     viewModel: MiniBrowserViewModel,
-    signedIn: Boolean,
-    canPin: Boolean,
-    onPin: () -> Unit,
     canAddEssential: Boolean,
     isEssential: Boolean,
     essentialsFull: Boolean,
     onToggleEssential: () -> Unit,
 ) {
-    // No account and no bookmark store (a preview): nothing to save with.
-    if (!signedIn && !viewModel.canBookmark && !canAddEssential) return
+    val canBookmark = viewModel.canBookmark
+    if (!canBookmark && !canAddEssential) return
     val hasPage = state.pageError == null &&
         (state.currentUrl.startsWith("http://") || state.currentUrl.startsWith("https://"))
-    val bookmarkIcon = if (state.bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder
     var menuOpen by remember { mutableStateOf(false) }
+    // The save sheet replaces the menu; the browser screen hosts it.
+    val openSheet = { viewModel.beginBookmark() }
     // Inside the Box the Row's own scope is no longer the receiver.
     val row = this
     Box(Modifier.weight(1f)) {
         row.MenuTile(
-            icon = bookmarkIcon,
+            icon = Icons.Outlined.BookmarkBorder,
             title = stringResource(R.string.browser_save_short),
-            enabled = hasPage,
+            enabled = hasPage && !(canBookmark && !canAddEssential && state.bookmarkBusy),
             onClick = {
-                // With no second choice the tap saves the bookmark.
-                if (canPin || canAddEssential) menuOpen = true else viewModel.toggleBookmark()
+                when {
+                    canBookmark && canAddEssential -> menuOpen = true
+                    canBookmark -> openSheet()
+                    isEssential || !essentialsFull -> onToggleEssential()
+                }
             },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -778,65 +795,42 @@ private fun RowScope.SaveTile(
             onDismissRequest = { menuOpen = false },
             positionProvider = rememberAnchoredMenuPositionProvider(),
         ) {
-            val groupCount = if (canPin) 2 else 1
-            ZenMenuGroup(index = 0, count = groupCount) {
+            ZenMenuGroup(index = 0, count = 1) {
+                ZenMenuItem(
+                    text = {
+                        Text(stringResource(R.string.bookmark_add_to))
+                    },
+                    onClick = {
+                        menuOpen = false
+                        openSheet()
+                    },
+                    index = 0,
+                    count = 2,
+                    leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
+                    enabled = !state.bookmarkBusy,
+                )
                 ZenMenuItem(
                     text = {
                         Text(
                             stringResource(
-                                if (state.bookmarked) R.string.bookmark_remove else R.string.bookmark_add,
+                                if (isEssential) R.string.essentials_remove else R.string.essentials_add_page,
                             ),
                         )
                     },
                     onClick = {
                         menuOpen = false
-                        viewModel.toggleBookmark()
+                        onToggleEssential()
                     },
-                    index = 0,
-                    count = if (canAddEssential) 2 else 1,
-                    leadingIcon = { Icon(bookmarkIcon, contentDescription = null) },
-                    enabled = viewModel.canBookmark && !state.bookmarkBusy,
+                    index = 1,
+                    count = 2,
+                    leadingIcon = {
+                        Icon(
+                            if (isEssential) Icons.Outlined.IndeterminateCheckBox else Icons.Outlined.AddBox,
+                            contentDescription = null,
+                        )
+                    },
+                    enabled = isEssential || !essentialsFull,
                 )
-                if (canAddEssential) {
-                    // Only while the search shows the custom set.
-                    ZenMenuItem(
-                        text = {
-                            Text(
-                                stringResource(
-                                    if (isEssential) R.string.essentials_remove else R.string.essentials_add_page,
-                                ),
-                            )
-                        },
-                        onClick = {
-                            menuOpen = false
-                            onToggleEssential()
-                        },
-                        index = 1,
-                        count = 2,
-                        leadingIcon = {
-                            Icon(
-                                if (isEssential) Icons.Outlined.IndeterminateCheckBox else Icons.Outlined.AddBox,
-                                contentDescription = null,
-                            )
-                        },
-                        enabled = isEssential || !essentialsFull,
-                    )
-                }
-            }
-            if (canPin) {
-                ZenMenuGroupGap()
-                ZenMenuGroup(index = 1, count = groupCount) {
-                    ZenMenuItem(
-                        text = { Text(stringResource(R.string.bookmark_save_to_zen)) },
-                        onClick = {
-                            menuOpen = false
-                            onPin()
-                        },
-                        index = 0,
-                        count = 1,
-                        leadingIcon = { Icon(Icons.Outlined.PushPin, contentDescription = null) },
-                    )
-                }
             }
         }
     }

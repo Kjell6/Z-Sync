@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserState
@@ -92,8 +93,10 @@ fun SpacesBrowserScreen(
     onOpenSignInHelp: () -> Unit = {},
     onEnterDemo: () -> Unit = {},
     onSelectSpace: (Int) -> Unit,
-    /** Jumps to the bookmarks page, page 0 of the pager. */
-    onShowBookmarks: () -> Unit = {},
+    /** One bookmarks page per effective source, before the first space (Custom, then Zen). */
+    bookmarkSources: List<BookmarksSource> = emptyList(),
+    /** Jumps to a bookmarks page of the pager (its index), or opens the bookmarks sheet. */
+    onShowBookmarks: (Int) -> Unit = {},
     onRefresh: () -> Unit,
     onDeleteTab: (String) -> Unit,
     onRenameTab: (String, String) -> Unit,
@@ -108,7 +111,7 @@ fun SpacesBrowserScreen(
     val spaces = state.snapshot.spaces
     // The bookmarks page has no theme of its own: it keeps the app's neutral
     // ground and system dark mode, so it blends into the first space's swipe.
-    val currentTheme = if (state.showingBookmarks) null else spaces.getOrNull(state.selectedIndex)?.theme
+    val currentTheme = if (state.showingBookmarks && bookmarkSources.isNotEmpty()) null else spaces.getOrNull(state.selectedIndex)?.theme
     var showSyncSetup by remember { mutableStateOf(false) }
     val systemDark = isSystemInDarkTheme()
     val isDark = currentTheme?.isDarkTheme ?: systemDark
@@ -118,20 +121,23 @@ fun SpacesBrowserScreen(
     val pagerState = rememberPagerState(
         initialPage = pagerPageFor(
             state.selectedIndex.coerceIn(0, (spaces.size - 1).coerceAtLeast(0)),
-            state.showingBookmarks,
+            state.bookmarksPage,
+            bookmarkSources.size,
         ),
         initialPageOffsetFraction = 0f,
-        pageCount = { spaces.size + 1 },
+        pageCount = { spaces.size + bookmarkSources.size },
     )
     // The live pager position, and with it the background blend and the
     // essentials' lift. Kept as a State so only the background and the
     // essentials read it: the rest of the screen does not recompose per frame
     // while a swipe is in flight.
-    val swipe = remember(pagerState, spaces) {
+    val bookmarkPageCount = bookmarkSources.size
+    val swipe = remember(pagerState, spaces, bookmarkPageCount) {
         derivedStateOf {
             spaceSwipePositionForPager(
                 pagerState.currentPage + pagerState.currentPageOffsetFraction,
                 spaces.size,
+                bookmarkPageCount,
             )
         }
     }
@@ -240,7 +246,8 @@ fun SpacesBrowserScreen(
                             essentialsBySpace = essentialsBySpace,
                             essentialsColumns = essentialsColumns,
                             selectedIndex = state.selectedIndex,
-                            showingBookmarks = state.showingBookmarks,
+                            bookmarkSources = bookmarkSources,
+                            bookmarksPage = state.bookmarksPage,
                             onSelect = onSelectSpace,
                             onShowBookmarks = onShowBookmarks,
                             onDeleteTab = onDeleteTab,
@@ -276,18 +283,19 @@ fun SpacesBrowserScreen(
                             SpaceSwitcher(
                                 spaces = spaces,
                                 selectedIndex = state.selectedIndex,
-                                showingBookmarks = state.showingBookmarks,
+                                bookmarkSources = bookmarkSources,
+                                bookmarksPage = state.bookmarksPage,
                                 onSelect = onSelectSpace,
                                 onShowBookmarks = onShowBookmarks,
                             )
                         }
-                    } else {
-                        BookmarksEntryRow(onOpen = onShowBookmarks)
+                    } else if (bookmarkSources.isNotEmpty()) {
+                        BookmarksEntryRow(onOpen = { onShowBookmarks(0) })
                     }
-                } else {
-                    // The account's content is a skeleton, but the bookmarks are
-                    // this device's own: they stay reachable signed out.
-                    BookmarksEntryRow(onOpen = onShowBookmarks)
+                } else if (BookmarksSource.LOCAL in bookmarkSources) {
+                    // The account's content is a skeleton, but the Custom
+                    // bookmarks are this device's own: they stay reachable.
+                    BookmarksEntryRow(onOpen = { onShowBookmarks(0) })
                 }
             }
         }

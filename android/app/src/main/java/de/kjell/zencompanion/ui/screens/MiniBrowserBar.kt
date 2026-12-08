@@ -291,6 +291,8 @@ internal fun MiniBrowserBar(
     translationRules: SiteTranslationRules = SiteTranslationRulesStore,
     /** False while a page error covers the page: there is nothing to pin. */
     canPin: Boolean = true,
+    /** Signed in with spaces: the menu has a Pin tile. */
+    pinAvailable: Boolean = false,
     onPickSuggestion: (String) -> Unit,
     onPickVisit: (BrowserVisit) -> Unit,
     onBack: () -> Unit,
@@ -452,6 +454,7 @@ internal fun MiniBrowserBar(
                 canSendToDevice = canSendToDevice,
                 onSendToDevice = onSendToDevice,
                 canPin = canPin,
+                pinAvailable = pinAvailable,
                 onCopyLink = onCopyLink,
                 onFind = onFind,
                 onShare = onShare,

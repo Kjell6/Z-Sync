@@ -3,6 +3,8 @@ package de.kjell.zencompanion.data
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkNodeKind
 import de.kjell.zencompanion.sync.BookmarkSaveResult
+import de.kjell.zencompanion.sync.BookmarkUrl
+import de.kjell.zencompanion.sync.SyncError
 import de.kjell.zencompanion.sync.SyncedActivityService
 import de.kjell.zencompanion.sync.ZenSpaces
 import java.util.Date
@@ -191,28 +193,77 @@ class DemoBookmarks {
 
     fun tree(): List<BookmarkNode> = synchronized(lock) { roots }
 
-    /** The saved bookmark for [url], if any (exact match). */
+    /** The saved bookmark for [url], if any (see [BookmarkUrl.same]). */
     fun bookmark(url: String): BookmarkNode? = synchronized(lock) {
-        flatten(roots).firstOrNull { it.kind == BookmarkNodeKind.BOOKMARK && it.url == url }
+        flatten(roots).firstOrNull { it.kind == BookmarkNodeKind.BOOKMARK && BookmarkUrl.same(it.url, url) }
     }
 
-    /** New bookmarks land at the end of the mobile root, like a real add. */
-    fun add(url: String, title: String): BookmarkSaveResult = synchronized(lock) {
+    /**
+     * New bookmarks land at the end of [parentId] (null or `mobile`: the
+     * mobile root), like a real add. A folder that is not there refuses.
+     */
+    fun add(url: String, title: String, parentId: String? = null): BookmarkSaveResult = synchronized(lock) {
         val key = url.trim()
         val existing = flatten(roots).firstOrNull {
-            it.kind == BookmarkNodeKind.BOOKMARK && it.url == key
+            it.kind == BookmarkNodeKind.BOOKMARK && BookmarkUrl.same(it.url, key)
         }
         if (existing != null) return@synchronized BookmarkSaveResult.ALREADY_SAVED
+        val target = parentId?.takeIf { it.isNotEmpty() } ?: MOBILE_ROOT_ID
+        if (target != MOBILE_ROOT_ID &&
+            flatten(roots).none { it.id == target && it.kind == BookmarkNodeKind.FOLDER }
+        ) {
+            throw SyncError.TargetMissing
+        }
         val node = BookmarkNode(
             id = UUID.randomUUID().toString(),
             kind = BookmarkNodeKind.BOOKMARK,
             title = title.trim().ifEmpty { bookmarkHost(key) },
             url = key,
         )
-        roots = roots.map { root ->
-            if (root.id == MOBILE_ROOT_ID) root.copy(children = root.children + node) else root
+        if (target == MOBILE_ROOT_ID && roots.none { it.id == MOBILE_ROOT_ID }) {
+            roots = roots + BookmarkNode(
+                id = MOBILE_ROOT_ID,
+                kind = BookmarkNodeKind.FOLDER,
+                title = "Mobile Bookmarks",
+                isRoot = true,
+            )
         }
+        roots = insert(roots, node, target, index = null)
         BookmarkSaveResult.SAVED
+    }
+
+    /**
+     * Moves [id] into the folder [parentId] at [index] (null: the end), the
+     * same rules as a real move: roots never move, and a folder never goes
+     * into itself or below itself.
+     */
+    fun move(id: String, parentId: String, index: Int? = null): Boolean = synchronized(lock) {
+        val all = flatten(roots)
+        val target = all.firstOrNull { it.id == id } ?: return@synchronized false
+        if (target.isRoot) return@synchronized false
+        val destination = all.firstOrNull { it.id == parentId && it.kind == BookmarkNodeKind.FOLDER }
+            ?: return@synchronized false
+        if (destination.id == id || flatten(target.children).any { it.id == parentId }) return@synchronized false
+        fun remove(nodes: List<BookmarkNode>): List<BookmarkNode> =
+            nodes.filterNot { it.id == id }.map { it.copy(children = remove(it.children)) }
+        roots = insert(remove(roots), target, parentId, index)
+        true
+    }
+
+    private fun insert(
+        nodes: List<BookmarkNode>,
+        node: BookmarkNode,
+        parentId: String,
+        index: Int?,
+    ): List<BookmarkNode> = nodes.map { candidate ->
+        if (candidate.id == parentId) {
+            val children = candidate.children.toMutableList()
+            val position = (index ?: children.size).coerceIn(0, children.size)
+            children.add(position, node)
+            candidate.copy(children = children)
+        } else {
+            candidate.copy(children = insert(candidate.children, node, parentId, index))
+        }
     }
 
     fun rename(id: String, title: String): Boolean = synchronized(lock) {

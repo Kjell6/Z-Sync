@@ -119,7 +119,7 @@ fun SettingsSheet(
     onClearWebsiteData: () -> Unit,
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
-    onSetBookmarksSource: (BookmarksSource) -> Unit,
+    onSetBookmarkSourceEnabled: (BookmarksSource, Boolean) -> Unit,
     onSetLaunchDestination: (LaunchDestination) -> Unit,
     onSetSpacesFullScreen: (Boolean) -> Unit,
     onSetPeekSpaceTabs: (Boolean) -> Unit,
@@ -230,6 +230,20 @@ fun SettingsSheet(
                 }
                 return@ZenSheet
             }
+            SettingsPage.BOOKMARKS -> {
+                SettingsSubpage(
+                    title = stringResource(R.string.settings_bookmarks),
+                    onBack = { page = page.parent },
+                    onDone = onDone,
+                ) {
+                    SettingsBookmarksBody(
+                        preferences = preferences,
+                        signedIn = signedIn || isDemo,
+                        onSetEnabled = onSetBookmarkSourceEnabled,
+                    )
+                }
+                return@ZenSheet
+            }
             SettingsPage.TABS -> {
                 SettingsSubpage(
                     title = stringResource(R.string.settings_tabs),
@@ -331,13 +345,6 @@ fun SettingsSheet(
 
             SettingsZenSyncEntry(onOpen = { page = SettingsPage.ZEN_SYNC })
 
-            SettingsBookmarksSourceRow(
-                source = preferences.bookmarksSource,
-                signedIn = signedIn,
-                footer = stringResource(R.string.settings_bookmarks_footer),
-                onSetBookmarksSource = onSetBookmarksSource,
-            )
-
             ZenListGroup(modifier = Modifier.fillMaxWidth()) {
                 SettingsControlsPicker(
                     selected = preferences.controlsMode,
@@ -357,9 +364,13 @@ fun SettingsSheet(
                 )
             }
 
+            SettingsSavedSection(
+                onOpenEssentials = { page = SettingsPage.ESSENTIALS },
+                onOpenBookmarks = { page = SettingsPage.BOOKMARKS },
+            )
+
             SettingsBrowserSection(
                 onOpenSearch = { page = SettingsPage.SEARCH },
-                onOpenEssentials = { page = SettingsPage.ESSENTIALS },
                 onOpenPrivacy = { page = SettingsPage.PRIVACY },
                 onOpenGlobal = { page = SettingsPage.GLOBAL },
             )
@@ -758,7 +769,7 @@ private fun SettingsLaunchDestinationRow(
 
 /** Which screen the sheet shows; [parent] is where Back leads. */
 private enum class SettingsPage {
-    MAIN, SEARCH, ESSENTIALS, TABS, GLOBAL, PRIVACY, ADD_ENGINE, ZEN_SYNC, LICENSES;
+    MAIN, SEARCH, ESSENTIALS, BOOKMARKS, TABS, GLOBAL, PRIVACY, ADD_ENGINE, ZEN_SYNC, LICENSES;
 
     val parent: SettingsPage
         get() = if (this == ADD_ENGINE) SEARCH else MAIN

@@ -41,6 +41,13 @@ struct ShareSheetView: View {
 
     var body: some View {
         Group {
+            if model.isPickingBookmark, model.phase != .saved {
+                if let deviceModel {
+                    sendToDevice(deviceModel)
+                } else {
+                    bookmarkPicker
+                }
+            } else {
             switch model.phase {
             case .loading:
                 ProgressView()
@@ -52,9 +59,10 @@ struct ShareSheetView: View {
                     detail: String(localized: "share.signed_out.detail"),
                     action: String(localized: "common.done"),
                     run: finish,
-                    // A bookmark is the app's own: it needs no account.
-                    secondary: String(localized: "bookmark.add_to"),
-                    runSecondary: { Task { await model.saveBookmark() } }
+                    // A Custom bookmark is the app's own: it needs no account.
+                    secondary: model.offersBookmarks ? String(localized: "bookmark.add_to") : nil,
+                    runSecondary: { model.startBookmark() },
+                    secondaryEnabled: model.canBookmark
                 )
             case .failed:
                 // Local bookmark saving needs no spaces: keep it reachable
@@ -65,8 +73,8 @@ struct ShareSheetView: View {
                     detail: model.error ?? "Unknown error",
                     action: String(localized: "common.done"),
                     run: finish,
-                    secondary: model.canBookmark ? String(localized: "bookmark.add_to") : nil,
-                    runSecondary: { Task { await model.saveBookmark() } },
+                    secondary: model.offersBookmarks ? String(localized: "bookmark.add_to") : nil,
+                    runSecondary: { model.startBookmark() },
                     secondaryEnabled: model.canBookmark
                 )
             case .bookmarkSaving:
@@ -77,7 +85,12 @@ struct ShareSheetView: View {
                 if model.bookmarkSaved {
                     status(
                         title: String(localized: model.bookmarkAlreadySaved ? "bookmark.already" : "bookmark.saved"),
-                        detail: model.headlineTitle,
+                        // An existing bookmark may sit in another folder: the
+                        // requested destination would be a lie, so the title
+                        // stands in for it.
+                        detail: model.bookmarkAlreadySaved
+                            ? model.headlineTitle
+                            : model.savedBookmarkDestinationName,
                         systemImage: "checkmark",
                         action: nil,
                         run: {}
@@ -100,6 +113,7 @@ struct ShareSheetView: View {
                     picker
                 }
             }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: model.phase)
@@ -114,6 +128,7 @@ struct ShareSheetView: View {
             .ignoresSafeArea()
         )
         .onAppear { model.onFinished = finish }
+        .onChange(of: model.headlineTitle) { _, _ in model.followResolvedTitle() }
         .onChange(of: model.phase) { _, newPhase in
             switch newPhase {
             case .saved:
@@ -133,6 +148,7 @@ struct ShareSheetView: View {
             if model.url == nil, let found = await ShareItemLoader.firstHTTPURL(from: itemProviders) {
                 model.url = found
             }
+            model.restoreLastMode()
             await model.resolveSharedTitle()
             await warming
         }
@@ -159,25 +175,7 @@ struct ShareSheetView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 20)
 
-            Favicon(urlString: model.url?.absoluteString ?? "", size: 72)
-                .padding(.bottom, 18)
-
-            Text(model.headlineTitle)
-                .zenFont(22, weight: .semibold, design: .rounded)
-                .foregroundStyle(Palette.ink(effectiveScheme))
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .padding(.horizontal, 28)
-
-            if let urlText = model.url?.absoluteString {
-                Text(urlText)
-                    .zenFont(14, weight: .regular, design: .rounded)
-                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.55))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .padding(.horizontal, 32)
-                    .padding(.top, 6)
-            }
+            pageHeader
 
             HStack(spacing: 10) {
                 PinDestinationMenuButton(
@@ -260,17 +258,152 @@ struct ShareSheetView: View {
         }
     }
 
+    /// Bookmark mode: the Pin screen's page header, then where the bookmark
+    /// goes, as a list on the sheet itself. Pin and Bookmark switch in the
+    /// corner menu; the last one used is where the next share opens.
+    private var bookmarkPicker: some View {
+        VStack(spacing: 0) {
+            // Clear of the corner menu, which shares this band.
+            Color.clear.frame(height: 56)
+
+            pageHeader
+
+            if model.bookmarkSources.count > 1 {
+                ShareBookmarkSourceChips(
+                    sources: model.bookmarkSources,
+                    selected: bookmarkDestination.source,
+                    scheme: effectiveScheme,
+                    onSelect: { source in
+                        guard source != bookmarkDestination.source else { return }
+                        model.selectBookmarkDestination(BookmarkDestination(source: source))
+                    }
+                )
+                .padding(.top, 22)
+            }
+
+            ScrollView {
+                ShareBookmarkPlaces(
+                    destination: bookmarkDestination,
+                    trees: model.bookmarkTrees,
+                    scheme: effectiveScheme,
+                    onSelect: { model.selectBookmarkDestination($0) }
+                )
+                .padding(.horizontal, 24)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .padding(.top, model.bookmarkSources.count > 1 ? 14 : 24)
+
+            if let error = model.error {
+                Text(error)
+                    .zenFont(13, design: .rounded)
+                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.7))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 8)
+            }
+
+            VStack(spacing: 14) {
+                Button {
+                    Task { await model.saveBookmark() }
+                } label: {
+                    Group {
+                        if model.phase == .bookmarkSaving {
+                            ProgressView().tint(Palette.onInk(effectiveScheme))
+                        } else {
+                            Text("bookmark.save_button")
+                                .zenFont(17, weight: .semibold, design: .rounded)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .foregroundStyle(Palette.onInk(effectiveScheme))
+                    .modifier(DomedFill(shape: Capsule(), scheme: effectiveScheme, fill: model.canSaveBookmark ? Palette.ink(effectiveScheme) : Palette.ink(effectiveScheme).opacity(0.28)))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(LiquidPressButtonStyle())
+                .disabled(!model.canSaveBookmark)
+
+                Button(action: cancel) {
+                    Text("common.cancel")
+                        .zenFont(16, weight: .medium, design: .rounded)
+                        .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressedButtonStyle())
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 12)
+            .padding(.bottom, 28)
+        }
+        .disabled(model.phase == .bookmarkSaving)
+        .overlay(alignment: .topTrailing) {
+            moreActions
+                .padding(.top, 20)
+                .padding(.trailing, 24)
+        }
+    }
+
+    private var bookmarkDestination: BookmarkDestination {
+        model.bookmarkDestination ?? BookmarkDestination(source: model.bookmarkSources.first ?? .local)
+    }
+
+    private var pageHeader: some View {
+        VStack(spacing: 0) {
+            Favicon(urlString: model.url?.absoluteString ?? "", size: 72)
+                .padding(.bottom, 18)
+
+            Group {
+                if model.isPickingBookmark {
+                    // A bookmark keeps the name it is saved under: the
+                    // title is the field, in the header's own type.
+                    TextField(String(localized: "bookmarks.rename_placeholder"), text: $model.bookmarkTitle, axis: .vertical)
+                        .submitLabel(.done)
+                        .tint(Palette.coral(effectiveScheme))
+                } else {
+                    Text(model.headlineTitle)
+                }
+            }
+            .zenFont(22, weight: .semibold, design: .rounded)
+            .foregroundStyle(Palette.ink(effectiveScheme))
+            .multilineTextAlignment(.center)
+            .lineLimit(3)
+            .padding(.horizontal, 28)
+
+            if let urlText = model.url?.absoluteString {
+                Text(urlText)
+                    .zenFont(14, weight: .regular, design: .rounded)
+                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.55))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 6)
+            }
+        }
+    }
+
     /// The sheet's corner chip: one menu for what it can do besides a save.
     /// "Add to Bookmarks" always, "Send to Device" where a tab may go. Small
     /// and round, filled like the destination pill.
     private var moreActions: some View {
         Menu {
-            Button {
-                Task { await model.saveBookmark() }
-            } label: {
-                Label("bookmark.add_to", systemImage: "bookmark")
+            if model.isPickingBookmark {
+                if model.bookmarkPickerReturnsToSpaces {
+                    Button {
+                        model.cancelBookmark()
+                    } label: {
+                        Label("share.save", systemImage: "pin")
+                    }
+                }
+            } else if model.offersBookmarks {
+                Button {
+                    model.startBookmark()
+                } label: {
+                    Label("bookmark.add_to", systemImage: "bookmark")
+                }
+                .disabled(!model.canBookmark)
             }
-            .disabled(!model.canBookmark)
 
             Button {
                 guard let url = model.url else { return }
@@ -415,5 +548,124 @@ struct ShareSheetView: View {
             }
             Spacer()
         }
+    }
+}
+
+// MARK: - Bookmark mode parts
+
+/// Z-Sync or Zen, as two chips under the page: the chosen one filled with
+/// the accent.
+private struct ShareBookmarkSourceChips: View {
+    let sources: [BookmarksSource]
+    let selected: BookmarksSource
+    let scheme: ColorScheme
+    let onSelect: (BookmarksSource) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(sources, id: \.self) { source in
+                let on = source == selected
+                Button {
+                    onSelect(source)
+                    UISelectionFeedbackGenerator().selectionChanged()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: BookmarkSourceIcon.symbol(source))
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(BookmarkDestinationNames.shortTitle(source))
+                            .zenFont(15, weight: on ? .semibold : .medium, design: .rounded)
+                    }
+                    .foregroundStyle(on ? Palette.onCoral(scheme) : Palette.ink(scheme))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: scheme, fill: on ? Palette.coral(scheme) : nil))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(PressedButtonStyle())
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+    }
+}
+
+/// Every place of the chosen source, on one glass card: the source's root,
+/// then its folders indented by depth. The chosen one carries a checkmark.
+private struct ShareBookmarkPlaces: View {
+    let destination: BookmarkDestination
+    let trees: [BookmarksSource: [BookmarkNode]]
+    let scheme: ColorScheme
+    let onSelect: (BookmarkDestination) -> Void
+
+    var body: some View {
+        let source = destination.source
+        let folders = BookmarkDestinationNames.folders(in: trees[source] ?? [], source: source)
+        VStack(spacing: 0) {
+            row(
+                title: String(localized: "bookmarks.title"),
+                symbol: BookmarkSourceIcon.symbol(source),
+                depth: 0,
+                selected: destination.folderId == nil,
+                isFirst: true
+            ) {
+                onSelect(BookmarkDestination(source: source))
+            }
+            ForEach(folders, id: \.id) { folder in
+                row(
+                    title: folder.name,
+                    symbol: "folder",
+                    depth: folder.depth + 1,
+                    selected: destination.folderId == folder.id,
+                    isFirst: false
+                ) {
+                    onSelect(BookmarkDestination(source: source, folderId: folder.id))
+                }
+            }
+        }
+        .modifier(DomedFill(shape: RoundedRectangle(cornerRadius: 22, style: .continuous), scheme: scheme))
+    }
+
+    private func row(
+        title: String,
+        symbol: String,
+        depth: Int,
+        selected: Bool,
+        isFirst: Bool,
+        select: @escaping () -> Void
+    ) -> some View {
+        Button {
+            select()
+            UISelectionFeedbackGenerator().selectionChanged()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.75))
+                    .frame(width: 22)
+                Text(title)
+                    .zenFont(16, weight: .medium, design: .rounded)
+                    .foregroundStyle(Palette.ink(scheme))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Palette.ink(scheme))
+                }
+            }
+            .padding(.leading, 16 + CGFloat(depth) * 18)
+            .padding(.trailing, 18)
+            .frame(minHeight: 46)
+            .overlay(alignment: .top) {
+                if !isFirst {
+                    Rectangle()
+                        .fill(Palette.ink(scheme).opacity(0.1))
+                        .frame(height: 0.5)
+                        .padding(.leading, 16)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressedButtonStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

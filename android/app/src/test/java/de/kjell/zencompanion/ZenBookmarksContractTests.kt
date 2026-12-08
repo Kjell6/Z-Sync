@@ -2,6 +2,7 @@ package de.kjell.zencompanion
 
 import de.kjell.zencompanion.sync.BookmarkDeleteResult
 import de.kjell.zencompanion.sync.BookmarkDropReason
+import de.kjell.zencompanion.sync.BookmarkMovePlacement
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkPostResult
 import de.kjell.zencompanion.sync.BookmarkSaveResult
@@ -164,6 +165,15 @@ class ZenBookmarksContractTests {
                 id = action.getString("id"),
                 now = action.getLong("dateAdded"),
                 previous = previous,
+                parentId = if (action.has("parentid")) action.getString("parentid") else null,
+            )
+            "move" -> ZenBookmarksWriter.planMove(
+                collection = collection,
+                metaGlobal = meta,
+                id = action.getString("id"),
+                parentId = action.getString("parentid"),
+                placement = placementOf(action),
+                from = if (action.has("from")) action.getString("from") else null,
             )
             "rename" -> ZenBookmarksWriter.planRename(
                 collection = collection,
@@ -182,6 +192,16 @@ class ZenBookmarksContractTests {
         }
     }
 
+    /** A fixture's `placement`: `{start: true}`, `{end: true}`, `{before: id}` or `{after: id}`. */
+    private fun placementOf(action: JSONObject): BookmarkMovePlacement {
+        if (!action.has("placement") || action.isNull("placement")) return BookmarkMovePlacement.End
+        val placement = action.getJSONObject("placement")
+        if (placement.optBoolean("start", false)) return BookmarkMovePlacement.Start
+        if (placement.has("before")) return BookmarkMovePlacement.Before(placement.getString("before"))
+        if (placement.has("after")) return BookmarkMovePlacement.After(placement.getString("after"))
+        return BookmarkMovePlacement.End
+    }
+
     /** Asserts one case: nothing sent, or exactly the ordered POST records. */
     private fun assertWrite(name: String, input: JSONObject, expect: JSONObject) {
         val plan = planOf(input)
@@ -194,7 +214,7 @@ class ZenBookmarksContractTests {
             "notFound" -> assertSame("$name: not found", BookmarkWritePlan.NotFound, plan)
             "mobileOccupied" -> assertSame("$name: mobile occupied", BookmarkWritePlan.MobileOccupied, plan)
             "invalidTarget" -> assertSame("$name: invalid target", BookmarkWritePlan.InvalidTarget, plan)
-            "saved" -> if (expected == null) {
+            "saved", "moved" -> if (expected == null) {
                 assertSame("$name: already applied", BookmarkWritePlan.Saved, plan)
             } else {
                 assertPost(name, plan, expected)
@@ -253,6 +273,16 @@ class ZenBookmarksContractTests {
     @Test
     fun writeAddRecoveryCompletesOnlyTheFolder() {
         assertWriteCases("bookmarks-write-add-recovery")
+    }
+
+    @Test
+    fun writeAddIntoANamedFolder() {
+        assertWriteCases("bookmarks-write-add-folder")
+    }
+
+    @Test
+    fun writeMoveReparentsAndReorders() {
+        assertWriteCases("bookmarks-write-move")
     }
 
     @Test

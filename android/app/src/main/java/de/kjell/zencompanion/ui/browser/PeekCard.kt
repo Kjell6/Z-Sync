@@ -99,6 +99,8 @@ import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.screens.BrowserActionNoticeBanner
+import de.kjell.zencompanion.ui.screens.BrowserBookmarkSheetHost
+import de.kjell.zencompanion.ui.screens.liveBookmarkStore
 import de.kjell.zencompanion.ui.screens.BrowserHitMenu
 import de.kjell.zencompanion.ui.screens.BrowserPageError
 import de.kjell.zencompanion.ui.screens.DockButton
@@ -862,17 +864,10 @@ private fun PeekMoreButton(
     // The preview's own bookmark state, read the way a page's Save tile reads it.
     LaunchedEffect(viewModel) {
         val appContext = context.applicationContext
-        viewModel.installBookmarks(
-            object : BookmarkStore {
-                override fun isBookmarked(url: String) = BookmarksSaving.isBookmarked(appContext, url)
-                override suspend fun save(url: String, title: String) =
-                    BookmarksSaving.save(appContext, url, title)
-                override suspend fun remove(url: String) = BookmarksSaving.remove(appContext, url)
-                override suspend fun refresh() = BookmarksSaving.refresh(appContext)
-            },
-        )
+        viewModel.installBookmarks(liveBookmarkStore(appContext))
         BookmarksSaving.changes.collect { viewModel.refreshBookmarkState() }
     }
+    BrowserBookmarkSheetHost(viewModel)
 
     Box {
         PeekDockButton(
@@ -921,19 +916,18 @@ private fun PeekMoreButton(
                             ZenMenuItem(
                                 text = {
                                     Text(
-                                        stringResource(
-                                            if (state.bookmarked) R.string.bookmark_remove else R.string.bookmark_add,
-                                        ),
+                                        stringResource(R.string.bookmark_add_to),
                                     )
                                 },
                                 onClick = {
                                     expanded = false
-                                    viewModel.toggleBookmark()
+                                    // The same sheet as a page's Save tile.
+                                    viewModel.beginBookmark()
                                 },
                                 index = row++,
                                 count = keepCount,
                                 leadingIcon = { Icon(bookmarkIcon, contentDescription = null) },
-                                enabled = viewModel.canBookmark && !state.bookmarkBusy,
+                                enabled = viewModel.canBookmark,
                             )
                         }
                         if (canAddEssential) {

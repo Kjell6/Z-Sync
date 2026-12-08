@@ -65,6 +65,11 @@ fun ZenSheet(
      * one page back instead of throwing the whole sheet away.
      */
     dismissOnBackPress: Boolean = true,
+    /**
+     * Whether the sheet may be hidden by the reader (scrim, swipe, Back).
+     * False while a write it started is still running.
+     */
+    dismissible: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     // Sheets open to the expanded anchor and are shown by ModalBottomSheet;
@@ -78,12 +83,18 @@ fun ZenSheet(
         },
     )
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        // A vetoed hide never reaches the reader: the state stays shown, so
+        // a failed write keeps its draft on screen instead of stranding it.
+        onDismissRequest = { if (dismissible) onDismiss() },
         sheetState = state,
+        sheetGesturesEnabled = dismissible,
         shape = shape,
         containerColor = containerColor,
         dragHandle = dragHandle,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissOnBackPress),
+        properties = ModalBottomSheetProperties(
+            shouldDismissOnBackPress = dismissOnBackPress && dismissible,
+            shouldDismissOnClickOutside = dismissible,
+        ),
         content = { content() },
     )
 }

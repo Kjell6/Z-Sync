@@ -1,10 +1,20 @@
 package de.kjell.zencompanion.ui.screens
 
 import android.content.Context
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,20 +23,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
@@ -37,14 +48,13 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
@@ -53,6 +63,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,82 +71,151 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.LocalPinnableContainer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BookmarksSource
+import de.kjell.zencompanion.ui.bookmarks.BookmarkDropZone
 import de.kjell.zencompanion.ui.bookmarks.BookmarkFolderEntry
 import de.kjell.zencompanion.ui.bookmarks.BookmarkRow
+import de.kjell.zencompanion.ui.bookmarks.BookmarkRowKey
 import de.kjell.zencompanion.ui.bookmarks.BookmarkRowKind
+import de.kjell.zencompanion.ui.bookmarks.BookmarksModel
 import de.kjell.zencompanion.ui.bookmarks.BookmarksState
 import de.kjell.zencompanion.ui.bookmarks.BookmarksUiState
+import de.kjell.zencompanion.ui.bookmarks.bookmarksPageTitle
+import de.kjell.zencompanion.ui.components.BookmarkSourceIcon
 import de.kjell.zencompanion.ui.components.Favicon
-import de.kjell.zencompanion.ui.components.ZenFolderSidebarIcon
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
-import de.kjell.zencompanion.ui.theme.ZenType
-import de.kjell.zencompanion.ui.theme.rowPressFeedback
 import de.kjell.zencompanion.ui.theme.rowTitleMaxLines
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 import de.kjell.zencompanion.ui.theme.zenSelectedListItemColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+
+/** The page's side margin to a card; rows add [RowPadding] inside. */
+private val SideMargin = 16.dp
+private val RowPadding = 12.dp
+/** How far each folder level steps in: its rows, and a nested card. */
+private val LevelIndent = 14.dp
+private val OuterCardCorner = 18.dp
+private val InnerCardCorner = 14.dp
+
+private val RowHeight = 46.dp
+private val RowCorner = 14.dp
+private val IconSize = 24.dp
+private val IconGap = 13.dp
+
+/** How far a held finger travels before the hold becomes a drag. */
+private val DragStartDistance = 10.dp
+/** How long a finger rests on a closed folder before it opens under the drag. */
+private const val HoverOpenMillis = 700L
+/** The lifted row sits a touch smaller than the one it will take. */
+private const val DraggedScale = 0.96f
+/** How close to the list's top or bottom edge a drag starts scrolling it. */
+private val EdgeScrollZone = 72.dp
+/** How far one auto-scroll step moves the list (about one 60 Hz frame apart). */
+private val EdgeScrollStep = 6.dp
 
 /**
- * The bookmarks list: the app's own bookmarks or the Zen (Firefox Sync) tree,
- * depending on the source setting.
+ * One bookmarks list: the app's own bookmarks ("Custom") or the Zen
+ * (Firefox Sync) tree. A page of the spaces pager (before the first space)
+ * per effective source, and also the sheet that shows Custom while there is
+ * no pager.
  *
- * A page of the spaces pager (before the first space), and also the same
- * screen whenever bookmarks are opened on their own. Rows follow a space's
- * tab list: a 28dp favicon or folder icon, the title in body type, a vertical
- * 9dp. Long-pressing a row opens its actions; the header walks back out of a
- * folder.
+ * A native Material 3 list of favicon-and-title rows. The tree is flattened
+ * into one keyed lazy list, so only the rows around the viewport exist: an
+ * open folder draws a card behind its whole run (from each row's own group
+ * edges) and its contents step in by depth. A long press opens a row's
+ * actions; a long press and move picks the row up, shows a translucent gap
+ * where it will land, scrolling the list when the finger reaches an edge, and
+ * resting on a closed folder opens it.
  */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BookmarksPage(
+    source: BookmarksSource,
+    /** Two sources are on: the title names this one. */
+    showsSourceInTitle: Boolean,
     /** Opens a bookmark in the mini-browser, exactly like a tab row. */
     onOpenUrl: (String, String?) -> Unit,
     modifier: Modifier = Modifier,
     /** Set when the page is opened on its own (a sheet): shows a close button. */
     onClose: (() -> Unit)? = null,
-    /** The pager page behind this one handles back itself; a sheet keeps it here. */
-    handlesBack: Boolean = true,
     /** The page is the one on screen: only then does it go to the network. */
     isActive: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val holder = remember(context) { BookmarksState(context, scope) }
+    val holder = remember(context, source) { BookmarksState(context, scope, source) }
     val state by holder.state.collectAsState()
     LaunchedEffect(holder) { holder.start() }
 
     // The pager composes its neighbours too: read the source at once, but
     // refresh over the network only once this page is the one showing.
     val activeNow by rememberUpdatedState(isActive)
-    LaunchedEffect(isActive) {
-        // A change notification must not reach the network from a hidden page.
+    LaunchedEffect(holder, isActive) {
         holder.setActive(isActive)
         if (isActive) holder.refresh()
     }
 
-    // Coming back to the screen re-reads the source, like the spaces refresh:
-    // the share sheet may have written a bookmark meanwhile.
+    // Coming back to the screen re-reads the source: the share sheet may
+    // have written a bookmark meanwhile.
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, holder) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && activeNow) holder.refresh()
         }
@@ -143,40 +223,132 @@ internal fun BookmarksPage(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Back leaves the open folder before it leaves the page.
-    BackHandler(enabled = handlesBack && state.folderId != null) {
-        holder.closeFolder()
-    }
-
     var showNewFolder by remember { mutableStateOf(false) }
+    var newFolderParentId by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<BookmarkRow?>(null) }
     var moving by remember { mutableStateOf<BookmarkRow?>(null) }
     var deleting by remember { mutableStateOf<BookmarkRow?>(null) }
 
     val folderFallback = stringResource(R.string.bookmarks_folder_fallback)
-    val topLevelName = stringResource(R.string.bookmarks_title)
+    val title = bookmarksPageTitle(source, showsSourceInTitle)
+
+    val listState = rememberLazyListState()
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
+    // Drag and drop: the row in hand, the finger in root coordinates, and
+    // where it would land. Row bounds come from layout, in root coordinates,
+    // and are the row's own extent: a drop gap is laid out outside them, so
+    // showing a gap never changes the rect a drop is measured against.
+    var draggedKey by remember { mutableStateOf<BookmarkRowKey?>(null) }
+    var heldKey by remember { mutableStateOf<BookmarkRowKey?>(null) }
+    var fingerY by remember { mutableFloatStateOf(0f) }
+    var dropTarget by remember { mutableStateOf<Pair<BookmarkRowKey, BookmarkDropZone>?>(null) }
+    val rowBounds = remember { HashMap<BookmarkRowKey, Rect>() }
+    // Where an active drop gap is, so a finger on the gap keeps its target.
+    val gapBounds = remember { HashMap<Pair<BookmarkRowKey, BookmarkDropZone>, Rect>() }
+    var listOriginY by remember { mutableFloatStateOf(0f) }
+    var listHeight by remember { mutableFloatStateOf(0f) }
+
+    fun updateTarget(y: Float) {
+        val dragged = draggedKey ?: return
+        val rows = holder.state.value.rows
+        val hit = rows.firstOrNull { row -> rowBounds[row.key]?.let { y >= it.top && y < it.bottom } == true }
+        if (hit == null) {
+            // A gap sits where a row's own extent would be, so the finger over
+            // it is over no row: keep the target while it stays on the gap.
+            val gap = dropTarget?.let { gapBounds[it] }
+            if (gap != null && y >= gap.top && y < gap.bottom) return
+            dropTarget = null
+            return
+        }
+        val bounds = rowBounds.getValue(hit.key)
+        val zone = BookmarksModel.dropZone(hit.kind, ((y - bounds.top) / bounds.height).coerceIn(0f, 1f))
+        val next = if (holder.dropPlacement(dragged, hit, zone) != null) hit.key to zone else null
+        if (next != dropTarget && next?.second == BookmarkDropZone.INTO) {
+            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        }
+        dropTarget = next
+    }
+
+    // Resting on a closed folder opens it, so the row can go deeper. The
+    // effect restarts whenever the target moves, so a different row never
+    // opens after the finger has left this one.
+    LaunchedEffect(dropTarget, draggedKey) {
+        val target = dropTarget ?: return@LaunchedEffect
+        if (target.second != BookmarkDropZone.INTO) return@LaunchedEffect
+        val row = holder.state.value.rows.firstOrNull { it.key == target.first } ?: return@LaunchedEffect
+        if (row.kind != BookmarkRowKind.FOLDER || row.expanded) return@LaunchedEffect
+        delay(HoverOpenMillis)
+        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        holder.toggleExpanded(row.id)
+    }
+
+    // A row more than a screen away can only be reached by scrolling while
+    // the finger holds it near an edge; each step re-reads the drop target as
+    // rows enter and leave the viewport.
+    val edgeScrollDirection = when {
+        draggedKey == null -> 0
+        fingerY < listOriginY + with(density) { EdgeScrollZone.toPx() } -> -1
+        fingerY > listOriginY + listHeight - with(density) { EdgeScrollZone.toPx() } -> 1
+        else -> 0
+    }
+    LaunchedEffect(draggedKey, edgeScrollDirection) {
+        val direction = edgeScrollDirection
+        if (draggedKey == null || direction == 0) return@LaunchedEffect
+        val step = with(density) { EdgeScrollStep.toPx() }
+        while (isActive) {
+            listState.scrollBy(direction * step)
+            updateTarget(fingerY)
+            delay(16)
+        }
+    }
+
+    // A row can leave the tree while it is in hand (a refresh, or a write
+    // from another page): its pointer gesture is cancelled without the end or
+    // cancel callback, so the drag is cleared here. Otherwise the list would
+    // stay locked and the floating row on screen with the edge scroll running.
+    LaunchedEffect(draggedKey, state.rows) {
+        val key = draggedKey ?: return@LaunchedEffect
+        if (state.rows.none { it.key == key }) {
+            draggedKey = null
+            dropTarget = null
+        }
+    }
 
     Column(modifier.fillMaxSize()) {
         BookmarksHeader(
-            state = state,
-            onBack = { holder.closeFolder() },
-            onNewFolder = { showNewFolder = true },
+            title = title,
+            source = source,
+            canAddFolders = state.canAddFolders,
+            onNewFolder = {
+                newFolderParentId = null
+                showNewFolder = true
+            },
             onClose = onClose,
         )
 
         state.errorRes?.let { errorRes ->
             Text(
                 text = stringResource(errorRes),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 6.dp),
+                    .padding(horizontal = SideMargin)
+                    .padding(bottom = 8.dp),
             )
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .onGloballyPositioned {
+                    listOriginY = it.positionInRoot().y
+                    listHeight = it.size.height.toFloat()
+                },
+        ) {
             androidx.compose.material3.pulltorefresh.PullToRefreshBox(
                 isRefreshing = state.loading,
                 onRefresh = { holder.refresh() },
@@ -188,56 +360,120 @@ internal fun BookmarksPage(
                             de.kjell.zencompanion.ui.theme.ZenLoadingIndicator()
                         }
                     } else {
-                        // A LazyColumn, not a plain Column: Material3's
+                        // A scrollable, not a fixed Box: Material3's
                         // pull-to-refresh drives itself through nested-scroll
-                        // events, so the empty/error state must scroll too.
-                        LazyColumn(Modifier.fillMaxSize()) {
-                            item {
-                                Box(
-                                    Modifier.fillParentMaxSize(),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    BookmarksEmptyState(inFolder = state.folderId != null)
-                                }
+                        // events, so the empty state must scroll too.
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                                BookmarksEmptyState()
                             }
                         }
                     }
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 10.dp),
+                        contentPadding = PaddingValues(
+                            start = SideMargin,
+                            end = SideMargin,
+                            top = 2.dp,
+                            bottom = 16.dp,
+                        ),
+                        userScrollEnabled = draggedKey == null,
                     ) {
-                        items(items = state.rows, key = { it.id }) { row ->
-                            if (row.kind == BookmarkRowKind.SEPARATOR) {
-                                // A kept separator is a record §7.6 allows
-                                // deleting; it has no open, rename or move action.
-                                BookmarkSeparatorRow(
-                                    canDelete = state.canEdit(row),
-                                    onDelete = { holder.delete(row.id, row.kind) },
-                                )
-                            } else {
-                                BookmarkListRow(
-                                    row = row,
-                                    canEdit = state.canEdit(row),
-                                    canEditFolders = state.canEditFolders,
-                                    folderFallback = folderFallback,
-                                    topLevelName = topLevelName,
-                                    onOpenFolder = { holder.openFolder(row) },
-                                    onOpen = { url, title -> onOpenUrl(url, title) },
-                                    onRename = { renaming = row },
-                                    onMove = { moving = row },
-                                    onDelete = {
-                                        if (row.kind == BookmarkRowKind.FOLDER) {
-                                            deleting = row
-                                        } else {
-                                            holder.delete(row.id, row.kind)
+                        items(items = state.rows, key = { it.key.listKey }) { row ->
+                            BookmarkListRow(
+                                row = row,
+                                state = state,
+                                folderFallback = folderFallback,
+                                isDragged = row.key == draggedKey,
+                                isHeld = row.key == heldKey,
+                                dropZone = dropTarget?.takeIf { it.first == row.key }?.second,
+                                onPositioned = { bounds -> rowBounds[row.key] = bounds },
+                                onPositionGone = { rowBounds.remove(row.key) },
+                                onGapPositioned = { zone, bounds -> gapBounds[row.key to zone] = bounds },
+                                onGapGone = { zone -> gapBounds.remove(row.key to zone) },
+                                onTap = {
+                                    when (row.kind) {
+                                        BookmarkRowKind.FOLDER -> holder.toggleExpanded(row.id)
+                                        BookmarkRowKind.BOOKMARK -> onOpenUrl(
+                                            row.url.orEmpty(),
+                                            row.title.ifBlank { null },
+                                        )
+                                        else -> Unit
+                                    }
+                                },
+                                onOpen = { onOpenUrl(row.url.orEmpty(), row.title.ifBlank { null }) },
+                                onRename = { renaming = row },
+                                onMove = { moving = row },
+                                onDelete = {
+                                    if (row.kind == BookmarkRowKind.FOLDER) deleting = row else holder.delete(row)
+                                },
+                                onNewSubfolder = {
+                                    newFolderParentId = row.id
+                                    showNewFolder = true
+                                },
+                                onHeldStart = { heldKey = row.key },
+                                onHeldEnd = { heldKey = null },
+                                onDragStart = { y ->
+                                    draggedKey = row.key
+                                    heldKey = null
+                                    fingerY = y
+                                    // A previous drag's gaps are stale rects.
+                                    gapBounds.clear()
+                                    updateTarget(y)
+                                },
+                                onDrag = { y ->
+                                    fingerY = y
+                                    updateTarget(y)
+                                },
+                                onDragEnd = {
+                                    val dragged = draggedKey?.let { key ->
+                                        holder.state.value.rows.firstOrNull { it.key == key }
+                                    }
+                                    val drop = dropTarget
+                                    val targetRow = drop?.let { (key, _) ->
+                                        holder.state.value.rows.firstOrNull { it.key == key }
+                                    }
+                                    if (dragged != null && drop != null && targetRow != null) {
+                                        holder.dropPlacement(dragged.key, targetRow, drop.second)?.let { placement ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                            holder.move(
+                                                dragged,
+                                                placement.parentId,
+                                                placement.index,
+                                                placement.anchor,
+                                            )
                                         }
-                                    },
-                                )
-                            }
+                                    }
+                                    draggedKey = null
+                                    dropTarget = null
+                                },
+                                onDragCancel = {
+                                    draggedKey = null
+                                    dropTarget = null
+                                },
+                            )
                         }
                     }
                 }
+            }
+
+            // The row in hand follows the finger over the list.
+            val dragged = draggedKey?.let { key -> state.rows.firstOrNull { it.key == key } }
+            if (dragged != null) {
+                val height = rowBounds[dragged.key]?.height ?: 0f
+                FloatingBookmarkRow(
+                    row = dragged,
+                    folderFallback = folderFallback,
+                    modifier = Modifier.offset {
+                        IntOffset(0, (fingerY - listOriginY - height / 2f).toInt())
+                    },
+                )
             }
         }
     }
@@ -248,10 +484,16 @@ internal fun BookmarksPage(
             confirmLabel = stringResource(R.string.bookmarks_new_folder_create),
             initial = "",
             placeholder = stringResource(R.string.bookmarks_new_folder_placeholder),
-            onDismiss = { showNewFolder = false },
-            onConfirm = { name ->
+            focusOnOpen = true,
+            onDismiss = {
                 showNewFolder = false
-                holder.addFolder(name)
+                newFolderParentId = null
+            },
+            onConfirm = { name ->
+                val parentId = newFolderParentId
+                showNewFolder = false
+                newFolderParentId = null
+                holder.addFolder(name, parentId)
             },
         )
     }
@@ -271,7 +513,7 @@ internal fun BookmarksPage(
             onDismiss = { renaming = null },
             onConfirm = { name ->
                 renaming = null
-                holder.rename(row.id, row.kind, name)
+                holder.rename(row, name)
             },
             focusOnOpen = true,
         )
@@ -279,14 +521,12 @@ internal fun BookmarksPage(
 
     moving?.let { row ->
         BookmarkMoveDialog(
-            destinations = holder.moveDestinations(row.id, topLevelName),
-            currentFolderId = state.folderId,
-            folderFallback = folderFallback,
-            topLevelName = topLevelName,
+            destinations = holder.moveDestinations(row, title, folderFallback),
+            currentFolderId = row.parentId,
             onDismiss = { moving = null },
             onConfirm = { folderId ->
                 moving = null
-                holder.move(row.id, folderId)
+                holder.move(row, folderId)
             },
         )
     }
@@ -300,7 +540,7 @@ internal fun BookmarksPage(
                 TextButton(
                     onClick = {
                         deleting = null
-                        holder.delete(row.id, row.kind)
+                        holder.delete(row)
                     },
                     shapes = ButtonDefaults.shapes(),
                 ) {
@@ -321,78 +561,64 @@ internal fun BookmarksPage(
 
 @Composable
 private fun BookmarksHeader(
-    state: BookmarksUiState,
-    onBack: () -> Unit,
+    title: String,
+    source: BookmarksSource,
+    canAddFolders: Boolean,
     onNewFolder: () -> Unit,
     onClose: (() -> Unit)?,
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
-    val caption = stringResource(
-        if (state.source == BookmarksSource.LOCAL) {
-            R.string.bookmarks_source_this_app
-        } else {
-            R.string.bookmarks_source_zen
-        },
-    )
+    val colors = LocalZenColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .padding(top = 2.dp, bottom = 8.dp),
+            .heightIn(min = 48.dp)
+            .padding(start = SideMargin, end = 8.dp)
+            .padding(top = 10.dp, bottom = 14.dp),
     ) {
-        if (state.folderId != null) {
-            IconButton(onClick = onBack, modifier = Modifier.padding(end = 4.dp)) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = stringResource(R.string.common_back),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            // Same 28dp slot + 12dp gap as a row's icon, so the title lines up
-            // with the list below it, exactly like a space header.
-            Box(Modifier.size(28.dp), contentAlignment = Alignment.CenterStart) {
-                Icon(
-                    imageVector = Icons.Outlined.BookmarkBorder,
-                    contentDescription = null,
-                    tint = ink,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-        }
-
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = state.folderTitle ?: stringResource(R.string.bookmarks_title),
-                style = ZenType.spaceTitle,
-                color = ink,
-                maxLines = rowTitleMaxLines(),
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = caption,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            )
-        }
-
-        if (state.canEditFolders) {
-            IconButton(onClick = onNewFolder) {
+        BookmarkSourceIcon(source = source, size = 24.dp, tint = ink)
+        Spacer(Modifier.width(IconGap + 1.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = ink,
+            maxLines = rowTitleMaxLines(),
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        if (canAddFolders) {
+            FilledTonalIconButton(
+                onClick = onNewFolder,
+                // A toolbar's 48dp, not the 40dp default.
+                modifier = Modifier.size(48.dp),
+                shapes = IconButtonDefaults.shapes(),
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = colors.lift,
+                    contentColor = ink,
+                ),
+            ) {
                 Icon(
                     imageVector = Icons.Outlined.CreateNewFolder,
                     contentDescription = stringResource(R.string.bookmarks_new_folder),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         if (onClose != null) {
-            IconButton(onClick = onClose) {
+            FilledTonalIconButton(
+                onClick = onClose,
+                modifier = Modifier.size(48.dp),
+                shapes = IconButtonDefaults.shapes(),
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = colors.lift,
+                    contentColor = ink,
+                ),
+            ) {
                 Icon(
                     imageVector = Icons.Outlined.Close,
                     contentDescription = stringResource(R.string.common_done),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -400,192 +626,328 @@ private fun BookmarksHeader(
 }
 
 @Composable
-private fun BookmarksEmptyState(inFolder: Boolean) {
+private fun BookmarksEmptyState() {
     Column(
         modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp),
+            .fillMaxWidth()
+            .padding(horizontal = SideMargin),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
-            // The app-wide line is about having no bookmarks at all: it would
-            // be wrong in an empty folder that sits inside a list of them.
-            text = stringResource(
-                if (inFolder) R.string.bookmarks_folder_empty_title else R.string.bookmarks_empty_title,
-            ),
-            style = ZenType.spaceTitle,
-            color = MaterialTheme.colorScheme.onSurface,
+            text = stringResource(R.string.bookmarks_empty_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            text = stringResource(
-                if (inFolder) R.string.bookmarks_folder_empty_detail else R.string.bookmarks_empty_detail,
-            ),
+            text = stringResource(R.string.bookmarks_empty_detail),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 6.dp),
         )
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun BookmarkSeparatorRow(
-    canDelete: Boolean,
-    onDelete: () -> Unit,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    val source = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .rowPressFeedback(source)
-            .padding(horizontal = 20.dp)
-            .padding(vertical = 8.dp)
-            .combinedClickable(
-                interactionSource = source,
-                indication = null,
-                onClick = {},
-                onLongClick = { if (canDelete) menuOpen = true },
-            ),
-    ) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f))
-        ZenMenu(
-            expanded = menuOpen,
-            onDismissRequest = { menuOpen = false },
-        ) {
-            ZenMenuGroup(index = 0, count = 1) {
-                ZenMenuItem(
-                    text = {
-                        Text(
-                            stringResource(R.string.bookmarks_delete),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Delete,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    },
-                    onClick = {
-                        menuOpen = false
-                        onDelete()
-                    },
-                    index = 0,
-                    count = 1,
-                    colors = zenMenuItemColors(
-                        textColor = MaterialTheme.colorScheme.error,
-                        iconColor = MaterialTheme.colorScheme.error,
-                    ),
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * One flattened row of the list. An open folder's card is drawn behind the
+ * whole run of its children from each row's [BookmarkRow.groups] edges, so a
+ * lazy list can drop offscreen rows without losing the grouping.
+ */
 @Composable
 private fun BookmarkListRow(
     row: BookmarkRow,
-    canEdit: Boolean,
-    canEditFolders: Boolean,
+    state: BookmarksUiState,
     folderFallback: String,
-    topLevelName: String,
-    onOpenFolder: () -> Unit,
-    onOpen: (String, String?) -> Unit,
+    isDragged: Boolean,
+    isHeld: Boolean,
+    dropZone: BookmarkDropZone?,
+    onPositioned: (Rect) -> Unit,
+    onPositionGone: () -> Unit,
+    onGapPositioned: (BookmarkDropZone, Rect) -> Unit,
+    onGapGone: (BookmarkDropZone) -> Unit,
+    onTap: () -> Unit,
+    onOpen: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
+    onNewSubfolder: () -> Unit,
+    onHeldStart: () -> Unit,
+    onHeldEnd: () -> Unit,
+    onDragStart: (Float) -> Unit,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
 ) {
     val context = LocalContext.current
-    val source = remember { MutableInteractionSource() }
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     var menuOpen by remember { mutableStateOf(false) }
-    val isFolder = row.kind == BookmarkRowKind.FOLDER
-    val isBookmark = row.kind == BookmarkRowKind.BOOKMARK
-    val title = row.title.trim().ifEmpty {
-        if (isFolder) folderFallback else row.url.orEmpty()
-    }
-    // Local rows can always be renamed, moved and deleted (folders too, like
-    // iOS); Zen rows only offer the actions their kind supports.
-    val menuCount = (if (isBookmark) 2 else 0) +
-        if (canEdit) 2 + (if (canEditFolders) 1 else 0) else 0
+    val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    // The lazy list disposes rows that scroll past the viewport. The row in
+    // hand must stay composed while it is dragged, or auto-scrolling would
+    // cancel the very gesture it is serving.
+    val pinnable = LocalPinnableContainer.current
 
-    Surface(
-        color = Color.Transparent,
-        shape = RoundedCornerShape(12.dp),
+    val isBookmark = row.kind == BookmarkRowKind.BOOKMARK
+    val isFolder = row.kind == BookmarkRowKind.FOLDER
+    val isSeparator = row.kind == BookmarkRowKind.SEPARATOR
+    val interactive = row.kind != BookmarkRowKind.EMPTY
+    val canRename = state.canRename(row)
+    val canMove = state.canMove(row)
+    val canDelete = state.canDelete(row)
+    val canAddSubfolder = state.canAddFolders && isFolder
+    val menuCount = (if (isBookmark) 2 else 0) +
+        (if (canRename) 1 else 0) +
+        (if (canAddSubfolder) 1 else 0) +
+        (if (canMove) 1 else 0) + (if (canDelete) 1 else 0)
+
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentMenuCount by rememberUpdatedState(menuCount)
+    val currentCanMove by rememberUpdatedState(canMove)
+    val currentOnHeldStart by rememberUpdatedState(onHeldStart)
+    val currentOnHeldEnd by rememberUpdatedState(onHeldEnd)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDrag by rememberUpdatedState(onDrag)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+    val currentOnDragCancel by rememberUpdatedState(onDragCancel)
+
+    val accent = MaterialTheme.colorScheme.primary
+    val ink = MaterialTheme.colorScheme.onSurface
+    val zenColors = LocalZenColors.current
+    val groupFill = ink.copy(alpha = if (zenColors.isDark) 0.07f else 0.05f)
+    val hairline = ink.copy(alpha = 0.10f)
+    val chevronTurn by animateFloatAsState(if (row.expanded) 90f else 0f, label = "folderChevron")
+    val heldScale by animateFloatAsState(
+        targetValue = if (isHeld) DraggedScale else 1f,
+        animationSpec = spring(stiffness = 700f),
+        label = "rowHoldScale",
+    )
+    val rowShape = RoundedCornerShape(RowCorner)
+    // The group a row sits in steps in from the row's own left edge; the
+    // innermost one bounds the drop highlight and the separator line.
+    val innerInset = with(density) { (RowPadding + LevelIndent * row.depth).toPx() }
+    val topPad = if (row.groups.any { it.top }) 4.dp else 0.dp
+    val bottomPad = if (row.groups.any { it.bottom }) 4.dp else 0.dp
+    val separatorLabel = stringResource(R.string.bookmarks_separator)
+
+    DisposableEffect(row.key) {
+        onDispose { onPositionGone() }
+    }
+
+    // A held row stays in composition even when the list scrolls it away.
+    DisposableEffect(pinnable, isDragged) {
+        val handle = if (isDragged) pinnable?.pin() else null
+        onDispose { handle?.release() }
+    }
+
+    Box(
         modifier = Modifier
-            .rowPressFeedback(source)
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(
-                interactionSource = source,
-                indication = ripple(color = MaterialTheme.colorScheme.onSurface),
-                onClick = {
-                    when {
-                        isFolder -> onOpenFolder()
-                        isBookmark -> onOpen(row.url.orEmpty(), title)
-                    }
-                },
-                onLongClick = { if (menuCount > 0) menuOpen = true },
-            ),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 9.dp),
-        ) {
-            when {
-                isFolder -> ZenFolderSidebarIcon(
-                    isExpanded = false,
-                    modifier = Modifier.size(28.dp),
-                )
-                else -> Favicon(
-                    urlString = row.url.orEmpty(),
-                    size = 28.dp,
-                    // Most sites do have an icon, but one that cannot be
-                    // fetched (example.com, a blocked scrape) keeps the row
-                    // readable: the tab rows' own grey square gets a glyph.
-                    fallback = {
-                        Icon(
-                            imageVector = Icons.Outlined.Public,
-                            contentDescription = null,
-                            tint = LocalZenColors.current.ink.copy(alpha = 0.45f),
-                            modifier = Modifier.size(16.dp),
+            .onGloballyPositioned {
+                coordinates[0] = it
+            }
+            .graphicsLayer {
+                scaleX = heldScale
+                scaleY = heldScale
+            }
+            .clip(rowShape)
+            .drawBehind {
+                // Each open folder around the row, outermost first: a card
+                // that rounds only at its first and last row.
+                row.groups.forEachIndexed { level, edge ->
+                    val inset = (RowPadding + LevelIndent * level).toPx()
+                    val radius = CornerRadius(
+                        (if (level == 0) OuterCardCorner else InnerCardCorner).toPx(),
+                    )
+                    val square = CornerRadius.Zero
+                    val path = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                rect = Rect(inset, 0f, size.width - inset, size.height),
+                                topLeft = if (edge.top) radius else square,
+                                topRight = if (edge.top) radius else square,
+                                bottomRight = if (edge.bottom) radius else square,
+                                bottomLeft = if (edge.bottom) radius else square,
+                            ),
                         )
-                    },
+                    }
+                    drawPath(path, groupFill)
+                }
+                if (row.showsSeparator && !isDragged) {
+                    val y = size.height - bottomPad.toPx() - 0.5f
+                    drawLine(
+                        color = hairline,
+                        start = Offset(innerInset + IconSize.toPx() + IconGap.toPx(), y),
+                        end = Offset(size.width - innerInset, y),
+                        strokeWidth = 1f,
+                    )
+                }
+                when (dropZone) {
+                    BookmarkDropZone.INTO -> drawRoundRect(
+                        color = accent.copy(alpha = 0.16f),
+                        topLeft = Offset(innerInset + 2.dp.toPx(), topPad.toPx()),
+                        size = Size(
+                            size.width - 2 * (innerInset + 2.dp.toPx()),
+                            size.height - topPad.toPx() - bottomPad.toPx(),
+                        ),
+                        cornerRadius = CornerRadius(RowCorner.toPx()),
+                    )
+                    BookmarkDropZone.BEFORE, BookmarkDropZone.AFTER -> {
+                        val y = if (dropZone == BookmarkDropZone.BEFORE) {
+                            topPad.toPx() + 1.dp.toPx()
+                        } else {
+                            size.height - bottomPad.toPx() - 1.dp.toPx()
+                        }
+                        drawLine(
+                            color = accent,
+                            start = Offset(innerInset, y),
+                            end = Offset(size.width - innerInset, y),
+                            strokeWidth = 2.5.dp.toPx(),
+                        )
+                    }
+                    null -> Unit
+                }
+                if (focused) {
+                    drawRoundRect(
+                        color = accent,
+                        topLeft = Offset(innerInset + 1.dp.toPx(), topPad.toPx() + 1.dp.toPx()),
+                        size = Size(
+                            size.width - 2 * (innerInset + 1.dp.toPx()),
+                            size.height - topPad.toPx() - bottomPad.toPx() - 2.dp.toPx(),
+                        ),
+                        cornerRadius = CornerRadius(RowCorner.toPx()),
+                        style = Stroke(width = 1.5.dp.toPx()),
+                    )
+                }
+            }
+            .indication(interaction, ripple(color = ink))
+            .alpha(if (isDragged) 0.35f else 1f)
+            .then(
+                if (!interactive) {
+                    Modifier
+                } else {
+                    Modifier
+                        .onKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            // The Menu key and Shift+F10 open the row's menu,
+                            // the keyboard's long press.
+                            if ((event.key == Key.Menu || (event.key == Key.F10 && event.isShiftPressed))) {
+                                if (currentMenuCount == 0) return@onKeyEvent false
+                                menuOpen = true
+                                return@onKeyEvent true
+                            }
+                            when (event.key) {
+                                Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
+                                    // A separator has no tap of its own: its
+                                    // actions are the menu.
+                                    if (isSeparator && currentMenuCount > 0) {
+                                        menuOpen = true
+                                    } else {
+                                        currentOnTap()
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        .focusable(interactionSource = interaction)
+                        .pointerInput(row.key) {
+                            val dragStart = with(density) { DragStartDistance.toPx() }
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val press = PressInteraction.Press(down.position)
+                                interaction.tryEmit(press)
+                                val held = awaitLongPressOrCancellation(down.id)
+                                if (held == null) {
+                                    val up = currentEvent.changes.firstOrNull { it.id == down.id }
+                                    val tapped = up != null && up.changedToUp() && !up.isConsumed
+                                    interaction.tryEmit(
+                                        if (tapped) PressInteraction.Release(press) else PressInteraction.Cancel(press),
+                                    )
+                                    if (tapped) {
+                                        up?.consume()
+                                        currentOnTap()
+                                    }
+                                    return@awaitEachGesture
+                                }
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                currentOnHeldStart()
+                                var travelled = Offset.Zero
+                                var dragging = false
+                                val finished = drag(held.id) { change ->
+                                    travelled += change.positionChange()
+                                    val rootY = coordinates[0]?.localToRoot(change.position)?.y
+                                    if (!dragging && currentCanMove &&
+                                        travelled.getDistance() > dragStart && rootY != null
+                                    ) {
+                                        dragging = true
+                                        interaction.tryEmit(PressInteraction.Cancel(press))
+                                        currentOnHeldEnd()
+                                        currentOnDragStart(rootY)
+                                    } else if (dragging && rootY != null) {
+                                        currentOnDrag(rootY)
+                                    }
+                                    change.consume()
+                                }
+                                if (dragging) {
+                                    if (finished) currentOnDragEnd() else currentOnDragCancel()
+                                } else {
+                                    currentOnHeldEnd()
+                                    interaction.tryEmit(PressInteraction.Release(press))
+                                    if (finished && currentMenuCount > 0) menuOpen = true
+                                }
+                            }
+                        }
+                },
+            )
+            // The gesture above is raw pointer input: tell TalkBack
+            // (and UI automation) that the row taps and long-presses.
+            .semantics(mergeDescendants = true) {
+                if (interactive) {
+                    role = Role.Button
+                    if (isSeparator) contentDescription = separatorLabel
+                    onClick { currentOnTap(); true }
+                    if (menuCount > 0) onLongClick { menuOpen = true; true }
+                }
+            },
+    ) {
+        if (dropZone == BookmarkDropZone.BEFORE) {
+            DropGap(row.depth, onGone = { onGapGone(BookmarkDropZone.BEFORE) }) {
+                onGapPositioned(BookmarkDropZone.BEFORE, it)
+            }
+        }
+        // The row's own extent, measured outside the gaps: the drop zone is
+        // computed from this, so showing a gap never inflates the rect.
+        Box(
+            Modifier
+                .onGloballyPositioned { onPositioned(it.boundsInRoot()) }
+                .padding(top = topPad, bottom = bottomPad),
+        ) {
+            when (row.kind) {
+                BookmarkRowKind.SEPARATOR -> SeparatorRow(row.depth)
+                BookmarkRowKind.EMPTY -> EmptyFolderLine(row.depth)
+                else -> BookmarkRowContent(
+                    row = row,
+                    folderFallback = folderFallback,
+                    chevronTurn = chevronTurn,
                 )
             }
-
-            Spacer(Modifier.width(12.dp))
-
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Normal,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = rowTitleMaxLines(),
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-
-            if (isFolder) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
+        }
+        if (dropZone == BookmarkDropZone.AFTER) {
+            val depth = row.depth + if (isFolder && row.expanded) 1 else 0
+            DropGap(depth, onGone = { onGapGone(BookmarkDropZone.AFTER) }) {
+                onGapPositioned(BookmarkDropZone.AFTER, it)
             }
         }
 
         ZenMenu(
             expanded = menuOpen,
             onDismissRequest = { menuOpen = false },
+            // Under the held row (or over it near the bottom), never on top
+            // of it: the row stays visible while its menu is open.
+            positionProvider = rememberAnchoredMenuPositionProvider(),
         ) {
             ZenMenuGroup(index = 0, count = 1) {
                 var itemIndex = 0
@@ -595,7 +957,7 @@ private fun BookmarkListRow(
                         leadingIcon = { MenuIcon(Icons.AutoMirrored.Outlined.OpenInNew) },
                         onClick = {
                             menuOpen = false
-                            onOpen(row.url.orEmpty(), title)
+                            onOpen()
                         },
                         index = itemIndex++,
                         count = menuCount,
@@ -611,7 +973,7 @@ private fun BookmarkListRow(
                         count = menuCount,
                     )
                 }
-                if (canEdit) {
+                if (canRename) {
                     ZenMenuItem(
                         text = { Text(stringResource(R.string.bookmarks_rename)) },
                         leadingIcon = { MenuIcon(Icons.Outlined.Edit) },
@@ -622,18 +984,32 @@ private fun BookmarkListRow(
                         index = itemIndex++,
                         count = menuCount,
                     )
-                    if (canEditFolders) {
-                        ZenMenuItem(
-                            text = { Text(stringResource(R.string.bookmarks_move)) },
-                            leadingIcon = { MenuIcon(Icons.Outlined.DriveFileMove) },
-                            onClick = {
-                                menuOpen = false
-                                onMove()
-                            },
-                            index = itemIndex++,
-                            count = menuCount,
-                        )
-                    }
+                }
+                if (canAddSubfolder) {
+                    ZenMenuItem(
+                        text = { Text(stringResource(R.string.bookmarks_new_folder)) },
+                        leadingIcon = { MenuIcon(Icons.Outlined.CreateNewFolder) },
+                        onClick = {
+                            menuOpen = false
+                            onNewSubfolder()
+                        },
+                        index = itemIndex++,
+                        count = menuCount,
+                    )
+                }
+                if (canMove) {
+                    ZenMenuItem(
+                        text = { Text(stringResource(R.string.bookmarks_move)) },
+                        leadingIcon = { MenuIcon(Icons.Outlined.DriveFileMove) },
+                        onClick = {
+                            menuOpen = false
+                            onMove()
+                        },
+                        index = itemIndex++,
+                        count = menuCount,
+                    )
+                }
+                if (canDelete) {
                     ZenMenuItem(
                         text = {
                             Text(
@@ -662,6 +1038,168 @@ private fun BookmarkListRow(
                     )
                 }
             }
+        }
+    }
+}
+
+/** Where the dragged row would land: a half-transparent card, no outline, no text. */
+@Composable
+private fun DropGap(depth: Int, onGone: () -> Unit, onBounds: (Rect) -> Unit) {
+    // A gap that leaves the list must not leave its last rect behind: the
+    // finger would keep a target that is no longer drawn there.
+    DisposableEffect(Unit) {
+        onDispose { onGone() }
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { onBounds(it.boundsInRoot()) }
+            .padding(
+                start = RowPadding + LevelIndent * depth,
+                end = RowPadding,
+            )
+            .padding(vertical = 3.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(RowHeight - 6.dp)
+                .background(
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                    shape = RoundedCornerShape(RowCorner),
+                ),
+        )
+    }
+}
+
+/** The line an open folder with nothing in it shows, inside its card. */
+@Composable
+private fun EmptyFolderLine(depth: Int) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .padding(start = RowPadding + IconSize + IconGap + LevelIndent * depth),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            text = stringResource(R.string.bookmarks_folder_empty),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** A Zen separator: the gap it always was, now with its actions behind a long press. */
+@Composable
+private fun SeparatorRow(depth: Int) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(12.dp)
+            .padding(start = RowPadding + LevelIndent * depth),
+    )
+}
+
+/** The page's title as one row's icon, name and chevron. */
+@Composable
+private fun BookmarkRowContent(
+    row: BookmarkRow,
+    folderFallback: String,
+    chevronTurn: Float,
+    depth: Int = row.depth,
+) {
+    val isFolder = row.kind == BookmarkRowKind.FOLDER
+    val title = row.title.trim().ifEmpty { if (isFolder) folderFallback else row.url.orEmpty() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(RowHeight)
+            .padding(
+                start = RowPadding + LevelIndent * depth,
+                end = RowPadding + 4.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BookmarkRowIcon(row)
+        Spacer(Modifier.width(IconGap))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (isFolder) FontWeight.SemiBold else FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (isFolder) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .size(18.dp)
+                    .rotate(chevronTurn),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BookmarkRowIcon(row: BookmarkRow) {
+    if (row.kind == BookmarkRowKind.FOLDER) {
+        Image(
+            painter = painterResource(R.drawable.ic_folder),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurfaceVariant),
+            modifier = Modifier.size(IconSize),
+        )
+    } else {
+        Favicon(
+            urlString = row.url.orEmpty(),
+            size = IconSize,
+            // A site whose icon cannot be fetched keeps the row readable.
+            fallback = {
+                Icon(
+                    imageVector = Icons.Outlined.Public,
+                    contentDescription = null,
+                    tint = LocalZenColors.current.ink.copy(alpha = 0.45f),
+                    modifier = Modifier.size(14.dp),
+                )
+            },
+        )
+    }
+}
+
+/** The dragged row, lifted over the list under the finger. */
+@Composable
+private fun FloatingBookmarkRow(row: BookmarkRow, folderFallback: String, modifier: Modifier) {
+    androidx.compose.material3.Surface(
+        shape = RoundedCornerShape(RowCorner),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 10.dp,
+        tonalElevation = 4.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .graphicsLayer {
+                scaleX = DraggedScale
+                scaleY = DraggedScale
+            },
+    ) {
+        if (row.kind == BookmarkRowKind.SEPARATOR) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(24.dp),
+            )
+        } else {
+            BookmarkRowContent(
+                row = row,
+                folderFallback = folderFallback,
+                chevronTurn = 0f,
+                depth = 0,
+            )
         }
     }
 }
@@ -729,13 +1267,11 @@ private fun BookmarkNameDialog(
     )
 }
 
-/** Move a bookmark: the top level first, then every folder it may go into. */
+/** Move a row: every place it may go, the current one selected. */
 @Composable
 private fun BookmarkMoveDialog(
     destinations: List<BookmarkFolderEntry>,
     currentFolderId: String?,
-    folderFallback: String,
-    topLevelName: String,
     onDismiss: () -> Unit,
     onConfirm: (String?) -> Unit,
 ) {
@@ -750,11 +1286,6 @@ private fun BookmarkMoveDialog(
                     .verticalScroll(rememberScrollState()),
             ) {
                 for (destination in destinations) {
-                    val name = when {
-                        destination.id == null -> topLevelName
-                        destination.name.trim().isNotEmpty() -> destination.name
-                        else -> folderFallback
-                    }
                     val isSelected = destination.id == selected
                     ListItem(
                         selected = isSelected,
@@ -766,7 +1297,7 @@ private fun BookmarkMoveDialog(
                         colors = zenSelectedListItemColors(),
                     ) {
                         Text(
-                            text = name,
+                            text = destination.name,
                             style = MaterialTheme.typography.bodyLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -777,7 +1308,7 @@ private fun BookmarkMoveDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = selected != currentFolderId,
+                enabled = selected != currentFolderId && destinations.any { it.id == selected },
                 onClick = { onConfirm(selected) },
                 shapes = ButtonDefaults.shapes(),
             ) {

@@ -30,6 +30,12 @@ data class BookmarkNode(
     val children: List<BookmarkNode> = emptyList(),
     /** One of the four visible roots; the UI never renames, moves or deletes one. */
     val isRoot: Boolean = false,
+    /**
+     * The tree appends this record under `unfiled` as an orphan (SPEC §7.6
+     * tree rule 2) rather than placing it by a child edge. It has no writable
+     * edge of its own, so a drop that names it as a sibling is refused.
+     */
+    val isAppended: Boolean = false,
 )
 
 // Root ids, display titles and positions are contract, not data (SPEC §7.6).
@@ -189,6 +195,11 @@ object ZenBookmarksTree {
             .sortedWith(compareBy({ it.dateAdded ?: 0L }, { it.id }))
 
         val visited = mutableSetOf<String>()
+        // An orphan that `unfiled.children` lists is placed by that child edge
+        // (rule 1), so it is not "appended": it owns a writable edge and a
+        // drop may anchor on it. Only the rest are extras.
+        val listedByUnfiled = byId[ZEN_BOOKMARKS_UNFILED]?.children?.toSet().orEmpty()
+        val appendedOrphans = orphans.filter { it.id !in listedByUnfiled }
 
         fun node(record: ZenBookmarkRecord, extras: List<ZenBookmarkRecord> = emptyList()): BookmarkNode? {
             if (!visited.add(record.id)) return null
@@ -197,12 +208,16 @@ object ZenBookmarksTree {
             } else {
                 emptyList()
             }
+            // An appended orphan has no child edge of its own: the page marks
+            // it so a drop cannot name it as a sibling (rule 10).
+            val appendedIds = extras.map { it.id }.toSet()
             return BookmarkNode(
                 id = record.id,
                 kind = record.kind,
                 title = ZEN_BOOKMARK_ROOT_TITLES[record.id] ?: record.title,
                 url = record.url,
-                children = childRecords.mapNotNull { node(it) },
+                children = childRecords.mapNotNull { node(it) }
+                    .map { if (it.id in appendedIds) it.copy(isAppended = true) else it },
                 isRoot = record.isRoot,
             )
         }
@@ -212,7 +227,7 @@ object ZenBookmarksTree {
             val root = byId[rootId] ?: continue
             if (root.kind != BookmarkNodeKind.FOLDER) continue
             // Orphans land after `unfiled`'s own children, not sorted in.
-            val extras = if (rootId == ZEN_BOOKMARKS_UNFILED) orphans else emptyList()
+            val extras = if (rootId == ZEN_BOOKMARKS_UNFILED) appendedOrphans else emptyList()
             val before = visited.toSet()
             val rebuilt = node(root, extras)
             if (rebuilt == null || rebuilt.children.isEmpty()) {
@@ -225,7 +240,7 @@ object ZenBookmarksTree {
         // No kept `unfiled` folder but the collection has orphans: show them
         // under a display-only root, never written back (SPEC §7.6 tree rule 3).
         if (orphans.isNotEmpty() && byId[ZEN_BOOKMARKS_UNFILED]?.kind != BookmarkNodeKind.FOLDER) {
-            val children = orphans.mapNotNull { node(it) }
+            val children = orphans.mapNotNull { node(it)?.copy(isAppended = true) }
             if (children.isNotEmpty()) {
                 top += BookmarkNode(
                     id = ZEN_BOOKMARKS_UNFILED,
@@ -247,7 +262,14 @@ object ZenBookmarksTree {
  * cleared the cache while a fetch was still in flight).
  */
 object ZenBookmarksCache {
-    private const val VERSION = 2
+    /**
+     * Bumped when the cached tree's shape changes: version 3 added the
+     * `appended` marker, and a version-2 tree cannot tell which `unfiled`
+     * children are appended orphans, so a drop could be offered that the
+     * planner refuses. An older cache is never decoded; the first fetch
+     * replaces it.
+     */
+    private const val VERSION = 3
 
     fun encode(nodes: List<BookmarkNode>, account: String?): String =
         JSONObject()
@@ -276,6 +298,7 @@ object ZenBookmarksCache {
                         .put("title", node.title)
                         .put("url", node.url ?: JSONObject.NULL)
                         .put("isRoot", node.isRoot)
+                        .put("appended", node.isAppended)
                         .put("children", encodeNodes(node.children)),
                 )
             }
@@ -294,6 +317,7 @@ object ZenBookmarksCache {
                 url = obj.optString("url").takeIf { it.isNotEmpty() },
                 children = obj.optJSONArray("children")?.let(::decodeNodes) ?: emptyList(),
                 isRoot = obj.optBoolean("isRoot", false),
+                isAppended = obj.optBoolean("appended", false),
             )
         }
         return nodes
@@ -325,6 +349,41 @@ data class BookmarkPostResult(
     fun isFailed(id: String): Boolean {
         if (requested != null && id !in requested) return false
         return id in failed || id !in success
+    }
+}
+
+/**
+ * Where a move lands among the destination's visible children: the first slot,
+ * the end, or next to a sibling the page showed (rule 10). A sibling is a
+ * recorded relation, not a position, so the move keeps the user's choice when
+ * the fresh read's order differs; one that is no longer a displayed child of
+ * the destination falls back to the end. [Start] is the first slot itself: a
+ * drop under an open folder sends it instead of naming that folder's first
+ * child, which may be another row in the fresh read.
+ */
+sealed interface BookmarkMovePlacement {
+    data object Start : BookmarkMovePlacement
+
+    data object End : BookmarkMovePlacement
+
+    data class Before(val siblingId: String) : BookmarkMovePlacement
+
+    data class After(val siblingId: String) : BookmarkMovePlacement
+
+    /** The sibling this placement names, or null for the first slot and the end. */
+    val anchorId: String?
+        get() = when (this) {
+            Start, End -> null
+            is Before -> siblingId
+            is After -> siblingId
+        }
+
+    /** The index this placement means among [siblings] (the moved id already out). */
+    fun indexIn(siblings: List<String>): Int = when (this) {
+        Start -> 0
+        End -> siblings.size
+        is Before -> siblings.indexOf(siblingId).takeIf { it >= 0 } ?: siblings.size
+        is After -> siblings.indexOf(siblingId).let { if (it >= 0) it + 1 else siblings.size }
     }
 }
 
@@ -410,9 +469,14 @@ object ZenBookmarksWriter {
         id: String = newBookmarkId(),
         now: Long = System.currentTimeMillis(),
         previous: BookmarkPostResult? = null,
+        parentId: String? = null,
     ): BookmarkWritePlan {
         if (!isWritable(metaGlobal)) return BookmarkWritePlan.ReadOnly
         val kept = ZenBookmarksDecoder.kept(collection)
+        // Rule 9: a named folder other than `mobile`.
+        if (!parentId.isNullOrEmpty() && parentId != ZEN_BOOKMARKS_MOBILE) {
+            return planAddToFolder(kept, parentId, bmkUri, title, id, now, previous)
+        }
 
         // Add recovery (rule 4): this client stored the bookmark but the
         // folder was not stored. Complete only what the first POST missed,
@@ -472,6 +536,270 @@ object ZenBookmarksWriter {
             newMobileRecord(id, now)
         }
         return BookmarkWritePlan.Post(listOf(bookmark, mobileRecord))
+    }
+
+    /**
+     * Rule 9: an add into a kept folder other than `mobile`. Recovery follows
+     * rule 4 with that folder, but only `mobile` is ever created.
+     */
+    private fun planAddToFolder(
+        kept: List<ZenBookmarkRecord>,
+        folderId: String,
+        bmkUri: String,
+        title: String,
+        id: String,
+        now: Long,
+        previous: BookmarkPostResult?,
+    ): BookmarkWritePlan {
+        val byId = keptById(kept)
+        val own = byId[id]
+        if (previous != null && id in previous.success && previous.isFailed(folderId) && own != null) {
+            if (own.kind != BookmarkNodeKind.BOOKMARK || own.parentId != folderId) return BookmarkWritePlan.Saved
+            val folder = byId[folderId] ?: return BookmarkWritePlan.NotFound
+            if (folder.kind != BookmarkNodeKind.FOLDER) return BookmarkWritePlan.InvalidTarget
+            if (id in folder.children) return BookmarkWritePlan.Saved
+            return BookmarkWritePlan.Post(listOf(mobileWithChild(folder, id)))
+        }
+
+        if (folderId == ZEN_BOOKMARKS_PLACES) return BookmarkWritePlan.InvalidTarget
+        val folder = byId[folderId] ?: return BookmarkWritePlan.NotFound
+        if (folder.kind != BookmarkNodeKind.FOLDER) return BookmarkWritePlan.InvalidTarget
+
+        if (kept.any { it.kind == BookmarkNodeKind.BOOKMARK && it.url == bmkUri }) {
+            return BookmarkWritePlan.AlreadySaved
+        }
+
+        val bookmark = JSONObject()
+            .put("id", id)
+            .put("type", "bookmark")
+            .put("parentid", folderId)
+            .put("parentName", parentName(folder))
+            .put("title", title)
+            .put("bmkUri", bmkUri)
+            .put("dateAdded", now)
+            .put("tags", JSONArray())
+        return BookmarkWritePlan.Post(listOf(bookmark, mobileWithChild(folder, id)))
+    }
+
+    /**
+     * Rule 10: moves a kept bookmark, separator or folder into a kept folder
+     * at [placement] (the end by default). [placement] names the sibling
+     * relation the user chose, resolved against the destination's **visible**
+     * children — the ids its `children` lists, then the kept children that
+     * only name it through `parentid` — so a reorder of a folder whose stored
+     * `children` is partial, or whose order changed on the server before this
+     * write, still keeps the relation the page showed; a sibling that is no
+     * longer a visible child of the destination falls back to the end. An
+     * anchor the tree only appends under `unfiled` as an orphan is refused
+     * instead: placing next to it would rewrite a record the move does not
+     * own. [from] is the parent the caller saw when it planned the move, so a
+     * retry still clears it. A move that changes nothing is
+     * [BookmarkWritePlan.Saved].
+     */
+    fun planMove(
+        collection: List<JSONObject>,
+        metaGlobal: String?,
+        id: String,
+        parentId: String,
+        placement: BookmarkMovePlacement = BookmarkMovePlacement.End,
+        from: String? = null,
+    ): BookmarkWritePlan {
+        if (!isWritable(metaGlobal)) return BookmarkWritePlan.ReadOnly
+        if (id in ZEN_BOOKMARK_ROOT_IDS) return BookmarkWritePlan.InvalidTarget
+        if (parentId == ZEN_BOOKMARKS_PLACES || parentId == id) return BookmarkWritePlan.InvalidTarget
+        val byId = keptById(ZenBookmarksDecoder.kept(collection))
+        val target = byId[id] ?: return BookmarkWritePlan.NotFound
+        val destination = byId[parentId] ?: return BookmarkWritePlan.NotFound
+        if (destination.kind != BookmarkNodeKind.FOLDER) return BookmarkWritePlan.InvalidTarget
+        if (target.kind == BookmarkNodeKind.FOLDER &&
+            parentId in descendantIds(id, byId, childIndex(byId))
+        ) {
+            return BookmarkWritePlan.InvalidTarget
+        }
+        val anchor = placement.anchorId
+        if (anchor != null &&
+            anchor !in visibleChildIds(destination, byId) &&
+            appendedUnder(anchor, parentId, byId)
+        ) {
+            return BookmarkWritePlan.InvalidTarget
+        }
+
+        val writes = mutableListOf<JSONObject>()
+        // A folder that lists itself gets its own `children` cleaned in the
+        // same record as its parent change: two records under one id would
+        // overwrite one another by id on the server (rule 10).
+        val selfListed = target.kind == BookmarkNodeKind.FOLDER && id in target.children
+        if (target.parentId != parentId || selfListed) {
+            val record = JSONObject(target.cleartext.toString())
+            if (target.parentId != parentId) {
+                record.put("parentid", parentId).put("parentName", parentName(destination))
+            }
+            if (selfListed) {
+                record.put("children", stringArray(target.children.filter { it != id }))
+            }
+            writes += record
+        }
+
+        val sources = sourceIds(id, target, from, parentId, byId)
+        for (sourceId in sources) {
+            if (sourceId == id) continue // merged into the target's own record above
+            val source = byId[sourceId] ?: continue
+            if (source.kind != BookmarkNodeKind.FOLDER || id !in source.children) continue
+            writes += JSONObject(source.cleartext.toString())
+                .put("children", stringArray(source.children.filter { it != id }))
+        }
+
+        val current = destination.children
+        val children = movedChildren(id, destination, placement, byId)
+        if (children != current) {
+            writes += JSONObject(destination.cleartext.toString()).put("children", stringArray(children))
+        }
+
+        return if (writes.isEmpty()) BookmarkWritePlan.Saved else BookmarkWritePlan.Post(writes)
+    }
+
+    /**
+     * The folders a move clears [id] from, in POST order: the target's current
+     * parent, the caller's [from], then every other kept folder whose
+     * `children` still lists the id, in ascending id order — each at most once
+     * and never the destination. The extra folders are what a retry needs: the
+     * first POST may have targeted a folder the caller's [from] never named (it
+     * only saw the displayed parent), and the fresh read still lists the id
+     * there, so the retry repairs that folder instead of reporting the move
+     * done (SPEC §7.6 rule 10).
+     */
+    private fun sourceIds(
+        id: String,
+        target: ZenBookmarkRecord,
+        from: String?,
+        destinationId: String,
+        byId: Map<String, ZenBookmarkRecord>,
+    ): List<String> {
+        val sources = mutableListOf<String>()
+        for (candidate in listOfNotNull(target.parentId, from)) {
+            if (candidate != destinationId && candidate !in sources) sources += candidate
+        }
+        val listing = byId.values
+            .filter { it.kind == BookmarkNodeKind.FOLDER && id in it.children }
+            .map { it.id }
+            .sorted()
+        for (candidate in listing) {
+            if (candidate != destinationId && candidate !in sources) sources += candidate
+        }
+        return sources
+    }
+
+    /**
+     * [destination]'s `children` with [id] at [placement] among its visible
+     * children: the visible order is the kept ids the array lists, then the
+     * kept children that only name the folder through `parentid` (by
+     * `dateAdded` then id — the tree's own order). Writing that order is what
+     * pins the position for the unlisted children too; a sibling that is not
+     * among them (deleted or moved away since the page was drawn) falls back
+     * to the end. Ids the array holds that are not visible (no kept record, or
+     * a reserved root) keep their entry after the visible ones, so a move never
+     * drops an edge it cannot place.
+     */
+    private fun movedChildren(
+        id: String,
+        destination: ZenBookmarkRecord,
+        placement: BookmarkMovePlacement,
+        byId: Map<String, ZenBookmarkRecord>,
+    ): List<String> {
+        val children = visibleChildIds(destination, byId).filter { it != id }.toMutableList()
+        children.add(placement.indexIn(children), id)
+        val placed = children.toSet()
+        return children + destination.children.filter { it !in placed && it != id }
+    }
+
+    /**
+     * One folder's children in the order the page shows them (SPEC §7.6 tree
+     * rule 1): the kept ids its `children` lists, then the kept records whose
+     * `parentId` names it, each id once. Reserved ids are never child edges.
+     */
+    private fun visibleChildIds(
+        folder: ZenBookmarkRecord,
+        byId: Map<String, ZenBookmarkRecord>,
+    ): List<String> {
+        val ids = mutableListOf<String>()
+        val listed = mutableSetOf<String>()
+        for (childId in folder.children) {
+            if (childId in ZEN_BOOKMARK_ROOT_IDS) continue
+            if (childId !in byId) continue
+            if (listed.add(childId)) ids += childId
+        }
+        val unlisted = byId.values
+            .filter { it.parentId == folder.id && it.id !in ZEN_BOOKMARK_ROOT_IDS && it.id !in listed }
+            .sortedWith(compareBy({ it.dateAdded ?: 0L }, { it.id }))
+            .map { it.id }
+        return ids + unlisted
+    }
+
+    /** The `parentName` a child of [folder] carries: a root's id, otherwise its title (rule 9). */
+    private fun parentName(folder: ZenBookmarkRecord): String =
+        if (folder.id in ZEN_BOOKMARK_ROOT_IDS) folder.id else folder.title
+
+    /**
+     * One list of each id's children by `parentid`, built once per move so the
+     * descendant walk does not scan and sort the whole collection per folder
+     * (SPEC §7.6 tree rule 1). Order does not matter here: the cycle check
+     * only needs membership.
+     */
+    private fun childIndex(byId: Map<String, ZenBookmarkRecord>): Map<String, List<String>> {
+        val index = HashMap<String, MutableList<String>>()
+        for (record in byId.values) {
+            val parentId = record.parentId ?: continue
+            if (record.id in ZEN_BOOKMARK_ROOT_IDS) continue
+            index.getOrPut(parentId) { mutableListOf() } += record.id
+        }
+        return index
+    }
+
+    /**
+     * True when [id] only appears under [destinationId] because the tree
+     * appends it there as an orphan (SPEC §7.6 tree rule 2): its `parentid`
+     * names no kept folder, so it has no child edge of its own that a move
+     * could place next to.
+     */
+    private fun appendedUnder(id: String, destinationId: String, byId: Map<String, ZenBookmarkRecord>): Boolean {
+        if (destinationId != ZEN_BOOKMARKS_UNFILED) return false
+        val record = byId[id] ?: return false
+        val parentId = record.parentId ?: return false
+        return byId[parentId]?.kind != BookmarkNodeKind.FOLDER
+    }
+
+    /**
+     * Every id reachable from [id] through both kinds of child edge in the
+     * fresh read, each visited once. A partial remote move can leave a folder's
+     * `parentId` naming its parent while that parent's `children` omits it
+     * (SPEC §7.6 tree rule 1 shows such a child anyway), and that edge alone
+     * makes the folder a descendant, so the check traverses both.
+     */
+    private fun descendantIds(
+        id: String,
+        byId: Map<String, ZenBookmarkRecord>,
+        children: Map<String, List<String>>,
+    ): Set<String> {
+        val result = mutableSetOf<String>()
+        val pending = ArrayDeque(listOf(id))
+        while (pending.isNotEmpty()) {
+            val folder = byId[pending.removeLast()] ?: continue
+            if (folder.kind != BookmarkNodeKind.FOLDER) continue
+            val edges = folder.children.asSequence() + children[folder.id].orEmpty().asSequence()
+            for (child in edges) {
+                if (child in ZEN_BOOKMARK_ROOT_IDS) continue
+                if (child !in byId) continue
+                if (result.add(child)) pending.addLast(child)
+            }
+        }
+        return result
+    }
+
+    /** The first kept record under each id. */
+    private fun keptById(kept: List<ZenBookmarkRecord>): Map<String, ZenBookmarkRecord> {
+        val byId = LinkedHashMap<String, ZenBookmarkRecord>()
+        for (record in kept) byId.putIfAbsent(record.id, record)
+        return byId
     }
 
     /** The same record with only `title` changed; folders and roots are refused. */
@@ -619,6 +947,27 @@ internal fun decodedDateAdded(raw: Any?): Long? = when (raw) {
 
 /** 2^63: the first double above the signed long range. */
 private const val LONG_LIMIT_AS_DOUBLE = 9_223_372_036_854_775_808.0
+
+/**
+ * Two addresses are the same bookmark: exact, except a bare origin matches
+ * with or without its trailing slash. SPEC §7.6 write rules still compare
+ * `bmkUri` exactly.
+ *
+ * iOS: `BookmarkURL` in `Shared/Sync/ZenBookmarks.swift`.
+ */
+object BookmarkUrl {
+    fun same(a: String?, b: String?): Boolean =
+        a != null && b != null && (a == b || key(a) == key(b))
+
+    /** The address with a bare origin's trailing slash dropped. */
+    fun key(url: String): String {
+        if (!url.endsWith("/")) return url
+        val parts = runCatching { java.net.URI(url) }.getOrNull() ?: return url
+        if (parts.host == null || parts.path != "/") return url
+        if (parts.query != null || parts.fragment != null) return url
+        return url.dropLast(1)
+    }
+}
 
 /** String entries of a raw JSON list, in order; anything else is dropped (SPEC §7.5). */
 private fun stringEntries(array: JSONArray?): List<String> {

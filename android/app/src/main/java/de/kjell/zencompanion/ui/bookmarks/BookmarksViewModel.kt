@@ -5,15 +5,15 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.AppEvents
-import de.kjell.zencompanion.data.BookmarkItem
-import de.kjell.zencompanion.data.BookmarkKind
 import de.kjell.zencompanion.data.BookmarksSaving
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.LocalBookmarks
+import de.kjell.zencompanion.data.localBookmarkTree
+import de.kjell.zencompanion.sync.BookmarkMovePlacement
 import de.kjell.zencompanion.sync.BookmarkNode
-import de.kjell.zencompanion.sync.BookmarkNodeKind
 import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.BookmarksSyncService
+import de.kjell.zencompanion.sync.SyncError
 import de.kjell.zencompanion.util.FriendlyError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -28,69 +28,97 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** What the bookmarks page draws: the open folder's rows and its trail. */
+/** What one bookmarks page draws: its source's tree as rows, with the open folders inline. */
 internal data class BookmarksUiState(
-    val rows: List<BookmarkRow> = emptyList(),
-    /** Root first; the last one is the open folder, empty at the top level. */
-    val crumbs: List<BookmarkCrumb> = emptyList(),
     val source: BookmarksSource = BookmarksSource.LOCAL,
+    val tree: List<BookmarkNode> = emptyList(),
+    val rows: List<BookmarkRow> = emptyList(),
+    val expanded: Set<String> = emptySet(),
     /** A Zen fetch is in flight (pull-to-refresh and the first load). */
     val loading: Boolean = false,
     /** One line under the title when a refresh or a write failed. */
     @StringRes val errorRes: Int? = null,
 ) {
-    val folderId: String? get() = crumbs.lastOrNull()?.id
+    /** Only the app's own list makes folders. */
+    val canAddFolders: Boolean get() = source == BookmarksSource.LOCAL
 
-    /** The folder title, null at the top level where the page says "Bookmarks". */
-    val folderTitle: String? get() = crumbs.lastOrNull()?.title
+    fun canRename(row: BookmarkRow): Boolean = BookmarksModel.canRename(source, row)
 
-    /** The app's own list can change here; Zen folders never can. */
-    val canEditFolders: Boolean get() = source == BookmarksSource.LOCAL
+    fun canDelete(row: BookmarkRow): Boolean = BookmarksModel.canDelete(source, row)
 
-    fun canEdit(row: BookmarkRow): Boolean =
-        // Zen folders are read-only; Zen bookmarks may still be renamed and
-        // deleted. A kept separator has a delete action of its own, not this
-        // rename/move menu.
-        canEditFolders || row.kind == BookmarkRowKind.BOOKMARK
+    fun canMove(row: BookmarkRow): Boolean = BookmarksModel.canMove(source, row)
 }
 
 /**
- * The bookmarks page's state: which source is live, the open folder, and the
- * list itself. Local bookmarks follow [LocalBookmarks]; Zen shows the cached
- * tree at once and refreshes it over the network.
+ * Which folders are open, per source, for as long as the app runs: a page
+ * that leaves composition (a swipe two pages away) opens the same way again.
+ */
+internal object BookmarksExpansion {
+    private val open = mutableMapOf<BookmarksSource, Set<String>>()
+
+    fun get(source: BookmarksSource): Set<String> = synchronized(open) { open[source].orEmpty() }
+
+    fun set(source: BookmarksSource, ids: Set<String>) {
+        synchronized(open) { open[source] = ids }
+    }
+}
+
+/**
+ * One bookmarks page's state: the tree of its [source], the open folders,
+ * and the edits. Custom follows [LocalBookmarks]; Zen shows the cached tree
+ * at once and refreshes it over the network.
  *
- * One per page, kept in the page's own coroutine scope, so the folder the
- * reader opened survives a source refresh but not a new page instance.
- * The file work of the app's own list runs on IO, one edit at a time.
+ * Kept in the page's own coroutine scope. The file work of the app's own
+ * list runs on IO, one edit at a time.
  */
 @Stable
 internal class BookmarksState(
     private val context: Context,
     private val scope: CoroutineScope,
+    val source: BookmarksSource,
     /** Where the file work of the app's own list runs; IO unless a test says otherwise. */
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private val _state = MutableStateFlow(BookmarksUiState())
+    private val _state = MutableStateFlow(
+        BookmarksUiState(source = source, expanded = BookmarksExpansion.get(source)),
+    )
     val state: StateFlow<BookmarksUiState> = _state.asStateFlow()
 
     private var started = false
-    private var folderId: String? = null
-    private var localItems: List<BookmarkItem> = emptyList()
-    private var zenTree: List<BookmarkNode> = emptyList()
     private var fetchJob: Job? = null
 
     /** Numbers fetches: a superseded fetch must not clear the spinner. */
     private var fetchGeneration = 0
 
-    /**
-     * Bumped by every [load]: a cache read that resumes after a newer load
-     * started (or after the source changed) must not publish its older answer
-     * or start a fetch the newer load cancelled.
-     */
+    /** Bumped by every load: a read that resumes after a newer one must not publish. */
     private var loadGeneration = 0
+
+    /**
+     * Bumped by every confirmed Zen write. A fetch that began before it can
+     * hold a tree that predates the write, so it reads again instead of
+     * clearing [zenCacheBehind] over the write's placement.
+     */
+    @Volatile
+    private var writeGeneration = 0
+
+    /**
+     * Failed Zen moves whose undo a fresh tree has not confirmed yet. Their
+     * origin placement is kept per row, so the last failing recovery read can
+     * put every one of them back without touching another row's move.
+     */
+    private data class FailedMove(val id: String, val parentId: String?, val index: Int)
+    private val failedMoves = mutableListOf<FailedMove>()
 
     /** The page is the one on screen; only then does a change read the network. */
     private var active = false
+
+    /**
+     * The cached Zen tree predates a confirmed write (the write service never
+     * rewrites the cache). Until a fresh read lands, the page keeps what the
+     * write put on screen instead of republishing the older cache.
+     */
+    @Volatile
+    private var zenCacheBehind = false
 
     /** One local edit at a time: every edit is read-modify-write on one file. */
     private val localWrites = Mutex()
@@ -98,25 +126,34 @@ internal class BookmarksState(
     fun start() {
         if (started) return
         started = true
-        // Either source, one flow: every add, rename and delete lands here.
         scope.launch {
             BookmarksSaving.changes.collect { load(fetchNetwork = active) }
         }
-        // The session decides which list is live: a sign-out while the page is
-        // open must fall back to the app's own bookmarks at once.
-        scope.launch {
-            AppEvents.signedOut.collect { load(fetchNetwork = active) }
-        }
-        // The app's own list (a share-sheet write included) is a StateFlow;
-        // follow it while it is the live source.
-        scope.launch {
-            LocalBookmarks.items.collect { items ->
-                if (_state.value.source != BookmarksSource.LOCAL) return@collect
-                localItems = items
-                publishLocal()
+        if (source == BookmarksSource.ZEN) {
+            // A sign-out drops this account's tree from the cache. A fetch
+            // that already holds the departing account's client must not
+            // publish into the empty page: stop it, invalidate it, and clear
+            // the holder before the cache read below.
+            scope.launch {
+                AppEvents.signedOut.collect {
+                    fetchJob?.cancel()
+                    fetchGeneration++
+                    zenCacheBehind = false
+                    _state.value = _state.value.copy(
+                        tree = emptyList(),
+                        rows = emptyList(),
+                        loading = false,
+                        errorRes = null,
+                    )
+                    load(fetchNetwork = false)
+                }
+            }
+        } else {
+            // The app's own list (a share-sheet write included) is a StateFlow.
+            scope.launch {
+                LocalBookmarks.items.collect { items -> publish(localBookmarkTree(items)) }
             }
         }
-        // No network yet: the page asks for a refresh when it is on screen.
         scope.launch { load(fetchNetwork = false) }
     }
 
@@ -125,126 +162,143 @@ internal class BookmarksState(
         active = isActive
     }
 
-    /** Re-reads the live source; the source itself may have changed. */
-    fun reload() {
-        scope.launch { load(fetchNetwork = true) }
+    /** Pull-to-refresh: Zen re-reads from the server, Custom re-reads the file. */
+    fun refresh() {
+        if (source == BookmarksSource.LOCAL) {
+            scope.launch { load(fetchNetwork = false) }
+        } else {
+            fetch()
+        }
     }
 
-    /**
-     * Re-reads the source without going to the network. The page calls this
-     * when it is first composed — which also happens one page away — and asks
-     * for a real [refresh] once it is on screen.
-     */
     private suspend fun load(fetchNetwork: Boolean) {
-        val source = BookmarksSaving.source(context)
         val generation = ++loadGeneration
-        if (source != _state.value.source) {
-            // A different list has different folders: no stale trail.
-            folderId = null
-        }
-        _state.value = _state.value.copy(source = source, errorRes = null)
         when (source) {
             BookmarksSource.LOCAL -> {
-                fetchJob?.cancel()
-                val items = withContext(ioDispatcher) {
-                    LocalBookmarks.start(context)
-                    LocalBookmarks.items.value
-                }
-                // A newer load (or a sign-out, which switches the source)
-                // started while this read waited: its answer is the current one.
-                if (generation != loadGeneration || source != BookmarksSaving.source(context)) return
-                localItems = items
-                publishLocal()
-                clearLoadingIfIdle()
+                withContext(ioDispatcher) { LocalBookmarks.start(context) }
+                if (generation != loadGeneration) return
+                // Read the flow after the IO hop, not what it held when the
+                // load started: a write that landed meanwhile must win.
+                publish(localBookmarkTree(LocalBookmarks.items.value))
             }
             BookmarksSource.ZEN -> {
-                // The cached tree first, so the list is there before the network.
                 val cached = withContext(ioDispatcher) {
                     BookmarksSyncService.cachedTree(context).orEmpty()
                 }
-                // Sign-out can complete a local load while this read waits: the
-                // earlier Zen load must not publish over the local list, nor
-                // restart a fetch the local load just cancelled.
-                if (generation != loadGeneration || source != BookmarksSaving.source(context)) return
-                zenTree = cached
-                publishZen()
-                if (fetchNetwork) fetch() else clearLoadingIfIdle()
+                if (generation != loadGeneration) return
+                // A confirmed write the cache has not caught up with stays on
+                // screen until a fresh read replaces it (see [fetch]).
+                if (!zenCacheBehind) publish(cached)
+                if (fetchNetwork) fetch()
             }
         }
     }
 
-    /** Pull-to-refresh: Zen re-reads from the server, local simply re-reads the file. */
-    fun refresh() {
-        if (_state.value.source == BookmarksSource.LOCAL) {
-            reload()
-            return
-        }
-        fetch()
-    }
+    // MARK: - Folders
 
-    fun openFolder(row: BookmarkRow) {
-        if (row.kind != BookmarkRowKind.FOLDER) return
-        folderId = row.id
-        publish()
-    }
-
-    /** Closes the open folder; false at the top level (the page lets back through). */
-    fun closeFolder(): Boolean {
-        val current = folderId ?: return false
-        val path = when (_state.value.source) {
-            BookmarksSource.LOCAL -> BookmarksModel.path(localItems, current)
-            BookmarksSource.ZEN -> BookmarksModel.zenPath(zenTree, current)
-        }
-        folderId = BookmarksModel.parentOf(path)
-        publish()
-        return true
+    fun toggleExpanded(id: String) {
+        val current = _state.value.expanded
+        val next = if (id in current) current - id else current + id
+        BookmarksExpansion.set(source, next)
+        _state.value = _state.value.copy(expanded = next, rows = BookmarksModel.rows(_state.value.tree, next))
     }
 
     // MARK: - Writes
 
-    fun addFolder(title: String) {
-        if (_state.value.source != BookmarksSource.LOCAL || title.isBlank()) return
-        // The parent is where the reader confirmed it. The edit runs later, and
-        // they may have walked back out of the folder by then.
-        val parentId = folderId
+    fun addFolder(title: String, parentId: String? = null) {
+        if (source != BookmarksSource.LOCAL || title.isBlank()) return
         editLocal { LocalBookmarks.addFolder(title.trim(), parentId) }
     }
 
-    fun rename(id: String, rowKind: BookmarkRowKind, title: String) {
-        if (title.isBlank()) return
-        when (_state.value.source) {
-            BookmarksSource.LOCAL -> editLocal { LocalBookmarks.rename(id, title.trim()) }
+    fun rename(row: BookmarkRow, title: String) {
+        if (title.isBlank() || !_state.value.canRename(row)) return
+        when (source) {
+            BookmarksSource.LOCAL -> editLocal { LocalBookmarks.rename(row.id, title.trim()) }
+            BookmarksSource.ZEN -> zenWrite { BookmarksSyncService.rename(context, row.id, title.trim()) }
+        }
+    }
+
+    fun delete(row: BookmarkRow) {
+        if (!_state.value.canDelete(row)) return
+        when (source) {
+            BookmarksSource.LOCAL -> editLocal { LocalBookmarks.delete(row.id) }
+            BookmarksSource.ZEN -> zenWrite { BookmarksSyncService.delete(context, row.id) }
+        }
+    }
+
+    /**
+     * Moves [row] into [parentId] (null: the Custom top level) at [index]
+     * (null: the end), or next to [anchor] when the caller has one — the drag
+     * flow sends the sibling relation it dropped on, so the Zen planner keeps
+     * the user's choice when the fresh read's order differs (SPEC §7.6 rule
+     * 10). The list shows the move at once; a failed Zen write puts the
+     * server's tree back.
+     */
+    fun move(
+        row: BookmarkRow,
+        parentId: String?,
+        index: Int? = null,
+        anchor: BookmarkMovePlacement? = null,
+    ) {
+        if (!_state.value.canMove(row)) return
+        val tree = _state.value.tree
+        val from = BookmarksModel.parentOf(tree, row.id)
+        if (source == BookmarksSource.ZEN && parentId == null) return
+        // A folder that takes a drop opens, so the moved row stays in view.
+        if (parentId != null && parentId !in _state.value.expanded) {
+            val next = _state.value.expanded + parentId
+            BookmarksExpansion.set(source, next)
+            _state.value = _state.value.copy(expanded = next)
+        }
+        publish(BookmarksModel.moved(tree, row.id, parentId, index))
+        when (source) {
+            BookmarksSource.LOCAL -> editLocal {
+                // The destination folder can vanish between the drop and the
+                // queued write: a refused move is reported, not shown as done.
+                if (!LocalBookmarks.move(row.id, parentId, index)) throw SyncError.TargetMissing
+            }
             BookmarksSource.ZEN -> {
-                if (rowKind != BookmarkRowKind.BOOKMARK) return
-                zenWrite { BookmarksSyncService.rename(context, id, title.trim()) }
+                val target = parentId ?: return
+                val placement = anchor ?: movePlacement(tree, row.id, target, index)
+                zenWrite(
+                    restoreOnFailure = true,
+                    origin = FailedMove(row.id, row.parentId, row.indexInParent),
+                ) {
+                    BookmarksSyncService.move(context, row.id, target, placement, from = from)
+                }
             }
         }
     }
 
-    fun move(id: String, toFolderId: String?) {
-        if (_state.value.source != BookmarksSource.LOCAL) return
-        editLocal { LocalBookmarks.move(id, toFolderId) }
-    }
+    /** Move destinations for [row] from its menu. */
+    fun moveDestinations(row: BookmarkRow, topLevelName: String, folderFallback: String): List<BookmarkFolderEntry> =
+        BookmarksModel.moveDestinations(_state.value.tree, source, row.id, topLevelName, folderFallback)
 
-    fun delete(id: String, rowKind: BookmarkRowKind) {
-        when (_state.value.source) {
-            BookmarksSource.LOCAL -> editLocal { LocalBookmarks.delete(id) }
-            BookmarksSource.ZEN -> {
-                // §7.6 rule 6: a kept bookmark or separator may be deleted;
-                // folders and roots never can.
-                if (rowKind == BookmarkRowKind.FOLDER) return
-                zenWrite { BookmarksSyncService.delete(context, id) }
-            }
+    /**
+     * The sibling relation [index] means among [parentId]'s displayed children,
+     * with [id] out of them: the row it lands before, or the end. The page
+     * sends the relation rather than the position, so the user's choice
+     * survives an order change on the server (SPEC §7.6 rule 10).
+     */
+    private fun movePlacement(
+        tree: List<BookmarkNode>,
+        id: String,
+        parentId: String,
+        index: Int?,
+    ): BookmarkMovePlacement {
+        val siblings = BookmarksModel.node(tree, parentId)?.children.orEmpty()
+            .map { it.id }
+            .filter { it != id }
+        return if (index != null && index in siblings.indices) {
+            if (index == 0) BookmarkMovePlacement.Start else BookmarkMovePlacement.Before(siblings[index])
+        } else {
+            BookmarkMovePlacement.End
         }
     }
 
-    /** Move destinations for [movingId]: the top level plus every other folder. */
-    fun moveDestinations(movingId: String, topLevelName: String): List<BookmarkFolderEntry> =
-        BookmarksModel.folderEntries(
-            items = localItems,
-            excludeSubtreeOf = movingId,
-            topLevelName = topLevelName,
-        )
+    /** Where [draggedKey] dropped on [target] in [zone] lands, or null when it may not. */
+    fun dropPlacement(draggedKey: BookmarkRowKey, target: BookmarkRow, zone: BookmarkDropZone): BookmarkDropPlacement? =
+        BookmarksModel.dropPlacement(_state.value.rows, _state.value.tree, source, draggedKey, target, zone)
 
     // MARK: - Internals
 
@@ -254,11 +308,34 @@ internal class BookmarksState(
         _state.value = _state.value.copy(loading = true, errorRes = null)
         fetchJob = scope.launch {
             try {
-                val tree = BookmarksSyncService.fetchTree(context)
-                if (generation != fetchGeneration) return@launch
-                zenTree = tree
-                publishZen()
-                _state.value = _state.value.copy(loading = false, errorRes = null)
+                // A read that began before a confirmed write can hold a tree
+                // that predates it. Read again in that case: the retry starts
+                // after the write, so its tree covers it and the write's own
+                // change load (which this completion would supersede) is never
+                // needed.
+                var attempts = 0
+                while (true) {
+                    val writes = writeGeneration
+                    val tree = BookmarksSyncService.fetchTree(context)
+                    if (generation != fetchGeneration) return@launch
+                    if (writes != writeGeneration) {
+                        attempts++
+                        if (attempts < 3) continue
+                        // Still racing after three tries: keep the placement
+                        // on screen rather than a tree that may predate it.
+                        zenCacheBehind = true
+                        _state.value = _state.value.copy(loading = false, errorRes = null)
+                        return@launch
+                    }
+                    // A cache read still in flight is older than this tree: its
+                    // publication must not replace what the network just returned.
+                    loadGeneration++
+                    zenCacheBehind = false
+                    failedMoves.clear()
+                    publish(tree)
+                    _state.value = _state.value.copy(loading = false, errorRes = null)
+                    return@launch
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -269,28 +346,96 @@ internal class BookmarksState(
         }
     }
 
-    /**
-     * A cache-only load finishes without owning the spinner: a network fetch
-     * that is still in flight keeps it up until it answers.
-     */
-    private fun clearLoadingIfIdle() {
-        if (fetchJob?.isActive == true) return
-        _state.value = _state.value.copy(loading = false)
-    }
-
-    private fun zenWrite(block: suspend () -> Unit) {
+    private fun zenWrite(
+        restoreOnFailure: Boolean = false,
+        origin: FailedMove? = null,
+        block: suspend () -> Unit,
+    ) {
         scope.launch {
             try {
                 block()
+                // The write service does not update the cached tree: a reload
+                // from it would undo the confirmed placement on a page that
+                // went inactive. Keep what is on screen until a fresh read.
+                zenCacheBehind = true
+                writeGeneration++
                 BookmarksSaving.notifyChanged()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                // Read-only or a lost race: say why, keep the tree.
+                // Read-only or a lost race: say why.
                 _state.value = _state.value.copy(errorRes = errorRes(error))
+                if (restoreOnFailure) {
+                    // The write may have applied some records before it failed:
+                    // a fresh read is the only honest tree. Keep the cached one
+                    // only if that read fails too.
+                    if (origin != null) failedMoves += origin
+                    //
+                    // The read is slower than the page: a newer fetch or a
+                    // confirmed write that lands meanwhile must win, so this
+                    // publication is guarded like the other reads and the
+                    // cache only counts as caught up when the tree is fresh.
+                    val generation = ++loadGeneration
+                    val fresh = readZen()
+                    if (generation != loadGeneration) return@launch
+                    if (fresh != null) {
+                        // Only a tree that really came from the server proves
+                        // the cache is current.
+                        zenCacheBehind = false
+                        failedMoves.clear()
+                        publish(fresh)
+                    } else if (zenCacheBehind) {
+                        // The reread failed too and the cache predates a
+                        // confirmed move: publishing it would undo that move,
+                        // so only the failed moves are put back.
+                        revertFailedMoves()
+                    } else {
+                        // The reread failed too: the cache is the last known
+                        // tree. One the write service has fallen behind still
+                        // loses to what is on screen.
+                        val cached = withContext(ioDispatcher) {
+                            BookmarksSyncService.cachedTree(context).orEmpty()
+                        }
+                        // The IO hop may have let a newer read or write land:
+                        // recheck before publishing the older tree.
+                        if (generation != loadGeneration) return@launch
+                        if (zenCacheBehind) {
+                            revertFailedMoves()
+                        } else {
+                            failedMoves.clear()
+                            publish(cached)
+                        }
+                    }
+                }
             }
         }
     }
+
+    /**
+     * Undoes every failed move a fresh tree has not confirmed yet, one row at
+     * a time against the tree on screen: a newer move of another row, or a
+     * confirmed move already there, keeps its place.
+     */
+    private fun revertFailedMoves() {
+        if (failedMoves.isEmpty()) return
+        var tree = _state.value.tree
+        for (move in failedMoves.asReversed()) {
+            if (BookmarksModel.node(tree, move.id) == null) continue
+            tree = BookmarksModel.moved(tree, move.id, move.parentId, move.index)
+        }
+        failedMoves.clear()
+        publish(tree)
+    }
+
+    /** A fresh Zen read, or null when it failed (cancellation still propagates). */
+    private suspend fun readZen(): List<BookmarkNode>? =
+        try {
+            withContext(ioDispatcher) { BookmarksSyncService.fetchTree(context) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        }
 
     /**
      * One edit of the app's own list: the file work on IO, serialized, and a
@@ -305,46 +450,18 @@ internal class BookmarksState(
                     throw cancelled
                 } catch (error: Throwable) {
                     _state.value = _state.value.copy(errorRes = errorRes(error))
+                    publish(localBookmarkTree(LocalBookmarks.items.value))
                     return@withLock
                 }
-                afterLocalWrite()
+                publish(localBookmarkTree(LocalBookmarks.items.value))
+                BookmarksSaving.notifyChanged()
             }
         }
     }
 
-    private fun afterLocalWrite() {
-        localItems = LocalBookmarks.items.value
-        publishLocal()
-        BookmarksSaving.notifyChanged()
-    }
-
-    private fun publish() {
-        when (_state.value.source) {
-            BookmarksSource.LOCAL -> publishLocal()
-            BookmarksSource.ZEN -> publishZen()
-        }
-    }
-
-    private fun publishLocal() {
-        // A folder that vanished (deleted here or in the share sheet) is cut
-        // back to the nearest one that still exists.
-        folderId = folderId?.takeIf { id ->
-            localItems.any { it.id == id && it.kind == BookmarkKind.FOLDER }
-        }
-        _state.value = _state.value.copy(
-            rows = BookmarksModel.rows(localItems, folderId),
-            crumbs = BookmarksModel.path(localItems, folderId),
-        )
-    }
-
-    private fun publishZen() {
-        folderId = folderId?.takeIf { id ->
-            BookmarksModel.zenFolder(zenTree, id)?.kind == BookmarkNodeKind.FOLDER
-        }
-        _state.value = _state.value.copy(
-            rows = BookmarksModel.zenRows(zenTree, folderId),
-            crumbs = BookmarksModel.zenPath(zenTree, folderId),
-        )
+    private fun publish(tree: List<BookmarkNode>) {
+        val expanded = _state.value.expanded
+        _state.value = _state.value.copy(tree = tree, rows = BookmarksModel.rows(tree, expanded))
     }
 
     private fun errorRes(error: Throwable): Int =

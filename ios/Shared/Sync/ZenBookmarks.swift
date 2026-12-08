@@ -22,6 +22,10 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
     let children: [BookmarkNode]
     /// A contract root (`toolbar`, `menu`, `mobile`, `unfiled`).
     let isRoot: Bool
+    /// The tree appends this record under `unfiled` as an orphan (SPEC §7.6
+    /// tree rule 2) rather than placing it by a child edge. It has no writable
+    /// edge of its own, so a drop that names it as a sibling is refused.
+    let isAppended: Bool
 
     init(
         id: String,
@@ -29,7 +33,8 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
         title: String,
         url: String? = nil,
         children: [BookmarkNode] = [],
-        isRoot: Bool = false
+        isRoot: Bool = false,
+        isAppended: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -37,12 +42,30 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
         self.url = url
         self.children = children
         self.isRoot = isRoot
+        self.isAppended = isAppended
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, title, url, children, isRoot, isAppended
+    }
+
+    /// A cache written before `isAppended` existed decodes with `false`; the
+    /// cache version was bumped so such a tree is never read at all.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        kind = try container.decode(Kind.self, forKey: .kind)
+        title = try container.decode(String.self, forKey: .title)
+        url = try container.decodeIfPresent(String.self, forKey: .url)
+        children = try container.decode([BookmarkNode].self, forKey: .children)
+        isRoot = try container.decodeIfPresent(Bool.self, forKey: .isRoot) ?? false
+        isAppended = try container.decodeIfPresent(Bool.self, forKey: .isAppended) ?? false
     }
 
     /// True when this node or any descendant is a bookmark for `target`
-    /// (an exact, already-trimmed address).
+    /// (already trimmed; see `BookmarkURL.same`).
     func containsBookmark(url target: String) -> Bool {
-        if kind == .bookmark, url == target { return true }
+        if kind == .bookmark, BookmarkURL.same(url, target) { return true }
         return children.contains { $0.containsBookmark(url: target) }
     }
 
@@ -58,6 +81,19 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
         )
     }
 
+    /// The same node marked as appended by the tree under `unfiled` (rule 2).
+    func markingAppended() -> BookmarkNode {
+        BookmarkNode(
+            id: id,
+            kind: kind,
+            title: title,
+            url: url,
+            children: children,
+            isRoot: isRoot,
+            isAppended: true
+        )
+    }
+
     /// The first node with `id` anywhere in this subtree.
     func node(withID target: String) -> BookmarkNode? {
         if id == target { return self }
@@ -65,6 +101,87 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
             if let found = child.node(withID: target) { return found }
         }
         return nil
+    }
+}
+
+/// Tree edits for the visible tree: the demo account's writes and the
+/// page's optimistic moves. Never used to plan a sync write.
+extension Array where Element == BookmarkNode {
+    /// The tree without `id`, and the removed node.
+    func removing(_ id: String) -> (tree: [BookmarkNode], node: BookmarkNode?) {
+        var found: BookmarkNode?
+        var result: [BookmarkNode] = []
+        for node in self {
+            if node.id == id, found == nil {
+                found = node
+                continue
+            }
+            if found == nil, !node.children.isEmpty {
+                let nested = node.children.removing(id)
+                if let removed = nested.node {
+                    found = removed
+                    result.append(node.replacingChildren(nested.tree))
+                    continue
+                }
+            }
+            result.append(node)
+        }
+        return (result, found)
+    }
+
+    /// The tree with `child` inserted into folder `folderID` at `index`
+    /// (clamped, nil is the end). Nil when no such folder exists.
+    func inserting(_ child: BookmarkNode, into folderID: String, at index: Int?) -> [BookmarkNode]? {
+        var inserted = false
+        let result = map { node -> BookmarkNode in
+            guard !inserted else { return node }
+            if node.id == folderID, node.kind == .folder {
+                inserted = true
+                var children = node.children
+                let position = Swift.min(Swift.max(index ?? children.count, 0), children.count)
+                children.insert(child, at: position)
+                return node.replacingChildren(children)
+            }
+            guard !node.children.isEmpty, let nested = node.children.inserting(child, into: folderID, at: index) else {
+                return node
+            }
+            inserted = true
+            return node.replacingChildren(nested)
+        }
+        return inserted ? result : nil
+    }
+
+    /// The tree with `id` moved into `folderID` at `index` (position among
+    /// the folder's children once `id` is out). Nil when the move is not
+    /// possible: an unknown id or folder, or a folder into its own subtree.
+    func moving(_ id: String, into folderID: String, at index: Int?) -> [BookmarkNode]? {
+        guard id != folderID else { return nil }
+        let removal = removing(id)
+        guard let node = removal.node, node.node(withID: folderID) == nil else { return nil }
+        return removal.tree.inserting(node, into: folderID, at: index)
+    }
+
+    /// The folder holding `id` and its position there; nil parent is the top.
+    func location(of id: String, parent: String? = nil) -> (parent: String?, index: Int)? {
+        for (offset, node) in enumerated() {
+            if node.id == id { return (parent, offset) }
+            if let found = node.children.location(of: id, parent: node.id) { return found }
+        }
+        return nil
+    }
+}
+
+extension BookmarkNode {
+    func replacingChildren(_ children: [BookmarkNode]) -> BookmarkNode {
+        BookmarkNode(
+            id: id,
+            kind: kind,
+            title: title,
+            url: url,
+            children: children,
+            isRoot: isRoot,
+            isAppended: isAppended
+        )
     }
 }
 
@@ -250,6 +367,12 @@ enum ZenBookmarksTree {
             .sorted(by: siblingOrder)
             .map(\.id)
 
+        // Orphans `unfiled` appends though its own `children` never lists them
+        // have no writable child edge; the page marks them so a drop cannot
+        // name one as a sibling (rule 10).
+        let listedByUnfiled = Set(kept["unfiled"]?.children ?? [])
+        let appendedOrphanIDs = orphanIDs.filter { !listedByUnfiled.contains($0) }
+
         func childIDs(of folderID: String) -> [String] {
             var ids: [String] = []
             var listed = Set<String>()
@@ -289,8 +412,12 @@ enum ZenBookmarksTree {
                 )
             case .folder:
                 var children: [BookmarkNode] = []
+                let appended = Set(appendedOrphanIDs)
                 for childID in childIDs(of: id) {
-                    if let child = node(childID, visited: &visited) { children.append(child) }
+                    if let child = node(childID, visited: &visited) {
+                        let marked = id == "unfiled" && appended.contains(childID)
+                        children.append(marked ? child.markingAppended() : child)
+                    }
                 }
                 return BookmarkNode(
                     id: id,
@@ -315,7 +442,9 @@ enum ZenBookmarksTree {
             guard id == "unfiled", !orphanIDs.isEmpty else { continue }
             var children: [BookmarkNode] = []
             for childID in orphanIDs {
-                if let child = node(childID, visited: &visited) { children.append(child) }
+                if let child = node(childID, visited: &visited) {
+                    children.append(child.markingAppended())
+                }
             }
             guard !children.isEmpty else { continue }
             top.append(BookmarkNode(
@@ -329,7 +458,8 @@ enum ZenBookmarksTree {
         return top
     }
 
-    private static func siblingOrder(_ a: ZenBookmarkRecord, _ b: ZenBookmarkRecord) -> Bool {
+    /// The display order of a folder's unlisted children (§7.6 tree rule 1).
+    static func siblingOrder(_ a: ZenBookmarkRecord, _ b: ZenBookmarkRecord) -> Bool {
         let first = a.dateAdded ?? 0
         let second = b.dateAdded ?? 0
         if first != second { return first < second }
@@ -362,6 +492,43 @@ struct BookmarkWriteResponse: Equatable {
             }
         }
         return failures
+    }
+}
+
+/// Where a move lands among the destination's visible children: the first
+/// slot, the end, or next to a sibling the page showed (§7.6 rule 10). A
+/// sibling is a recorded relation, not a position, so the move keeps the
+/// user's choice when the fresh read's order differs; one that is no longer a
+/// displayed child of the destination falls back to the end. `start` is the
+/// first slot itself: a drop under an open folder sends it instead of naming
+/// that folder's first child, which may be another row in the fresh read.
+enum BookmarkMovePlacement: Equatable {
+    case start
+    case end
+    case before(String)
+    case after(String)
+
+    /// The sibling this placement names, or nil for the first slot and the end.
+    var anchorID: String? {
+        switch self {
+        case .start, .end: return nil
+        case .before(let sibling), .after(let sibling): return sibling
+        }
+    }
+
+    /// The index this placement means among `siblings` — the destination's
+    /// visible children with the moved id already out of them.
+    func index(in siblings: [String]) -> Int {
+        switch self {
+        case .start:
+            return 0
+        case .end:
+            return siblings.count
+        case .before(let sibling):
+            return siblings.firstIndex(of: sibling) ?? siblings.count
+        case .after(let sibling):
+            return siblings.firstIndex(of: sibling).map { $0 + 1 } ?? siblings.count
+        }
     }
 }
 
@@ -424,10 +591,24 @@ enum ZenBookmarksWriter {
         bmkUri: String,
         title: String,
         dateAdded: Int64,
+        parentid: String? = nil,
         previous: BookmarkWriteResponse? = nil
     ) -> BookmarkWritePlan {
         guard allowsWrites(metaGlobal: metaGlobal) else { return .readOnly }
         let kept = keptRecords(collection)
+        // §7.6 rule 9: a named folder other than `mobile`.
+        if let parentid, !parentid.isEmpty, parentid != "mobile" {
+            return planAddToFolder(
+                collection: collection,
+                kept: kept,
+                folderID: parentid,
+                id: id,
+                bmkUri: bmkUri,
+                title: title,
+                dateAdded: dateAdded,
+                previous: previous
+            )
+        }
 
         // §7.6 rule 4 (recovery), evaluated before the duplicate no-op: a half
         // applied add must be finished even though its own bookmark now
@@ -484,6 +665,271 @@ enum ZenBookmarksWriter {
         if isOccupied(collection, id: "mobile") { return .mobileOccupied }
 
         return .post([bookmark, freshMobile(id: id, dateAdded: dateAdded)])
+    }
+
+    /// §7.6 rule 9: an add into a kept folder other than `mobile`. Recovery
+    /// follows rule 4 with that folder, but only `mobile` is ever created.
+    private static func planAddToFolder(
+        collection: [[String: Any]],
+        kept: [String: ZenBookmarkRecord],
+        folderID: String,
+        id: String,
+        bmkUri: String,
+        title: String,
+        dateAdded: Int64,
+        previous: BookmarkWriteResponse?
+    ) -> BookmarkWritePlan {
+        if let previous,
+           previous.success.contains(id),
+           previous.normalizedFailures(requested: [id, folderID])[folderID] != nil,
+           let bookmark = kept[id] {
+            guard bookmark.kind == .bookmark, bookmark.parentid == folderID else { return .nothingToDo }
+            guard let folder = kept[folderID] else { return .notFound }
+            guard folder.kind == .folder else { return .invalidTarget }
+            guard !folder.children.contains(id) else { return .nothingToDo }
+            return .post([appending(id, to: folder)])
+        }
+
+        guard folderID != "places" else { return .invalidTarget }
+        guard let folder = kept[folderID] else { return .notFound }
+        guard folder.kind == .folder else { return .invalidTarget }
+
+        if kept.values.contains(where: { $0.kind == .bookmark && $0.url == bmkUri }) {
+            return .alreadySaved
+        }
+
+        let bookmark: [String: Any] = [
+            "id": id,
+            "type": "bookmark",
+            "parentid": folderID,
+            "parentName": parentName(of: folder),
+            "title": title,
+            "bmkUri": bmkUri,
+            "dateAdded": dateAdded,
+            "tags": [] as [String],
+        ]
+        return .post([bookmark, appending(id, to: folder)])
+    }
+
+    /// §7.6 rule 10: move a kept bookmark, separator or folder into a kept
+    /// folder at `placement` (the end by default). `placement` names the
+    /// sibling relation the user chose, resolved against the destination's
+    /// **visible** children — the ids its `children` lists, then the kept
+    /// children that only name it through `parentid` — so a reorder of a folder
+    /// whose stored `children` is partial, or whose order changed on the server
+    /// before this write, still keeps the relation the page showed; a sibling
+    /// that is no longer a visible child of the destination falls back to the
+    /// end. An anchor the tree only appends under `unfiled` as an orphan is
+    /// refused instead: placing next to it would rewrite a record the move
+    /// does not own. `from` is the parent the caller saw when it planned the
+    /// move, so a retry still clears it.
+    static func planMove(
+        collection: [[String: Any]],
+        metaGlobal: [String: Any]?,
+        id: String,
+        parentid destinationID: String,
+        placement: BookmarkMovePlacement = .end,
+        from: String? = nil
+    ) -> BookmarkWritePlan {
+        guard allowsWrites(metaGlobal: metaGlobal) else { return .readOnly }
+        guard !ZenBookmarksTree.allRootIDs.contains(id) else { return .invalidTarget }
+        guard destinationID != "places", destinationID != id else { return .invalidTarget }
+        let kept = keptRecords(collection)
+        guard let target = kept[id] else { return .notFound }
+        guard let destination = kept[destinationID] else { return .notFound }
+        guard destination.kind == .folder else { return .invalidTarget }
+        if target.kind == .folder,
+           descendantIDs(of: id, in: kept, children: childIndex(kept)).contains(destinationID) {
+            return .invalidTarget
+        }
+        if let anchor = placement.anchorID,
+           !visibleChildIDs(of: destination, in: kept).contains(anchor),
+           appendedUnder(anchor, destinationID: destinationID, kept: kept) {
+            // Next to an orphan the tree appends under `unfiled`: that record
+            // owns no edge a move may rewrite (rule 8), so the drop is refused.
+            return .invalidTarget
+        }
+
+        var writes: [[String: Any]] = []
+        // A folder that lists itself gets its own `children` cleaned in the
+        // same record as its parent change: two records under one id would
+        // overwrite one another by id on the server (rule 10).
+        let selfListed = target.kind == .folder && target.children.contains(id)
+        if target.parentid != destinationID || selfListed {
+            var rewritten = target.cleartext
+            if target.parentid != destinationID {
+                rewritten["parentid"] = destinationID
+                rewritten["parentName"] = parentName(of: destination)
+            }
+            if selfListed {
+                rewritten["children"] = ZenBookmarksDecoder.stringEntries(rewritten["children"])
+                    .filter { $0 != id }
+            }
+            writes.append(rewritten)
+        }
+
+        for sourceID in sourceIDs(
+            of: id,
+            target: target,
+            from: from,
+            destinationID: destinationID,
+            kept: kept
+        ) {
+            if sourceID == id { continue } // merged into the target's own record above
+            guard let source = kept[sourceID], source.kind == .folder, source.children.contains(id) else {
+                continue
+            }
+            var rewritten = source.cleartext
+            rewritten["children"] = ZenBookmarksDecoder.stringEntries(rewritten["children"]).filter { $0 != id }
+            writes.append(rewritten)
+        }
+
+        let current = ZenBookmarksDecoder.stringEntries(destination.cleartext["children"])
+        let children = movedChildIDs(of: id, into: destination, at: placement, kept: kept)
+        if children != current {
+            var rewritten = destination.cleartext
+            rewritten["children"] = children
+            writes.append(rewritten)
+        }
+
+        return writes.isEmpty ? .nothingToDo : .post(writes)
+    }
+
+    /// The folders a move clears `id` from, in POST order: the target's current
+    /// parent, the caller's `from`, then every other kept folder whose
+    /// `children` still lists the id, in ascending id order — each at most once
+    /// and never the destination. The extra folders are what a retry needs: the
+    /// first POST may have targeted a folder the caller's `from` never named
+    /// (the caller only saw the displayed parent), and the fresh read still
+    /// lists the id there, so the retry repairs that folder instead of
+    /// reporting the move done (SPEC §7.6 rule 10).
+    private static func sourceIDs(
+        of id: String,
+        target: ZenBookmarkRecord,
+        from: String?,
+        destinationID: String,
+        kept: [String: ZenBookmarkRecord]
+    ) -> [String] {
+        var sources: [String] = []
+        for candidate in [target.parentid, from].compactMap({ $0 })
+        where candidate != destinationID && !sources.contains(candidate) {
+            sources.append(candidate)
+        }
+        let listing = kept.values
+            .filter { $0.kind == .folder && $0.children.contains(id) }
+            .map(\.id)
+            .sorted()
+        for candidate in listing where candidate != destinationID && !sources.contains(candidate) {
+            sources.append(candidate)
+        }
+        return sources
+    }
+
+    /// The `parentName` a child of `folder` carries: a root's id, otherwise
+    /// the folder's title (§7.6 rule 9).
+    private static func parentName(of folder: ZenBookmarkRecord) -> String {
+        ZenBookmarksTree.allRootIDs.contains(folder.id) ? folder.id : folder.title
+    }
+
+    /// The destination's `children` with `id` at `placement` among its visible
+    /// children: the visible order is the kept ids the array lists, then the
+    /// kept children that only name the folder through `parentid` (by
+    /// `dateAdded` then id — the tree's own order). Writing that order is what
+    /// pins the position for the unlisted children too; a sibling that is not
+    /// among them (deleted or moved away since the page was drawn) falls back
+    /// to the end. Ids the array holds that are not visible (no kept record, or
+    /// a reserved root) keep their entry after the visible ones, so a move never
+    /// drops an edge it cannot place.
+    private static func movedChildIDs(
+        of id: String,
+        into destination: ZenBookmarkRecord,
+        at placement: BookmarkMovePlacement,
+        kept: [String: ZenBookmarkRecord]
+    ) -> [String] {
+        var children = visibleChildIDs(of: destination, in: kept).filter { $0 != id }
+        children.insert(id, at: placement.index(in: children))
+        let placed = Set(children)
+        let current = ZenBookmarksDecoder.stringEntries(destination.cleartext["children"])
+        children += current.filter { !placed.contains($0) && $0 != id }
+        return children
+    }
+
+    /// One folder's children in the order the page shows them (§7.6 tree rule
+    /// 1): the kept ids its `children` lists, then the kept records whose
+    /// `parentid` names it, each id once. Reserved ids are never child edges.
+    static func visibleChildIDs(
+        of folder: ZenBookmarkRecord,
+        in kept: [String: ZenBookmarkRecord]
+    ) -> [String] {
+        var ids: [String] = []
+        var listed = Set<String>()
+        for childID in folder.children where !ZenBookmarksTree.allRootIDs.contains(childID) {
+            guard kept[childID] != nil, listed.insert(childID).inserted else { continue }
+            ids.append(childID)
+        }
+        let unlisted = kept.values
+            .filter {
+                $0.parentid == folder.id
+                    && !ZenBookmarksTree.allRootIDs.contains($0.id)
+                    && !listed.contains($0.id)
+            }
+            .sorted(by: ZenBookmarksTree.siblingOrder)
+            .map(\.id)
+        return ids + unlisted
+    }
+
+    /// One list of each id's children by `parentid`, built once per move so the
+    /// descendant walk does not scan and sort the whole collection per folder
+    /// (§7.6 tree rule 1). Order does not matter here: the cycle check only
+    /// needs membership.
+    private static func childIndex(
+        _ kept: [String: ZenBookmarkRecord]
+    ) -> [String: [String]] {
+        var index: [String: [String]] = [:]
+        for record in kept.values {
+            guard let parentid = record.parentid,
+                  !ZenBookmarksTree.allRootIDs.contains(record.id) else { continue }
+            index[parentid, default: []].append(record.id)
+        }
+        return index
+    }
+
+    /// True when `id` only appears under `destinationID` because the tree
+    /// appends it there as an orphan (§7.6 tree rule 2): its `parentid` names
+    /// no kept folder, so it has no child edge of its own that a move could
+    /// place next to.
+    private static func appendedUnder(
+        _ id: String,
+        destinationID: String,
+        kept: [String: ZenBookmarkRecord]
+    ) -> Bool {
+        guard destinationID == "unfiled", let record = kept[id], let parentid = record.parentid else {
+            return false
+        }
+        return kept[parentid]?.kind != .folder
+    }
+
+    /// Every id reachable from `id` through both kinds of child edge in the
+    /// fresh read. A partial remote move can leave a folder's `parentid`
+    /// naming its parent while that parent's `children` omits it (SPEC §7.6
+    /// tree rule 1 shows such a child anyway), and that edge alone makes the
+    /// folder a descendant, so the check traverses both.
+    private static func descendantIDs(
+        of id: String,
+        in kept: [String: ZenBookmarkRecord],
+        children: [String: [String]]
+    ) -> Set<String> {
+        var result: Set<String> = []
+        var pending = [id]
+        while let current = pending.popLast() {
+            guard let folder = kept[current], folder.kind == .folder else { continue }
+            let edges = folder.children + (children[folder.id] ?? [])
+            for child in edges where !ZenBookmarksTree.allRootIDs.contains(child) {
+                guard kept[child] != nil, result.insert(child).inserted else { continue }
+                pending.append(child)
+            }
+        }
+        return result
     }
 
     /// Rename: re-upload the kept bookmark with only `title` changed.
@@ -628,5 +1074,28 @@ enum ZenBookmarksWriter {
             if kept[record.id] == nil { kept[record.id] = record }
         }
         return kept
+    }
+}
+
+/// How the app decides two addresses are the same bookmark: exact, except a
+/// bare origin matches with or without its trailing slash
+/// (`https://www.wikipedia.org` is `https://www.wikipedia.org/`). The Sync
+/// write rules (SPEC §7.6) still compare `bmkUri` exactly.
+///
+/// Android port: `BookmarkUrl` in `sync/ZenBookmarks.kt`.
+enum BookmarkURL {
+    static func same(_ a: String?, _ b: String?) -> Bool {
+        guard let a, let b else { return false }
+        return a == b || key(a) == key(b)
+    }
+
+    /// The address with a bare origin's trailing slash dropped.
+    static func key(_ url: String) -> String {
+        guard url.hasSuffix("/"),
+              let parts = URLComponents(string: url),
+              parts.host != nil, parts.path == "/",
+              parts.query == nil, parts.fragment == nil
+        else { return url }
+        return String(url.dropLast())
     }
 }

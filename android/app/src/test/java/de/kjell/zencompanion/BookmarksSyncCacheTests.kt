@@ -120,6 +120,33 @@ class BookmarksSyncCacheTests {
         assertEquals(tree, BookmarksSyncService.cachedTree(context))
     }
 
+    /**
+     * A tree cached before the `appended` marker existed cannot tell an
+     * appended orphan from a listed child, so the page could offer a drop the
+     * planner refuses. The older schema is never read: the next fetch replaces
+     * it.
+     */
+    @Test
+    fun aCacheFromTheOlderSchemaIsNotRead() {
+        val nodes = JSONArray().put(
+            JSONObject()
+                .put("id", "unfiled")
+                .put("kind", "folder")
+                .put("title", "Other Bookmarks")
+                .put("isRoot", true)
+                .put("children", JSONArray()),
+        )
+        cacheFile().writeText(
+            JSONObject()
+                .put("version", 2)
+                .put("account", JSONObject.NULL)
+                .put("nodes", nodes)
+                .toString(),
+        )
+
+        assertNull(BookmarksSyncService.cachedTree(context))
+    }
+
     private fun cacheFile() = File(context.filesDir, "bookmarks-sync-cache.json")
 
     /** One page holding a `menu` folder and its bookmark, encrypted with [keys]. */

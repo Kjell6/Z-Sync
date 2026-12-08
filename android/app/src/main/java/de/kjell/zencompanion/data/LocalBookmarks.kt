@@ -1,6 +1,9 @@
 package de.kjell.zencompanion.data
 
 import android.content.Context
+import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.sync.BookmarkNodeKind
+import de.kjell.zencompanion.sync.BookmarkUrl
 import de.kjell.zencompanion.util.moveOver
 import java.io.File
 import java.io.IOException
@@ -39,9 +42,9 @@ data class BookmarkItem(
 )
 
 /**
- * Which bookmarks the app shows: its own, or the Zen (Firefox Sync) ones.
- * The stored value is never rewritten on sign-out: [effective] just falls
- * back to [LOCAL] while signed out.
+ * The two bookmark sources: the app's own ("Custom", kept on the phone and
+ * working signed out) and the account's Zen (Firefox Sync) bookmarks. Each
+ * has its own switch in Settings and its own page in the pager.
  */
 enum class BookmarksSource(val storageValue: String) {
     LOCAL("local"),
@@ -52,9 +55,86 @@ enum class BookmarksSource(val storageValue: String) {
         fun fromStorage(value: String?): BookmarksSource =
             entries.firstOrNull { it.storageValue == value } ?: LOCAL
 
-        /** Zen only when it was chosen and there is an account (or demo) behind it. */
-        fun effective(stored: BookmarksSource, isSignedIn: Boolean, isDemo: Boolean): BookmarksSource =
-            if (stored == ZEN && (isSignedIn || isDemo)) ZEN else LOCAL
+        /**
+         * Zen bookmarks need an account (demo mode carries the same data). A
+         * switched-on Zen source is kept on sign-out and comes back on sign-in.
+         */
+        fun isEffective(source: BookmarksSource, enabled: Boolean, isSignedIn: Boolean, isDemo: Boolean): Boolean =
+            when (source) {
+                LOCAL -> enabled
+                ZEN -> enabled && (isSignedIn || isDemo)
+            }
+
+        /** The sources switched on and usable now, Custom first. */
+        fun effectiveSources(
+            customEnabled: Boolean,
+            zenEnabled: Boolean,
+            isSignedIn: Boolean,
+            isDemo: Boolean,
+        ): List<BookmarksSource> = buildList {
+            if (isEffective(LOCAL, customEnabled, isSignedIn, isDemo)) add(LOCAL)
+            if (isEffective(ZEN, zenEnabled, isSignedIn, isDemo)) add(ZEN)
+        }
+    }
+}
+
+/**
+ * The two source switches as stored. Before they existed one choice picked a
+ * single source; a phone that never stored a switch keeps what it had: a
+ * legacy `zen` turns Zen on and Custom off, anything else is Custom only.
+ */
+data class BookmarkSourceSwitches(val customEnabled: Boolean, val zenEnabled: Boolean) {
+    companion object {
+        fun resolve(storedCustom: Boolean?, storedZen: Boolean?, legacySource: String?): BookmarkSourceSwitches {
+            val legacyZen = legacySource == BookmarksSource.ZEN.storageValue
+            return BookmarkSourceSwitches(
+                customEnabled = storedCustom ?: !legacyZen,
+                zenEnabled = storedZen ?: legacyZen,
+            )
+        }
+    }
+}
+
+/**
+ * Where a bookmark is saved: a source plus a folder in it. A null [folderId]
+ * is the Custom top level, or Zen's Mobile Bookmarks (`mobile` itself reads
+ * as null). iOS: `BookmarkDestination` in `Shared/Data/LocalBookmarks.swift`.
+ */
+class BookmarkDestination(val source: BookmarksSource, folderId: String? = null) {
+    val folderId: String? = folderId?.trim()?.takeUnless {
+        it.isEmpty() || (source == BookmarksSource.ZEN && it == ZEN_MOBILE_ROOT)
+    }
+
+    /** `custom`, `custom:<id>`, `zen` or `zen:<id>`. */
+    val storageValue: String
+        get() {
+            val prefix = if (source == BookmarksSource.LOCAL) "custom" else "zen"
+            return folderId?.let { "$prefix:$it" } ?: prefix
+        }
+
+    /** The Zen parent id a write names: the folder, or `mobile` at the root. */
+    val zenParentId: String get() = folderId ?: ZEN_MOBILE_ROOT
+
+    override fun equals(other: Any?): Boolean =
+        other is BookmarkDestination && other.source == source && other.folderId == folderId
+
+    override fun hashCode(): Int = 31 * source.hashCode() + (folderId?.hashCode() ?: 0)
+
+    override fun toString(): String = "BookmarkDestination($storageValue)"
+
+    companion object {
+        private const val ZEN_MOBILE_ROOT = "mobile"
+
+        fun fromStorage(value: String?): BookmarkDestination? {
+            if (value.isNullOrEmpty()) return null
+            val head = value.substringBefore(':')
+            val folder = value.substringAfter(':', missingDelimiterValue = "").takeIf { it.isNotEmpty() }
+            return when (head) {
+                "custom" -> BookmarkDestination(BookmarksSource.LOCAL, folder)
+                "zen" -> BookmarkDestination(BookmarksSource.ZEN, folder)
+                else -> null
+            }
+        }
     }
 }
 
@@ -76,7 +156,7 @@ class LocalBookmarksFile(private val file: File) {
 
     fun bookmarkForUrl(url: String): BookmarkItem? {
         val key = url.trim()
-        return read().firstOrNull { it.kind == BookmarkKind.BOOKMARK && it.url == key }
+        return read().firstOrNull { it.kind == BookmarkKind.BOOKMARK && BookmarkUrl.same(it.url, key) }
     }
 
     fun isBookmarked(url: String): Boolean = bookmarkForUrl(url) != null
@@ -88,7 +168,7 @@ class LocalBookmarksFile(private val file: File) {
     fun addBookmark(url: String, title: String, parentId: String? = null): BookmarkItem {
         val key = url.trim()
         val current = read()
-        current.firstOrNull { it.kind == BookmarkKind.BOOKMARK && it.url == key }
+        current.firstOrNull { it.kind == BookmarkKind.BOOKMARK && BookmarkUrl.same(it.url, key) }
             ?.let { return it }
         val item = BookmarkItem(
             id = UUID.randomUUID().toString(),
@@ -123,11 +203,12 @@ class LocalBookmarksFile(private val file: File) {
     }
 
     /**
-     * Moves [id] to the end of [toParent] (null = top level). A folder cannot
-     * move into itself or into one of its own descendants, and a parent that
-     * does not exist is refused.
+     * Moves [id] into [toParent] (null = top level) at [index]: its position
+     * among that parent's entries once it is out of them (null, or past the
+     * end, is the end). A folder cannot move into itself or into one of its
+     * own descendants, and a parent that does not exist is refused.
      */
-    fun move(id: String, toParent: String?): Boolean {
+    fun move(id: String, toParent: String?, index: Int? = null): Boolean {
         val current = read()
         val item = current.firstOrNull { it.id == id } ?: return false
         val byId = current.associateBy { it.id }
@@ -136,9 +217,15 @@ class LocalBookmarksFile(private val file: File) {
             if (parent.kind != BookmarkKind.FOLDER) return false
             if (toParent == id || isDescendant(byId, ancestor = id, candidate = toParent)) return false
         }
-        if (item.parentId == toParent) return true
-        // The moved entry goes to the end of its new parent, like an add.
-        write(current.filterNot { it.id == id } + item.copy(parentId = toParent))
+        val rest = current.filterNot { it.id == id }.toMutableList()
+        val moved = item.copy(parentId = toParent)
+        // Order inside a parent is array order: the entry lands right before
+        // the sibling that will follow it, or after everything else.
+        val siblings = rest.indices.filter { rest[it].parentId == toParent }
+        val position = index?.coerceAtLeast(0) ?: siblings.size
+        if (position < siblings.size) rest.add(siblings[position], moved) else rest.add(moved)
+        if (rest == current) return true
+        write(rest)
         return true
     }
 
@@ -308,10 +395,10 @@ object LocalBookmarks {
             current.rename(id, title).also { if (it) _items.value = current.items() }
         }
 
-    fun move(id: String, toParent: String?): Boolean =
+    fun move(id: String, toParent: String?, index: Int? = null): Boolean =
         synchronized(lock) {
             val current = store ?: return false
-            current.move(id, toParent).also { if (it) _items.value = current.items() }
+            current.move(id, toParent, index).also { if (it) _items.value = current.items() }
         }
 
     fun delete(id: String): Boolean =
@@ -319,6 +406,26 @@ object LocalBookmarks {
             val current = store ?: return false
             current.delete(id).also { if (it) _items.value = current.items() }
         }
+}
+
+/**
+ * The app's own list as a tree, in saved order: the same shape the Zen source
+ * builds, so the page and the destination menu draw both alike.
+ */
+internal fun localBookmarkTree(items: List<BookmarkItem>): List<BookmarkNode> {
+    val byParent = items.groupBy { it.parentId }
+    fun nodes(parentId: String?, visited: Set<String>): List<BookmarkNode> =
+        byParent[parentId].orEmpty().mapNotNull { item ->
+            if (item.id in visited) return@mapNotNull null
+            BookmarkNode(
+                id = item.id,
+                kind = if (item.kind == BookmarkKind.FOLDER) BookmarkNodeKind.FOLDER else BookmarkNodeKind.BOOKMARK,
+                title = item.title,
+                url = item.url,
+                children = if (item.kind == BookmarkKind.FOLDER) nodes(item.id, visited + item.id) else emptyList(),
+            )
+        }
+    return nodes(null, emptySet())
 }
 
 /** The host of [url], for a bookmark saved without a title. */

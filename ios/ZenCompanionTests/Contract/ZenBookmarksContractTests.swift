@@ -104,6 +104,8 @@ final class ZenBookmarksContractTests: XCTestCase {
             "bookmarks-write-delete-reserved",
             "bookmarks-write-add-recovery",
             "bookmarks-write-delete-recovery",
+            "bookmarks-write-add-folder",
+            "bookmarks-write-move",
         ] {
             let cases = ContractFixtures.cases(name)
             XCTAssertFalse(cases.isEmpty, "\(name) must carry at least one case")
@@ -141,6 +143,7 @@ final class ZenBookmarksContractTests: XCTestCase {
                 bmkUri: action["bmkUri"] as? String ?? "",
                 title: action["title"] as? String ?? "",
                 dateAdded: (action["dateAdded"] as? NSNumber)?.int64Value ?? 0,
+                parentid: action["parentid"] as? String,
                 previous: previous
             )
         case "rename":
@@ -157,6 +160,15 @@ final class ZenBookmarksContractTests: XCTestCase {
                 id: action["id"] as? String ?? "",
                 expectedBmkUri: action["expectedBmkUri"] as? String,
                 previous: previous
+            )
+        case "move":
+            plan = ZenBookmarksWriter.planMove(
+                collection: collection,
+                metaGlobal: metaGlobal,
+                id: action["id"] as? String ?? "",
+                parentid: action["parentid"] as? String ?? "",
+                placement: movePlacement(action["placement"]),
+                from: action["from"] as? String
             )
         default:
             XCTFail("\(name): unknown action \(type)")
@@ -183,6 +195,16 @@ final class ZenBookmarksContractTests: XCTestCase {
         XCTAssertEqual(outcomeLabel(for: plan, action: type), expectedOutcome, name)
     }
 
+    /// A fixture's `placement`: `{start: true}`, `{end: true}`, `{before: id}`
+    /// or `{after: id}`.
+    private func movePlacement(_ raw: Any?) -> BookmarkMovePlacement {
+        guard let object = raw as? [String: Any] else { return .end }
+        if object["start"] as? Bool == true { return .start }
+        if let sibling = object["before"] as? String { return .before(sibling) }
+        if let sibling = object["after"] as? String { return .after(sibling) }
+        return .end
+    }
+
     /// The per-record body of this client's previous POST, when the fixture
     /// has one (`null` or absent means none).
     private func writeResponse(_ raw: Any?) -> BookmarkWriteResponse? {
@@ -201,6 +223,7 @@ final class ZenBookmarksContractTests: XCTestCase {
             switch action {
             case "add": return "saved"
             case "rename": return "renamed"
+            case "move": return "moved"
             default: return "deleted"
             }
         case .alreadySaved: return "alreadySaved"
@@ -210,6 +233,7 @@ final class ZenBookmarksContractTests: XCTestCase {
             switch action {
             case "add": return "saved"
             case "rename": return "renamed"
+            case "move": return "moved"
             default: return "deleted"
             }
         case .readOnly: return "readOnly"
@@ -830,7 +854,8 @@ final class BookmarkCachePublicationTests: XCTestCase {
     )
     private var previousSecureStore: AccountSecureStore!
     private var previousFileStore: AccountFileStore!
-    private var previousSource: String?
+    private var previousZenEnabled: Any?
+    private var previousCustomEnabled: Any?
     private var cacheDirectory: URL!
 
     override func setUp() {
@@ -844,7 +869,13 @@ final class BookmarkCachePublicationTests: XCTestCase {
             .appendingPathComponent("BookmarkCacheTests-\(UUID().uuidString)", isDirectory: true)
         BookmarksSyncService.cacheURLOverride = cacheDirectory.appendingPathComponent("cache.json")
         BookmarksSyncService.clearCache()
-        previousSource = AppGroup.defaults.string(forKey: BookmarksSaving.sourceKey)
+        previousZenEnabled = AppGroup.defaults.object(forKey: BookmarksSaving.zenEnabledKey)
+        // These tests assert Zen's own state through `isBookmarked`, which
+        // also answers for Custom: a Custom copy of the same address (left in
+        // the shared App Group by the app) would decide the answer instead.
+        // Custom is off for the suite and its stored preference restored after.
+        previousCustomEnabled = AppGroup.defaults.object(forKey: BookmarksSaving.customEnabledKey)
+        AppGroup.defaults.set(false, forKey: BookmarksSaving.customEnabledKey)
         BookmarksSaving.forgetPendingZenWrites()
         BookmarksSaving.refreshTreeOverride = nil
     }
@@ -856,10 +887,15 @@ final class BookmarkCachePublicationTests: XCTestCase {
         AccountStore.clear()
         BookmarksSyncService.clearCache()
         BookmarksSyncService.cacheURLOverride = nil
-        if let previousSource {
-            AppGroup.defaults.set(previousSource, forKey: BookmarksSaving.sourceKey)
+        if let previousZenEnabled {
+            AppGroup.defaults.set(previousZenEnabled, forKey: BookmarksSaving.zenEnabledKey)
         } else {
-            AppGroup.defaults.removeObject(forKey: BookmarksSaving.sourceKey)
+            AppGroup.defaults.removeObject(forKey: BookmarksSaving.zenEnabledKey)
+        }
+        if let previousCustomEnabled {
+            AppGroup.defaults.set(previousCustomEnabled, forKey: BookmarksSaving.customEnabledKey)
+        } else {
+            AppGroup.defaults.removeObject(forKey: BookmarksSaving.customEnabledKey)
         }
         AccountStore.secureStore = previousSecureStore
         AccountStore.fileStore = previousFileStore
@@ -906,6 +942,90 @@ final class BookmarkCachePublicationTests: XCTestCase {
         _ = try await BookmarksSyncService.fetchTree(client: client, generation: generation)
 
         XCTAssertEqual(BookmarksSyncService.cachedTree()?.first?.id, "mobile")
+    }
+
+    /// An older read that finishes after a newer one must not put its stale
+    /// tree back: the cache keeps the newest read's answer (SPEC §7.6 "Local
+    /// snapshot cache").
+    func testAnOlderReadDoesNotOverwriteANewerReadsCache() async throws {
+        let server = MutableSyncServer()
+        try seedTree(on: server)
+        let olderClient = makeClient(transport: server)
+        let newerClient = makeClient(transport: server)
+        let generation = AccountStore.currentGeneration
+
+        final class Gate: @unchecked Sendable {
+            let release = DispatchSemaphore(value: 0)
+            var parked = false
+        }
+        let gate = Gate()
+        BookmarksSyncService.beforePublishHook = {
+            // Only the first publication parks: it is the older read.
+            if !gate.parked {
+                gate.parked = true
+                gate.release.wait()
+            }
+        }
+        let older = Task {
+            try await BookmarksSyncService.fetchTree(client: olderClient, generation: generation)
+        }
+        while !gate.parked {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        // Another device renamed the bookmark; a newer read caches that.
+        try server.seedRawCleartext(
+            collection: "bookmarks",
+            id: "b-1",
+            cleartext: [
+                "id": "b-1",
+                "type": "bookmark",
+                "parentid": "mobile",
+                "parentName": "mobile",
+                "title": "Two",
+                "bmkUri": "https://one.example/",
+                "dateAdded": 40,
+            ],
+            keys: keys
+        )
+        _ = try await BookmarksSyncService.fetchTree(client: newerClient, generation: generation)
+        XCTAssertEqual(BookmarksSyncService.cachedTree()?.first?.children.first?.title, "Two")
+
+        gate.release.signal()
+        _ = try await older.value
+
+        XCTAssertEqual(
+            BookmarksSyncService.cachedTree()?.first?.children.first?.title,
+            "Two",
+            "the older read's tree must not replace the newer one"
+        )
+    }
+
+    /// A tree cached before the `isAppended` marker existed cannot tell an
+    /// appended orphan from a listed child, so the page could offer a drop the
+    /// planner refuses. The older schema is never read: the next fetch replaces
+    /// it.
+    func testACacheFromTheOlderSchemaIsNotRead() throws {
+        let oldTree: [String: Any] = [
+            "version": 1,
+            "tree": [
+                [
+                    "id": "unfiled",
+                    "kind": "folder",
+                    "title": "Other Bookmarks",
+                    "children": [],
+                    "isRoot": true,
+                ],
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: oldTree)
+        try FileManager.default.createDirectory(
+            at: BookmarksSyncService.cacheURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try data.write(to: BookmarksSyncService.cacheURL)
+
+        XCTAssertNil(BookmarksSyncService.cachedTree())
     }
 
     /// A save's refresh that fails after a sign-out must not record the
@@ -990,7 +1110,7 @@ final class BookmarkCachePublicationTests: XCTestCase {
     }
 
     private func useZenSource() {
-        AppGroup.defaults.set(BookmarksSource.zen.rawValue, forKey: BookmarksSaving.sourceKey)
+        AppGroup.defaults.set(true, forKey: BookmarksSaving.zenEnabledKey)
     }
 
     private func bookmarkTree(url: String) -> [BookmarkNode] {

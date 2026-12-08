@@ -559,8 +559,9 @@ final class ShareModelTests: XCTestCase {
 
     // MARK: - Bookmarks
 
-    /// Signed out, "Add to Bookmarks" still works: it needs no account and no
-    /// space, and it closes the sheet on the same beat as a save.
+    /// Signed out, "Add to Bookmarks" still works: it opens the bookmark
+    /// picker at the last destination, saves there and closes the sheet on
+    /// the same beat as a save.
     func testBookmarkSaveWorksSignedOutAndCloses() async {
         let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
         let model = makeModel(
@@ -569,6 +570,10 @@ final class ShareModelTests: XCTestCase {
             pageTitle: "Page"
         )
 
+        model.startBookmark()
+        XCTAssertTrue(model.isPickingBookmark)
+        XCTAssertEqual(model.bookmarkDestination, ZenCompanion.BookmarkDestination(source: .local))
+        XCTAssertFalse(model.bookmarkPickerReturnsToSpaces, "signed out, Cancel closes the sheet")
         await model.saveBookmark()
 
         XCTAssertEqual(model.phase, .saved)
@@ -579,11 +584,89 @@ final class ShareModelTests: XCTestCase {
         XCTAssertTrue(model.didFinish)
     }
 
+    /// A bookmark save is remembered: the next share opens on the bookmarks.
+    func testTheNextShareOpensWhereTheLastOneWent() async {
+        let space = space("s1")
+        let session = FakeShareSession(signedIn: true, cached: snapshot([space]), fresh: snapshot([space]))
+        let first = makeModel(session: session, url: URL(string: "https://example.com/a"))
+        await first.bootstrap()
+        first.restoreLastMode()
+        XCTAssertFalse(first.isPickingBookmark, "a first share opens on Pin")
+
+        first.startBookmark()
+        await first.saveBookmark()
+        XCTAssertTrue(session.lastWasBookmark)
+
+        let second = makeModel(session: session, url: URL(string: "https://example.com/b"))
+        await second.bootstrap()
+        second.restoreLastMode()
+        XCTAssertTrue(second.isPickingBookmark)
+    }
+
+    /// Opened on the bookmarks before the page title came in, the untouched
+    /// field takes the title once it arrives; an edited one keeps the edit.
+    func testTheTitleFieldFollowsALateTitleUntilEdited() {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"), pageTitle: "")
+        model.startBookmark()
+        let early = model.bookmarkTitle
+
+        model.pageTitle = "Late Title"
+        model.followResolvedTitle()
+        XCTAssertNotEqual(early, "Late Title")
+        XCTAssertEqual(model.bookmarkTitle, "Late Title")
+
+        model.bookmarkTitle = "Mine"
+        model.pageTitle = "Other"
+        model.followResolvedTitle()
+        XCTAssertEqual(model.bookmarkTitle, "Mine")
+    }
+
+    /// Switching back to Pin and pinning makes Pin the start again.
+    func testPinningAfterABookmarkMakesPinTheStartAgain() async {
+        let space = space("s1")
+        let session = FakeShareSession(signedIn: true, cached: snapshot([space]), fresh: snapshot([space]))
+        session.lastWasBookmark = true
+        let model = makeModel(session: session)
+        await model.bootstrap()
+        model.restoreLastMode()
+        XCTAssertTrue(model.isPickingBookmark)
+
+        model.cancelBookmark()
+        await model.save()
+
+        XCTAssertFalse(session.lastWasBookmark)
+    }
+
+    func testThePickedFolderIsWhereTheBookmarkGoes() async {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.sources = [.local, .zen]
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+
+        model.startBookmark()
+        model.selectBookmarkDestination(ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+        await model.saveBookmark()
+
+        XCTAssertEqual(session.bookmarked.first?.destination, ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+        XCTAssertEqual(model.bookmarkSources, [.local, .zen])
+    }
+
+    func testNoSourceOnHidesBookmarks() {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.sources = []
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+
+        XCTAssertFalse(model.offersBookmarks)
+        model.startBookmark()
+        XCTAssertFalse(model.isPickingBookmark)
+    }
+
     func testAlreadyBookmarkedPageSaysSo() async {
         let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
         session.bookmarkResult = .alreadySaved
         let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
 
+        model.startBookmark()
         await model.saveBookmark()
 
         XCTAssertEqual(model.phase, .saved)
@@ -597,12 +680,158 @@ final class ShareModelTests: XCTestCase {
         session.failBookmark = true
         let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
 
+        model.startBookmark()
         await model.saveBookmark()
 
         XCTAssertEqual(model.phase, .failed)
         XCTAssertEqual(model.error, "no bookmark")
+        XCTAssertTrue(model.isPickingBookmark, "the form stays to try again")
+        XCTAssertTrue(model.canSaveBookmark)
         XCTAssertFalse(model.bookmarkSaved)
         XCTAssertFalse(model.didFinish)
+    }
+
+    // MARK: - The bookmark picker and the spaces request
+
+    /// A spaces refresh that lands while the bookmark picker is up must not
+    /// replace the bookmark save state (the extension restores Bookmark mode
+    /// while the spaces request is still running).
+    func testASpacesRefreshDoesNotReplaceTheBookmarkSaveState() async {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+        model.startBookmark()
+
+        model.phase = .bookmarkSaving
+        await model.refreshSpaces()
+        XCTAssertEqual(model.phase, .bookmarkSaving)
+        XCTAssertNil(model.error)
+
+        model.phase = .saved
+        await model.refreshSpaces()
+        XCTAssertEqual(model.phase, .saved, "the confirmation survives the close delay")
+    }
+
+    /// The spaces failure is kept for the Pin view instead of being lost.
+    func testAFailedSpacesRefreshShowsWhenThePinViewComesBack() async {
+        let session = FakeShareSession(signedIn: true, cached: nil, fresh: snapshot([]))
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+        model.startBookmark()
+
+        await model.refreshSpaces()
+        XCTAssertTrue(model.isPickingBookmark)
+        XCTAssertNil(model.error, "the bookmark picker keeps its own state")
+
+        model.cancelBookmark()
+
+        XCTAssertEqual(model.phase, .failed)
+        XCTAssertEqual(model.error, "no spaces")
+    }
+
+    /// Back from the pin picker in the same share: the folder chosen a moment
+    /// ago is still there.
+    func testReturningToTheBookmarkPickerKeepsTheChosenFolder() async {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.sources = [.local, .zen]
+        session.trees[.zen] = [zenFolder("f-work", title: "Work")]
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+
+        model.startBookmark()
+        model.selectBookmarkDestination(ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+        model.cancelBookmark()
+        model.startBookmark()
+
+        XCTAssertEqual(
+            model.bookmarkDestination,
+            ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work")
+        )
+    }
+
+    /// A place that is gone (no source, no folder) starts over at the
+    /// remembered default.
+    func testAPlaceThatIsGoneFallsBackToTheDefault() async {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.sources = [.local, .zen]
+        session.trees[.zen] = [zenFolder("f-work", title: "Work")]
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+
+        model.startBookmark()
+        model.selectBookmarkDestination(ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+        model.cancelBookmark()
+        session.trees[.zen] = []
+        model.startBookmark()
+
+        XCTAssertEqual(model.bookmarkDestination, ZenCompanion.BookmarkDestination(source: .local))
+    }
+
+    /// The Zen refresh removed the selected folder: Save needs a new choice
+    /// instead of writing into a folder the account no longer has.
+    func testARefreshThatLosesTheSelectedZenFolderRequiresANewChoice() async {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.sources = [.local, .zen]
+        session.trees[.zen] = [zenFolder("f-work", title: "Work")]
+        session.zenRefreshResults = [[]]
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+
+        model.startBookmark()
+        model.selectBookmarkDestination(ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+        try? await Task.sleep(for: .milliseconds(30))
+
+        XCTAssertNil(model.bookmarkDestination)
+        XCTAssertFalse(model.canSaveBookmark)
+    }
+
+    /// A folder the refresh still has stays selected.
+    func testARefreshKeepsAStillValidZenFolder() async {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.sources = [.local, .zen]
+        session.trees[.zen] = [zenFolder("f-work", title: "Work")]
+        session.zenRefreshResults = [[zenFolder("f-work", title: "Work")]]
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+
+        model.startBookmark()
+        model.selectBookmarkDestination(ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+        try? await Task.sleep(for: .milliseconds(30))
+
+        XCTAssertEqual(
+            model.bookmarkDestination,
+            ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work")
+        )
+        XCTAssertTrue(model.canSaveBookmark)
+    }
+
+    /// Two openings of the picker: the older, slower refresh must not replace
+    /// the newer folder list (a deleted folder would come back).
+    func testAnOlderZenRefreshCannotReplaceANewerFolderList() async {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.sources = [.zen]
+        session.trees[.zen] = [zenFolder("f-old", title: "Old")]
+        session.blocksNextZenRefresh = true
+        session.zenRefreshResults = [[zenFolder("f-old", title: "Old")]]
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+
+        model.startBookmark()
+        // The first opening's refresh is in flight (and blocked).
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(session.zenRefreshStarts, 1)
+
+        model.cancelBookmark()
+        session.zenRefreshResults = [[zenFolder("f-new", title: "New")]]
+        model.startBookmark()
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(model.bookmarkTrees[.zen], [zenFolder("f-new", title: "New")])
+
+        session.releaseZenRefresh()
+        try? await Task.sleep(for: .milliseconds(30))
+
+        XCTAssertEqual(
+            model.bookmarkTrees[.zen],
+            [zenFolder("f-new", title: "New")],
+            "the older refresh's list is ignored"
+        )
+    }
+
+    private func zenFolder(_ id: String, title: String) -> ZenCompanion.BookmarkNode {
+        ZenCompanion.BookmarkNode(id: id, kind: .folder, title: title, children: [])
     }
 }
 
@@ -676,16 +905,54 @@ private final class FakeShareSession: ZenCompanion.ShareSessioning {
     struct Bookmarked: Equatable {
         let url: String
         let title: String
+        let destination: ZenCompanion.BookmarkDestination
     }
+    var sources: [ZenCompanion.BookmarksSource] = [.local]
     var bookmarkResult: ZenCompanion.BookmarkSaveResult = .saved
     var failBookmark = false
     private(set) var bookmarked: [Bookmarked] = []
 
-    func saveBookmark(url: URL, title: String) async throws -> ZenCompanion.BookmarkSaveResult {
+    func bookmarkSources() -> [ZenCompanion.BookmarksSource] { sources }
+    func bookmarkTree(for source: ZenCompanion.BookmarksSource) -> [ZenCompanion.BookmarkNode] {
+        trees[source] ?? []
+    }
+    var trees: [ZenCompanion.BookmarksSource: [ZenCompanion.BookmarkNode]] = [:]
+    /// One result per `refreshZenBookmarks()` call; nil when the list runs out.
+    var zenRefreshResults: [[ZenCompanion.BookmarkNode]?] = []
+    /// The next refresh waits for `releaseZenRefresh()` before answering.
+    var blocksNextZenRefresh = false
+    private(set) var zenRefreshStarts = 0
+    private var zenRefreshWaiters: [CheckedContinuation<Void, Never>] = []
+    func refreshZenBookmarks() async -> [ZenCompanion.BookmarkNode]? {
+        zenRefreshStarts += 1
+        let result = zenRefreshResults.isEmpty ? nil : zenRefreshResults.removeFirst()
+        if blocksNextZenRefresh {
+            blocksNextZenRefresh = false
+            await withCheckedContinuation { zenRefreshWaiters.append($0) }
+        }
+        return result
+    }
+    func releaseZenRefresh() {
+        let waiters = zenRefreshWaiters
+        zenRefreshWaiters.removeAll()
+        waiters.forEach { $0.resume() }
+    }
+    func defaultBookmarkDestination() -> ZenCompanion.BookmarkDestination? {
+        sources.first.map { ZenCompanion.BookmarkDestination(source: $0) }
+    }
+
+    func saveBookmark(
+        url: URL,
+        title: String,
+        to destination: ZenCompanion.BookmarkDestination
+    ) async throws -> ZenCompanion.BookmarkSaveResult {
         if failBookmark { throw ZenCompanion.BookmarksSyncError.readOnly }
-        bookmarked.append(Bookmarked(url: url.absoluteString, title: title))
+        bookmarked.append(Bookmarked(url: url.absoluteString, title: title, destination: destination))
         return bookmarkResult
     }
 
     func bookmarkErrorText(_ error: Error) -> String { "no bookmark" }
+    var lastWasBookmark = false
+    func lastShareWasBookmark() -> Bool { lastWasBookmark }
+    func setLastShareWasBookmark(_ value: Bool) { lastWasBookmark = value }
 }

@@ -8,14 +8,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material3.Icon
+import de.kjell.zencompanion.data.BookmarksSource
+import de.kjell.zencompanion.ui.bookmarks.bookmarksPageTitle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.sync.ZenSpaces
+import de.kjell.zencompanion.ui.components.BookmarkSourceIcon
 import de.kjell.zencompanion.ui.components.ZenIconView
 import de.kjell.zencompanion.ui.motion.DampingSwitcherExtra
 import de.kjell.zencompanion.ui.motion.StiffnessSwitcherExtra
@@ -45,20 +47,26 @@ import de.kjell.zencompanion.ui.motion.StiffnessSwitcherExtra
 fun SpaceSwitcher(
     spaces: List<ZenSpaces.ZenSpace>,
     selectedIndex: Int,
-    /** The bookmarks page is showing: the leading glyph is the selected item. */
-    showingBookmarks: Boolean = false,
+    /** One leading glyph per bookmarks page, before the spaces (Custom, then Zen). */
+    bookmarkSources: List<BookmarksSource> = emptyList(),
+    /** The bookmarks page showing (its index), or null while a space shows. */
+    bookmarksPage: Int? = null,
     onSelect: (Int) -> Unit,
-    onShowBookmarks: () -> Unit = {},
+    onShowBookmarks: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val fallbackName = stringResource(R.string.share_workspace)
-    val bookmarksLabel = stringResource(R.string.bookmarks_title)
+    val bookmarkPageCount = bookmarkSources.size
+    val showingBookmarks = bookmarksPage != null && bookmarkPageCount > 0
+    // A thin rule sits between the bookmark pages and the spaces, and counts
+    // as one more item in the row.
+    val hasDivider = bookmarkPageCount > 0 && spaces.isNotEmpty()
 
     // Shrink touch targets slightly as the count grows so more spaces fit
     // without scrolling; beyond that the LazyRow scrolls. The row holds the
     // bookmarks item in front of the spaces (iOS: `spaces.count + 1`), so the
     // thresholds count that leading item too.
-    val itemCount = spaces.size + 1
+    val itemCount = spaces.size + bookmarkPageCount + if (hasDivider) 1 else 0
     val itemWidth: Dp = when {
         itemCount <= 5 -> 36.dp
         itemCount <= 8 -> 32.dp
@@ -83,11 +91,13 @@ fun SpaceSwitcher(
 
     // Keep a restored selection (e.g. index 7 of 8) visible on first
     // composition and follow taps and swipes: the bookmarks page is item 0,
-    // space `n` is item `n + 1`.
-    LaunchedEffect(spaces.size, selectedIndex, showingBookmarks) {
-        val item = if (showingBookmarks) 0 else selectedIndex + 1
-        if (item <= spaces.size) {
-            listState.animateScrollToItem(item.coerceAtLeast(0))
+    // space `n` comes after the bookmark glyphs and their divider.
+    LaunchedEffect(spaces.size, selectedIndex, bookmarksPage, bookmarkPageCount) {
+        val item = pagerPageFor(selectedIndex, bookmarksPage, bookmarkPageCount)
+        if (item < spaces.size + bookmarkPageCount) {
+            // The divider is one more item before every space.
+            val listIndex = if (item < bookmarkPageCount) item else item + if (hasDivider) 1 else 0
+            listState.animateScrollToItem(listIndex.coerceAtLeast(0))
         }
     }
 
@@ -103,20 +113,38 @@ fun SpaceSwitcher(
     ) {
         // The bookmarks page comes before the first space in the pager, so its
         // glyph does too. It is the one item that is not a space.
-        item(key = "bookmarks") {
+        items(
+            count = bookmarkPageCount,
+            key = { index -> "bookmarks-${bookmarkSources[index].storageValue}" },
+        ) { index ->
+            val source = bookmarkSources[index]
             SwitcherGlyphItem(
-                isSelected = showingBookmarks,
-                label = bookmarksLabel,
+                isSelected = showingBookmarks && bookmarksPage == index,
+                label = bookmarksPageTitle(source, showsSource = bookmarkPageCount > 1),
                 itemWidth = itemWidth,
                 itemHeight = itemHeight,
                 iconSize = iconSize,
-                onClick = onShowBookmarks,
+                onClick = { onShowBookmarks(index) },
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.BookmarkBorder,
-                    contentDescription = null,
+                BookmarkSourceIcon(
+                    source = source,
+                    size = iconSize,
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(iconSize),
+                )
+            }
+        }
+        // A thin rule between the bookmark pages and the spaces, so the two
+        // kinds of item do not read as one run.
+        if (hasDivider) {
+            item(key = "bookmark-space-divider") {
+                Box(
+                    modifier = Modifier
+                        .width(1.5.dp)
+                        .height(iconSize * 0.9f)
+                        .background(
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                            shape = CircleShape,
+                        ),
                 )
             }
         }

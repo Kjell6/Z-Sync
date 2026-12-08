@@ -51,6 +51,13 @@ object BookmarksSyncService {
      */
     internal var beforeCachePublish: (() -> Unit)? = null
 
+    /**
+     * Test seam: runs after a fetch's cache publication attempt has finished,
+     * whatever its outcome. A test can wait on it instead of sleeping to learn
+     * that a superseded read is done.
+     */
+    internal var afterCachePublish: (() -> Unit)? = null
+
     // MARK: - Read
 
     /** The visible tree from the server (demo: the bundled catalog). */
@@ -79,6 +86,11 @@ object BookmarksSyncService {
             // with the file replacement.
             val generation = capturedGeneration ?: cacheGeneration.get()
             val account = capturedAccount ?: context?.let(::accountUid)
+            // Orders the cache commits of overlapping reads: a read that began
+            // earlier holds older data, so it must not overwrite what a later
+            // read already stored (a failed move's recovery read racing a
+            // newer refresh).
+            val readId = readSequence.incrementAndGet()
             val read = client.getCollectionWithMetadata(COLLECTION)
             val cleartexts = read.records.mapNotNull { record ->
                 runCatching { client.decryptRecord(COLLECTION, record) }.getOrNull()
@@ -86,7 +98,8 @@ object BookmarksSyncService {
             val tree = ZenBookmarksTree.build(cleartexts)
             if (context != null) {
                 beforeCachePublish?.invoke()
-                cache(context, tree, generation, account)
+                cache(context, tree, generation, account, readId)
+                afterCachePublish?.invoke()
             }
             tree
         }
@@ -110,10 +123,11 @@ object BookmarksSyncService {
 
     // MARK: - Write
 
-    suspend fun add(context: Context, url: String, title: String): BookmarkSaveResult {
-        if (AccountStore.isDemo(context)) return DemoCatalog.bookmarks.add(url, title)
+    /** Adds [url] to [parentId] (null or `mobile`: Mobile Bookmarks), SPEC §7.6 rules 3 and 9. */
+    suspend fun add(context: Context, url: String, title: String, parentId: String? = null): BookmarkSaveResult {
+        if (AccountStore.isDemo(context)) return DemoCatalog.bookmarks.add(url, title, parentId)
         return AccountStore.withRenewingClient(context) { client, renew ->
-            add(client, url, title, renew = renew)
+            add(client, url, title, parentId = parentId, renew = renew)
         }
     }
 
@@ -123,16 +137,72 @@ object BookmarksSyncService {
         title: String,
         id: String = ZenBookmarksWriter.newBookmarkId(),
         now: Long = System.currentTimeMillis(),
+        parentId: String? = null,
         renew: (suspend () -> SyncClient)? = null,
     ): BookmarkSaveResult = write(
         session = EditSession(client, renew),
         detail = "add bookmark '$id'",
         plan = { records, meta, previous ->
-            ZenBookmarksWriter.planAdd(records, meta, url, title, id, now, previous)
+            ZenBookmarksWriter.planAdd(records, meta, url, title, id, now, previous, parentId)
         },
         onSaved = { BookmarkSaveResult.SAVED },
         onAlreadySaved = { BookmarkSaveResult.ALREADY_SAVED },
     )
+
+    /**
+     * Moves [id] into [parentId] at [placement] among the destination's
+     * visible children (the end by default), SPEC §7.6 rule 10. [from] is the
+     * parent the caller saw, so a retry still clears it.
+     */
+    suspend fun move(
+        context: Context,
+        id: String,
+        parentId: String,
+        placement: BookmarkMovePlacement = BookmarkMovePlacement.End,
+        from: String? = null,
+    ) {
+        if (AccountStore.isDemo(context)) {
+            val siblings = demoDestinationChildren(id, parentId)
+            if (!DemoCatalog.bookmarks.move(id, parentId, placement.indexIn(siblings))) {
+                throw SyncError.TargetMissing
+            }
+            return
+        }
+        AccountStore.withRenewingClient(context) { client, renew ->
+            move(client, id, parentId, placement, from, renew)
+        }
+    }
+
+    /** [id]'s future siblings in the demo tree: [parentId]'s children without it. */
+    private fun demoDestinationChildren(id: String, parentId: String): List<String> {
+        fun find(nodes: List<BookmarkNode>, target: String): BookmarkNode? {
+            for (node in nodes) {
+                if (node.id == target) return node
+                find(node.children, target)?.let { return it }
+            }
+            return null
+        }
+        return find(DemoCatalog.bookmarks.tree(), parentId)?.children.orEmpty()
+            .map { it.id }
+            .filter { it != id }
+    }
+
+    suspend fun move(
+        client: SyncClient,
+        id: String,
+        parentId: String,
+        placement: BookmarkMovePlacement = BookmarkMovePlacement.End,
+        from: String? = null,
+        renew: (suspend () -> SyncClient)? = null,
+    ) {
+        write(
+            session = EditSession(client, renew),
+            detail = "move bookmark '$id'",
+            plan = { records, meta, _ -> ZenBookmarksWriter.planMove(records, meta, id, parentId, placement, from) },
+            onSaved = { Unit },
+            onAlreadySaved = { Unit },
+        )
+    }
 
     suspend fun rename(context: Context, id: String, title: String) {
         if (AccountStore.isDemo(context)) {
@@ -367,6 +437,12 @@ object BookmarksSyncService {
      */
     private val cacheGeneration = java.util.concurrent.atomic.AtomicLong(0)
 
+    /** Numbers reads so an older one cannot overwrite a newer read's cache. */
+    private val readSequence = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** The [readSequence] value of the newest tree in the cache. */
+    private val cachedReadId = java.util.concurrent.atomic.AtomicLong(0)
+
     /** Serializes cache clearing with cache publication. */
     private val cacheLock = Any()
 
@@ -388,15 +464,21 @@ object BookmarksSyncService {
      * Publishes [tree] only while [generation] is still current, and only
      * inside the lock a sign-out clears the cache under. A fetch that resumes
      * after sign-out therefore leaves no file for the next account.
+     *
+     * [readId] orders overlapping reads: a read that started before the tree
+     * already stored holds older data, so it is dropped instead of replacing
+     * it.
      */
     private fun cache(
         context: Context,
         tree: List<BookmarkNode>,
         generation: Long,
         account: String?,
+        readId: Long,
     ) {
         synchronized(cacheLock) {
             if (generation != cacheGeneration.get()) return
+            if (readId < cachedReadId.get()) return
             runCatching {
                 val directory = context.filesDir
                 directory.mkdirs()
@@ -406,6 +488,7 @@ object BookmarksSyncService {
                 try {
                     temp.writeText(ZenBookmarksCache.encode(tree, account))
                     temp.moveOver(cacheFile(context))
+                    cachedReadId.set(readId)
                 } finally {
                     temp.delete()
                 }

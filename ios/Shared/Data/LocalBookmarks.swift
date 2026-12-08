@@ -1,17 +1,58 @@
 import Foundation
 
-/// Where the bookmarks page reads from: this app's own store, or the account's
-/// Zen (Firefox Sync) bookmarks. Local is the default and works signed out.
-enum BookmarksSource: String, CaseIterable, Equatable {
+/// The two bookmark sources: the app's own ("Custom", kept on the phone and
+/// working signed out) and the account's Zen (Firefox Sync) bookmarks. Each
+/// has its own switch in Settings and its own page in the pager.
+enum BookmarksSource: String, CaseIterable, Equatable, Hashable {
     case local
     case zen
 
-    /// Zen bookmarks need an account. A stored choice of `zen` is kept when
-    /// signing out (so it comes back on sign-in); it just reads as local
-    /// until then. Demo mode carries the same data as signed in.
-    static func effective(stored: BookmarksSource, isSignedIn: Bool, isDemo: Bool) -> BookmarksSource {
-        stored == .zen && (isSignedIn || isDemo) ? .zen : .local
+    /// Zen bookmarks need an account (demo mode carries the same data). A
+    /// switched-on Zen source is kept on sign-out and comes back on sign-in.
+    static func isEffective(_ source: BookmarksSource, enabled: Bool, isSignedIn: Bool, isDemo: Bool) -> Bool {
+        switch source {
+        case .local: return enabled
+        case .zen: return enabled && (isSignedIn || isDemo)
+        }
     }
+}
+
+/// Where a bookmark is saved: a source plus a folder in it. A nil folder is
+/// the Custom top level, or Zen's Mobile Bookmarks.
+struct BookmarkDestination: Equatable, Hashable {
+    let source: BookmarksSource
+    var folderId: String?
+
+    init(source: BookmarksSource, folderId: String? = nil) {
+        self.source = source
+        let trimmed = folderId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Zen's `mobile` is the source's own root: the same place as nil.
+        if trimmed?.isEmpty ?? true || (source == .zen && trimmed == "mobile") {
+            self.folderId = nil
+        } else {
+            self.folderId = trimmed
+        }
+    }
+
+    /// `custom`, `custom:<id>`, `zen` or `zen:<id>`.
+    var storageValue: String {
+        let prefix = source == .local ? "custom" : "zen"
+        guard let folderId else { return prefix }
+        return "\(prefix):\(folderId)"
+    }
+
+    init?(storageValue: String) {
+        let parts = storageValue.split(separator: ":", maxSplits: 1).map(String.init)
+        guard let head = parts.first else { return nil }
+        switch head {
+        case "custom": self.init(source: .local, folderId: parts.count > 1 ? parts[1] : nil)
+        case "zen": self.init(source: .zen, folderId: parts.count > 1 ? parts[1] : nil)
+        default: return nil
+        }
+    }
+
+    /// The Zen folder id this destination writes to.
+    var zenParentID: String { folderId ?? "mobile" }
 }
 
 /// One entry of the local bookmarks: a page, or a folder that holds others.
@@ -55,11 +96,11 @@ final class LocalBookmarksStore {
         load().filter { $0.parentId == parentId }
     }
 
-    /// The saved bookmark for an address (trimmed, exact match), anywhere in
-    /// the tree. Nil when the address is not saved.
+    /// The saved bookmark for an address (trimmed, `BookmarkURL.same`),
+    /// anywhere in the tree. Nil when the address is not saved.
     func bookmark(forURL url: String) -> BookmarkItem? {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        return load().first { $0.kind == .bookmark && $0.url == trimmed }
+        return load().first { $0.kind == .bookmark && BookmarkURL.same($0.url, trimmed) }
     }
 
     func isBookmarked(url: String) -> Bool {
@@ -79,7 +120,7 @@ final class LocalBookmarksStore {
         let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
         return try coordinateWrite { fileURL in
             var items = load(from: fileURL)
-            if let existing = items.first(where: { $0.kind == .bookmark && $0.url == trimmedURL }) {
+            if let existing = items.first(where: { $0.kind == .bookmark && BookmarkURL.same($0.url, trimmedURL) }) {
                 return existing
             }
             let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -129,25 +170,53 @@ final class LocalBookmarksStore {
         }
     }
 
-    /// Moves an entry to the end of `parentId`. A folder cannot go into
-    /// itself or one of its own descendants. An unknown target means the top
-    /// level.
-    func move(id: String, toParent parentId: String?) throws {
+    /// Moves an entry into `parentId` at `index`: its position among that
+    /// folder's entries once it is out of them (nil, or past the end, is the
+    /// end). A folder cannot go into itself or one of its own descendants. An
+    /// unknown target means the top level.
+    func move(id: String, toParent parentId: String?, index: Int? = nil) throws {
         try coordinateWrite { fileURL in
             var items = load(from: fileURL)
-            guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+            guard let current = items.firstIndex(where: { $0.id == id }) else { return }
             let target = resolvedParent(parentId, in: items)
             if let target {
                 guard target != id else { return }
                 guard !Self.descendantIDs(of: id, in: items).contains(target) else { return }
             }
-            // The moved entry lands at the end of its destination, not in the
-            // array slot it happened to hold before.
-            var moved = items.remove(at: index)
+            var moved = items.remove(at: current)
             moved.parentId = target
-            items.append(moved)
+            // Order inside a folder is array order, so the entry lands right
+            // before the sibling that will follow it, or after the last one.
+            let siblings = items.indices.filter { items[$0].parentId == target }
+            let position = index.map { max(0, $0) } ?? siblings.count
+            if position < siblings.count {
+                items.insert(moved, at: siblings[position])
+            } else {
+                items.append(moved)
+            }
             try save(items, to: fileURL)
         }
+    }
+
+    /// Every entry as a tree, in saved order: the same shape the Zen source
+    /// builds, so the page and the destination menu draw both alike.
+    func tree() -> [BookmarkNode] {
+        let items = load()
+        var byParent: [String?: [BookmarkItem]] = [:]
+        for item in items { byParent[item.parentId, default: []].append(item) }
+        func nodes(_ parent: String?, visited: Set<String>) -> [BookmarkNode] {
+            (byParent[parent] ?? []).compactMap { item in
+                guard !visited.contains(item.id) else { return nil }
+                return BookmarkNode(
+                    id: item.id,
+                    kind: item.kind == .folder ? .folder : .bookmark,
+                    title: item.title,
+                    url: item.url,
+                    children: item.kind == .folder ? nodes(item.id, visited: visited.union([item.id])) : []
+                )
+            }
+        }
+        return nodes(nil, visited: [])
     }
 
     /// Deletes an entry; a folder takes everything under it along.

@@ -693,6 +693,8 @@ final class BrowserModelTests: XCTestCase {
     func testBookmarksPageKeepsTheSpaceSelectedAndPersistsNothing() {
         let prefs = FakePreferences()
         let model = makeModel(FakeSpacesRepository(), preferences: prefs)
+        // Own fixture: the shared settings may have both sources off.
+        model.setBookmarkSources([.local])
         model.snapshot = snapshot(["a", "b", "c"])
         model.pagerMoved(to: 2)
         model.persistSelectedSpace()
@@ -702,7 +704,7 @@ final class BrowserModelTests: XCTestCase {
 
         XCTAssertTrue(model.isShowingBookmarks)
         XCTAssertEqual(model.selectedIndex, 2, "the bookmarks page leaves the space index alone")
-        XCTAssertEqual(model.pagerPosition, BrowserModel.bookmarksPage)
+        XCTAssertEqual(model.pagerPosition, -1)
         XCTAssertEqual(
             prefs.string(PreferenceKeys.lastSpaceId, scope: .appGroup),
             "c",
@@ -714,9 +716,13 @@ final class BrowserModelTests: XCTestCase {
 
     func testLeavingTheBookmarksPageReturnsToTheSameSpace() {
         let model = makeModel(FakeSpacesRepository())
+        // Own fixture: a disabled source would make the jump a no-op and the
+        // test would pass without ever entering the page.
+        model.setBookmarkSources([.local])
         model.snapshot = snapshot(["a", "b", "c"])
         model.pagerMoved(to: 1)
-        model.pagerMoved(to: BrowserModel.bookmarksPage)
+        model.pagerMoved(to: -1)
+        XCTAssertTrue(model.isShowingBookmarks, "the test must have entered the bookmarks page")
 
         model.pagerMoved(to: 1)
 
@@ -727,8 +733,10 @@ final class BrowserModelTests: XCTestCase {
 
     func testSwitcherTapOnASpaceLeavesTheBookmarksPage() {
         let model = makeModel(FakeSpacesRepository())
+        model.setBookmarkSources([.local])
         model.snapshot = snapshot(["a", "b", "c"])
         model.showBookmarks()
+        XCTAssertTrue(model.isShowingBookmarks)
 
         model.pagerMoved(to: 2)
 
@@ -739,8 +747,10 @@ final class BrowserModelTests: XCTestCase {
 
     func testSigningOutLeavesTheBookmarksPage() {
         let model = makeModel(FakeSpacesRepository())
+        model.setBookmarkSources([.local])
         model.snapshot = snapshot(["a"])
         model.showBookmarks()
+        XCTAssertTrue(model.isShowingBookmarks)
 
         model.accountChanged(isSignedIn: false, isDemo: false)
 

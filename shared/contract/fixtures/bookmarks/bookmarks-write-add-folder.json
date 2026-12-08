@@ -1,0 +1,1162 @@
+{
+  "contract": 1,
+  "id": "bookmarks-write-add-folder",
+  "purpose": "Rule 9: an add that names a target folder. A kept folder other than mobile gets the bookmark (parentName is the root id or the folder title) and is rewritten with the id appended. The duplicate no-op still looks at the whole collection. A bookmark or places as target is invalidTarget, a missing folder notFound. Recovery repairs only the named folder and never creates anything but mobile.",
+  "cases": [
+    {
+      "id": "into-user-folder",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-work"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-work",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Work",
+            "children": [
+              "b-a",
+              "f-sub"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "f-sub",
+            "type": "folder",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "Sub",
+            "children": [],
+            "dateAdded": 25
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-m1",
+              "b-m2",
+              "b-m3"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-m1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M1",
+            "bmkUri": "https://m1.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-m2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M2",
+            "bmkUri": "https://m2.example/",
+            "dateAdded": 41,
+            "tags": []
+          },
+          {
+            "id": "b-m3",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M3",
+            "bmkUri": "https://m3.example/",
+            "dateAdded": 42,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark1",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000,
+          "parentid": "f-work"
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "newbookmark1",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "Example",
+            "bmkUri": "https://example.com/",
+            "dateAdded": 1700000000000,
+            "tags": []
+          },
+          {
+            "id": "f-work",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Work",
+            "children": [
+              "b-a",
+              "f-sub",
+              "newbookmark1"
+            ],
+            "dateAdded": 15
+          }
+        ],
+        "outcome": "saved"
+      }
+    },
+    {
+      "id": "into-root-folder",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-work"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-work",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Work",
+            "children": [
+              "b-a",
+              "f-sub"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "f-sub",
+            "type": "folder",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "Sub",
+            "children": [],
+            "dateAdded": 25
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-m1",
+              "b-m2",
+              "b-m3"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-m1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M1",
+            "bmkUri": "https://m1.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-m2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M2",
+            "bmkUri": "https://m2.example/",
+            "dateAdded": 41,
+            "tags": []
+          },
+          {
+            "id": "b-m3",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M3",
+            "bmkUri": "https://m3.example/",
+            "dateAdded": 42,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark1",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000,
+          "parentid": "toolbar"
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "newbookmark1",
+            "type": "bookmark",
+            "parentid": "toolbar",
+            "parentName": "toolbar",
+            "title": "Example",
+            "bmkUri": "https://example.com/",
+            "dateAdded": 1700000000000,
+            "tags": []
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [
+              "newbookmark1"
+            ],
+            "dateAdded": 5
+          }
+        ],
+        "outcome": "saved"
+      }
+    },
+    {
+      "id": "duplicate-anywhere",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-work"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-work",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Work",
+            "children": [
+              "b-a",
+              "f-sub"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "f-sub",
+            "type": "folder",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "Sub",
+            "children": [],
+            "dateAdded": 25
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-m1",
+              "b-m2",
+              "b-m3"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-m1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M1",
+            "bmkUri": "https://m1.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-m2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M2",
+            "bmkUri": "https://m2.example/",
+            "dateAdded": 41,
+            "tags": []
+          },
+          {
+            "id": "b-m3",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M3",
+            "bmkUri": "https://m3.example/",
+            "dateAdded": 42,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark1",
+          "bmkUri": "https://m2.example/",
+          "title": "Dup",
+          "dateAdded": 1700000000000,
+          "parentid": "f-work"
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "alreadySaved"
+      }
+    },
+    {
+      "id": "target-is-bookmark",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-work"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-work",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Work",
+            "children": [
+              "b-a",
+              "f-sub"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "f-sub",
+            "type": "folder",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "Sub",
+            "children": [],
+            "dateAdded": 25
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-m1",
+              "b-m2",
+              "b-m3"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-m1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M1",
+            "bmkUri": "https://m1.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-m2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M2",
+            "bmkUri": "https://m2.example/",
+            "dateAdded": 41,
+            "tags": []
+          },
+          {
+            "id": "b-m3",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M3",
+            "bmkUri": "https://m3.example/",
+            "dateAdded": 42,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark1",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000,
+          "parentid": "b-a"
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "invalidTarget"
+      }
+    },
+    {
+      "id": "target-is-places",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-work"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-work",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Work",
+            "children": [
+              "b-a",
+              "f-sub"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "f-sub",
+            "type": "folder",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "Sub",
+            "children": [],
+            "dateAdded": 25
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-m1",
+              "b-m2",
+              "b-m3"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-m1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M1",
+            "bmkUri": "https://m1.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-m2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M2",
+            "bmkUri": "https://m2.example/",
+            "dateAdded": 41,
+            "tags": []
+          },
+          {
+            "id": "b-m3",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M3",
+            "bmkUri": "https://m3.example/",
+            "dateAdded": 42,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark1",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000,
+          "parentid": "places"
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "invalidTarget"
+      }
+    },
+    {
+      "id": "target-missing",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-work"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-work",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Work",
+            "children": [
+              "b-a",
+              "f-sub"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "f-sub",
+            "type": "folder",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "Sub",
+            "children": [],
+            "dateAdded": 25
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-m1",
+              "b-m2",
+              "b-m3"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-m1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M1",
+            "bmkUri": "https://m1.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-m2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M2",
+            "bmkUri": "https://m2.example/",
+            "dateAdded": 41,
+            "tags": []
+          },
+          {
+            "id": "b-m3",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M3",
+            "bmkUri": "https://m3.example/",
+            "dateAdded": 42,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark1",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000,
+          "parentid": "f-gone"
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "notFound"
+      }
+    },
+    {
+      "id": "recovery-folder-unlisted",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-work"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-work",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Work",
+            "children": [
+              "b-a",
+              "f-sub"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "f-sub",
+            "type": "folder",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "Sub",
+            "children": [],
+            "dateAdded": 25
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-m1",
+              "b-m2",
+              "b-m3"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-m1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M1",
+            "bmkUri": "https://m1.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-m2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M2",
+            "bmkUri": "https://m2.example/",
+            "dateAdded": 41,
+            "tags": []
+          },
+          {
+            "id": "b-m3",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M3",
+            "bmkUri": "https://m3.example/",
+            "dateAdded": 42,
+            "tags": []
+          },
+          {
+            "id": "newbookmark1",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "Example",
+            "bmkUri": "https://example.com/",
+            "dateAdded": 1700000000000,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "previous": {
+          "success": [
+            "newbookmark1"
+          ],
+          "failed": {
+            "f-work": "conflict"
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark1",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000,
+          "parentid": "f-work"
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "f-work",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Work",
+            "children": [
+              "b-a",
+              "f-sub",
+              "newbookmark1"
+            ],
+            "dateAdded": 15
+          }
+        ],
+        "outcome": "saved"
+      }
+    },
+    {
+      "id": "recovery-folder-gone",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [],
+            "dateAdded": 10
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-m1",
+              "b-m2",
+              "b-m3"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-m1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M1",
+            "bmkUri": "https://m1.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-m2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M2",
+            "bmkUri": "https://m2.example/",
+            "dateAdded": 41,
+            "tags": []
+          },
+          {
+            "id": "b-m3",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M3",
+            "bmkUri": "https://m3.example/",
+            "dateAdded": 42,
+            "tags": []
+          },
+          {
+            "id": "f-work",
+            "deleted": true
+          },
+          {
+            "id": "newbookmark1",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "Example",
+            "bmkUri": "https://example.com/",
+            "dateAdded": 1700000000000,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "previous": {
+          "success": [
+            "newbookmark1"
+          ],
+          "failed": {}
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark1",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000,
+          "parentid": "f-work"
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "notFound"
+      }
+    }
+  ]
+}

@@ -159,6 +159,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewFeature
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.util.FriendlyError
+import de.kjell.zencompanion.sync.BookmarksReadOnlyException
+import de.kjell.zencompanion.sync.BookmarksSyncService
+import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.BrowserRepository
@@ -186,7 +189,9 @@ import de.kjell.zencompanion.ui.browser.translation.showTranslationFailure
 import de.kjell.zencompanion.ui.browser.translation.siteRuleAction
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.data.BlockCategory
+import de.kjell.zencompanion.data.BookmarkDestination
 import de.kjell.zencompanion.data.BookmarksSaving
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.ForceDarkSchedule
@@ -207,6 +212,7 @@ import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
+import de.kjell.zencompanion.ui.components.BookmarkSaveSheet
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenMenu
@@ -225,6 +231,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
@@ -1222,6 +1229,95 @@ fun MiniBrowserScreen(
 }
 
 /** A new page nothing has loaded in yet. */
+/**
+ * The bookmark store a page reads and writes: both sources, as the app has
+ * them on. The page's Save tile and a link preview's Save use the same one.
+ */
+internal fun liveBookmarkStore(appContext: Context): BookmarkStore = object : BookmarkStore {
+        override fun effectiveSources() = BookmarksSaving.effectiveSources(appContext)
+        override fun isBookmarked(url: String) = BookmarksSaving.isBookmarked(appContext, url)
+        override fun defaultDestination() = BookmarksSaving.defaultDestination(appContext)
+        override fun destination(url: String, source: BookmarksSource) =
+            BookmarksSaving.destination(appContext, url, source)
+        override fun storedTitle(url: String, source: BookmarksSource) =
+            BookmarksSaving.savedTitle(appContext, url, source)
+        override fun trees() = BookmarksSaving.effectiveSources(appContext)
+            .associateWith { BookmarksSaving.tree(appContext, it).orEmpty() }
+        override suspend fun treesFetched(): Map<BookmarksSource, List<BookmarkNode>> =
+            withContext(Dispatchers.IO) {
+                val cached = BookmarksSaving.effectiveSources(appContext)
+                    .associateWith { BookmarksSaving.tree(appContext, it) }
+                    .mapValues { it.value.orEmpty() }
+                // No cached Zen tree yet (Save before the bookmarks page was
+                // ever opened): read the folders now, so the sheet offers the
+                // account's places. A failed read keeps the root fallback.
+                if (cached[BookmarksSource.ZEN]?.isEmpty() == true) {
+                    runCatching { BookmarksSyncService.fetchTree(appContext) }.getOrNull()
+                        ?.let { cached + (BookmarksSource.ZEN to it) }
+                        ?: cached
+                } else {
+                    cached
+                }
+            }
+        override suspend fun save(url: String, title: String, destination: BookmarkDestination) =
+            BookmarksSaving.save(appContext, url, title, destination)
+        override suspend fun move(
+            url: String,
+            title: String,
+            from: BookmarkDestination,
+            to: BookmarkDestination,
+        ) = BookmarksSaving.move(appContext, url, title, from, to)
+        override suspend fun confirmPlacement(
+            url: String,
+            title: String,
+            destination: BookmarkDestination,
+        ) = BookmarksSaving.confirmPlacement(appContext, url, destination)
+        override suspend fun refresh() = BookmarksSaving.refresh(appContext)
+        override fun errorText(error: Exception) =
+            if (error is BookmarksReadOnlyException) {
+                appContext.getString(R.string.bookmark_zen_read_only)
+            } else {
+                appContext.getString(FriendlyError.messageRes(error))
+            }
+    }
+
+/** The bookmark sheet for a page's open draft: save or move, then close. */
+@Composable
+internal fun BrowserBookmarkSheetHost(viewModel: MiniBrowserViewModel) {
+    val bookmarkDraft by viewModel.bookmarkDraft.collectAsState()
+    var bookmarkSaving by remember { mutableStateOf(false) }
+    var bookmarkError by remember { mutableStateOf<String?>(null) }
+    val bookmarkScope = rememberCoroutineScope()
+    bookmarkDraft?.let { open ->
+        BookmarkSaveSheet(
+            draft = open,
+            isSaving = bookmarkSaving,
+            error = bookmarkError,
+            onDismiss = {
+                if (!bookmarkSaving) {
+                    bookmarkError = null
+                    viewModel.dismissBookmarkSheet()
+                }
+            },
+            onSave = { title, destination ->
+                bookmarkSaving = true
+                bookmarkError = null
+                bookmarkScope.launch {
+                    val failure = viewModel.commitBookmark(
+                        open.copy(title = title, destination = destination),
+                    )
+                    bookmarkSaving = false
+                    if (failure == null) {
+                        viewModel.dismissBookmarkSheet()
+                    } else {
+                        bookmarkError = failure
+                    }
+                }
+            },
+        )
+    }
+}
+
 private fun PageSession.isBlank(state: MiniBrowserViewModel.State): Boolean =
     startUrl.isEmpty() && state.currentUrl.isEmpty() && state.pageError == null
 
@@ -1382,15 +1478,7 @@ private fun BrowserPageScreen(
     // holds the state. Any write in this process refreshes the tile.
     LaunchedEffect(viewModel) {
         val appContext = context.applicationContext
-        viewModel.installBookmarks(
-            object : BookmarkStore {
-                override fun isBookmarked(url: String) = BookmarksSaving.isBookmarked(appContext, url)
-                override suspend fun save(url: String, title: String) =
-                    BookmarksSaving.save(appContext, url, title)
-                override suspend fun remove(url: String) = BookmarksSaving.remove(appContext, url)
-                override suspend fun refresh() = BookmarksSaving.refresh(appContext)
-            },
-        )
+        viewModel.installBookmarks(liveBookmarkStore(appContext))
         BookmarksSaving.changes.collect { viewModel.refreshBookmarkState() }
     }
 
@@ -2447,6 +2535,7 @@ private fun BrowserPageScreen(
                         },
                         // A page that failed to load has nothing worth pinning.
                         canPin = signedIn && allSpaces.isNotEmpty() && state.pageError == null,
+                        pinAvailable = signedIn && allSpaces.isNotEmpty(),
                         onBack = { webView?.goBack() },
                         onForward = { webView?.goForward() },
                         onReload = { reloadPage() },
@@ -2656,6 +2745,9 @@ private fun BrowserPageScreen(
             )
         }
     }
+
+    // The page's title, where it goes, and one check to save or move it.
+    BrowserBookmarkSheetHost(viewModel)
 
     sendTarget?.let { target ->
         SendToDeviceSheet(

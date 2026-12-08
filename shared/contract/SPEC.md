@@ -737,7 +737,9 @@ a reserved id never renders inside another folder even when its `parentid` names
    on these unlisted edges too.
 2. A kept record whose `parentid` does not resolve to a kept folder is an **orphan**.
    Orphans are appended to the end of `unfiled`, after all its other children, in the
-   same `dateAdded`/`id` order.
+   same `dateAdded`/`id` order. An appended orphan is display-only: it has no child
+   edge a move may rewrite, so a move that names it as its `placement` sibling is
+   refused (rule 10).
 3. When the collection holds no kept `unfiled` folder but has orphans, the tree gets a
    synthetic `unfiled` root: id `unfiled`, display title "Other Bookmarks", holding the
    orphans in rule 2's order (`bookmarks-tree`: `orphan-synthetic-unfiled`). It is
@@ -874,6 +876,96 @@ this client's own POST already carried.
       with no request, typically discovered after a 412.
 8. **Touch nothing else.** No other folder, root or bookmark is modified and no record
    outside the edit is included in the POST.
+9. **Add into a folder.** An add MAY name a target folder (`parentid` in the action).
+   Absent, or equal to `mobile`, it is rule 3 unchanged. Any other value MUST name a
+   kept `folder` that is not `places`; a missing or tombstoned id is `notFound` and any
+   other kind, or `places`, is `invalidTarget`, both with no request. The POST then
+   carries the new bookmark with `parentid` set to that folder and `parentName` set to
+   the folder's **parent name** (below), followed by that folder rewritten with the id
+   appended to `children`; every other field is unchanged
+   (`bookmarks-write-add-folder`). The duplicate-`bmkUri` no-op of rule 3 applies
+   unchanged. Rule 4's recovery applies with the named folder in place of `mobile`:
+   the previous POST's requested ids are the new id and that folder, a kept folder
+   that does not list the id is sent alone with the id appended, and a folder that is
+   no longer a kept folder reports `notFound` with no request (only `mobile` is ever
+   created fresh).
+
+   The **parent name** of a folder is its id for a root (`toolbar`, `menu`, `mobile`,
+   `unfiled`) and its `title` otherwise.
+10. **Move.** A move (`{type: "move", id, parentid, placement?, from?}`) puts a kept
+    record into a kept folder next to the sibling the page showed. The target MUST NOT
+    be reserved and MUST be a kept `bookmark`, `separator` or `folder`; the destination
+    MUST be a kept `folder` other than `places` and other than the target. Moving a
+    folder into itself or into one of its descendants is refused. The descendant edges
+    of the fresh read are **both** kinds of child edge the tree shows (§7.6 tree rule
+    1): the kept ids a folder's `children` lists **and** the kept records whose
+    `parentid` names the folder. A partial move by another client can leave the second
+    kind without the first — a folder whose `parentid` names a folder that does not
+    list it — and that edge alone makes the destination a descendant, so it refuses
+    the move just the same (`bookmarks-write-move/descendant-parentid-only`). Each id
+    is visited once.
+    A missing target or destination is `notFound`; every other refusal is
+    `invalidTarget`; neither sends a request. Otherwise the POST carries, in this
+    order and only when the record changes:
+    - the target rewritten with `parentid` set to the destination and `parentName` set
+      to the destination's parent name (rule 9), when its `parentid` differs. When
+      the target is a folder whose own `children` lists its own id, that self-edge is
+      removed in the **same** record as the parent change — never a second record
+      under the same id, which would overwrite the first one by id — and a target
+      whose `parentid` already matches but whose `children` lists itself is sent
+      alone with the self-edge removed (`bookmarks-write-move/self-listed-folder`);
+    - each **source folder**, rewritten with the id removed from `children`. The
+      target is never rewritten again among the source folders (its own rewrite is
+      the record above). The source folders are, in this order and each at most once, excluding the
+      destination: the kept folder named by the target's current `parentid`; the kept
+      folder named by the action's `from` (the parent the client saw when it planned
+      the move); and every other kept folder whose `children` still lists the id, in
+      ascending id order. A folder is rewritten only when its `children` lists the id;
+    - the destination, rewritten with the id at the action's `placement` among its
+      **visible** children, when that changes its `children`. `placement` is
+      `{end: true}`, `{start: true}`, `{before: id}` or `{after: id}`; absent means
+      the end. `start` is the destination's first visible slot itself: the id is
+      inserted at index 0 of that order, so it stays first when the fresh read's
+      first child differs from the page's, and an initially empty folder holds it
+      as its only child (`bookmarks-write-move/start-reordered`,
+      `bookmarks-write-move/start-empty-folder`). It is what a drop just under an
+      open folder sends: the slot is a relation of its own, never the page's
+      current first child, which may be gone or an appended orphan the planner
+      refuses.
+      The visible children are the kept ids its `children` lists, then the kept records that only
+      name it through `parentid`, by `dateAdded` then `id` — the tree's own order
+      (§7.6 tree rule 1). They are resolved with the moved id out of them: `before`
+      inserts at that sibling's position and `after` one past it. A sibling that is
+      not among them — deleted, or moved out of the folder, since the page was drawn —
+      falls back to the end. The one exception is an anchor the tree only appends
+      under `unfiled` as an orphan (tree rule 2): it owns no child edge a move may
+      rewrite, so placing next to it is `invalidTarget` rather than a silent move to
+      the end, and the page refuses that drop
+      (`bookmarks-write-move/anchor-appended-orphan-refused`), while ordinary
+      parentid-only sibling reorders keep working
+      (`bookmarks-write-move/visible-order-unlisted-middle`). The rewritten `children`
+      is that visible order with the
+      id inserted, so a reorder of a folder whose stored `children` is partial (some
+      displayed children only have `parentid`) still lands where the page shows it
+      (`bookmarks-write-move/visible-order-unlisted-end`,
+      `bookmarks-write-move/visible-order-unlisted-middle`). Because the action names
+      a relation and not a position, a fresh read whose order changed under the page
+      still keeps the user's choice: a drop after `C` on a page of `[A,B,C]` that
+      reads `[D,A,B,C]` writes `[D,B,C,A]`, not `[D,B,A,C]`
+      (`bookmarks-write-move/anchor-order-changed`), and an anchor that is no longer a
+      visible child of the destination appends
+      (`bookmarks-write-move/anchor-missing-falls-back-to-end`). Ids the destination's
+      `children` holds that are not visible (no kept record, or a reserved id) keep an
+      entry after the visible ones.
+
+    Every other field of every rewritten record is unchanged. A move whose records
+    would all stay unchanged sends nothing and still reports `moved`. Re-planning
+    after a 412 or a partial 200 (rule 1) is the same computation against the fresh
+    read. Because the source folders come from the fresh read and not only from
+    `from`, a retry after the target and destination were stored still repairs a
+    source folder that kept listing the id, even one `from` never named: the page's
+    `from` is the parent the user saw, which need not be the parent the first POST
+    rewrote (`bookmarks-write-move`, `bookmarks-write-move/retry-stale-from`).
 
 **Fixtures.** `shared/contract/fixtures/bookmarks/` holds cleartext wire-level
 vectors; they are not platform models.
@@ -895,11 +987,13 @@ vectors; they are not platform models.
   collection has orphans but no kept `unfiled` record.
 - `bookmarks-write-*` are `input.collection` (the records as read),
   `input.metaGlobal` (the parsed meta/global payload, or `null`) and `input.action`
-  (`{type: "add", id, bmkUri, title, dateAdded}` for add, `{type: "rename", id,
-  title}` for rename, `{type: "delete", id, expectedBmkUri?}` for delete;
-  `expectedBmkUri` is the optional expected URL of rule 6). `expect.post` is the
+  (`{type: "add", id, bmkUri, title, dateAdded, parentid?}` for add, `{type: "rename",
+  id, title}` for rename, `{type: "delete", id, expectedBmkUri?}` for delete,
+  `{type: "move", id, parentid, placement?, from?}` for move, where `placement` is
+  `{end: true}`, `{start: true}`, `{before: id}` or `{after: id}`; `expectedBmkUri` is the
+  optional expected URL of rule 6 and `parentid` on an add the folder of rule 9). `expect.post` is the
   records of the single POST in order, or `null` when nothing is sent, and
-  `expect.outcome` is one of `saved`, `alreadySaved`, `renamed`, `deleted`, `changed`,
+  `expect.outcome` is one of `saved`, `alreadySaved`, `renamed`, `deleted`, `moved`, `changed`,
   `restored`, `notFound`, `mobileOccupied`, `invalidTarget`, `readOnly`. The action
   carries `id` and `dateAdded` explicitly in place of the random id and clock, so
   tests are deterministic.
@@ -931,6 +1025,26 @@ vectors; they are not platform models.
   `restored`, nothing sent) and `restored-url-changed` (the same with a differing
   `expectedBmkUri` → `changed`). `bookmarks-write-delete-parent-unlisted` is the
   delete whose `parentid` folder does not list the id: a tombstone-only POST.
+- **Third-round additions.** `bookmarks-write-move` gains
+  `descendant-parentid-only` (the destination is a child of the target only through
+  its `parentid`; the move is `invalidTarget` with no request),
+  `visible-order-unlisted-end` and `visible-order-unlisted-middle` (a reorder inside
+  a folder whose `children` omits displayed children; the POST writes the visible
+  order with the id next to the chosen sibling) and `retry-stale-from` (a partial 200
+  where `from` names `toolbar` but the first POST rewrote `f-work`; the retry repairs
+  `f-work` from the fresh read).
+- **Fourth-round addition.** Rule 10's move action names a `placement` (a sibling
+  relation) instead of an `index` (a position). `bookmarks-write-move` gains
+  `anchor-order-changed` (the page showed `[A,B,C]` and the user dropped `A` after
+  `C`; the fresh read is `[D,A,B,C]`, and the POST writes `[D,B,C,A]`) and
+  `anchor-missing-falls-back-to-end` (the anchor is no longer a visible child of the
+  destination, so the id is appended).
+- **Fifth-round addition.** `placement` also accepts `{start: true}`, the
+  destination's first visible slot resolved against the fresh read (a drop just
+  under an open folder sends it instead of naming the page's first child).
+  `bookmarks-write-move` gains `start-reordered` (the page showed the folder as
+  `[B,C]`, the fresh read is `[C,B]`, and the POST writes `[A,C,B]`) and
+  `start-empty-folder` (an initially empty destination receives the id at index 0).
 
 ---
 
@@ -999,6 +1113,20 @@ fixtures, but fixtures do not pin them and future work SHOULD remove them:
 
 ## 11. Changelog
 
+- **2026-12-08 — Bookmark moves name a sibling relation.** §7.6 rule 10's move
+  action sends a `placement` (`{end: true}`, `{before: id}` or `{after: id}`)
+  instead of an `index`, resolved against the fresh read's visible children. The
+  user's chosen relation therefore survives an order change on the server between
+  the page read and the write, and an anchor that is no longer a visible child of
+  the destination falls back to the end. Added fixture cases `anchor-order-changed`
+  and `anchor-missing-falls-back-to-end`; every existing `bookmarks-write-move`
+  case keeps its expected POST. Contract-Version stays 1: the wire format is
+  unchanged and only the planner's input is described differently.
+- **2026-12-07 — Bookmark folders and moves.** §7.6 rules 9 and 10: an add may name
+  a kept folder other than `mobile` (`bookmarks-write-add-folder`), and a move
+  re-parents or reorders a kept bookmark, separator or folder with one POST of the
+  target, its source folders and the destination (`bookmarks-write-move`). Folder
+  `parentName` is the root id or the folder title.
 - **2026-12-07 — Bookmarks second round.** §7.6 now pins the remaining edge cases:
   `dateAdded` decodes identically everywhere (finite signed-64-bit numbers truncated
   toward zero; non-numbers, booleans, NaN, ±infinity and out-of-range values decode

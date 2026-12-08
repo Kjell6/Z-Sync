@@ -176,13 +176,6 @@ internal fun SettingsEssentialsBody(
                         )
                     }
                 }
-                Footnote(
-                    when {
-                        !signedIn -> stringResource(R.string.essentials_source_footer_signed_out)
-                        source == SearchEssentialsSource.CUSTOM -> stringResource(R.string.essentials_source_footer_custom)
-                        else -> stringResource(R.string.essentials_source_footer_zen, stringResource(R.string.app_name))
-                    },
-                )
                 Footnote(stringResource(R.string.zen_disclaimer))
             }
         }

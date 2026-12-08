@@ -622,14 +622,12 @@ struct SettingsSheet: View {
 
     // MARK: Footer
 
-    /// The version, the author and the not-affiliated line, small and
-    /// centred under the last group.
+    /// The version and the author, small and centred under the last group.
     /// The open-source attributions live on the Licenses page.
     private var footer: some View {
         VStack(spacing: 1) {
             Text(appVersionString)
             Text("settings.footer.credit")
-            Text("home.disclaimer")
         }
         .zenFont(12, design: .rounded)
         .foregroundStyle(Palette.ink(scheme).opacity(0.4))
@@ -782,7 +780,6 @@ private struct EssentialsSettingsPage: View {
                 SettingsSection(title: "essentials.source", scheme: scheme) {
                     VStack(alignment: .leading, spacing: 8) {
                         sourceCard
-                        footnote(sourceFooter)
                         footnote("zen.disclaimer")
                     }
                 }
@@ -933,11 +930,6 @@ private struct EssentialsSettingsPage: View {
                 SettingsMenuValue(text: title, scheme: scheme)
             }
         }
-    }
-
-    private var sourceFooter: LocalizedStringKey {
-        if !isSignedIn { return "essentials.source.footer_signed_out" }
-        return source == .custom ? "essentials.source.footer_custom" : "essentials.source.footer_zen \(AppBrand.name)"
     }
 
     private func footnote(_ text: LocalizedStringKey) -> some View {
@@ -1439,10 +1431,6 @@ private struct BookmarksSettingsPage: View {
                 }
                 .groupedCard(scheme)
 
-                if !isSignedIn {
-                    note("bookmarks.zen_signed_out")
-                }
-                note("bookmarks.sources_footer")
                 note("zen.disclaimer")
             }
         }

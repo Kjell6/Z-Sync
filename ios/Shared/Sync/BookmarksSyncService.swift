@@ -198,6 +198,15 @@ enum BookmarksSyncService {
     /// a newer state, and it must still publish. A genuinely older snapshot
     /// that finishes late loses on its version. `readID` only breaks ties —
     /// the same version, or a publisher that knows no version (a demo edit).
+    /// The collection version a read observed, for cache ordering only. The
+    /// missing-timestamp sentinel `"0"` (an absent collection, HTTP 404) is
+    /// no version: ordering it as 0 would keep a tree whose bookmarks were
+    /// all deleted. Conditional writes keep sending the raw sentinel.
+    static func cacheVersion(_ lastModified: String?) -> Double? {
+        guard let value = lastModified.flatMap({ Double($0) }), value > 0 else { return nil }
+        return value
+    }
+
     static func supersedesCache(
         version: Double?,
         readID: Int,
@@ -244,7 +253,7 @@ enum BookmarksSyncService {
             readSequence += 1
             read = readSequence
         }
-        let observed = version.flatMap { Double($0) }
+        let observed = cacheVersion(version)
         guard supersedesCache(
             version: observed,
             readID: read,

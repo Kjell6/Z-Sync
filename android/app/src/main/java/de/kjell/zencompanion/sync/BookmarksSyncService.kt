@@ -100,7 +100,7 @@ object BookmarksSyncService {
                 beforeCachePublish?.invoke()
                 // The version the read observed decides which overlapping read
                 // owns the cache (see `supersedesCache`).
-                cache(context, tree, generation, account, readId, read.lastModified?.toDoubleOrNull())
+                cache(context, tree, generation, account, readId, cacheVersion(read.lastModified))
                 afterCachePublish?.invoke()
             }
             tree
@@ -466,6 +466,15 @@ object BookmarksSyncService {
      * older snapshot that finishes late loses on its version. [readId] only
      * breaks ties — the same version, or a publisher that knows no version.
      */
+    /**
+     * The collection version a read observed, for cache ordering only. The
+     * missing-timestamp sentinel `"0"` (an absent collection, HTTP 404) is no
+     * version: ordering it as 0 would keep a tree whose bookmarks were all
+     * deleted. Conditional writes keep sending the raw sentinel.
+     */
+    internal fun cacheVersion(lastModified: String?): Double? =
+        lastModified?.toDoubleOrNull()?.takeIf { it > 0 }
+
     internal fun supersedesCache(
         version: Double?,
         readId: Long,

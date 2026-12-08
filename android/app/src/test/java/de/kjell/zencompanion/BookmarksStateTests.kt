@@ -820,6 +820,95 @@ class BookmarksStateTests {
     }
 
     /**
+     * The undo of a failed move waits while another move is still in flight:
+     * both rows left from index 0, and undoing the first alone (its recovery
+     * read and a refresh both fail) would bring them back swapped once the
+     * second fails too.
+     */
+    @Test
+    fun failedMovesWaitForMovesStillInFlightBeforeUndoing() = runBlocking {
+        val server = BookmarkSyncTestServer(testAccountKb, testStorageKeys())
+        server.metaGlobal = writableMeta()
+        server.acceptsWrites = true
+        server.records = zenThreeBookmarkRecords()
+        previousAuth = AccountStore.authTransport
+        previousSync = AccountStore.syncTransport
+        signInForTests(context, server)
+
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val state = BookmarksState(context, scope, BookmarksSource.ZEN, Dispatchers.IO)
+        val firstPlanning = CountDownLatch(1)
+        val releaseFirstPlanning = CountDownLatch(1)
+        val secondPlanning = CountDownLatch(1)
+        val releaseSecondPlanning = CountDownLatch(1)
+        val reads = AtomicInteger(0)
+        try {
+            state.start()
+            state.refresh()
+            awaitUntil("the tree") { state.state.value.tree.isNotEmpty() }
+            state.toggleExpanded("toolbar")
+            state.toggleExpanded("folder-a")
+
+            // A confirmed move first, so the cache stays behind and only the
+            // failed moves' undos can put rows back.
+            val confirmed = CountDownLatch(1)
+            state.onZenWriteConfirmed = { confirmed.countDown() }
+            state.move(state.state.value.rows.first { it.id == "b-3" }, "folder-b")
+            assertTrue("the confirmed move was never recorded", confirmed.await(5, TimeUnit.SECONDS))
+
+            server.failBookmarkReads = true
+            server.beforeBookmarkRead = {
+                when (reads.incrementAndGet()) {
+                    1 -> {
+                        firstPlanning.countDown()
+                        releaseFirstPlanning.await(5, TimeUnit.SECONDS)
+                    }
+                    2 -> {
+                        secondPlanning.countDown()
+                        releaseSecondPlanning.await(5, TimeUnit.SECONDS)
+                    }
+                }
+            }
+
+            state.move(state.state.value.rows.first { it.id == "b-1" }, "folder-b")
+            assertTrue("the first write's read never started", firstPlanning.await(5, TimeUnit.SECONDS))
+            val secondRow = state.state.value.rows.first { it.id == "b-2" }
+            assertEquals(0, secondRow.indexInParent)
+            state.move(secondRow, "folder-b")
+            assertTrue("the second write's read never started", secondPlanning.await(5, TimeUnit.SECONDS))
+
+            // The first move fails, then its recovery read, then a refresh.
+            releaseFirstPlanning.countDown()
+            awaitUntil("the first recovery read") { reads.get() >= 3 }
+            state.refresh()
+            awaitUntil("the refresh fails") {
+                reads.get() >= 4 && !state.state.value.loading
+            }
+            assertEquals(
+                "the undo waits for the move still in flight",
+                "folder-b",
+                BookmarksModel.parentOf(state.state.value.tree, "b-1"),
+            )
+
+            // The second move fails too: both come back in their old order.
+            releaseSecondPlanning.countDown()
+            awaitUntil("both failed moves are undone") {
+                BookmarksModel.parentOf(state.state.value.tree, "b-1") == "folder-a" &&
+                    BookmarksModel.parentOf(state.state.value.tree, "b-2") == "folder-a"
+            }
+            assertEquals(
+                listOf("b-1", "b-2"),
+                BookmarksModel.node(state.state.value.tree, "folder-a")?.children?.map { it.id },
+            )
+        } finally {
+            releaseFirstPlanning.countDown()
+            releaseSecondPlanning.countDown()
+            server.beforeBookmarkRead = null
+            scope.cancel()
+        }
+    }
+
+    /**
      * F52: a recovery read that began before a confirmed move must not publish
      * its older tree over that placement. The cache counts as caught up only
      * for a read that saw the write.

@@ -1000,9 +1000,10 @@ vectors; they are not platform models.
   empty root hidden); `reserved-child-ids` pins that listed and unlisted reserved ids
   are skipped on child edges while the roots stay top level; and
   `orphan-synthetic-unfiled` pins the display-only `unfiled` root created when the
-  collection has orphans but no kept `unfiled` record, with `expect.synthetic` listing
-  the top-level ids that must carry the synthetic marker (every other top-level node
-  must not).
+  collection has orphans but no kept `unfiled` record. `orphan-synthetic-unfiled-marked`
+  is the same input with `expect.synthetic` listing the top-level ids that must carry
+  the synthetic marker (every other top-level node must not). A case without
+  `expect.synthetic` makes no claim about the marker.
 - `bookmarks-write-*` are `input.collection` (the records as read),
   `input.metaGlobal` (the parsed meta/global payload, or `null`) and `input.action`
   (`{type: "add", id, bmkUri, title, dateAdded, parentid?}` for add, `{type: "rename",
@@ -1134,8 +1135,10 @@ fixtures, but fixtures do not pin them and future work SHOULD remove them:
 - **2026-12-08 — A synthetic `unfiled` root is never a destination; "alone" is the
   target record.** §7.6 tree rule 3 now requires the display-only `unfiled` root to
   carry a synthetic marker in the tree model and to be hidden from destination
-  pickers; the `bookmarks-tree` case `orphan-synthetic-unfiled` pins it with
-  `expect.synthetic`. Rule 10's target bullet says the target is rewritten exactly
+  pickers; the new `bookmarks-tree` case `orphan-synthetic-unfiled-marked` pins it
+  with `expect.synthetic` (the published `orphan-synthetic-unfiled` keeps its
+  expectation, and a case without `expect.synthetic` makes no claim about the
+  marker). Rule 10's target bullet says the target is rewritten exactly
   once, and that "sent alone" describes that record and never the whole POST (a
   reorder still carries the destination). Added fixture case
   `bookmarks-write-move/self-listed-in-destination` for a self-listed folder whose

@@ -114,6 +114,14 @@ internal class BookmarksState(
     /** Numbers the optimistic Zen moves: [FailedMove.order] counts, nothing else. */
     private var moveOrder = 0L
 
+    /**
+     * Zen moves whose write has not answered yet. Pending undos wait for the
+     * last of them: an undo of the same parent split into two batches would
+     * reinsert same-index siblings in the wrong order, and the sort only
+     * orders entries undone together.
+     */
+    private var zenMovesInFlight = 0
+
     /** The page is the one on screen; only then does a change read the network. */
     private var active = false
 
@@ -368,9 +376,22 @@ internal class BookmarksState(
         origin: FailedMove? = null,
         block: suspend () -> Unit,
     ) {
+        if (origin != null) zenMovesInFlight++
         scope.launch {
             try {
-                block()
+                try {
+                    block()
+                } finally {
+                    if (origin != null) zenMovesInFlight--
+                }
+                if (origin != null) {
+                    // This row is where the server now has it: an older failed
+                    // move of the same row must not put it back. Other rows'
+                    // undos waited for this write; with none left in flight
+                    // they run now (a later fresh read replaces them anyway).
+                    failedMoves.removeAll { it.id == origin.id }
+                    revertFailedMoves()
+                }
                 // The write service does not update the cached tree: a reload
                 // from it would undo the confirmed placement on a page that
                 // went inactive. Keep what is on screen until a fresh read.
@@ -454,7 +475,9 @@ internal class BookmarksState(
      * confirmed move already there, keeps its place.
      */
     private fun revertFailedMoves() {
-        if (failedMoves.isEmpty()) return
+        // A move still in flight settles with its own read: the undo waits
+        // for it, so every pending entry is undone in one ordered batch.
+        if (failedMoves.isEmpty() || zenMovesInFlight > 0) return
         var tree = _state.value.tree
         // Newest applied move first: a later move recorded its origin index in
         // a tree the earlier moves were already out of, so undoing them in

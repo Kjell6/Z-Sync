@@ -283,6 +283,24 @@ class BookmarksSyncCacheTests {
     }
 
     /**
+     * An absent collection (HTTP 404) reports the timestamp sentinel "0". It is
+     * no version: a later read that finds every bookmark deleted must still
+     * replace a cache stored at a real version.
+     */
+    @Test
+    fun theMissingTimestampSentinelDoesNotRankAsVersionZero() {
+        assertEquals(null, BookmarksSyncService.cacheVersion("0"))
+        assertEquals(null, BookmarksSyncService.cacheVersion(null))
+        assertEquals(100.5, BookmarksSyncService.cacheVersion("100.50")!!, 0.0)
+        assertTrue(
+            "an unknown version falls back to the later read id",
+            BookmarksSyncService.supersedesCache(
+                BookmarksSyncService.cacheVersion("0"), readId = 2, cachedVersion = 100.0, cachedReadId = 1,
+            ),
+        )
+    }
+
+    /**
      * The watermark advances only after the snapshot is really stored: a read
      * whose cache write fails must not block an older read that succeeds
      * afterwards, or a recovered disk leaves the cache stale or absent.

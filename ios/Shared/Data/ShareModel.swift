@@ -547,12 +547,17 @@ final class ShareModel {
                        !Self.isAvailable(selected, in: [.zen: fresh]) {
                         self.bookmarkDestination = nil
                     }
-                } else {
+                } else if ![.bookmarkSaving, .saved, .failed].contains(self.phase) {
                     // The remembered place may only be known now (a Zen folder
                     // with no cache before the read): resolve the automatic
-                    // destination again, never a place picked meanwhile.
-                    self.bookmarkDestination = self.session.defaultBookmarkDestination()
-                        ?? self.bookmarkDestination
+                    // destination again, never a place picked meanwhile, and
+                    // never once Save started (the place shown is the one
+                    // written). The default comes from the cache, whose write
+                    // may have failed: it must exist in the fresh tree too.
+                    let resolved = self.session.defaultBookmarkDestination() ?? self.bookmarkDestination
+                    self.bookmarkDestination = resolved.flatMap {
+                        $0.source != .zen || Self.isAvailable($0, in: [.zen: fresh]) ? $0 : nil
+                    }
                 }
             }
         }

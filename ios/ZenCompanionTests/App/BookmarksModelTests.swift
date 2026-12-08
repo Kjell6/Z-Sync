@@ -494,6 +494,81 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertNotNil(model.error)
     }
 
+    /// A refresh that fails while another move is still in flight must not
+    /// undo the earlier failed move alone: both rows left `mobile` from index
+    /// 0, and undoing them in two batches would bring them back swapped.
+    func testAFailedRefreshWaitsForMovesStillInFlightBeforeUndoing() async {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen)
+        await model.load()
+
+        zen.moveError = URLError(.notConnectedToInternet)
+        zen.fetchError = URLError(.notConnectedToInternet)
+        zen.blocksMoves = true
+        zen.blocksFetches = true
+        let base = zen.fetches
+
+        let first = Task { await model.move(id: "b-m1", toParent: "f-work") }
+        await zen.waitUntilMoveStarted("b-m1")
+        let second = Task { await model.move(id: "b-m2", toParent: "f-work") }
+        await zen.waitUntilMoveStarted("b-m2")
+
+        // m1 fails; a pull to refresh supersedes its recovery read and fails.
+        zen.releaseMove("b-m1")
+        await zen.waitUntilFetchStarted(base + 1)
+        let refreshing = Task { await model.refresh() }
+        await zen.waitUntilFetchStarted(base + 2)
+        zen.releaseFetch()
+        zen.releaseFetch()
+        await refreshing.value
+        await first.value
+
+        // m2 fails too, and so does its recovery read.
+        zen.releaseMove("b-m2")
+        await zen.waitUntilFetchStarted(base + 3)
+        zen.blocksFetches = false
+        zen.releaseAllFetches()
+        await second.value
+
+        XCTAssertEqual(
+            model.tree.compactMap { $0.node(withID: "mobile") }.first?.children.map(\.id),
+            ["b-m1", "b-m2"],
+            "the original sibling order comes back"
+        )
+    }
+
+    /// A confirmed move of a row replaces an older failed move of that row:
+    /// a later failing read must not put the row back where it once was.
+    func testAConfirmedMoveDropsTheOlderUndoOfTheSameRow() async {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen)
+        await model.load()
+
+        zen.moveError = URLError(.notConnectedToInternet)
+        zen.fetchError = URLError(.notConnectedToInternet)
+        zen.blocksMoves = true
+        zen.blocksFetches = true
+        let base = zen.fetches
+
+        let first = Task { await model.move(id: "b-m1", toParent: "f-work") }
+        await zen.waitUntilMoveStarted("b-m1")
+        let second = Task { await model.move(id: "b-m1", toParent: "f-work", index: 0) }
+        // m1's first move fails; its recovery read parks.
+        zen.releaseMove("b-m1")
+        await zen.waitUntilFetchStarted(base + 1)
+        // The second move of the same row is confirmed; its read fails.
+        zen.moveError = nil
+        while zen.moves.count < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        zen.releaseMove("b-m1")
+        await zen.waitUntilFetchStarted(base + 2)
+        zen.blocksFetches = false
+        zen.releaseAllFetches()
+        await first.value
+        await second.value
+
+        XCTAssertEqual(model.tree.location(of: "b-m1")?.parent, "f-work", "the confirmed placement stays")
+    }
+
     /// Saving from the mini-browser must not fetch the whole Zen collection
     /// while the page is not on screen; the fetch waits for it.
     func testAZenWriteWhileThePageIsClosedDoesNotReadTheCollection() async {
@@ -583,6 +658,11 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
     var blocksFetches = false
     private(set) var fetches = 0
     private var fetchWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The stub runs off the main actor: a release can come before the read
+    /// or move it is meant for has parked. It is kept as a credit then.
+    private let gate = NSLock()
+    private var fetchCredits = 0
+    private var moveCredits: [String: Int] = [:]
 
     init(cached: [ZenCompanion.BookmarkNode]? = nil, result: Result<[ZenCompanion.BookmarkNode], Error> = .success([])) {
         self.cached = cached
@@ -591,11 +671,23 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
 
     func cachedTree() -> [ZenCompanion.BookmarkNode]? { cached }
     func fetchTree() async throws -> [ZenCompanion.BookmarkNode] {
-        fetches += 1
         if blocksFetches {
             await withCheckedContinuation { continuation in
-                fetchWaiters.append(continuation)
+                gate.lock()
+                fetches += 1
+                if fetchCredits > 0 {
+                    fetchCredits -= 1
+                    gate.unlock()
+                    continuation.resume()
+                } else {
+                    fetchWaiters.append(continuation)
+                    gate.unlock()
+                }
             }
+        } else {
+            gate.lock()
+            fetches += 1
+            gate.unlock()
         }
         if let fetchError { throw fetchError }
         return try result.get()
@@ -603,14 +695,23 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
     func rename(id: String, title: String) async throws {}
     func delete(id: String) async throws {}
     func move(id: String, parentid: String, placement: ZenCompanion.BookmarkMovePlacement, from: String?) async throws {
+        gate.lock()
         moves.append(Move(id: id, parentid: parentid, placement: placement, from: from))
-        for waiter in startWaiters where waiter.id == id {
-            waiter.continuation.resume()
-        }
+        let started = startWaiters.filter { $0.id == id }
         startWaiters.removeAll { $0.id == id }
+        gate.unlock()
+        for waiter in started { waiter.continuation.resume() }
         if blocksMoves {
             await withCheckedContinuation { continuation in
-                moveWaiters.append((id, continuation))
+                gate.lock()
+                if let credit = moveCredits[id], credit > 0 {
+                    moveCredits[id] = credit - 1
+                    gate.unlock()
+                    continuation.resume()
+                } else {
+                    moveWaiters.append((id, continuation))
+                    gate.unlock()
+                }
             }
         }
         if let moveError { throw moveError }
@@ -618,15 +719,27 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
 
     /// Waits until `move` for `id` has started and is awaiting its answer.
     func waitUntilMoveStarted(_ id: String) async {
-        guard !moves.contains(where: { $0.id == id }) else { return }
         await withCheckedContinuation { continuation in
-            startWaiters.append((id, continuation))
+            gate.lock()
+            if moves.contains(where: { $0.id == id }) {
+                gate.unlock()
+                continuation.resume()
+            } else {
+                startWaiters.append((id, continuation))
+                gate.unlock()
+            }
         }
     }
 
     func releaseMove(_ id: String) {
-        guard let index = moveWaiters.firstIndex(where: { $0.id == id }) else { return }
+        gate.lock()
+        guard let index = moveWaiters.firstIndex(where: { $0.id == id }) else {
+            moveCredits[id, default: 0] += 1
+            gate.unlock()
+            return
+        }
         let waiter = moveWaiters.remove(at: index)
+        gate.unlock()
         waiter.continuation.resume()
     }
 
@@ -639,14 +752,24 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
 
     /// Lets the oldest parked fetch answer (with its error, if any).
     func releaseFetch() {
-        guard !fetchWaiters.isEmpty else { return }
+        gate.lock()
+        guard !fetchWaiters.isEmpty else {
+            fetchCredits += 1
+            gate.unlock()
+            return
+        }
         let waiter = fetchWaiters.removeFirst()
+        gate.unlock()
         waiter.resume()
     }
 
-    /// Lets every parked fetch answer.
+    /// Lets every parked fetch answer (later ones too: the gate is open).
     func releaseAllFetches() {
-        while !fetchWaiters.isEmpty { releaseFetch() }
+        gate.lock()
+        let waiters = fetchWaiters
+        fetchWaiters.removeAll()
+        gate.unlock()
+        for waiter in waiters { waiter.resume() }
     }
 }
 

@@ -76,8 +76,10 @@ final class ZenBookmarksContractTests: XCTestCase {
             let tree = ZenBookmarksTree.build(records)
             assertNodes(tree, top, path: "bookmarks-tree/\(name)")
             // The synthetic marker is part of the tree model, not of the wire:
-            // `expect.synthetic` lists the top-level ids that carry it.
-            let synthetic = Set(expect["synthetic"] as? [String] ?? [])
+            // `expect.synthetic` lists the top-level ids that carry it. A case
+            // published without it says nothing about the marker.
+            guard let listed = expect["synthetic"] as? [String] else { continue }
+            let synthetic = Set(listed)
             for node in tree {
                 XCTAssertEqual(
                     node.isSynthetic,
@@ -1056,6 +1058,21 @@ final class BookmarkCachePublicationTests: XCTestCase {
             "Restarted",
             "a genuinely older snapshot must not replace a newer one"
         )
+    }
+
+    /// An absent collection (HTTP 404) reports the timestamp sentinel "0". It
+    /// is no version: a later read that finds every bookmark deleted must still
+    /// replace a cache stored at a real version.
+    func testTheMissingTimestampSentinelDoesNotRankAsVersionZero() {
+        let generation = AccountStore.currentGeneration
+        BookmarksSyncService.publish(
+            cachedTree(title: "Before"), generation: generation, readID: 1, version: "100.00"
+        )
+        BookmarksSyncService.publish([], generation: generation, readID: 2, version: "0")
+        XCTAssertEqual(BookmarksSyncService.cachedTree(), [], "the empty collection must replace the cache")
+        XCTAssertNil(BookmarksSyncService.cacheVersion("0"))
+        XCTAssertNil(BookmarksSyncService.cacheVersion(nil))
+        XCTAssertEqual(BookmarksSyncService.cacheVersion("100.50"), 100.5)
     }
 
     /// The watermark advances only after the snapshot is really stored: a read

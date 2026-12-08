@@ -106,6 +106,11 @@ final class BookmarksModel {
     private var pendingReverts: [(id: String, origin: (parent: String?, index: Int), order: Int)] = []
     /// Numbers the optimistic Zen moves: only [pendingReverts] order uses it.
     private var moveOrder = 0
+    /// Zen moves whose write has not answered yet. Pending undos wait for the
+    /// last of them: an undo of the same parent split into two batches would
+    /// reinsert same-index siblings in the wrong order, and the sort only
+    /// orders entries undone together.
+    private var zenMovesInFlight = 0
 
     private(set) var tree: [BookmarkNode] = []
     /// Open folders. Kept while the app runs; a folder that disappears just
@@ -397,14 +402,20 @@ final class BookmarksModel {
         case .zen:
             guard let parent else { return }
             let session = sessionToken
+            zenMovesInFlight += 1
             do {
                 try await zen.move(id: id, parentid: parent, placement: placement, from: from)
+                zenMovesInFlight -= 1
                 // Signing out meanwhile: the page is gone and the departed
                 // account's tree must not be published by this completion.
                 guard session == sessionToken else { return }
+                // This row is where the server now has it: an older failed
+                // move of the same row must not put it back.
+                pendingReverts.removeAll { $0.id == id }
                 BookmarksSaving.notifyChanged()
                 await refreshZen()
             } catch {
+                zenMovesInFlight -= 1
                 guard session == sessionToken else { return }
                 // A failed write may still have landed in part on the other
                 // devices, and another move may have run meanwhile: a whole
@@ -467,7 +478,9 @@ final class BookmarksModel {
     /// order would reverse same-index siblings ([b-m1, b-m2] would come back
     /// as [b-m2, b-m1]).
     private func applyPendingReverts() {
-        guard !pendingReverts.isEmpty else { return }
+        // A move still in flight settles with its own read: the undo waits
+        // for it, so every pending entry is undone in one ordered batch.
+        guard !pendingReverts.isEmpty, zenMovesInFlight == 0 else { return }
         var reverted = tree
         for pending in pendingReverts.sorted(by: { $0.order > $1.order }) {
             guard let parent = pending.origin.parent,

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -944,49 +946,50 @@ private fun PhoneSilhouette(standard: Boolean, selected: Boolean) {
     }
 }
 
-/** The tab switcher's two arrangements, drawn small inside the choice. */
+/**
+ * The tab switcher's two arrangements inside a phone outline, as the Controls
+ * silhouettes: the app switcher's cards tucked behind the front one, or the
+ * grid's three rows of two tiles.
+ */
 @Composable
 private fun TabLayoutPreview(layout: TabLayout, selected: Boolean) {
-    val zen = LocalZenColors.current
     val accent = MaterialTheme.colorScheme.primary
-    val cardColor = zen.cell
-    val borderColor = if (selected) accent else zen.ink.copy(alpha = 0.12f)
+    val ink = if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+    val fill = ink.copy(alpha = if (selected) 1f else 0.32f)
+    val shape = RoundedCornerShape(3.dp)
 
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .height(62.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(zen.grouped)
-            .border(0.8.dp, borderColor, RoundedCornerShape(9.dp)),
+            .width(46.dp)
+            .height(72.dp)
+            .border(1.4.dp, ink, RoundedCornerShape(11.dp)),
         contentAlignment = Alignment.Center,
     ) {
         when (layout) {
-            TabLayout.APP_SWITCHER -> Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                for (index in 0..2) {
-                    val center = index == 1
-                    Box(
-                        modifier = Modifier
-                            .width(if (center) 30.dp else 26.dp)
-                            .height(if (center) 46.dp else 40.dp)
-                            .background(cardColor, RoundedCornerShape(6.dp))
-                            .border(0.6.dp, zen.ink.copy(alpha = 0.08f), RoundedCornerShape(6.dp)),
-                    )
-                }
+            TabLayout.APP_SWITCHER -> {
+                // Back to front: each card a little larger, further right
+                // and more solid, the front one whole.
+                listOf(Triple(-10, 0.82f, 0.3f), Triple(-4, 0.91f, 0.55f), Triple(4, 1f, 1f))
+                    .forEach { (x, scale, alpha) ->
+                        Box(
+                            modifier = Modifier
+                                .offset(x = x.dp)
+                                .scale(scale)
+                                .width(20.dp)
+                                .height(36.dp)
+                                .background(fill.copy(alpha = fill.alpha * alpha), shape),
+                        )
+                    }
             }
-            TabLayout.GRID -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (row in 0..1) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TabLayout.GRID -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                for (row in 0..2) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         for (column in 0..1) {
                             Box(
                                 modifier = Modifier
-                                    .width(30.dp)
-                                    .height(17.dp)
-                                    .background(cardColor, RoundedCornerShape(4.dp))
-                                    .border(0.6.dp, zen.ink.copy(alpha = 0.08f), RoundedCornerShape(4.dp)),
+                                    .width(15.dp)
+                                    .height(15.dp)
+                                    .background(fill, shape),
                             )
                         }
                     }

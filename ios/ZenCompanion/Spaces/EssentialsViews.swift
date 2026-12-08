@@ -73,6 +73,10 @@ private struct EssentialTile: View {
             .contentShape(shape)
         }
         .buttonStyle(LiquidPressButtonStyle())
+        .contentShape(
+            .contextMenuPreview,
+            RoundedRectangle(cornerRadius: Palette.liftCornerRadius, style: .continuous)
+        )
         .contextMenu {
             Button {
                 let label = tab.staticLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

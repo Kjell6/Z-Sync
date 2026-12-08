@@ -13,8 +13,15 @@ import de.kjell.zencompanion.data.BrowserVisit
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngines
 import de.kjell.zencompanion.data.SearchSuggestions
+import de.kjell.zencompanion.data.BookmarkDestination
+import de.kjell.zencompanion.data.BookmarksSource
+import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.sync.BookmarkSaveResult
+import de.kjell.zencompanion.sync.BookmarksReadOnlyException
+import de.kjell.zencompanion.sync.ZEN_BOOKMARKS_READ_ONLY_MESSAGE
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserRepository
+import de.kjell.zencompanion.ui.components.BookmarkDraft
 import de.kjell.zencompanion.ui.components.PinDestination
 import de.kjell.zencompanion.ui.screens.BrowserPageError
 import de.kjell.zencompanion.ui.screens.OPEN_IN_APP_ACTION
@@ -99,6 +106,59 @@ data class BrowserActionNotice(
 )
 
 /**
+ * What the Save tile needs from the bookmark sources, no UI. The screen
+ * installs it, since it holds the Context; tests hand in their own.
+ */
+interface BookmarkStore {
+    /** The sources switched on and usable right now, Custom first. */
+    fun effectiveSources(): List<BookmarksSource> = listOf(BookmarksSource.LOCAL)
+
+    /** Whether any effective source holds [url]. Never hits the network. */
+    fun isBookmarked(url: String): Boolean
+
+    /** Where the next save goes; null when no source is on. */
+    fun defaultDestination(): BookmarkDestination? =
+        effectiveSources().firstOrNull()?.let { BookmarkDestination(it) }
+
+    /** Where [source] holds [url], if it does. */
+    fun destination(url: String, source: BookmarksSource): BookmarkDestination? = null
+
+    /** The saved title of [url] in [source], for a sheet that only moves it. */
+    fun storedTitle(url: String, source: BookmarksSource): String? = null
+
+    /** Each effective source's tree as last read, for the save sheet's places. */
+    fun trees(): Map<BookmarksSource, List<BookmarkNode>> = emptyMap()
+
+    /**
+     * [trees], reading Zen's folders over the network when nothing is cached
+     * yet: after sign-in the sheet can open before the bookmarks page ever
+     * did, and the cache-only read would offer just the root. A failed read
+     * keeps the root fallback.
+     */
+    suspend fun treesFetched(): Map<BookmarksSource, List<BookmarkNode>> = trees()
+
+    suspend fun save(url: String, title: String, destination: BookmarkDestination): BookmarkSaveResult
+
+    /** Moves the saved page to another place, across sources too. */
+    suspend fun move(url: String, title: String, from: BookmarkDestination, to: BookmarkDestination) {}
+
+    /**
+     * Confirms that a page [destination] already holds really sits in its
+     * folder, moving it there when it does not, and throws when the copy is
+     * missing: a matching destination can come from the last read, not from
+     * the server (SPEC §7.6 rule 10).
+     */
+    suspend fun confirmPlacement(url: String, title: String, destination: BookmarkDestination) {}
+
+    /** Re-reads the sources after a write; false when that read failed. */
+    suspend fun refresh(): Boolean
+
+    /** A bookmark write's failure, as the save sheet shows it. */
+    fun errorText(error: Exception): String =
+        if (error is BookmarksReadOnlyException) ZEN_BOOKMARKS_READ_ONLY_MESSAGE else error.message.orEmpty()
+}
+
+/**
  * Chrome and deferred-pin state for the mini browser (port of the state
  * machine that used to live inline in `MiniBrowserScreen`).
  */
@@ -112,6 +172,8 @@ class MiniBrowserViewModel(
     private val suggestionDebounceMs: Long = SearchSuggestions.DEBOUNCE_MS,
     /** Where the reader parse runs; tests hand in their own dispatcher. */
     private val readerParseDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Where a bookmark read or write to disk runs; tests hand in their own. */
+    private val bookmarkDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Whether an account can take a save; asked each time, so a sign-out lands. */
     private val isSignedIn: () -> Boolean = { true },
     /** The Settings default a new page starts with. */
@@ -133,6 +195,8 @@ class MiniBrowserViewModel(
         val canGoForward: Boolean = false,
         val siteThemeColor: Color? = null,
         val isAddressFocused: Boolean = false,
+        /** The address the field was given when it opened: unedited while it still says this. */
+        val addressAtFocus: String = "",
         val addressText: TextFieldValue = TextFieldValue(""),
         val showPinBanner: Boolean = false,
         val pinnedDestination: PinDestination = PinDestination(spaceId = ""),
@@ -142,6 +206,12 @@ class MiniBrowserViewModel(
         val saveKind: SaveKind = SaveKind.PINNED,
         /** Brief banner after a save: a pinned fallback or a failed write. */
         val notice: Notice? = null,
+        /** The page is in an effective bookmark source: the Save tile reads filled. */
+        val bookmarked: Boolean = false,
+        /** The bookmark sources that are on and usable; empty hides bookmarking. */
+        val bookmarkSources: List<BookmarksSource> = emptyList(),
+        /** A bookmark read or write is running: the Save tile stays quiet. */
+        val bookmarkBusy: Boolean = false,
         /** A brief notice with one action, such as a blocked popup's "Open anyway". */
         val actionNotice: BrowserActionNotice? = null,
         /** Set while a panel covers the page because it couldn't load. */
@@ -257,6 +327,172 @@ class MiniBrowserViewModel(
         this.currentSpaceId = currentSpaceId
     }
 
+    // MARK: - Bookmarks
+
+    /**
+     * The Save tile's bookmark store, installed by the screen after it composes.
+     * Null until then (and in previews), which only makes the tile a Zen save.
+     */
+    var bookmarks: BookmarkStore? = null
+        private set
+
+    /** Whether this page can be bookmarked at all: a store is installed and a source is on. */
+    val canBookmark: Boolean get() = bookmarks != null && _state.value.bookmarkSources.isNotEmpty()
+
+    /** Installs the store and reads the current page's state once. */
+    fun installBookmarks(store: BookmarkStore) {
+        bookmarks = store
+        refreshBookmarkState()
+    }
+
+    /**
+     * Bumped whenever a write starts: a read that began before it must not put
+     * its older answer back on screen after the write's own fresh read.
+     */
+    private var bookmarkGeneration = 0
+
+    /** Re-reads whether the page is bookmarked in the active source. */
+    fun refreshBookmarkState() {
+        val store = bookmarks ?: return
+        // A write owns the flag while it runs: a read that started before it
+        // must not put its older answer back on screen.
+        if (_state.value.bookmarkBusy) return
+        val url = effectiveUrl()
+        val generation = bookmarkGeneration
+        viewModelScope.launch {
+            // The local source is a file: reading it on Main stalls a page
+            // change (and trips StrictMode) on slow storage.
+            val sources = try {
+                withContext(bookmarkDispatcher) { store.effectiveSources() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (_state.value.bookmarkSources != sources) _state.update { it.copy(bookmarkSources = sources) }
+            if (!isBookmarkablePage(url) || sources.isEmpty()) {
+                _state.update { if (it.bookmarked) it.copy(bookmarked = false) else it }
+                return@launch
+            }
+            val marked = try {
+                withContext(bookmarkDispatcher) { store.isBookmarked(url) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            // A write completed while this read ran: its answer is stale. So is
+            // a redirect chain or a quick link tap that moved the page on.
+            if (generation != bookmarkGeneration) return@launch
+            if (effectiveUrl() != url || _state.value.bookmarkBusy) return@launch
+            _state.update { if (it.bookmarked == marked) it else it.copy(bookmarked = marked) }
+        }
+    }
+
+    /**
+     * The save sheet's starting point: the page's title and address, where it
+     * is saved already, and the sources with their trees. Null when the page
+     * cannot be bookmarked (no store, no source, not an http(s) page).
+     *
+     * iOS: `MiniBrowserModel.makeBookmarkDraft()`.
+     */
+    suspend fun makeBookmarkDraft(): BookmarkDraft? {
+        val store = bookmarks ?: return null
+        val url = effectiveUrl()
+        if (!isBookmarkablePage(url)) return null
+        // The trees and the destination cache are file/preference reads: never
+        // on the main thread, or opening the sheet can freeze a busy page.
+        return withContext(bookmarkDispatcher) {
+            val sources = runCatching { store.effectiveSources() }.getOrDefault(emptyList())
+            if (sources.isEmpty()) return@withContext null
+            val existing = sources.firstNotNullOfOrNull { source -> store.destination(url, source) }
+            // A saved page keeps the name it was saved under: the sheet has no
+            // title field for one, and a cross-source move would otherwise
+            // overwrite it with the page's own title.
+            val existingTitle = existing?.let { saved ->
+                runCatching { store.storedTitle(url, saved.source) }
+                    .getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            }
+            val start = existing
+                ?: store.defaultDestination()?.takeIf { it.source in sources }
+                ?: BookmarkDestination(sources.first())
+            val trees = runCatching { store.treesFetched() }.getOrDefault(emptyMap())
+            BookmarkDraft(
+                title = existingTitle ?: PageTitle.headline(_state.value.currentTitle, url),
+                url = url,
+                destination = start,
+                existing = existing,
+                sources = sources,
+                trees = trees,
+            )
+        }
+    }
+
+    /**
+     * The sheet's check: saves a new bookmark, or moves a saved one to the
+     * chosen place. Never removes. Returns the error text, null on success.
+     *
+     * iOS: `MiniBrowserModel.commitBookmark(_:)`.
+     */
+    suspend fun commitBookmark(draft: BookmarkDraft): String? {
+        val store = bookmarks ?: return null
+        if (_state.value.bookmarkBusy) return null
+        bookmarkGeneration++
+        _state.update { it.copy(bookmarkBusy = true) }
+        var saved = false
+        var failure: String? = null
+        try {
+            if (draft.existing != null) {
+                if (draft.existing != draft.destination) {
+                    withContext(bookmarkDispatcher) {
+                        store.move(draft.url, draft.title.trim(), draft.existing, draft.destination)
+                    }
+                } else {
+                    // A matching destination can come from the last read, not
+                    // from the server (a folder's `children` can list a record
+                    // whose parentid is elsewhere). Confirm the placement
+                    // before reporting the sheet's place as done.
+                    withContext(bookmarkDispatcher) {
+                        store.confirmPlacement(draft.url, draft.title.trim(), draft.destination)
+                    }
+                }
+            } else {
+                withContext(bookmarkDispatcher) {
+                    store.save(draft.url, draft.title.trim(), draft.destination)
+                }
+            }
+            saved = true
+            if (effectiveUrl() == draft.url) _state.update { it.copy(bookmarked = true) }
+            failure = null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            failure = store.errorText(e)
+        } finally {
+            // A recreation while a save is suspended cancels this commit. The
+            // page keeps this view model (it is shared), so the flag must not
+            // stay on and block every later bookmark action.
+            _state.update { it.copy(bookmarkBusy = false) }
+        }
+        // The Zen tree only learns of the write on its next read, and an
+        // "already saved" answer usually means this cache was stale. A failed
+        // refresh leaves the cache without the new bookmark: the saved flag
+        // stands instead of flipping back.
+        val refreshed = try {
+            withContext(bookmarkDispatcher) { store.refresh() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (refreshed || !saved || effectiveUrl() != draft.url) refreshBookmarkState()
+        return failure
+    }
+
+    /** The page's own address, when it is one the bookmark actions act on. */
+    private fun isBookmarkablePage(url: String): Boolean =
+        url.startsWith("http://") || url.startsWith("https://")
+
     // MARK: - Chrome state
 
     fun onAddressTextChange(value: TextFieldValue) {
@@ -271,6 +507,7 @@ class MiniBrowserViewModel(
         _state.update {
             it.copy(
                 isAddressFocused = focused,
+                addressAtFocus = if (focused) text else "",
                 suggestions = if (focused) it.suggestions else emptyList(),
                 historySuggestions = if (focused) it.historySuggestions else emptyList(),
                 // Opening the field hands the whole address over, ready to be
@@ -340,9 +577,10 @@ class MiniBrowserViewModel(
     fun onCurrentUrlChange(url: String) {
         // A fresh document ends the reading view; a request still running for
         // the old page keeps its number and is dropped when it answers.
-        if (!PageTitle.sameDocument(_state.value.currentUrl, url)) readerRequest++
+        val sameDocument = PageTitle.sameDocument(_state.value.currentUrl, url)
+        if (!sameDocument) readerRequest++
         _state.update { state ->
-            if (PageTitle.sameDocument(state.currentUrl, url)) {
+            if (sameDocument) {
                 state.copy(currentUrl = url)
             } else {
                 // A fresh document ends the reading view and the find session.
@@ -358,6 +596,7 @@ class MiniBrowserViewModel(
             }
         }
         onPageChange(url, "")
+        refreshBookmarkState()
         // Leaving the pinned page saves it now instead of letting the banner
         // timer save whatever page is showing later.
         val pinned = pendingPin?.first
@@ -779,6 +1018,24 @@ class MiniBrowserViewModel(
 
     fun collapseMenu() {
         _state.update { it.copy(menuExpanded = false, menuSiteSettings = false) }
+    }
+
+    private val _bookmarkDraft = MutableStateFlow<BookmarkDraft?>(null)
+
+    /** The bookmark sheet's draft while it is open; the screen hosts the sheet. */
+    val bookmarkDraft: StateFlow<BookmarkDraft?> = _bookmarkDraft
+
+    /**
+     * The Save tile: the page menu closes first and the sheet takes its
+     * place, as Send to Device does. iOS: `MiniBrowserChrome.beginBookmark()`.
+     */
+    fun beginBookmark() {
+        collapseMenu()
+        viewModelScope.launch { _bookmarkDraft.value = makeBookmarkDraft() }
+    }
+
+    fun dismissBookmarkSheet() {
+        _bookmarkDraft.value = null
     }
 
     // MARK: - Content blocking

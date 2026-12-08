@@ -148,6 +148,27 @@ internal fun zenListItemColors(
     )
 
 /**
+ * [zenListItemColors] for a single-choice list (a Move to Folder picker): the
+ * selected row takes the app's primary tint. The library default is
+ * `secondaryContainer`, which the app's color scheme never sets, so it would
+ * land on the baseline Material purple.
+ */
+@Composable
+internal fun zenSelectedListItemColors(): ListItemColors =
+    ListItemDefaults.colors(
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        leadingContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        supportingContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        trailingContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+        selectedContentColor = MaterialTheme.colorScheme.primary,
+        selectedLeadingContentColor = MaterialTheme.colorScheme.primary,
+        selectedSupportingContentColor = MaterialTheme.colorScheme.primary,
+        selectedTrailingContentColor = MaterialTheme.colorScheme.primary,
+    )
+
+/**
  * One native Material 3 list item in Material's own metrics and type: leading
  * icon or avatar, a headline, an optional second line and trailing content.
  * With [onClick] the row is interactive (ripple, press state).
@@ -210,6 +231,8 @@ internal fun ZenSwitchListItem(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
+    /** A drawable mark instead of an [icon]; takes its place when given. */
+    leadingContent: (@Composable () -> Unit)? = null,
     supportingText: String? = null,
 ) {
     ZenListItem(
@@ -222,7 +245,7 @@ internal fun ZenSwitchListItem(
         },
         onClick = { onCheckedChange(!checked) },
         enabled = enabled,
-        leadingContent = icon?.let { vector ->
+        leadingContent = leadingContent ?: icon?.let { vector ->
             { Icon(imageVector = vector, contentDescription = null) }
         },
         supportingText = supportingText,
@@ -254,5 +277,9 @@ internal fun ZenListValue(text: String) {
         text = text,
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        // The value shares its trailing slot with the caret: a long one (a
+        // source name, a language) truncates instead of running into it.
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
 }

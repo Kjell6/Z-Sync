@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +31,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.components.EssentialsGrid
@@ -46,7 +48,12 @@ internal fun SpacesPager(
     essentialsBySpace: Map<String, List<ZenSpaces.ZenTab>>,
     essentialsColumns: EssentialsColumns,
     selectedIndex: Int,
+    /** One bookmarks page per effective source, before space 0 (Custom, then Zen). */
+    bookmarkSources: List<BookmarksSource>,
+    /** The bookmarks page showing (an index into [bookmarkSources]), or null for a space. */
+    bookmarksPage: Int?,
     onSelect: (Int) -> Unit,
+    onShowBookmarks: (Int) -> Unit,
     onDeleteTab: (String) -> Unit,
     onRenameTab: (String, String) -> Unit,
     onMoveTab: (String, String, String?) -> Unit,
@@ -66,7 +73,11 @@ internal fun SpacesPager(
     // it never restarts, so plain captures would read the FIRST composition's
     // values forever and compare against a stale index.
     val currentSelectedIndex by rememberUpdatedState(selectedIndex)
+    val currentBookmarksPage by rememberUpdatedState(bookmarksPage)
+    val bookmarkPageCount = bookmarkSources.size
+    val currentBookmarkPageCount by rememberUpdatedState(bookmarkPageCount)
     val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentOnShowBookmarks by rememberUpdatedState(onShowBookmarks)
     // Destination of a tap/restore scroll. While set, `settledPage` must not
     // write back: a jump of more than one space can briefly drop
     // `isScrollInProgress` (pre-jump or a no-op animation), which would
@@ -83,8 +94,12 @@ internal fun SpacesPager(
     // spaces.
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
-            if (shouldApplySettledPage(page, currentSelectedIndex, programmaticTarget)) {
-                currentOnSelect(page)
+            val target = pagerPageFor(currentSelectedIndex, currentBookmarksPage, currentBookmarkPageCount)
+            if (shouldApplySettledPage(page, target, programmaticTarget)) {
+                when (val spaceIndex = pagerTarget(page, currentBookmarkPageCount)) {
+                    null -> currentOnShowBookmarks(page)
+                    else -> currentOnSelect(spaceIndex)
+                }
             }
         }
     }
@@ -113,8 +128,8 @@ internal fun SpacesPager(
         }
     }
     // Selection -> pager: animate to external selections (dots, restore).
-    LaunchedEffect(selectedIndex) {
-        val target = selectedIndex
+    LaunchedEffect(selectedIndex, bookmarksPage, bookmarkPageCount) {
+        val target = pagerPageFor(selectedIndex, bookmarksPage, bookmarkPageCount)
         if (pagerState.pageCount == 0) return@LaunchedEffect
         val alreadyThere = pagerState.currentPage == target &&
             abs(pagerState.currentPageOffsetFraction) < 0.001f
@@ -139,7 +154,8 @@ internal fun SpacesPager(
     // the old page size.
     LaunchedEffect(pagerWidth) {
         if (pagerWidth <= 0 || pagerState.pageCount == 0) return@LaunchedEffect
-        val page = selectedIndex.coerceIn(0, pagerState.pageCount - 1)
+        val page = pagerPageFor(selectedIndex, bookmarksPage, bookmarkPageCount)
+            .coerceIn(0, pagerState.pageCount - 1)
         if (pagerState.currentPage != page || abs(pagerState.currentPageOffsetFraction) > 0.001f) {
             pagerState.scrollToPage(page)
         }
@@ -151,12 +167,39 @@ internal fun SpacesPager(
         modifier = modifier
             .fillMaxWidth()
             .onSizeChanged { pagerWidth = it.width },
-    ) { index ->
-        val spaceEssentials = essentialsBySpace[spaces[index].id].orEmpty()
-        val prevSharesEssentials = index > 0 &&
-            essentialsGridsMatch(essentialsBySpace[spaces[index - 1].id].orEmpty(), spaceEssentials)
-        val nextSharesEssentials = index < spaces.size - 1 &&
-            essentialsGridsMatch(essentialsBySpace[spaces[index + 1].id].orEmpty(), spaceEssentials)
+    ) { page ->
+        val spaceIndex = pagerTarget(page, bookmarkPageCount)
+        if (spaceIndex == null) {
+            // A bookmarks page before the spaces, kept to the same centred
+            // column as a space on a wide screen.
+            val source = bookmarkSources.getOrNull(page) ?: return@HorizontalPager
+            Box(
+                Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Box(Modifier.widthIn(max = ZenLayout.MaxContentWidth).fillMaxHeight()) {
+                    // Only the page on screen may take Back: while a space is
+                    // showing, a folder left open here must not swallow it.
+                    key(source) {
+                        BookmarksPage(
+                            source = source,
+                            showsSourceInTitle = bookmarkPageCount > 1,
+                            onOpenUrl = onOpenUrl,
+                            isActive = page == pagerState.settledPage,
+                        )
+                    }
+                }
+            }
+            return@HorizontalPager
+        }
+        val space = spaces[spaceIndex]
+        val spaceEssentials = essentialsBySpace[space.id].orEmpty()
+        val prevSpace = pagerTarget(page - 1, bookmarkPageCount)?.let(spaces::getOrNull)
+        val nextSpace = pagerTarget(page + 1, bookmarkPageCount)?.let(spaces::getOrNull)
+        val prevSharesEssentials = prevSpace != null &&
+            essentialsGridsMatch(essentialsBySpace[prevSpace.id].orEmpty(), spaceEssentials)
+        val nextSharesEssentials = nextSpace != null &&
+            essentialsGridsMatch(essentialsBySpace[nextSpace.id].orEmpty(), spaceEssentials)
         // The page stays as wide as the pager, so a swipe pages from edge to
         // edge; its content keeps to the centred column on a wide screen.
         // The pinned essentials offset against the swipe, which moves the
@@ -169,8 +212,8 @@ internal fun SpacesPager(
         Box(Modifier.widthIn(max = ZenLayout.MaxContentWidth).fillMaxHeight()) {
         SpacePageContainer(
             pageWidthPx = pageWidthPx,
-            space = spaces[index],
-            index = index,
+            space = space,
+            index = page,
             essentials = spaceEssentials,
             essentialsColumns = essentialsColumns,
             prevSharesEssentials = prevSharesEssentials,
@@ -181,8 +224,8 @@ internal fun SpacesPager(
             systemDark = systemDark,
             onDeleteTab = onDeleteTab,
             onRenameTab = onRenameTab,
-            onMoveTab = { tabId, folderId -> onMoveTab(tabId, spaces[index].id, folderId) },
-            onPinTab = { tabId -> onPinTab(tabId, spaces[index].id) },
+            onMoveTab = { tabId, folderId -> onMoveTab(tabId, space.id, folderId) },
+            onPinTab = { tabId -> onPinTab(tabId, space.id) },
             onOpenUrl = onOpenUrl,
         )
         }
@@ -206,6 +249,41 @@ internal fun spaceSwipePosition(position: Float, count: Int): SpaceSwipePosition
         fromIndex = from,
         toIndex = (from + 1).coerceAtMost(count - 1),
         fraction = clamped - from,
+    )
+}
+
+/**
+ * The pager page for the current selection: the [bookmarkPages] bookmark
+ * pages come first, so space `p` sits on page `p + bookmarkPages`.
+ * `selectedIndex` keeps meaning "space index" everywhere else. A bookmarks
+ * page that is no longer there falls back to the space.
+ */
+internal fun pagerPageFor(selectedIndex: Int, bookmarksPage: Int?, bookmarkPages: Int): Int =
+    if (bookmarksPage != null && bookmarkPages > 0) {
+        bookmarksPage.coerceIn(0, bookmarkPages - 1)
+    } else {
+        selectedIndex + bookmarkPages
+    }
+
+/** The space a pager page shows, or null for a bookmarks page. */
+internal fun pagerTarget(page: Int, bookmarkPages: Int): Int? =
+    if (page < bookmarkPages) null else page - bookmarkPages
+
+/**
+ * [spaceSwipePosition] over the pager's pages, in space terms: the bookmark
+ * pages read as negative indices, so the backdrop and the essentials pick
+ * the neutral app background (no theme) for them.
+ */
+internal fun spaceSwipePositionForPager(
+    position: Float,
+    spacesCount: Int,
+    bookmarkPages: Int,
+): SpaceSwipePosition {
+    val pages = spaceSwipePosition(position, spacesCount + bookmarkPages)
+    return SpaceSwipePosition(
+        fromIndex = pages.fromIndex - bookmarkPages,
+        toIndex = pages.toIndex - bookmarkPages,
+        fraction = pages.fraction,
     )
 }
 
@@ -236,11 +314,11 @@ internal fun essentialsGridsMatch(
  */
 internal fun shouldApplySettledPage(
     settledPage: Int,
-    selectedIndex: Int,
+    selectedPage: Int,
     programmaticTarget: Int?,
 ): Boolean {
     if (programmaticTarget != null && settledPage != programmaticTarget) return false
-    return settledPage != selectedIndex
+    return settledPage != selectedPage
 }
 
 private suspend fun PagerState.animateToSpace(page: Int) {

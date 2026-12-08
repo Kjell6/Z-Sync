@@ -551,16 +551,16 @@ struct SpaceBackgroundSide {
     /// The tone this space's own content reads against.
     var scheme: ColorScheme
 
-    init(theme: ZenSpaceTheme?, scheme: ColorScheme, darkenDots: Bool) {
+    init(theme: ZenSpaceTheme?, scheme: ColorScheme, darkenDots: Bool, paper: ZenColorValue? = nil) {
         self.scheme = scheme
-        paper = Palette.paperValue(scheme)
+        self.paper = paper ?? Palette.paperValue(scheme)
         texture = theme?.texture ?? 0
         let drawn = (theme?.orderedDots ?? []).map { dot in
             darkenDots ? Self.darkened(dot.color) : dot.color
         }
         guard let base = drawn.first else {
             // No gradient of its own: the paper, drawn at no alpha.
-            dots = [paper, paper, paper]
+            dots = [self.paper, self.paper, self.paper]
             dotCount = 0
             rawOpacity = 0
             return
@@ -700,11 +700,16 @@ struct SpaceBackgroundBlend {
         let aIsDark = fieldGrey(a, b, at: 0) < threshold
         let bIsDark = fieldGrey(a, b, at: 1) < threshold
         guard aIsDark != bIsDark else { return 0.5 }
+        // `low` stays on `a`'s side of the crossing and `high` on `b`'s,
+        // whichever way the field darkens. Asking only for "darker than half"
+        // searches for a dark-to-light crossing, so a light-to-dark pair (the
+        // bookmarks page melting into a dark first space) put the crossing next
+        // to 0 and flipped the ink almost the moment the finger moved.
         var low = 0.0
         var high = 1.0
         for _ in 0..<24 {
             let mid = (low + high) / 2
-            if fieldGrey(a, b, at: mid) < threshold {
+            if (fieldGrey(a, b, at: mid) < threshold) == aIsDark {
                 low = mid
             } else {
                 high = mid

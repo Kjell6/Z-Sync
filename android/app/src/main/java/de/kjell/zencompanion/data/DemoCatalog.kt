@@ -1,8 +1,14 @@
 package de.kjell.zencompanion.data
 
+import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.sync.BookmarkNodeKind
+import de.kjell.zencompanion.sync.BookmarkSaveResult
+import de.kjell.zencompanion.sync.BookmarkUrl
+import de.kjell.zencompanion.sync.SyncError
 import de.kjell.zencompanion.sync.SyncedActivityService
 import de.kjell.zencompanion.sync.ZenSpaces
 import java.util.Date
+import java.util.UUID
 
 /**
  * Bundled sample workspaces, tabs, and history for App Review demonstration
@@ -33,6 +39,9 @@ object DemoCatalog {
 
     val activity: SyncedActivityService.Activity
         get() = SyncedActivityService.Activity(history = history)
+
+    /** In-memory Zen bookmarks for the demo source (see [DemoBookmarks]). */
+    val bookmarks = DemoBookmarks()
 
     private val work = ZenSpaces.ZenSpace(
         id = "demo-space-work",
@@ -166,3 +175,166 @@ object DemoCatalog {
     private fun tab(id: String, url: String, title: String) =
         ZenSpaces.ZenTab(id = id, url = url, title = title)
 }
+
+/**
+ * The Zen bookmark source in demo mode: the same toolbar/mobile content the
+ * iOS catalog shows, mutated in memory only (nothing is written to disk or
+ * Firefox Sync), exactly like the demo spaces.
+ */
+class DemoBookmarks {
+    /**
+     * One lock for reads and read-modify-writes: the mini-browser and the share
+     * activity call this singleton from separate IO workers, and two adds that
+     * read the same `roots` would otherwise lose one of them.
+     */
+    private val lock = Any()
+
+    private var roots: List<BookmarkNode> = initial()
+
+    fun tree(): List<BookmarkNode> = synchronized(lock) { roots }
+
+    /** The saved bookmark for [url], if any (see [BookmarkUrl.same]). */
+    fun bookmark(url: String): BookmarkNode? = synchronized(lock) {
+        flatten(roots).firstOrNull { it.kind == BookmarkNodeKind.BOOKMARK && BookmarkUrl.same(it.url, url) }
+    }
+
+    /**
+     * New bookmarks land at the end of [parentId] (null or `mobile`: the
+     * mobile root), like a real add. A folder that is not there refuses.
+     */
+    fun add(url: String, title: String, parentId: String? = null): BookmarkSaveResult = synchronized(lock) {
+        val key = url.trim()
+        val existing = flatten(roots).firstOrNull {
+            it.kind == BookmarkNodeKind.BOOKMARK && BookmarkUrl.same(it.url, key)
+        }
+        if (existing != null) return@synchronized BookmarkSaveResult.ALREADY_SAVED
+        val target = parentId?.takeIf { it.isNotEmpty() } ?: MOBILE_ROOT_ID
+        if (target != MOBILE_ROOT_ID &&
+            flatten(roots).none { it.id == target && it.kind == BookmarkNodeKind.FOLDER }
+        ) {
+            throw SyncError.TargetMissing
+        }
+        val node = BookmarkNode(
+            id = UUID.randomUUID().toString(),
+            kind = BookmarkNodeKind.BOOKMARK,
+            title = title.trim().ifEmpty { bookmarkHost(key) },
+            url = key,
+        )
+        if (target == MOBILE_ROOT_ID && roots.none { it.id == MOBILE_ROOT_ID }) {
+            roots = roots + BookmarkNode(
+                id = MOBILE_ROOT_ID,
+                kind = BookmarkNodeKind.FOLDER,
+                title = "Mobile Bookmarks",
+                isRoot = true,
+            )
+        }
+        roots = insert(roots, node, target, index = null)
+        BookmarkSaveResult.SAVED
+    }
+
+    /**
+     * Moves [id] into the folder [parentId] at [index] (null: the end), the
+     * same rules as a real move: roots never move, and a folder never goes
+     * into itself or below itself.
+     */
+    fun move(id: String, parentId: String, index: Int? = null): Boolean = synchronized(lock) {
+        val all = flatten(roots)
+        val target = all.firstOrNull { it.id == id } ?: return@synchronized false
+        if (target.isRoot) return@synchronized false
+        val destination = all.firstOrNull { it.id == parentId && it.kind == BookmarkNodeKind.FOLDER }
+            ?: return@synchronized false
+        if (destination.id == id || flatten(target.children).any { it.id == parentId }) return@synchronized false
+        fun remove(nodes: List<BookmarkNode>): List<BookmarkNode> =
+            nodes.filterNot { it.id == id }.map { it.copy(children = remove(it.children)) }
+        roots = insert(remove(roots), target, parentId, index)
+        true
+    }
+
+    private fun insert(
+        nodes: List<BookmarkNode>,
+        node: BookmarkNode,
+        parentId: String,
+        index: Int?,
+    ): List<BookmarkNode> = nodes.map { candidate ->
+        if (candidate.id == parentId) {
+            val children = candidate.children.toMutableList()
+            val position = (index ?: children.size).coerceIn(0, children.size)
+            children.add(position, node)
+            candidate.copy(children = children)
+        } else {
+            candidate.copy(children = insert(candidate.children, node, parentId, index))
+        }
+    }
+
+    fun rename(id: String, title: String): Boolean = synchronized(lock) {
+        var found = false
+        fun walk(nodes: List<BookmarkNode>): List<BookmarkNode> = nodes.map { node ->
+            if (node.id == id) {
+                found = true
+                node.copy(title = title.trim())
+            } else {
+                node.copy(children = walk(node.children))
+            }
+        }
+        roots = walk(roots)
+        found
+    }
+
+    /** Folders take their subtree with them; roots and folders are refused here. */
+    fun delete(id: String): Boolean = synchronized(lock) {
+        val target = flatten(roots).firstOrNull { it.id == id } ?: return@synchronized false
+        if (target.kind == BookmarkNodeKind.FOLDER) return@synchronized false
+        fun walk(nodes: List<BookmarkNode>): List<BookmarkNode> =
+            nodes.filterNot { it.id == id }.map { it.copy(children = walk(it.children)) }
+        roots = walk(roots)
+        true
+    }
+
+    private fun flatten(nodes: List<BookmarkNode>): List<BookmarkNode> =
+        nodes + nodes.flatMap { flatten(it.children) }
+
+    private fun initial(): List<BookmarkNode> = listOf(
+        BookmarkNode(
+            id = TOOLBAR_ROOT_ID,
+            kind = BookmarkNodeKind.FOLDER,
+            title = "Bookmarks Toolbar",
+            isRoot = true,
+            children = listOf(
+                bookmark("demo-bm-zen", "Zen Browser", "https://zen-browser.app"),
+                bookmark("demo-bm-mozilla", "Mozilla", "https://www.mozilla.org"),
+                bookmark("demo-bm-mdn", "MDN", "https://developer.mozilla.org"),
+                BookmarkNode(
+                    id = "demo-folder-reading",
+                    kind = BookmarkNodeKind.FOLDER,
+                    title = "Reading",
+                    children = listOf(
+                        bookmark("demo-bm-hn", "Hacker News", "https://news.ycombinator.com"),
+                    ),
+                ),
+            ),
+        ),
+        BookmarkNode(
+            id = MOBILE_ROOT_ID,
+            kind = BookmarkNodeKind.FOLDER,
+            title = "Mobile Bookmarks",
+            isRoot = true,
+            children = listOf(
+                bookmark("demo-bm-wikipedia", "Wikipedia", "https://www.wikipedia.org"),
+                bookmark("demo-bm-weather", "Weather", "https://www.weather.gov"),
+            ),
+        ),
+    )
+
+    private fun bookmark(id: String, title: String, url: String) = BookmarkNode(
+        id = id,
+        kind = BookmarkNodeKind.BOOKMARK,
+        title = title,
+        url = url,
+    )
+
+    private companion object {
+        const val TOOLBAR_ROOT_ID = "toolbar"
+        const val MOBILE_ROOT_ID = "mobile"
+    }
+}
+

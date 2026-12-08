@@ -3,6 +3,7 @@ package de.kjell.zencompanion
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.ui.AndroidPreferencesRepository
@@ -47,6 +48,56 @@ class SettingsStorageTests {
         assertTrue(state.requestDesktopSite)
         assertFalse(state.linkPreviews)
         assertTrue(state.openSpaceLinksExternally)
+    }
+
+    @Test
+    fun bookmarkSwitchesDefaultToCustomOnZenOffAndPersist() {
+        val fresh = repository().load()
+        assertTrue(fresh.bookmarksCustomEnabled)
+        assertFalse(fresh.bookmarksZenEnabled)
+
+        repository().setBookmarkSourceEnabled(BookmarksSource.ZEN, true)
+        repository().setBookmarkSourceEnabled(BookmarksSource.LOCAL, false)
+        val both = repository().load()
+        assertFalse(both.bookmarksCustomEnabled)
+        assertTrue(both.bookmarksZenEnabled)
+
+        repository().setBookmarkSourceEnabled(BookmarksSource.LOCAL, true)
+        assertTrue(repository().load().bookmarksCustomEnabled)
+        assertTrue(repository().load().bookmarksZenEnabled)
+    }
+
+    @Test
+    fun aLegacyZenSourceMigratesToZenOnCustomOff() {
+        context.prefs.edit().putString("bookmarks_source", "zen").apply()
+
+        val state = repository().load()
+        assertFalse(state.bookmarksCustomEnabled)
+        assertTrue(state.bookmarksZenEnabled)
+    }
+
+    @Test
+    fun aLegacyLocalOrUnknownSourceMigratesToCustomOn() {
+        context.prefs.edit().putString("bookmarks_source", "local").apply()
+        assertTrue(repository().load().bookmarksCustomEnabled)
+        assertFalse(repository().load().bookmarksZenEnabled)
+
+        context.prefs.edit().putString("bookmarks_source", "elsewhere").apply()
+        assertTrue(repository().load().bookmarksCustomEnabled)
+        assertFalse(repository().load().bookmarksZenEnabled)
+    }
+
+    @Test
+    fun storedSwitchesWinOverTheLegacySource() {
+        context.prefs.edit()
+            .putString("bookmarks_source", "zen")
+            .putBoolean("bookmarksCustomEnabled", true)
+            .putBoolean("bookmarksZenEnabled", false)
+            .apply()
+
+        val state = repository().load()
+        assertTrue(state.bookmarksCustomEnabled)
+        assertFalse(state.bookmarksZenEnabled)
     }
 
     @Test

@@ -136,6 +136,13 @@ object BrowserSettings {
     const val KEY_OPEN_SPACE_LINKS_EXTERNALLY = "open_space_links_externally"
     const val KEY_ESSENTIALS_COLUMNS = "essentials_columns"
     const val KEY_SAVE_KIND = "save_tab_kind"
+    /** The single source choice before the two switches; read only to seed them. */
+    const val KEY_BOOKMARKS_SOURCE = "bookmarks_source"
+    const val KEY_BOOKMARKS_CUSTOM_ENABLED = "bookmarksCustomEnabled"
+    const val KEY_BOOKMARKS_ZEN_ENABLED = "bookmarksZenEnabled"
+    const val KEY_BOOKMARKS_LAST_DESTINATION = "bookmarksLastDestination"
+    /** The share sheet's last save: a bookmark opened the next share there. */
+    const val KEY_SHARE_LAST_WAS_BOOKMARK = "share_last_was_bookmark"
     const val KEY_LAUNCH_DESTINATION = "launch_destination"
     const val KEY_SPACES_FULL_SCREEN = "spaces_full_screen"
 
@@ -297,6 +304,71 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SAVE_KIND, kind.storageValue)
+            .apply()
+    }
+
+    /**
+     * The two bookmark source switches: Custom on and Zen off by default; a
+     * phone that used the old single choice keeps what it had.
+     */
+    fun getBookmarkSourceSwitches(context: Context): BookmarkSourceSwitches {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return BookmarkSourceSwitches.resolve(
+            storedCustom = if (prefs.contains(KEY_BOOKMARKS_CUSTOM_ENABLED)) {
+                prefs.getBoolean(KEY_BOOKMARKS_CUSTOM_ENABLED, true)
+            } else {
+                null
+            },
+            storedZen = if (prefs.contains(KEY_BOOKMARKS_ZEN_ENABLED)) {
+                prefs.getBoolean(KEY_BOOKMARKS_ZEN_ENABLED, false)
+            } else {
+                null
+            },
+            legacySource = prefs.getString(KEY_BOOKMARKS_SOURCE, null),
+        )
+    }
+
+    /**
+     * Turns one source on or off. The other switch is written too, from its
+     * current (possibly migrated) value, so a later read never falls back to
+     * the legacy choice for it.
+     */
+    fun setBookmarkSourceEnabled(context: Context, source: BookmarksSource, enabled: Boolean) {
+        val current = getBookmarkSourceSwitches(context)
+        val next = when (source) {
+            BookmarksSource.LOCAL -> current.copy(customEnabled = enabled)
+            BookmarksSource.ZEN -> current.copy(zenEnabled = enabled)
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BOOKMARKS_CUSTOM_ENABLED, next.customEnabled)
+            .putBoolean(KEY_BOOKMARKS_ZEN_ENABLED, next.zenEnabled)
+            .apply()
+    }
+
+    /** The last place a bookmark was saved to, as stored; null when never. */
+    fun getBookmarksLastDestination(context: Context): BookmarkDestination? =
+        BookmarkDestination.fromStorage(
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_BOOKMARKS_LAST_DESTINATION, null),
+        )
+
+    /** Whether the last share was saved as a bookmark; false when never chosen. */
+    fun getShareLastWasBookmark(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SHARE_LAST_WAS_BOOKMARK, false)
+
+    fun setShareLastWasBookmark(context: Context, value: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SHARE_LAST_WAS_BOOKMARK, value)
+            .apply()
+    }
+
+    fun setBookmarksLastDestination(context: Context, destination: BookmarkDestination) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_BOOKMARKS_LAST_DESTINATION, destination.storageValue)
             .apply()
     }
 

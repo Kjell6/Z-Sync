@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
@@ -75,6 +76,7 @@ import androidx.webkit.WebViewFeature
 import com.google.mlkit.nl.translate.TranslateLanguage
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BrowserSettings
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.ForceDarkSchedule
@@ -87,6 +89,7 @@ import de.kjell.zencompanion.ui.PreferencesState
 import de.kjell.zencompanion.ui.browser.BrowserDefaults
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageEnglishName
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
+import de.kjell.zencompanion.ui.components.BookmarkSourceIcon
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.theme.LocalZenColors
@@ -708,6 +711,82 @@ internal fun SettingsEssentialsColumnsRow(
 }
 
 /**
+ * "Saved": what the app keeps for later. Each row opens its own page.
+ */
+@Composable
+internal fun SettingsSavedSection(
+    onOpenEssentials: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsSectionLabel(stringResource(R.string.settings_saved_section))
+
+        ZenListGroup {
+            SettingsNavRow(
+                title = stringResource(R.string.essentials_title),
+                icon = Icons.Outlined.GridView,
+                onClick = onOpenEssentials,
+            )
+            SettingsNavRow(
+                title = stringResource(R.string.settings_bookmarks),
+                icon = Icons.Outlined.BookmarkBorder,
+                onClick = onOpenBookmarks,
+            )
+        }
+    }
+}
+
+/**
+ * The Bookmarks page: one switch per source. The first is the app's own list,
+ * named after the app itself; Zen needs an account, so its switch is
+ * off-limits signed out. Each source
+ * that is on gets its own page before the first space.
+ */
+@Composable
+internal fun SettingsBookmarksBody(
+    preferences: PreferencesState,
+    /** Signed in or in demo: Zen bookmarks can be read. */
+    signedIn: Boolean,
+    onSetEnabled: (BookmarksSource, Boolean) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ZenListGroup {
+            ZenSwitchListItem(
+                headline = stringResource(R.string.bookmarks_app_title, stringResource(R.string.app_name)),
+                supportingText = stringResource(R.string.settings_bookmarks_custom_detail),
+                icon = Icons.Outlined.BookmarkBorder,
+                checked = preferences.bookmarksCustomEnabled,
+                onCheckedChange = { onSetEnabled(BookmarksSource.LOCAL, it) },
+            )
+            ZenSwitchListItem(
+                headline = stringResource(R.string.settings_bookmarks_zen),
+                supportingText = stringResource(R.string.settings_bookmarks_zen_detail),
+                leadingContent = {
+                    BookmarkSourceIcon(source = BookmarksSource.ZEN, size = 22.dp)
+                },
+                checked = preferences.bookmarksZenEnabled && signedIn,
+                enabled = signedIn,
+                onCheckedChange = { onSetEnabled(BookmarksSource.ZEN, it) },
+            )
+        }
+        if (!signedIn) {
+            SettingsFootnote(stringResource(R.string.settings_bookmarks_zen_signed_out))
+        }
+        SettingsFootnote(stringResource(R.string.settings_bookmarks_footer))
+    }
+}
+
+@Composable
+private fun SettingsFootnote(text: String) {
+    Text(
+        text = text,
+        style = ZenType.rounded(12, FontWeight.Normal),
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        modifier = Modifier.padding(horizontal = 4.dp),
+    )
+}
+
+/**
  * Controls: one segment with the row's title and a connected Material 3
  * Expressive button group underneath, one toggle per mode.
  */
@@ -836,7 +915,9 @@ private fun SettingsMenuRow(
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ZenListValue(value)
-                Spacer(Modifier.width(4.dp))
+                // Breathing room before the caret: the value must not touch it,
+                // at a larger font size or with a longer source name.
+                Spacer(Modifier.width(8.dp))
                 Icon(
                     imageVector = Icons.Outlined.ArrowDropDown,
                     contentDescription = null,

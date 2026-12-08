@@ -394,6 +394,30 @@ object AccountStore {
     }
 
     /**
+     * Runs [operation] with a connected client and a credential renewal
+     * function. A 401 in the middle of a semantic edit renews the credentials
+     * and retries only the failed request: the operation itself is never
+     * replayed, so a bookmark add or delete keeps its edit id, its partial
+     * `previous` result and its POST retry budget (SPEC §7.6 rule 1).
+     */
+    suspend fun <T> withRenewingClient(
+        context: Context,
+        operation: suspend (client: SyncClient, renew: suspend () -> SyncClient) -> T,
+    ): T {
+        val generation = currentGeneration
+        return try {
+            val renew: suspend () -> SyncClient = {
+                invalidateCreds()
+                connect(context)
+            }
+            operation(connect(context), renew)
+        } catch (e: Throwable) {
+            reportIfSessionInvalid(e, generation)
+            throw e
+        }
+    }
+
+    /**
      * A rejection only counts for the sign-in that made the request. Signing
      * out revokes the session itself, so a request still in flight can come
      * back rejected after the user left or signed in again.

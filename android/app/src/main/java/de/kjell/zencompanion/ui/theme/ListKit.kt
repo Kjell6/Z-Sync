@@ -301,6 +301,8 @@ internal class ZenTile(
     val label: String,
     val onClick: () -> Unit,
     val enabled: Boolean = true,
+    /** Drawn over the tile in its own box, for a menu anchored to it. */
+    val anchored: (@Composable () -> Unit)? = null,
 )
 
 /**
@@ -318,13 +320,14 @@ internal fun ZenTileRow(tiles: List<ZenTile>, modifier: Modifier = Modifier) {
             val start = if (index == 0) ZenListCardCorner else ZenListSegmentCorner
             val end = if (index == tiles.lastIndex) ZenListCardCorner else ZenListSegmentCorner
             val shape = RoundedCornerShape(topStart = start, bottomStart = start, topEnd = end, bottomEnd = end)
+            Box(Modifier.weight(1f)) {
             Surface(
                 onClick = tile.onClick,
                 enabled = tile.enabled,
                 shape = shape,
                 color = zenListSegmentColor(),
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .heightIn(min = ZenTileMinHeight),
             ) {
                 Column(
@@ -345,6 +348,8 @@ internal fun ZenTileRow(tiles: List<ZenTile>, modifier: Modifier = Modifier) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            tile.anchored?.invoke()
             }
         }
     }

@@ -11,16 +11,22 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.BrowserState
@@ -86,6 +93,10 @@ fun SpacesBrowserScreen(
     onOpenSignInHelp: () -> Unit = {},
     onEnterDemo: () -> Unit = {},
     onSelectSpace: (Int) -> Unit,
+    /** One bookmarks page per effective source, before the first space (Custom, then Zen). */
+    bookmarkSources: List<BookmarksSource> = emptyList(),
+    /** Jumps to a bookmarks page of the pager (its index), or opens the bookmarks sheet. */
+    onShowBookmarks: (Int) -> Unit = {},
     onRefresh: () -> Unit,
     onDeleteTab: (String) -> Unit,
     onRenameTab: (String, String) -> Unit,
@@ -98,7 +109,9 @@ fun SpacesBrowserScreen(
     modifier: Modifier = Modifier,
 ) {
     val spaces = state.snapshot.spaces
-    val currentTheme = spaces.getOrNull(state.selectedIndex)?.theme
+    // The bookmarks page has no theme of its own: it keeps the app's neutral
+    // ground and system dark mode, so it blends into the first space's swipe.
+    val currentTheme = if (state.showingBookmarks && bookmarkSources.isNotEmpty()) null else spaces.getOrNull(state.selectedIndex)?.theme
     var showSyncSetup by remember { mutableStateOf(false) }
     val systemDark = isSystemInDarkTheme()
     val isDark = currentTheme?.isDarkTheme ?: systemDark
@@ -106,19 +119,25 @@ fun SpacesBrowserScreen(
     // offset and blend with the finger. Created on the first composition, when
     // the cached snapshot (and the restored index) is already in state.
     val pagerState = rememberPagerState(
-        initialPage = state.selectedIndex.coerceIn(0, (spaces.size - 1).coerceAtLeast(0)),
+        initialPage = pagerPageFor(
+            state.selectedIndex.coerceIn(0, (spaces.size - 1).coerceAtLeast(0)),
+            state.bookmarksPage,
+            bookmarkSources.size,
+        ),
         initialPageOffsetFraction = 0f,
-        pageCount = { spaces.size },
+        pageCount = { spaces.size + bookmarkSources.size },
     )
     // The live pager position, and with it the background blend and the
     // essentials' lift. Kept as a State so only the background and the
     // essentials read it: the rest of the screen does not recompose per frame
     // while a swipe is in flight.
-    val swipe = remember(pagerState, spaces) {
+    val bookmarkPageCount = bookmarkSources.size
+    val swipe = remember(pagerState, spaces, bookmarkPageCount) {
         derivedStateOf {
-            spaceSwipePosition(
+            spaceSwipePositionForPager(
                 pagerState.currentPage + pagerState.currentPageOffsetFraction,
                 spaces.size,
+                bookmarkPageCount,
             )
         }
     }
@@ -153,19 +172,21 @@ fun SpacesBrowserScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (isDemo) {
+                    val zen = LocalZenColors.current
                     Text(
                         text = stringResource(R.string.demo_banner),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
-                        color = LocalZenColors.current.ink.copy(alpha = 0.7f),
+                        color = zen.ink.copy(alpha = 0.7f),
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            // A faint veil of the theme's own ink. `lift` already
-                            // carries its alpha (6% light, 7% dark); copying a new
-                            // alpha onto it turned it into a 65% white band over a
-                            // dark space, washing the ink out with it.
-                            .background(LocalZenColors.current.lift)
+                            // A band of the palette, never the old fixed light
+                            // strip: in dark mode it is the cell's near-black,
+                            // so the demo notice sits on the page instead of
+                            // glowing above it. In light mode it stays the
+                            // faint ink veil.
+                            .background(if (zen.isDark) zen.cell else zen.ink.copy(alpha = 0.06f))
                             .padding(horizontal = 20.dp, vertical = 8.dp),
                     )
                 }
@@ -225,7 +246,10 @@ fun SpacesBrowserScreen(
                             essentialsBySpace = essentialsBySpace,
                             essentialsColumns = essentialsColumns,
                             selectedIndex = state.selectedIndex,
+                            bookmarkSources = bookmarkSources,
+                            bookmarksPage = state.bookmarksPage,
                             onSelect = onSelectSpace,
+                            onShowBookmarks = onShowBookmarks,
                             onDeleteTab = onDeleteTab,
                             onRenameTab = onRenameTab,
                             onMoveTab = onMoveTab,
@@ -259,12 +283,19 @@ fun SpacesBrowserScreen(
                             SpaceSwitcher(
                                 spaces = spaces,
                                 selectedIndex = state.selectedIndex,
+                                bookmarkSources = bookmarkSources,
+                                bookmarksPage = state.bookmarksPage,
                                 onSelect = onSelectSpace,
+                                onShowBookmarks = onShowBookmarks,
                             )
                         }
-                    } else {
-                        Spacer(Modifier.homeBottomBarPadding())
+                    } else if (bookmarkSources.isNotEmpty()) {
+                        BookmarksEntryRow(onOpen = { onShowBookmarks(0) })
                     }
+                } else if (BookmarksSource.LOCAL in bookmarkSources) {
+                    // The account's content is a skeleton, but the Custom
+                    // bookmarks are this device's own: they stay reachable.
+                    BookmarksEntryRow(onOpen = { onShowBookmarks(0) })
                 }
             }
         }
@@ -278,6 +309,38 @@ fun SpacesBrowserScreen(
                 showSyncSetup = false
                 onRefresh()
             },
+        )
+    }
+}
+
+/**
+ * The way into the bookmarks page where there is no pager to swipe: signed
+ * out, or an account without spaces. A quiet row at the bottom, in the
+ * switcher's place.
+ */
+@Composable
+private fun BookmarksEntryRow(onOpen: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .widthIn(max = ZenLayout.MaxContentWidth)
+            .fillMaxWidth()
+            .homeBottomBarPadding()
+            .clickable(role = Role.Button, onClick = onOpen)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.BookmarkBorder,
+            contentDescription = null,
+            tint = ink.copy(alpha = 0.7f),
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = stringResource(R.string.bookmarks_title),
+            style = MaterialTheme.typography.bodyLarge,
+            color = ink,
         )
     }
 }

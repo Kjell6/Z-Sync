@@ -1,0 +1,88 @@
+{
+  "contract": 1,
+  "id": "bookmarks-write-readonly",
+  "purpose": "Without a positive bookmarks engine version 2 in meta/global the collection is read-only: nothing is POSTed and the action reports readOnly. Covers version 1 and an absent bookmarks engine.",
+  "cases": [
+    {
+      "id": "version-1",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": ["mobile"],
+            "dateAdded": 0
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [],
+            "dateAdded": 30
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": { "version": 3 },
+            "bookmarks": { "version": 1 }
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark4",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "readOnly"
+      }
+    },
+    {
+      "id": "engine-missing",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": ["mobile"],
+            "dateAdded": 0
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [],
+            "dateAdded": 30
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": { "version": 3 }
+          }
+        },
+        "action": {
+          "type": "add",
+          "id": "newbookmark4",
+          "bmkUri": "https://example.com/",
+          "title": "Example",
+          "dateAdded": 1700000000000
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "readOnly"
+      }
+    }
+  ]
+}

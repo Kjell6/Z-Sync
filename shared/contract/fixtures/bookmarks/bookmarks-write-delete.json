@@ -1,0 +1,83 @@
+{
+  "contract": 1,
+  "id": "bookmarks-write-delete",
+  "purpose": "Deleting a bookmark: the POST carries the tombstone first and then the parent mobile folder with the id removed from children and no other change.",
+  "input": {
+    "collection": [
+      {
+        "id": "places",
+        "type": "folder",
+        "title": "root",
+        "children": ["menu", "mobile"],
+        "dateAdded": 0
+      },
+      {
+        "id": "menu",
+        "type": "folder",
+        "parentid": "places",
+        "parentName": "",
+        "title": "menu",
+        "children": [],
+        "dateAdded": 10
+      },
+      {
+        "id": "mobile",
+        "type": "folder",
+        "parentid": "places",
+        "parentName": "",
+        "title": "mobile",
+        "children": ["b-1", "b-2"],
+        "dateAdded": 30
+      },
+      {
+        "id": "b-1",
+        "type": "bookmark",
+        "parentid": "mobile",
+        "parentName": "mobile",
+        "title": "Delete Me",
+        "bmkUri": "https://delete.example/",
+        "dateAdded": 40,
+        "tags": []
+      },
+      {
+        "id": "b-2",
+        "type": "bookmark",
+        "parentid": "mobile",
+        "parentName": "mobile",
+        "title": "Keep Me",
+        "bmkUri": "https://keep.example/",
+        "dateAdded": 50,
+        "tags": []
+      }
+    ],
+    "metaGlobal": {
+      "storageVersion": 5,
+      "engines": {
+        "spaces": { "version": 3 },
+        "bookmarks": { "version": 2 }
+      }
+    },
+    "action": {
+      "type": "delete",
+      "id": "b-1"
+    }
+  },
+  "expect": {
+    "post": [
+      {
+        "id": "b-1",
+        "deleted": true
+      },
+      {
+        "id": "mobile",
+        "type": "folder",
+        "parentid": "places",
+        "parentName": "",
+        "title": "mobile",
+        "children": ["b-2"],
+        "dateAdded": 30
+      }
+    ],
+    "outcome": "deleted"
+  }
+}

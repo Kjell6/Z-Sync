@@ -1,0 +1,92 @@
+{
+  "contract": 1,
+  "id": "bookmarks-write-add",
+  "purpose": "Adding a bookmark when the mobile folder exists: one POST carrying the new bookmark first and then the rewritten mobile folder with the new id appended to children. The action's id and dateAdded replace the random id and clock.",
+  "input": {
+    "collection": [
+      {
+        "id": "places",
+        "type": "folder",
+        "title": "root",
+        "children": ["menu", "mobile"],
+        "dateAdded": 0
+      },
+      {
+        "id": "menu",
+        "type": "folder",
+        "parentid": "places",
+        "parentName": "",
+        "title": "menu",
+        "children": ["b-existing"],
+        "dateAdded": 10
+      },
+      {
+        "id": "b-existing",
+        "type": "bookmark",
+        "parentid": "menu",
+        "parentName": "menu",
+        "title": "Existing",
+        "bmkUri": "https://existing.example/",
+        "dateAdded": 20,
+        "tags": []
+      },
+      {
+        "id": "mobile",
+        "type": "folder",
+        "parentid": "places",
+        "parentName": "",
+        "title": "mobile",
+        "children": ["b-old"],
+        "dateAdded": 30
+      },
+      {
+        "id": "b-old",
+        "type": "bookmark",
+        "parentid": "mobile",
+        "parentName": "mobile",
+        "title": "Old",
+        "bmkUri": "https://old.example/",
+        "dateAdded": 40,
+        "tags": []
+      }
+    ],
+    "metaGlobal": {
+      "storageVersion": 5,
+      "engines": {
+        "spaces": { "version": 3 },
+        "bookmarks": { "version": 2 }
+      }
+    },
+    "action": {
+      "type": "add",
+      "id": "newbookmark1",
+      "bmkUri": "https://example.com/",
+      "title": "Example",
+      "dateAdded": 1700000000000
+    }
+  },
+  "expect": {
+    "post": [
+      {
+        "id": "newbookmark1",
+        "type": "bookmark",
+        "parentid": "mobile",
+        "parentName": "mobile",
+        "title": "Example",
+        "bmkUri": "https://example.com/",
+        "dateAdded": 1700000000000,
+        "tags": []
+      },
+      {
+        "id": "mobile",
+        "type": "folder",
+        "parentid": "places",
+        "parentName": "",
+        "title": "mobile",
+        "children": ["b-old", "newbookmark1"],
+        "dateAdded": 30
+      }
+    ],
+    "outcome": "saved"
+  }
+}

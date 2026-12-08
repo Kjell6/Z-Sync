@@ -3,7 +3,7 @@
 **Contract-Version: 1**
 
 This document plus the golden JSON fixtures under `shared/contract/fixtures/`
-(`crypto/`, `wire/`, `auth/`) are the canonical, platform-neutral contract for
+(`crypto/`, `wire/`, `auth/`, `bookmarks/`) are the canonical, platform-neutral contract for
 Z-Sync's Firefox Sync interoperability: the desktop `spaces` collection wire
 format (the collection Zen Browser writes), its PICL cryptography, Hawk request
 signing, and the Sync storage API subset both apps use. `ios/` and `android/`
@@ -46,7 +46,8 @@ Scope: reading and writing Zen's `spaces` Sync collection, the `prefs` record th
 carries `zen.spaces-sync.normal-tabs`, the `meta/global` write gate (§7.5), the
 `crypto/keys` collection-key bootstrap, the
 PICL/FxA key derivations behind them, Hawk authentication for Sync storage requests,
-and BSO id/URL encoding.
+BSO id/URL encoding, and reading and writing the Firefox Sync `bookmarks` collection
+behind the Zen bookmark source (§7.6).
 
 Not in scope (see §8): the local snapshot cache file format, UI strings, demo content,
 favicon handling, threading and log wording.
@@ -659,6 +660,392 @@ path. A client that cannot meet one MUST refuse the whole write and change nothi
    base64 strings that decode to 32 bytes each; anything else is a crypto error, not
    a crash.
 
+### 7.6 Bookmarks collection
+
+The Firefox Sync `bookmarks` collection is a second synced collection with its own
+engine and its own schema. It backs the Zen bookmark source. Its records are
+cleartext JSON like every other record (§2), but they do not use the `kind`/`data`
+shape of §3: Firefox's flat bookmark fields sit directly on the record. The
+fixtures under `shared/contract/fixtures/bookmarks/` are cleartext; the test encrypts
+them like any other record.
+
+**Decoding one record.** The checks apply in this order:
+
+1. `deleted` is the JSON boolean `true` → **tombstone**. It is recognized so a delete
+   is not mistaken for corruption, but it is ignored: never shown, never applied
+   (`bookmarks-decode-table`: `tombstone`). Only that exact boolean makes a tombstone:
+   `1`, `"true"`, `"1"`, `false` and every other value do not, and the record decodes
+   normally by the rules below (`deleted-number`, `deleted-string`).
+2. `id` MUST be a non-empty string, otherwise the record is dropped (`missing-id`).
+3. `parentid` MUST be a non-empty string. The one exception is the root `places`,
+   which has no parent (`missing-parentid`, `places-without-parentid`).
+4. `type` decides the node:
+   - `bookmark`: `bmkUri` MUST be a non-empty string; otherwise dropped
+     (`bookmark-missing-bmkUri`; an empty string counts as missing,
+     `bookmark-empty-bmkUri`).
+   - `folder`: `children` is an array of ids; a missing `children` decodes to `[]`
+     (`folder-no-children`).
+   - `separator`: kept as a separator node with no url and no children.
+   - `query`, `livemark`, `microsummary`, or any other value: dropped, never guessed
+     at (`query`, `livemark`, `unknown-type`).
+5. `title` is optional per §3.1: it defaults to `""` and a non-string decodes as
+   absent.
+6. `dateAdded` is optional and decodes identically on every platform. Only a JSON
+   number that is finite and inside the signed 64-bit range (`-2^63` … `2^63-1`)
+   decodes; its value is truncated toward zero to whole milliseconds
+   (`1700000000123.9` → `1700000000123`, `-1700000000123.9` → `-1700000000123`).
+   Everything else decodes as absent, exactly like a missing field: a non-number (a
+   string such as `"1700000000123"`, `null`, or a JSON boolean — a boolean is not a
+   number even where the platform represents both with one type), NaN or ±infinity
+   (not valid JSON, but a parser may expose them), and any value outside the signed
+   64-bit range (`1e20`). Absence never drops the
+   record and is never an error; ordering treats it as `0` (Tree rule 1). Decoding
+   MUST NOT trap, clamp or saturate. Truncation affects only the decoded value used
+   for display and ordering: the raw wire value stays part of the record and is
+   written back unchanged (rule 7; `bookmarks-decode-table`: `dateAdded-fractional`,
+   `dateAdded-negative`, `dateAdded-out-of-range`, `dateAdded-string`,
+   `dateAdded-boolean`).
+7. Every other field (`tags`, `keyword`, `loadInSidebar`, `parentName`, `charset`, …)
+   is preserved verbatim. Those fields are part of the record and MUST be written
+   back unchanged, exactly as §7.5 rule 5 requires for `spaces`.
+
+**Roots.** Root ids, display titles and positions are contract, not data. A synced
+root `title` is ignored, and a root is never renamed, moved or deleted:
+
+| id        | display title      | visible |
+|-----------|--------------------|---------|
+| `places`  | —                  | no      |
+| `toolbar` | Bookmarks Toolbar  | yes     |
+| `menu`    | Bookmarks Menu     | yes     |
+| `mobile`  | Mobile Bookmarks   | yes     |
+| `unfiled` | Other Bookmarks    | yes     |
+
+**Reserved ids.** `places`, `toolbar`, `menu`, `mobile` and `unfiled` are reserved.
+A reserved id is a root, never a child: a folder's `children` array that names one,
+and a kept record whose `parentid` is a folder and whose id is reserved, are both
+ignored as child edges (`bookmarks-tree`: `reserved-child-ids`). The reserved roots
+appear only at the top level of the tree, in the fixed order below, and a record with
+a reserved id never renders inside another folder even when its `parentid` names one.
+
+**Tree.** The visible tree is built from the kept records:
+
+1. A folder's children start with the ids in its `children` array, in that order,
+   skipping reserved ids and ids with no kept record (`bookmarks-tree`: `ghost`,
+   `reserved-child-ids`). Kept records whose `parentid` is that folder but which are
+   absent from `children` are appended after them, ordered by `dateAdded` ascending,
+   then `id` ascending; an absent `dateAdded` sorts as `0`. Reserved ids are skipped
+   on these unlisted edges too.
+2. A kept record whose `parentid` does not resolve to a kept folder is an **orphan**.
+   Orphans are appended to the end of `unfiled`, after all its other children, in the
+   same `dateAdded`/`id` order. An appended orphan is display-only: it has no child
+   edge a move may rewrite, so a move that names it as its `placement` sibling is
+   refused (rule 10).
+3. When the collection holds no kept `unfiled` folder but has orphans, the tree gets a
+   synthetic `unfiled` root: id `unfiled`, display title "Other Bookmarks", holding the
+   orphans in rule 2's order (`bookmarks-tree`: `orphan-synthetic-unfiled`). It is
+   display-only and is never written; an add or delete plans against the records that
+   were read, so it never appears as a POST target.
+4. Traverse depth-first from each visible root with a visited set: an id is placed at
+   most once, and an id that was already visited is skipped even when a folder lists
+   it again. This terminates folder cycles; the first encounter wins and the back
+   edge is dropped (`bookmarks-tree`).
+5. The top level is `toolbar`, `menu`, `mobile`, `unfiled`, in that order. A root with
+   no children is hidden; `places` is never shown.
+
+**Writes.** A write requires `engines.bookmarks.version == 2` in the `meta/global`
+payload, plus the §7.5 preconditions with this collection in place of `spaces`.
+Anything else — meta/global absent, payload unparseable, no `bookmarks` engine, or a
+version other than `2` — makes the collection read-only: no request is sent and the
+action reports read-only (`bookmarks-write-readonly`). This is deliberately stricter
+than §7.5 rule 1, which lets writes proceed when meta/global is absent: a bookmark
+write is never sent without a positive version-2 gate. §7.5 rule 4's "rewrite every
+parent that references the id" is narrowed here: a delete rewrites only the folder
+named by the target's `parentid`, and its failure repair (rule 7) only the folders
+this client's own POST already carried.
+
+1. **One conditional POST.** Plan from the conflict-safe collection read (§7.2, §7.5
+   rule 2) and send one `POST /storage/bookmarks` with
+   `X-If-Unmodified-Since` equal to that read's collection timestamp. The request is
+   conditioned as a whole, but its records are applied independently: a 200 can store
+   some and reject others (§7.2). A 412 or a partial per-record outcome re-reads,
+   recomputes the same edit against the fresh state and retries once with the same new
+   id; a second failure is an error. Retry planning uses a **normalized failure map**,
+   never the response body verbatim: it holds every id of this client's POST that is
+   a key of `failed`, carrying the server's reason, plus every such id that is absent
+   from `success`, carrying the synthetic reason `missing`. An id listed in neither
+   field was not written (§7.2) and MUST count as failed for both the caller-visible
+   outcome and the recovery rules below — a server answering
+   `{"success": [<bookmark>], "failed": {}}` still leaves `mobile` unwritten. An
+   explicit reason always wins over `missing`.
+2. **The planning read is strict.** Every WBO returned by a read that plans a write
+   MUST decrypt to a payload, and that payload MUST be a JSON object. A record with
+   no payload, one whose payload does not decrypt, or one whose decrypted payload is
+   not an object (an array, string, number or `null`) aborts the write: no request is
+   sent. A payload that decrypts to the empty object `{}` is a valid object, not
+   corruption: the decoder drops it as `missing-id` (Decoding, rule 2) and the write
+   proceeds from the other records. Display reads may skip undecryptable records; a
+   write may not. The successful response itself MUST be a JSON array of WBO objects: a
+   zero-byte body, a body that is not JSON, a body that is not an array, and an array
+   holding a non-object element (`[null]`) are all a malformed page and an error — a
+   write is never planned from one, even when a next offset is offered. A valid empty
+   array `[]` is a complete page: an empty page does not end the collection while the
+   response carries a next offset, and pagination continues. HTTP 404 means the
+   collection does not exist and reads as a collection with no records, not an error:
+   an add then plans against an empty collection and a delete reports `notFound`.
+3. **Add.** The new id is 12 characters from the base64url alphabet. The POST carries,
+   in this order, the new bookmark and then the rewritten `mobile` folder:
+   - bookmark: `{id, type: "bookmark", parentid: "mobile", parentName: "mobile",
+     title, bmkUri, dateAdded: <now ms>, tags: []}`.
+   - `mobile`: the existing record with the new id appended to the end of its
+     `children`; every other field, including unknown ones, is unchanged
+     (`bookmarks-write-add`).
+
+   The record with id `mobile` decides the parent. A kept folder under that id is the
+   existing record and the id is appended to it. An absent record, or a tombstone, is
+   created fresh as `{id: "mobile", type: "folder", parentid: "places",
+   parentName: "", title: "mobile", children: [<new id>], dateAdded: <now ms>}`
+   (`bookmarks-write-add-no-mobile`). Anything else under that id — a kept bookmark,
+   separator or unsupported type, or one dropped for another reason — makes the
+   action fail as `mobileOccupied` with no request
+   (`bookmarks-write-add-mobile-occupied`). When a kept `bookmark` anywhere in the
+   collection already has exactly the same `bmkUri` string, nothing is written and
+   the action reports "already saved" (`bookmarks-write-add-duplicate`).
+4. **Add recovery.** When the previous POST's normalized failure map contains
+   `mobile` and this client's new id is in that POST's `success`, the fresh read
+   decides the retry (`bookmarks-write-add-recovery`):
+   - the bookmark still has `parentid` `mobile` and `mobile` does not list it:
+     - `mobile` is a kept folder → send only that folder record with the id appended
+       to `children`; the bookmark record is not re-sent.
+     - `mobile` is absent or a tombstone → send only a freshly created `mobile`
+       folder in rule 3's shape, listing the id and carrying the action's
+       `dateAdded`: `{id: "mobile", type: "folder", parentid: "places",
+       parentName: "", title: "mobile", children: [<new id>],
+       dateAdded: <action dateAdded>}`. Completing the missing folder is not
+       optional: leaving the bookmark parented to a `mobile` that does not exist
+       makes it an orphan, not a finished add.
+     - any other record under `mobile` (rule 3's `mobileOccupied` test) → report
+       `mobileOccupied` and send nothing.
+   - `mobile` already lists the id, or the bookmark's `parentid` is no longer
+     `mobile` → report `saved` and send nothing.
+   - the bookmark is absent → plan the normal two-record POST of rule 3.
+
+   Recovery is evaluated before the duplicate-`bmkUri` no-op, so an add that is half
+   applied is completed even though its own bookmark now matches the URI.
+5. **Rename.** Re-upload the kept bookmark with only `title` changed; id, parentid,
+   bmkUri, dateAdded and every unknown field stay unchanged
+   (`bookmarks-write-rename`).
+6. **Delete.** Only a kept `bookmark` or `separator` may be deleted — never a folder
+   or root. The target id MUST NOT be reserved and the kept record's kind MUST be
+   `bookmark` or `separator`; otherwise the action fails as `invalidTarget` with no
+   request (`bookmarks-write-delete-reserved`). A delete MAY carry an expected URL
+   (`expectedBmkUri` in the action): when the fresh record's `bmkUri` differs from it,
+   the action reports `changed` and sends nothing (`bookmarks-write-delete-url-changed`);
+   `changed` means the bookmark was **not** removed and a caller MUST NOT report a
+   removal for it. An id with no kept record is `notFound` with no request, and that
+   covers both an absent id and an id present only as a tombstone: a tombstone is not
+   a record to delete, and rule 6 never sends one. The single exception is rule 7,
+   which may repair the parent of this client's own accepted tombstone. Otherwise the
+   POST carries, in this order, the tombstone and then the rewritten parent folder:
+   - tombstone: `{id, deleted: true}`.
+   - parent: the kept folder whose id equals the target's `parentid`, with the id
+     removed from `children`, and only when that folder's `children` actually lists
+     the id; every other field is unchanged. Only that folder is rewritten: a folder
+     that also lists the id in its own `children` is not touched
+     (`bookmarks-write-delete`, `bookmarks-write-delete-parent-only`). When the
+     `parentid` is not a kept folder, or its `children` does not contain the id, no
+     parent record is sent and the POST is the tombstone alone
+     (`bookmarks-write-delete-parent-unlisted`).
+7. **Delete recovery.** When this client's tombstone for the target is in the previous
+   POST's `success` but the parent rewrite was not applied — the parent is in that
+   POST's normalized failure map — the retry re-reads and never re-sends the tombstone
+   (`bookmarks-write-delete-recovery`). The fresh read decides, in this order:
+   1. **Restored target.** A kept live record under the id (any kind; a tombstone is
+      not one) was re-created after this client's tombstone was accepted. It MUST NOT
+      be deleted again, and its parent folders MUST NOT be rewritten either: the
+      record keeps its listed position. When the action carries `expectedBmkUri` and
+      the live record's `bmkUri` differs, the action reports `changed`; otherwise it
+      reports `restored`. Nothing is sent.
+   2. **Still deleted.** The target is absent or a tombstone: send only the kept
+      folders that still list the id and are named by the previous POST's normalized
+      failure map, each rewritten without the id, in ascending id order. The kind
+      check of rule 6 does not apply on this path: the target's tombstone state is
+      expected. When no such folder needs repair, the action reports `deleted` and
+      sends nothing.
+   3. **Not ours.** When this client's tombstone was not accepted by a previous POST,
+      rule 6 applies unchanged: an absent or tombstoned target is then `notFound`
+      with no request, typically discovered after a 412.
+8. **Touch nothing else.** No other folder, root or bookmark is modified and no record
+   outside the edit is included in the POST.
+9. **Add into a folder.** An add MAY name a target folder (`parentid` in the action).
+   Absent, or equal to `mobile`, it is rule 3 unchanged. Any other value MUST name a
+   kept `folder` that is not `places`; a missing or tombstoned id is `notFound` and any
+   other kind, or `places`, is `invalidTarget`, both with no request. The POST then
+   carries the new bookmark with `parentid` set to that folder and `parentName` set to
+   the folder's **parent name** (below), followed by that folder rewritten with the id
+   appended to `children`; every other field is unchanged
+   (`bookmarks-write-add-folder`). The duplicate-`bmkUri` no-op of rule 3 applies
+   unchanged. Rule 4's recovery applies with the named folder in place of `mobile`:
+   the previous POST's requested ids are the new id and that folder, a kept folder
+   that does not list the id is sent alone with the id appended, and a folder that is
+   no longer a kept folder reports `notFound` with no request (only `mobile` is ever
+   created fresh).
+
+   The **parent name** of a folder is its id for a root (`toolbar`, `menu`, `mobile`,
+   `unfiled`) and its `title` otherwise.
+10. **Move.** A move (`{type: "move", id, parentid, placement?, from?}`) puts a kept
+    record into a kept folder next to the sibling the page showed. The target MUST NOT
+    be reserved and MUST be a kept `bookmark`, `separator` or `folder`; the destination
+    MUST be a kept `folder` other than `places` and other than the target. Moving a
+    folder into itself or into one of its descendants is refused. The descendant edges
+    of the fresh read are **both** kinds of child edge the tree shows (§7.6 tree rule
+    1): the kept ids a folder's `children` lists **and** the kept records whose
+    `parentid` names the folder. A partial move by another client can leave the second
+    kind without the first — a folder whose `parentid` names a folder that does not
+    list it — and that edge alone makes the destination a descendant, so it refuses
+    the move just the same (`bookmarks-write-move/descendant-parentid-only`). Each id
+    is visited once.
+    A missing target or destination is `notFound`; every other refusal is
+    `invalidTarget`; neither sends a request. Otherwise the POST carries, in this
+    order and only when the record changes:
+    - the target rewritten with `parentid` set to the destination and `parentName` set
+      to the destination's parent name (rule 9), when its `parentid` differs. When
+      the target is a folder whose own `children` lists its own id, that self-edge is
+      removed in the **same** record as the parent change — never a second record
+      under the same id, which would overwrite the first one by id — and a target
+      whose `parentid` already matches but whose `children` lists itself is sent
+      alone with the self-edge removed (`bookmarks-write-move/self-listed-folder`);
+    - each **source folder**, rewritten with the id removed from `children`. The
+      target is never rewritten again among the source folders (its own rewrite is
+      the record above). The source folders are, in this order and each at most once, excluding the
+      destination: the kept folder named by the target's current `parentid`; the kept
+      folder named by the action's `from` (the parent the client saw when it planned
+      the move); and every other kept folder whose `children` still lists the id, in
+      ascending id order. A folder is rewritten only when its `children` lists the id;
+    - the destination, rewritten with the id at the action's `placement` among its
+      **visible** children, when that changes its `children`. `placement` is
+      `{end: true}`, `{start: true}`, `{before: id}` or `{after: id}`; absent means
+      the end. `start` is the destination's first visible slot itself: the id is
+      inserted at index 0 of that order, so it stays first when the fresh read's
+      first child differs from the page's, and an initially empty folder holds it
+      as its only child (`bookmarks-write-move/start-reordered`,
+      `bookmarks-write-move/start-empty-folder`). It is what a drop just under an
+      open folder sends: the slot is a relation of its own, never the page's
+      current first child, which may be gone or an appended orphan the planner
+      refuses.
+      The visible children are the kept ids its `children` lists, then the kept records that only
+      name it through `parentid`, by `dateAdded` then `id` — the tree's own order
+      (§7.6 tree rule 1). They are resolved with the moved id out of them: `before`
+      inserts at that sibling's position and `after` one past it. A sibling that is
+      not among them — deleted, or moved out of the folder, since the page was drawn —
+      falls back to the end. The one exception is an anchor the tree only appends
+      under `unfiled` as an orphan (tree rule 2): it owns no child edge a move may
+      rewrite, so placing next to it is `invalidTarget` rather than a silent move to
+      the end, and the page refuses that drop
+      (`bookmarks-write-move/anchor-appended-orphan-refused`), while ordinary
+      parentid-only sibling reorders keep working
+      (`bookmarks-write-move/visible-order-unlisted-middle`). The rewritten `children`
+      is that visible order with the
+      id inserted, so a reorder of a folder whose stored `children` is partial (some
+      displayed children only have `parentid`) still lands where the page shows it
+      (`bookmarks-write-move/visible-order-unlisted-end`,
+      `bookmarks-write-move/visible-order-unlisted-middle`). Because the action names
+      a relation and not a position, a fresh read whose order changed under the page
+      still keeps the user's choice: a drop after `C` on a page of `[A,B,C]` that
+      reads `[D,A,B,C]` writes `[D,B,C,A]`, not `[D,B,A,C]`
+      (`bookmarks-write-move/anchor-order-changed`), and an anchor that is no longer a
+      visible child of the destination appends
+      (`bookmarks-write-move/anchor-missing-falls-back-to-end`). Ids the destination's
+      `children` holds that are not visible (no kept record, or a reserved id) keep an
+      entry after the visible ones.
+
+    Every other field of every rewritten record is unchanged. A move whose records
+    would all stay unchanged sends nothing and still reports `moved`. Re-planning
+    after a 412 or a partial 200 (rule 1) is the same computation against the fresh
+    read. Because the source folders come from the fresh read and not only from
+    `from`, a retry after the target and destination were stored still repairs a
+    source folder that kept listing the id, even one `from` never named: the page's
+    `from` is the parent the user saw, which need not be the parent the first POST
+    rewrote (`bookmarks-write-move`, `bookmarks-write-move/retry-stale-from`).
+
+**Fixtures.** `shared/contract/fixtures/bookmarks/` holds cleartext wire-level
+vectors; they are not platform models.
+
+- `bookmarks-decode-table` is multi-case: `input` is one cleartext record, `expect`
+  is `{dropped, reason?, kind?, id?, parentid?, title?, bmkUri?, children?,
+  dateAdded?, preserved?}`. `reason` is one of `tombstone`, `missingId`,
+  `missingParentid`, `missingBmkUri`, `unsupportedType`; `preserved` is asserted only
+  by the case that pins field preservation; `parentid` is `null` for `places`. The
+  cases `deleted-number` and `deleted-string` pin that `deleted: 1` and
+  `deleted: "true"` decode normally instead of becoming tombstones.
+- `bookmarks-tree` is multi-case: `input.records` is the whole collection and
+  `expect.top` is `[{id, title, kind, children: […]}]`, recursive, with
+  `children: []` on leaves. Case `full` is the original vector (listed order, unlisted
+  children by `dateAdded`/`id`, ghost id, orphan at the end of `unfiled`, cycle guard,
+  empty root hidden); `reserved-child-ids` pins that listed and unlisted reserved ids
+  are skipped on child edges while the roots stay top level; and
+  `orphan-synthetic-unfiled` pins the display-only `unfiled` root created when the
+  collection has orphans but no kept `unfiled` record.
+- `bookmarks-write-*` are `input.collection` (the records as read),
+  `input.metaGlobal` (the parsed meta/global payload, or `null`) and `input.action`
+  (`{type: "add", id, bmkUri, title, dateAdded, parentid?}` for add, `{type: "rename",
+  id, title}` for rename, `{type: "delete", id, expectedBmkUri?}` for delete,
+  `{type: "move", id, parentid, placement?, from?}` for move, where `placement` is
+  `{end: true}`, `{start: true}`, `{before: id}` or `{after: id}`; `expectedBmkUri` is the
+  optional expected URL of rule 6 and `parentid` on an add the folder of rule 9). `expect.post` is the
+  records of the single POST in order, or `null` when nothing is sent, and
+  `expect.outcome` is one of `saved`, `alreadySaved`, `renamed`, `deleted`, `moved`, `changed`,
+  `restored`, `notFound`, `mobileOccupied`, `invalidTarget`, `readOnly`. The action
+  carries `id` and `dateAdded` explicitly in place of the random id and clock, so
+  tests are deterministic.
+- `input.previous` is optional and only present on retry vectors: `{success: [ids],
+  failed: {id: reason}}`, the per-record body of this client's immediately previous
+  POST for the same action, with `null` meaning no previous POST, exactly as the
+  server sent it. It drives the recovery rules of write rules 4 and 7 through the
+  normalized failure map of rule 1: an id absent from both `success` and `failed`
+  counts as failed (`missing`). A retry vector's `expect.post` holds only the records
+  still missing.
+- `bookmarks-write-readonly` has two cases: version `1`, and a `bookmarks` engine that
+  is absent. `bookmarks-write-delete-reserved` has two: a reserved root id and a
+  folder id. `bookmarks-write-add-recovery` started with three: still under `mobile`,
+  already listed, and moved. `bookmarks-write-delete-recovery` started with two: the
+  parent retry, and an absent target with no previous POST reporting `notFound`.
+- **Second-round additions.** `bookmarks-decode-table` gains `dateAdded-fractional`,
+  `dateAdded-negative`, `dateAdded-out-of-range`, `dateAdded-string` and
+  `dateAdded-boolean`, pinning decoding rule 6: truncation toward zero, and
+  absent-not-dropped for a non-number, an out-of-range value and a boolean, with the
+  raw value asserted through `preserved`. `bookmarks-tree` gains
+  `date-added-ordering`, where an unlisted folder's children order by the decoded
+  millisecond value, absent (string, boolean, `1e20`, missing) sorting as `0` and
+  ties broken by `id`. `bookmarks-write-add-recovery` gains `mobile-absent`,
+  `mobile-tombstoned`, `mobile-occupied` and `mobile-unreported`; the last has
+  `previous.failed` empty and `mobile` absent from `success`, so only the normalized
+  failure map makes the retry rewrite the folder. `bookmarks-write-delete-recovery`
+  gains `parent-unreported` (the same normalization for a parent repair),
+  `restored-target` (previous success, live target, parent still lists it →
+  `restored`, nothing sent) and `restored-url-changed` (the same with a differing
+  `expectedBmkUri` → `changed`). `bookmarks-write-delete-parent-unlisted` is the
+  delete whose `parentid` folder does not list the id: a tombstone-only POST.
+- **Third-round additions.** `bookmarks-write-move` gains
+  `descendant-parentid-only` (the destination is a child of the target only through
+  its `parentid`; the move is `invalidTarget` with no request),
+  `visible-order-unlisted-end` and `visible-order-unlisted-middle` (a reorder inside
+  a folder whose `children` omits displayed children; the POST writes the visible
+  order with the id next to the chosen sibling) and `retry-stale-from` (a partial 200
+  where `from` names `toolbar` but the first POST rewrote `f-work`; the retry repairs
+  `f-work` from the fresh read).
+- **Fourth-round addition.** Rule 10's move action names a `placement` (a sibling
+  relation) instead of an `index` (a position). `bookmarks-write-move` gains
+  `anchor-order-changed` (the page showed `[A,B,C]` and the user dropped `A` after
+  `C`; the fresh read is `[D,A,B,C]`, and the POST writes `[D,B,C,A]`) and
+  `anchor-missing-falls-back-to-end` (the anchor is no longer a visible child of the
+  destination, so the id is appended).
+- **Fifth-round addition.** `placement` also accepts `{start: true}`, the
+  destination's first visible slot resolved against the fresh read (a drop just
+  under an open folder sends it instead of naming the page's first child).
+  `bookmarks-write-move` gains `start-reordered` (the page showed the folder as
+  `[B,C]`, the fresh read is `[C,B]`, and the POST writes `[A,C,B]`) and
+  `start-empty-folder` (an initially empty destination receives the id at index 0).
+
 ---
 
 ## 8. Explicitly non-contractual
@@ -725,6 +1112,70 @@ fixtures, but fixtures do not pin them and future work SHOULD remove them:
 ---
 
 ## 11. Changelog
+
+- **2026-12-08 — Bookmark moves name a sibling relation.** §7.6 rule 10's move
+  action sends a `placement` (`{end: true}`, `{before: id}` or `{after: id}`)
+  instead of an `index`, resolved against the fresh read's visible children. The
+  user's chosen relation therefore survives an order change on the server between
+  the page read and the write, and an anchor that is no longer a visible child of
+  the destination falls back to the end. Added fixture cases `anchor-order-changed`
+  and `anchor-missing-falls-back-to-end`; every existing `bookmarks-write-move`
+  case keeps its expected POST. Contract-Version stays 1: the wire format is
+  unchanged and only the planner's input is described differently.
+- **2026-12-07 — Bookmark folders and moves.** §7.6 rules 9 and 10: an add may name
+  a kept folder other than `mobile` (`bookmarks-write-add-folder`), and a move
+  re-parents or reorders a kept bookmark, separator or folder with one POST of the
+  target, its source folders and the destination (`bookmarks-write-move`). Folder
+  `parentName` is the root id or the folder title.
+- **2026-12-07 — Bookmarks second round.** §7.6 now pins the remaining edge cases:
+  `dateAdded` decodes identically everywhere (finite signed-64-bit numbers truncated
+  toward zero; non-numbers, booleans, NaN, ±infinity and out-of-range values decode
+  as absent, never drop the record, and are still re-uploaded raw); retry planning
+  uses a normalized failure map (literal `failed` ∪ requested ids absent from
+  `success`), and a zero-byte or non-array 200 is a malformed page while 404 reads as
+  an empty collection; a WBO that decrypts to `{}` is valid and writes proceed, while
+  a missing, undecryptable or non-object payload aborts; add recovery creates a
+  missing `mobile` folder and reports `mobileOccupied` for an occupied one; a delete
+  reports `notFound` for an id that is only a tombstone (unless rule 7 owns it),
+  sends a tombstone alone when the parent does not list the target, and `changed`
+  always means "not removed"; a retry after an accepted tombstone that finds a live
+  target reports `restored` (or `changed` on a URL mismatch), sends nothing and never
+  rewrites that parent. Added fixture `bookmarks-write-delete-parent-unlisted`, five
+  `bookmarks-decode-table` cases (`dateAdded-*`), one `bookmarks-tree` case
+  (`date-added-ordering`), four `bookmarks-write-add-recovery` cases
+  (`mobile-absent`, `mobile-tombstoned`, `mobile-occupied`, `mobile-unreported`) and
+  three `bookmarks-write-delete-recovery` cases (`parent-unreported`,
+  `restored-target`, `restored-url-changed`). Contract-Version stays 1: the wire
+  format is unchanged and the additions only make existing semantics precise.
+
+- **2026-12-07 — Bookmarks edge cases.** §7.6 now pins what the first cut left
+  implicit: reserved ids are roots and never child edges (listed or unlisted); a
+  display-only `unfiled` root is synthesized when orphans exist without an `unfiled`
+  record; only the JSON boolean `true` in `deleted` is a tombstone; write planning
+  reads are strict (every WBO must decrypt, and pagination continues while a next
+  offset is offered even on an empty page); the write is one conditional POST whose
+  records apply independently, with no atomicity claim; delete refuses reserved ids
+  and non-bookmark/separator kinds, honours an optional expected `bmkUri`
+  (`changed`), rewrites only the folder named by the target's `parentid`, and knows
+  the half-applied recovery and `notFound`-after-412 cases; add reports
+  `mobileOccupied` for a non-folder `mobile` and knows its half-applied recovery.
+  Added fixtures `bookmarks-write-delete-url-changed`, `bookmarks-write-delete-reserved`,
+  `bookmarks-write-delete-parent-only`, `bookmarks-write-add-mobile-occupied`,
+  `bookmarks-write-add-recovery`, `bookmarks-write-delete-recovery`, two
+  `bookmarks-tree` cases (`reserved-child-ids`, `orphan-synthetic-unfiled`; `full` is
+  the original vector unchanged) and two `bookmarks-decode-table` cases
+  (`deleted-number`, `deleted-string`). Contract-Version stays 1: the wire format is
+  unchanged and the additions only make existing semantics precise.
+
+- **2026-12-06 — Bookmarks collection.** Added §7.6: the Firefox Sync `bookmarks`
+  collection that backs the Zen bookmark source — record decoding (bookmark, folder,
+  separator; query/livemark/unknown dropped; unknown fields preserved), the fixed root
+  set and display names, tree building (listed order, unlisted children by
+  `dateAdded`/`id`, orphans at the end of `unfiled`, cycle guard, empty roots hidden),
+  and the version-2-gated writes (one conditional POST, add into `mobile`, rename,
+  delete by tombstone plus parent rewrite). Added 8 cleartext fixtures under
+  `shared/contract/fixtures/bookmarks/`. Contract-Version stays 1: a new collection
+  only, no change to the `spaces` wire format.
 
 - **2026-11-06 — Dead sessions.** §7.1 now defines when a client signs out by itself:
   only on HTTP `401` with `errno` `110` for the current sign-in. Added the matching

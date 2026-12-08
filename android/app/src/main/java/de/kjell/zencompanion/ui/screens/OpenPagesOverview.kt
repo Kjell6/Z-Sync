@@ -1597,7 +1597,7 @@ internal fun LinkMenu(
     onShare: () -> Unit,
     onDismiss: () -> Unit,
     /** What following the link is called here: a new page, or the same one. */
-    @StringRes openLabelRes: Int = R.string.browser_open_in_new_page,
+    @StringRes openLabelRes: Int = R.string.browser_open_in_new_tab,
     /** The image under the finger: its actions come below the link's. */
     saveImage: Boolean = menu.canSaveImage,
     onSaveImage: () -> Unit = {},

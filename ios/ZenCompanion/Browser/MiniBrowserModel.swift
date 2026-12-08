@@ -752,6 +752,18 @@ final class MiniBrowserModel {
     /// link again, however long the finger stays down.
     @ObservationIgnored var peekingLink: URL?
 
+    // MARK: Bookmarks
+    /// The page is in an effective bookmark source: the Save tile reads filled.
+    private(set) var isBookmarked = false
+    /// A bookmark write is running: the Save tile's bookmark row stays quiet.
+    private(set) var bookmarkBusy = false
+    /// The bookmark sources switched on and usable, Custom first.
+    private(set) var bookmarkSources: [BookmarksSource] = []
+    /// Where the page is saved (the first source holding it).
+    private(set) var bookmarkDestination: BookmarkDestination?
+    /// The sources' folders for the bookmark sheet.
+    private(set) var bookmarkTrees: [BookmarksSource: [BookmarkNode]] = [:]
+
     // MARK: Page translation
     /// This page's translation, on the device. Nothing it keeps leaves memory:
     /// a private page translates like any other and writes nothing down.
@@ -823,6 +835,17 @@ final class MiniBrowserModel {
     /// The address last put in the history.
     @ObservationIgnored private var lastRecordedVisit: String?
     private let suggestionDebounce: Duration
+    /// The active bookmark source, read through a seam so tests stay off disk.
+    private let bookmarks: BrowserBookmarksProviding
+    /// Holds the bookmarks-change observer, so it is removed with the model
+    /// without touching actor state from `deinit`.
+    private final class BookmarkChangeObserver {
+        var token: NSObjectProtocol?
+        deinit {
+            if let token { NotificationCenter.default.removeObserver(token) }
+        }
+    }
+    @ObservationIgnored private let bookmarkChangeObserver = BookmarkChangeObserver()
 
     init(
         initialURL: URL?,
@@ -831,6 +854,7 @@ final class MiniBrowserModel {
         searchEngine: SearchEngineProviding = AppServices.searchEngine,
         haptics: HapticsPlaying = AppServices.haptics,
         preferences: PreferencesStoring = AppServices.preferences,
+        bookmarks: BrowserBookmarksProviding = LiveBrowserBookmarks(),
         allowsNormalTabs: Bool = false,
         suggestionClient: SearchSuggestionFetching = LiveSearchSuggestionClient(),
         suggestionDebounce: Duration = SearchSuggestions.debounce,
@@ -856,6 +880,7 @@ final class MiniBrowserModel {
         self.searchEngine = searchEngine
         self.haptics = haptics
         self.preferences = preferences
+        self.bookmarks = bookmarks
         self.allowsNormalTabs = allowsNormalTabs
         self.suggestionClient = suggestionClient
         self.suggestionDebounce = suggestionDebounce
@@ -880,6 +905,15 @@ final class MiniBrowserModel {
         // changes either for this page alone.
         pageZoom = PageZoomSetting.stored(in: preferences)
         requestsDesktopSite = preferences.bool(PreferenceKeys.requestDesktopSite, scope: .standard)
+        // A bookmark written anywhere in the app (the menu, the share
+        // extension's own process excepted) lands in the open menu too.
+        bookmarkChangeObserver.token = NotificationCenter.default.addObserver(
+            forName: .bookmarksDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refreshBookmarkState() }
+        }
     }
 
     /// The persisted "save shared tabs as" choice. AppGroup first, standard
@@ -1297,6 +1331,93 @@ final class MiniBrowserModel {
         )
     }
 
+    // MARK: - Scroll handover
+
+    /// Where a link preview was read to, waiting for this page to load the
+    /// same link: the page then opens at that spot instead of at the top.
+    /// A JSON anchor from `scrollAnchor()`.
+    @ObservationIgnored var pendingScrollAnchor: String?
+    /// The offset the handover set, so the late re-apply after the load can
+    /// tell whether the reader has scrolled on since.
+    @ObservationIgnored private var handedOverScrollY: CGFloat?
+
+    /// The reader's spot in this page, kept so it survives a reflow at
+    /// another width: the element at the top edge (by its path from the
+    /// body) and how far into it, plus the share of the page as a fallback.
+    /// Nil at the top: nothing to carry over.
+    func scrollAnchor() async -> String? {
+        guard let webView else { return nil }
+        let result = try? await webView.evaluateJavaScript(Self.scrollAnchorScript)
+        return result as? String
+    }
+
+    /// Scrolls to `pendingScrollAnchor`. `final` is the last try, once the
+    /// page has finished; earlier tries keep the anchor for it. The final
+    /// one stays away if the reader has scrolled since.
+    func applyPendingScrollAnchor(final: Bool) async {
+        guard let anchor = pendingScrollAnchor, let webView else { return }
+        if final {
+            pendingScrollAnchor = nil
+            if let set = handedOverScrollY,
+               abs(webView.scrollView.contentOffset.y - set) > 2 {
+                handedOverScrollY = nil
+                return
+            }
+        }
+        _ = try? await webView.evaluateJavaScript(Self.applyScrollAnchorScript(anchor))
+        handedOverScrollY = final ? nil : webView.scrollView.contentOffset.y
+    }
+
+    private static let scrollAnchorScript = """
+    (() => {
+      const root = document.scrollingElement || document.documentElement;
+      const max = root.scrollHeight - innerHeight;
+      if (scrollY < 4 || max <= 0) return null;
+      const top = 8;
+      const el = document.elementFromPoint(innerWidth / 2, top);
+      const anchor = { ratio: scrollY / max, top: top, path: null, frac: 0 };
+      if (el && document.body && document.body.contains(el)) {
+        const path = [];
+        let n = el;
+        while (n && n !== document.body) {
+          const p = n.parentElement;
+          if (!p) break;
+          path.unshift(Array.prototype.indexOf.call(p.children, n));
+          n = p;
+        }
+        if (n === document.body) {
+          const r = el.getBoundingClientRect();
+          anchor.path = path;
+          anchor.frac = r.height > 0 ? (top - r.top) / r.height : 0;
+        }
+      }
+      return JSON.stringify(anchor);
+    })()
+    """
+
+    private static func applyScrollAnchorScript(_ anchor: String) -> String {
+        """
+        ((a) => {
+          const root = document.scrollingElement || document.documentElement;
+          const max = Math.max(0, root.scrollHeight - innerHeight);
+          let y = null;
+          if (a.path && document.body) {
+            let n = document.body;
+            for (const i of a.path) { n = n ? n.children[i] : null; }
+            if (n) {
+              const r = n.getBoundingClientRect();
+              if (r.width > 0 || r.height > 0) {
+                y = r.top + scrollY + a.frac * r.height - a.top;
+              }
+            }
+          }
+          if (y === null) y = a.ratio * max;
+          window.scrollTo(0, Math.max(0, Math.min(y, max)));
+          return scrollY;
+        })(\(anchor))
+        """
+    }
+
     func stopLoading() {
         webView?.stopLoading()
     }
@@ -1327,6 +1448,152 @@ final class MiniBrowserModel {
         }
     }
 
+    // MARK: - Bookmarks
+
+    /// The page the bookmark actions act on: a live http(s) page, not an
+    /// error panel and not a blank tab.
+    var canBookmarkPage: Bool {
+        guard pageError == nil, let url = effectiveURL else { return false }
+        return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+    }
+
+    /// Whether the Save tile offers a bookmark at all.
+    var offersBookmarks: Bool { !bookmarkSources.isEmpty }
+
+    /// Re-reads the sources and whether the page is in one of them. Cheap:
+    /// the Zen source answers from its cached tree, nothing is fetched.
+    func refreshBookmarkState() {
+        let sources = bookmarks.effectiveSources()
+        if bookmarkSources != sources { bookmarkSources = sources }
+        var found: BookmarkDestination?
+        if canBookmarkPage, let url = effectiveURL {
+            for source in sources {
+                if let place = bookmarks.destination(of: url.absoluteString, in: source) {
+                    found = place
+                    break
+                }
+            }
+        }
+        if bookmarkDestination != found { bookmarkDestination = found }
+        let marked = found != nil
+        if isBookmarked != marked { isBookmarked = marked }
+    }
+
+    /// What the bookmark sheet starts from: the page's title, and where it
+    /// is saved already, or where the last bookmark went.
+    struct BookmarkDraft: Identifiable {
+        let id = UUID()
+        var title: String
+        let url: String
+        var destination: BookmarkDestination
+        /// Where the page is saved already; nil for a new bookmark.
+        let existing: BookmarkDestination?
+        let sources: [BookmarksSource]
+        let trees: [BookmarksSource: [BookmarkNode]]
+    }
+
+    /// The sheet's starting point, or nil when the page cannot be saved.
+    /// Reads Zen's folders first when the browser has no cached tree: Save
+    /// can open before the bookmarks page ever did, and a cache-only read
+    /// would offer just the root. A failed read keeps the root fallback.
+    func prepareBookmarkDraft() async -> BookmarkDraft? {
+        refreshBookmarkState()
+        if bookmarkSources.contains(.zen), bookmarks.tree(for: .zen).isEmpty {
+            await bookmarks.refreshZenTree()
+            refreshBookmarkState()
+        }
+        return makeBookmarkDraft()
+    }
+
+    /// The sheet's starting point, or nil when the page cannot be saved.
+    func makeBookmarkDraft() -> BookmarkDraft? {
+        refreshBookmarkState()
+        guard canBookmarkPage, let url = effectiveURL,
+              let start = bookmarkDestination ?? bookmarks.defaultDestination() else { return nil }
+        reloadBookmarkTrees()
+        // A page restored without its load yet has no title: the host stands in.
+        var title = pageTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.isEmpty { title = url.host() ?? url.absoluteString }
+        // An existing bookmark keeps the title it was saved with: the sheet
+        // cannot edit it, and a cross-source move writes this title.
+        if let existing = bookmarkDestination,
+           let saved = savedBookmarkTitle(for: url.absoluteString, at: existing),
+           !saved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            title = saved
+        }
+        return BookmarkDraft(
+            title: title,
+            url: url.absoluteString,
+            destination: start,
+            existing: bookmarkDestination,
+            sources: bookmarkSources,
+            trees: bookmarkTrees
+        )
+    }
+
+    /// The title a saved bookmark carries in `destination`'s tree; nil when
+    /// the tree is not cached or does not hold the page.
+    private func savedBookmarkTitle(for url: String, at destination: BookmarkDestination) -> String? {
+        guard let tree = bookmarkTrees[destination.source] else { return nil }
+        return bookmarkNode(in: tree, url: url)?.title
+    }
+
+    private func bookmarkNode(in nodes: [BookmarkNode], url: String) -> BookmarkNode? {
+        for node in nodes {
+            if node.kind == .bookmark, BookmarkURL.same(node.url, url) { return node }
+            if let found = bookmarkNode(in: node.children, url: url) { return found }
+        }
+        return nil
+    }
+
+    /// The sheet's ✓: saves a new bookmark, or moves a saved one to the
+    /// chosen place. Returns the error text, nil on success.
+    func commitBookmark(_ draft: BookmarkDraft) async -> String? {
+        guard !bookmarkBusy else { return nil }
+        bookmarkBusy = true
+        defer {
+            bookmarkBusy = false
+            refreshBookmarkState()
+        }
+        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            if let existing = draft.existing {
+                if existing != draft.destination {
+                    try await bookmarks.move(url: draft.url, title: title, from: existing, to: draft.destination)
+                } else {
+                    // A matching destination can come from the last read (or
+                    // from the pending-save fallback), not from the server: a
+                    // folder's children can list a record whose parentid is
+                    // elsewhere. Confirm the placement before reporting the
+                    // sheet's place as done; a failed read keeps the sheet open.
+                    try await bookmarks.confirmPlacement(url: draft.url, to: draft.destination)
+                }
+            } else {
+                let result = try await bookmarks.save(url: draft.url, title: title, to: draft.destination)
+                if result == .alreadySaved {
+                    // The page was already in that source, somewhere the
+                    // draft did not know (no cached tree). Put it where the
+                    // sheet says instead of confirming the wrong place; the
+                    // confirmation reads the fresh location and throws when
+                    // the copy is gone.
+                    try await bookmarks.confirmPlacement(url: draft.url, to: draft.destination)
+                }
+            }
+            isBookmarked = true
+            bookmarkDestination = draft.destination
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            return nil
+        } catch {
+            return BookmarksSaving.errorText(error)
+        }
+    }
+
+    private func reloadBookmarkTrees() {
+        var trees: [BookmarksSource: [BookmarkNode]] = [:]
+        for source in bookmarkSources { trees[source] = bookmarks.tree(for: source) }
+        bookmarkTrees = trees
+    }
+
     // MARK: - Page menu
 
     /// Opens the page menu only when there is a page to act on. Closing is
@@ -1337,6 +1604,9 @@ final class MiniBrowserModel {
             return
         }
         guard effectiveURL != nil else { return }
+        // Opening the menu re-reads the active source: the setting, the file
+        // or the Zen tree may have changed since the page loaded.
+        refreshBookmarkState()
         menuExpanded = true
         haptics.selectionChanged()
     }
@@ -1886,7 +2156,12 @@ final class MiniBrowserModel {
             readerArticle = nil
             readerLoading = false
         }
+        let movedToAnotherAddress = currentURL != url
         currentURL = url
+        // The Save tile asks the new page's source only when the page changed.
+        if movedToAnotherAddress {
+            refreshBookmarkState()
+        }
         if url != nil { host?.pageDidChange(self) }
         // A single-page site changes its address without loading anything. The
         // web view is asked too: WebKit publishes its new address and its

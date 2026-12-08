@@ -266,10 +266,10 @@
         <item quantity="one">%d open page</item>
         <item quantity="other">%d open pages</item>
     </plurals>
-    <string name="browser_open_in_new_page">Open in New Page</string>
+    <string name="browser_open_in_new_tab">Open in New Tab</string>
     <string name="browser_open_in_app">Open in App</string>
     <string name="browser_image_save">Save Image</string>
-    <string name="browser_image_open">Open Image in New Page</string>
+    <string name="browser_image_open">Open Image in New Tab</string>
     <string name="browser_image_copy">Copy Image Address</string>
     <string name="kept_private_tab">Private Tab</string>
     <string name="kept_new_page">New Page</string>
@@ -317,6 +317,54 @@
     <string name="browser_share">Share</string>
     <string name="browser_pin_short">Pin</string>
     <string name="browser_save_short">Save</string>
+
+    <!-- Bookmarks: the browser's Save tile and the share sheet's menu. -->
+    <string name="bookmark_add_to">Add to Bookmarks</string>
+    <string name="bookmark_sheet_title">Bookmark</string>
+    <string name="bookmark_save_button">Save</string>
+    <string name="bookmark_saved_title">Saved to Bookmarks</string>
+    <string name="bookmark_already_title">Already in Bookmarks</string>
+    <string name="bookmark_zen_read_only">Zen bookmarks are read-only for this account.</string>
+
+    <!-- Bookmarks page: the list before the first space. -->
+    <string name="bookmarks_title">Bookmarks</string>
+    <string name="bookmarks_empty_title">No Bookmarks Yet</string>
+    <string name="bookmarks_empty_detail">Save a page from the browser menu or the share sheet.</string>
+    <string name="bookmarks_open">Open</string>
+    <string name="bookmarks_copy_link">Copy Link</string>
+    <string name="bookmarks_rename">Rename</string>
+    <string name="bookmarks_rename_bookmark_title">Rename Bookmark</string>
+    <string name="bookmarks_rename_folder_title">Rename Folder</string>
+    <string name="bookmarks_rename_placeholder">Name</string>
+    <string name="bookmarks_move">Move to…</string>
+    <string name="bookmarks_move_title">Move to Folder</string>
+    <string name="bookmarks_move_confirm">Move</string>
+    <string name="bookmarks_delete">Delete</string>
+    <string name="bookmarks_delete_folder_title">Delete Folder?</string>
+    <string name="bookmarks_delete_folder_body">Everything inside it is deleted too.</string>
+    <string name="bookmarks_new_folder">New Folder</string>
+    <string name="bookmarks_new_folder_title">New Folder</string>
+    <string name="bookmarks_new_folder_placeholder">Folder name</string>
+    <string name="bookmarks_new_folder_create">Create</string>
+    <string name="bookmarks_folder_fallback">Folder</string>
+    <string name="bookmarks_folder_empty">Empty</string>
+    <string name="bookmarks_separator">Separator</string>
+
+    <!-- Settings: the two bookmark sources. -->
+    <string name="settings_saved_section">Saved</string>
+    <string name="settings_bookmarks">Bookmarks</string>
+    <string name="settings_bookmarks_custom_detail">Kept on this phone</string>
+    <string name="settings_bookmarks_zen">Zen Bookmarks</string>
+    <string name="settings_bookmarks_zen_detail">Synced with Zen through Firefox Sync</string>
+    <string name="settings_bookmarks_zen_signed_out">Sign in to Zen Sync to use Zen bookmarks.</string>
+    <string name="settings_bookmarks_footer">Each bookmark source you turn on gets its own page before your first space.</string>
+
+    <!-- Bookmark sources and destinations. The local source is named after the
+         app itself (R.string.app_name), never spelled out here. -->
+    <string name="bookmarks_app_title">%1$s Bookmarks</string>
+    <string name="bookmarks_zen_title">Zen Bookmarks</string>
+    <string name="bookmarks_zen_short">Zen</string>
+    <string name="bookmarks_destination_in_folder">%1$s · %2$s</string>
 
     <string name="onboarding_skip">Skip</string>
     <string name="onboarding_continue">Continue</string>
@@ -434,4 +482,33 @@
     <string name="archive_history">History</string>
     <string name="archive_empty_closed">No closed tabs</string>
     <string name="archive_closed_automatically">Closed automatically</string>
+
+    <!-- Essentials in the search layer -->
+    <string name="essentials_title">Essentials</string>
+    <string name="essentials_show_in_search">Show in Search</string>
+    <string name="essentials_show_in_search_footer">Your essentials sit above the address field when you start a search. They make way for suggestions as soon as you type.</string>
+    <string name="essentials_edit">Edit</string>
+    <string name="essentials_preview">Preview</string>
+    <string name="essentials_source">Source</string>
+    <string name="essentials_source_zen">Synced from Zen</string>
+    <string name="essentials_container">Container</string>
+    <string name="essentials_container_default">Default</string>
+    <string name="essentials_source_footer_custom">These are the essentials you pick yourself. They stay on this phone. Tap + above, or open a page\'s menu, tap Save and choose Add to Essentials. Long-press a tile to rename, move or remove it.</string>
+    <string name="essentials_source_footer_zen">Shows the essentials from your Zen sidebar. Pick %1$s to choose your own instead.</string>
+    <string name="essentials_source_footer_signed_out">These are the essentials you pick yourself. They stay on this phone. Tap + above, or open a page\'s menu, tap Save and choose Add to Essentials. Sign in to Zen Sync to show your Zen essentials instead.</string>
+    <string name="essentials_zen_empty">No essentials in Zen yet.</string>
+    <string name="essentials_add">Add Essential</string>
+    <string name="essentials_add_title">Add Essential</string>
+    <string name="essentials_add_confirm">Add</string>
+    <string name="essentials_address_placeholder">Address</string>
+    <string name="essentials_name_placeholder">Name (optional)</string>
+    <string name="essentials_invalid_address">Can\'t Add This Address</string>
+    <string name="essentials_invalid_address_message">Enter a web address like example.com.</string>
+    <string name="essentials_duplicate">Already an Essential</string>
+    <string name="essentials_duplicate_message">This address is already one of your essentials.</string>
+    <string name="essentials_rename_title">Rename Essential</string>
+    <string name="essentials_move_left">Move Left</string>
+    <string name="essentials_move_right">Move Right</string>
+    <string name="essentials_remove">Remove from Essentials</string>
+    <string name="essentials_add_page">Add to Essentials</string>
 </resources>

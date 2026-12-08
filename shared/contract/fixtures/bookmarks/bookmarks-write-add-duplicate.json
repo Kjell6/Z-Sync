@@ -1,0 +1,62 @@
+{
+  "contract": 1,
+  "id": "bookmarks-write-add-duplicate",
+  "purpose": "Adding a bookmark whose bmkUri already exists anywhere in the collection is a no-op: nothing is POSTed and the action reports alreadySaved.",
+  "input": {
+    "collection": [
+      {
+        "id": "places",
+        "type": "folder",
+        "title": "root",
+        "children": ["menu", "mobile"],
+        "dateAdded": 0
+      },
+      {
+        "id": "menu",
+        "type": "folder",
+        "parentid": "places",
+        "parentName": "",
+        "title": "menu",
+        "children": ["b-existing"],
+        "dateAdded": 10
+      },
+      {
+        "id": "b-existing",
+        "type": "bookmark",
+        "parentid": "menu",
+        "parentName": "menu",
+        "title": "Example",
+        "bmkUri": "https://example.com/",
+        "dateAdded": 20,
+        "tags": []
+      },
+      {
+        "id": "mobile",
+        "type": "folder",
+        "parentid": "places",
+        "parentName": "",
+        "title": "mobile",
+        "children": [],
+        "dateAdded": 30
+      }
+    ],
+    "metaGlobal": {
+      "storageVersion": 5,
+      "engines": {
+        "spaces": { "version": 3 },
+        "bookmarks": { "version": 2 }
+      }
+    },
+    "action": {
+      "type": "add",
+      "id": "newbookmark3",
+      "bmkUri": "https://example.com/",
+      "title": "Duplicate",
+      "dateAdded": 1700000000000
+    }
+  },
+  "expect": {
+    "post": null,
+    "outcome": "alreadySaved"
+  }
+}

@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import de.kjell.zencompanion.data.AccountStore
 import de.kjell.zencompanion.data.AppEvents
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.DemoCatalog
@@ -593,6 +594,35 @@ class AppViewModelTests {
     }
 
     @Test
+    fun theBookmarksPageIsNotPersistedAsTheLastSpace() = runTest(mainDispatcherRule.testDispatcher) {
+        val browser = FakeBrowserRepository(snapshot = ZenSpaces.ZenSnapshot(threeSpaces()))
+        val vm = newViewModel(browser = browser)
+
+        vm.completeSignIn(snapshot())
+        advanceUntilIdle()
+        // A nonzero index: a reset to 0 in show/hide would otherwise pass.
+        vm.selectSpace(2)
+        val persisted = browser.lastSpace
+        assertEquals("c", persisted)
+        assertEquals(2, vm.browser.value.selectedIndex)
+
+        vm.showBookmarks()
+        assertTrue(vm.browser.value.showingBookmarks)
+        // The space index stays put, and the bookmarks page writes no space id.
+        assertEquals(2, vm.browser.value.selectedIndex)
+        assertEquals(persisted, browser.lastSpace)
+
+        // A relaunch restores the last space, never the bookmarks page.
+        val relaunched = newViewModel(browser = browser)
+        assertFalse(relaunched.browser.value.showingBookmarks)
+        assertEquals(2, relaunched.browser.value.selectedIndex)
+
+        vm.hideBookmarks()
+        assertFalse(vm.browser.value.showingBookmarks)
+        assertEquals(2, vm.browser.value.selectedIndex)
+    }
+
+    @Test
     fun relaunchRestoresTheLastSpaceFromTheCache() {
         AccountStore.save(context, snapshot())
         val browser = FakeBrowserRepository(snapshot = ZenSpaces.ZenSnapshot(threeSpaces()))
@@ -1133,6 +1163,13 @@ private class FakePreferencesRepository : PreferencesRepository {
 
     override fun setSaveKind(kind: SaveKind) {
         state = state.copy(saveKind = kind)
+    }
+
+    override fun setBookmarkSourceEnabled(source: BookmarksSource, enabled: Boolean) {
+        state = when (source) {
+            BookmarksSource.LOCAL -> state.copy(bookmarksCustomEnabled = enabled)
+            BookmarksSource.ZEN -> state.copy(bookmarksZenEnabled = enabled)
+        }
     }
 
     override fun setLaunchDestination(destination: LaunchDestination) {

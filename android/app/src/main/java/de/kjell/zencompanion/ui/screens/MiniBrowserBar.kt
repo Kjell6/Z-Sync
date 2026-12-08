@@ -6,6 +6,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -168,6 +172,8 @@ import de.kjell.zencompanion.data.SiteTranslationRulesStore
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.ui.browser.AddressSuggestion
+import de.kjell.zencompanion.data.SearchEssential
+import de.kjell.zencompanion.ui.components.SearchEssentialsGrid
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
@@ -343,6 +349,8 @@ internal fun MiniBrowserBar(
     translationRules: SiteTranslationRules = SiteTranslationRulesStore,
     /** False while a page error covers the page: there is nothing to pin. */
     canPin: Boolean = true,
+    /** Signed in with spaces: the menu has a Pin tile. */
+    pinAvailable: Boolean = false,
     onPickSuggestion: (String) -> Unit,
     onPickVisit: (BrowserVisit) -> Unit,
     onBack: () -> Unit,
@@ -374,11 +382,32 @@ internal fun MiniBrowserBar(
     onTranslationRuleChange: (SiteTranslationRule) -> Unit = {},
     /** The page's own color, nudged: the profile for the bar's picture of it. */
     barColor: Color,
+    /**
+     * The essentials row of the search layer, already resolved from its
+     * source. Empty when the row is off or the source has none.
+     */
+    essentials: List<SearchEssential> = emptyList(),
+    /** A tapped essential opens like a typed address. */
+    onOpenEssential: (String) -> Unit = {},
+    /** Long press on a custom tile in the search layer. */
+    onRemoveEssential: (SearchEssential) -> Unit = {},
+    /** The page menu offers "Add to Essentials" for this page. */
+    canAddEssential: Boolean = false,
+    /** The page is one of the custom essentials already. */
+    isEssential: Boolean = false,
+    /** The custom set is full: nothing more can be added. */
+    essentialsFull: Boolean = false,
+    onToggleEssential: () -> Unit = {},
     modifier: Modifier = Modifier,
     /** Where the controls begin in the window: the page is read above it. */
     onControlsTop: (Float) -> Unit = {},
 ) {
     val zen = LocalZenColors.current
+    // The essentials take the place of the suggestions while nothing has been
+    // typed: the field is empty, or still holds the page's own address. The
+    // first keystroke hands the space to the suggestions.
+    val addressUntyped = addressText.text.trim().let { it.isEmpty() || it == state.addressAtFocus }
+    val showsEssentials = state.isAddressFocused && essentials.isNotEmpty() && addressUntyped
     // The temporary bypass only exists where blocking actually runs for the
     // site: with both switches off for it, there is nothing to show original.
     val canReloadWithoutBlocking = state.pageError == null &&
@@ -405,7 +434,7 @@ internal fun MiniBrowserBar(
     // list floating above them. Without suggestions it folds down to just
     // behind the bar, and opens its top corners as the list arrives.
     val sheetCorner by animateDpAsState(
-        targetValue = if (state.suggestionRows.isEmpty()) {
+        targetValue = if (state.suggestionRows.isEmpty() && !showsEssentials) {
             SuggestionSheetCornerFolded
         } else {
             SuggestionSheetCornerOpen
@@ -569,11 +598,16 @@ internal fun MiniBrowserBar(
                 canSendToDevice = canSendToDevice,
                 onSendToDevice = onSendToDevice,
                 canPin = canPin,
+                pinAvailable = pinAvailable,
                 onCopyLink = onCopyLink,
                 onFind = onFind,
                 onShare = onShare,
                 onOpenDownloads = onOpenDownloads,
                 onPin = onPin,
+                canAddEssential = canAddEssential,
+                isEssential = isEssential,
+                essentialsFull = essentialsFull,
+                onToggleEssential = onToggleEssential,
                 translation = translation,
                 onTranslateRow = onTranslateRow,
                 onDismiss = viewModel::collapseMenu,
@@ -587,8 +621,29 @@ internal fun MiniBrowserBar(
         // in place while their text changes, so an answer that arrives only
         // adds rows to what is already on screen.
         val suggestionMs = if (rememberReducedMotion()) 0 else SuggestionMs
+        // The essentials, above the field until something is typed.
         AnimatedVisibility(
-            visible = state.isAddressFocused && state.suggestionRows.isNotEmpty(),
+            visible = showsEssentials,
+            modifier = Modifier.weight(1f, fill = false),
+            enter = fadeIn(animationSpec = motion.fastEffectsSpec()) +
+                expandVertically(animationSpec = tween(suggestionMs), expandFrom = Alignment.Bottom),
+            exit = fadeOut(animationSpec = motion.fastEffectsSpec()) +
+                shrinkVertically(animationSpec = tween(suggestionMs), shrinkTowards = Alignment.Bottom),
+        ) {
+            SearchEssentialsGrid(
+                essentials = essentials,
+                tileHeight = 50.dp,
+                onOpen = { onOpenEssential(it.url) },
+                onRemove = onRemoveEssential,
+                modifier = Modifier
+                    .widthIn(max = ZenLayout.MaxContentWidth + 32.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(EssentialsLayerPadding),
+            )
+        }
+        AnimatedVisibility(
+            visible = state.isAddressFocused && state.suggestionRows.isNotEmpty() && !showsEssentials,
             modifier = Modifier.weight(1f, fill = false),
             enter = fadeIn(animationSpec = motion.fastEffectsSpec()) +
                 expandVertically(
@@ -836,6 +891,86 @@ internal fun MiniBrowserBarPicture(
     }
 }
 
+/**
+ * The search layer as it opens on a new page, drawn by the real sheet and
+ * [ComposerBar] with the field shut: the settings page's picture of the
+ * essentials is the layer itself. It is laid out at the screen's width and
+ * scaled into the space it gets, so the proportions stay the real ones. The
+ * [grid] gets the modifier that places it as in the layer.
+ */
+@Composable
+internal fun SearchLayerPicture(
+    modifier: Modifier = Modifier,
+    grid: @Composable (Modifier) -> Unit,
+) {
+    val zen = LocalZenColors.current
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    val layoutWidth = minOf(screenWidth, ZenLayout.MaxContentWidth + 32.dp)
+    val barColor = zen.background.nudgedForBar()
+    val sheetColor = zen.sheet
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        val scale = (maxWidth / layoutWidth).coerceAtMost(1f)
+        Column(
+            modifier = Modifier
+                .layout { measurable, _ ->
+                    val placeable = measurable.measure(Constraints.fixedWidth(layoutWidth.roundToPx()))
+                    layout((placeable.width * scale).roundToInt(), (placeable.height * scale).roundToInt()) {
+                        placeable.placeWithLayer(0, 0) {
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0f, 0f)
+                        }
+                    }
+                }
+                .clipToBounds()
+                .drawBehind {
+                    // The sheet's round top; below, it runs on past the edge.
+                    drawRoundRect(
+                        color = sheetColor,
+                        size = Size(size.width, size.height + SuggestionSheetCornerOpen.toPx()),
+                        cornerRadius = CornerRadius(SuggestionSheetCornerOpen.toPx()),
+                    )
+                }
+                .padding(top = SuggestionSheetTopInset),
+        ) {
+            grid(Modifier.fillMaxWidth().padding(EssentialsLayerPadding))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = TopGap, bottom = 16.dp)
+                    .clearAndSetSemantics {},
+            ) {
+                ComposerBar(
+                    addressText = TextFieldValue(""),
+                    onAddressTextChange = {},
+                    focusRequester = remember { FocusRequester() },
+                    onAddressFocusedChange = {},
+                    onSubmitAddress = {},
+                    onCancel = {},
+                    barColor = barColor,
+                    isPrivate = false,
+                    onTogglePrivate = {},
+                )
+                // A picture: the field takes no focus and the buttons do nothing.
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent().changes.forEach { it.consume() }
+                                }
+                            }
+                        },
+                )
+            }
+        }
+    }
+}
+
+/** The essentials' place in the search layer, with the larger gap to the bar. */
+private val EssentialsLayerPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 14.dp)
+
 /** The menu grows out of its button, next to the reload at the bar's end. */
 private val MenuGrowOrigin = TransformOrigin(0.85f, 1f)
 
@@ -957,6 +1092,52 @@ internal object ChromeSwipe {
     }
 }
 
+/** How far up the menu sheet's row is pulled before the pages open, and how fast a shorter throw has to be. */
+private val SheetNavPullDistance = 32.dp
+private val SheetNavPullVelocity = 350.dp
+
+/**
+ * The page switch for the menu sheet's navigation row. Sideways it is the
+ * bar's own: the page behind the sheet follows, and the sheet goes down once
+ * the swipe turns the page. Upwards the page does not follow, as the sheet is
+ * over it: past a short pull, or on a throw, the sheet goes down and the pages
+ * open the way the dock's button opens them.
+ */
+@Composable
+private fun sheetNavSwipe(
+    swipe: PageSwipe,
+    onOpenPages: () -> Unit,
+    onCloseMenu: () -> Unit,
+): PageSwipe {
+    val density = LocalDensity.current
+    val pullDistance = with(density) { SheetNavPullDistance.toPx() }
+    val pullVelocity = with(density) { SheetNavPullVelocity.toPx() }
+    var opened by remember { mutableStateOf(false) }
+    fun openPages() {
+        if (opened) return
+        opened = true
+        onCloseMenu()
+        onOpenPages()
+    }
+    return PageSwipe(
+        offset = swipe.offset,
+        span = swipe.span,
+        previous = swipe.previous,
+        next = swipe.next,
+        onStart = swipe.onStart,
+        onDrag = swipe.onDrag,
+        onEnd = { velocity ->
+            val moved = swipe.offset()
+            val target = if (moved < 0f) swipe.next else swipe.previous
+            if (target != null && PageSwipeMotion.leaves(moved, velocity, swipe.span())) onCloseMenu()
+            swipe.onEnd(velocity)
+        },
+        onPullStart = {},
+        onPullChange = { moved -> if (-moved.y > pullDistance) openPages() },
+        onPullEnd = { end -> if (!end.cancelled && end.velocity < -pullVelocity) openPages() },
+    )
+}
+
 /** A neighbour's bar: what it shows when it is the real one. No address means the new page past the last one. */
 internal data class PeekBar(
     val url: String?,
@@ -1063,40 +1244,60 @@ private fun SwipeTouchArea(
                         velocity.addPosition(first.uptimeMillis, origin)
                         current.onPullStart()
                         var last = Offset.Zero
-                        while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                            if (change == null) {
-                                current.onPullEnd(PagePullEnd(last, 0f, cancelled = true))
-                                break
+                        var ended = false
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                if (change == null) {
+                                    ended = true
+                                    current.onPullEnd(PagePullEnd(last, 0f, cancelled = true))
+                                    break
+                                }
+                                if (!change.pressed) {
+                                    ended = true
+                                    current.onPullEnd(PagePullEnd(last, velocity.calculateVelocity().y, cancelled = false))
+                                    break
+                                }
+                                change.consume()
+                                val here = inWindow(change.position)
+                                velocity.addPosition(change.uptimeMillis, here)
+                                last = here - origin
+                                current.onPullChange(last)
                             }
-                            if (!change.pressed) {
-                                current.onPullEnd(PagePullEnd(last, velocity.calculateVelocity().y, cancelled = false))
-                                break
-                            }
-                            change.consume()
-                            val here = inWindow(change.position)
-                            velocity.addPosition(change.uptimeMillis, here)
-                            last = here - origin
-                            current.onPullChange(last)
+                        } finally {
+                            // The bar left the screen under the finger (the
+                            // menu sheet's row, say): the page must not stay
+                            // where the pull left it.
+                            if (!ended) current.onPullEnd(PagePullEnd(last, 0f, cancelled = true))
                         }
                     } else {
                         velocity.addPosition(first.uptimeMillis, first.position)
                         current.onStart()
                         current.onDrag(moved.x * current.span() / (width + gap).coerceAtLeast(1f))
-                        while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                            if (change == null) {
-                                current.onEnd(0f)
-                                break
+                        var ended = false
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                if (change == null) {
+                                    ended = true
+                                    current.onEnd(0f)
+                                    break
+                                }
+                                if (!change.pressed) {
+                                    ended = true
+                                    current.onEnd(velocity.calculateVelocity().x)
+                                    break
+                                }
+                                val amount = change.positionChange().x
+                                change.consume()
+                                velocity.addPosition(change.uptimeMillis, change.position)
+                                current.onDrag(amount * current.span() / (width + gap).coerceAtLeast(1f))
                             }
-                            if (!change.pressed) {
-                                current.onEnd(velocity.calculateVelocity().x)
-                                break
-                            }
-                            val amount = change.positionChange().x
-                            change.consume()
-                            velocity.addPosition(change.uptimeMillis, change.position)
-                            current.onDrag(amount * current.span() / (width + gap).coerceAtLeast(1f))
+                        } finally {
+                            // The bar left the screen under the finger (the
+                            // menu sheet's row closing, say): the page settles
+                            // as on a release instead of staying half turned.
+                            if (!ended) current.onEnd(0f)
                         }
                     }
                 }

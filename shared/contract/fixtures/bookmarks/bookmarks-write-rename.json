@@ -1,0 +1,66 @@
+{
+  "contract": 1,
+  "id": "bookmarks-write-rename",
+  "purpose": "Renaming a bookmark re-uploads the same record with only title changed; tags and unknown fields such as keyword and loadInSidebar are kept verbatim.",
+  "input": {
+    "collection": [
+      {
+        "id": "places",
+        "type": "folder",
+        "title": "root",
+        "children": ["mobile"],
+        "dateAdded": 0
+      },
+      {
+        "id": "mobile",
+        "type": "folder",
+        "parentid": "places",
+        "parentName": "",
+        "title": "mobile",
+        "children": ["b-1"],
+        "dateAdded": 30
+      },
+      {
+        "id": "b-1",
+        "type": "bookmark",
+        "parentid": "mobile",
+        "parentName": "mobile",
+        "title": "Old Title",
+        "bmkUri": "https://example.com/",
+        "dateAdded": 40,
+        "tags": ["news"],
+        "keyword": "ex",
+        "loadInSidebar": true
+      }
+    ],
+    "metaGlobal": {
+      "storageVersion": 5,
+      "engines": {
+        "spaces": { "version": 3 },
+        "bookmarks": { "version": 2 }
+      }
+    },
+    "action": {
+      "type": "rename",
+      "id": "b-1",
+      "title": "New Title"
+    }
+  },
+  "expect": {
+    "post": [
+      {
+        "id": "b-1",
+        "type": "bookmark",
+        "parentid": "mobile",
+        "parentName": "mobile",
+        "title": "New Title",
+        "bmkUri": "https://example.com/",
+        "dateAdded": 40,
+        "tags": ["news"],
+        "keyword": "ex",
+        "loadInSidebar": true
+      }
+    ],
+    "outcome": "renamed"
+  }
+}

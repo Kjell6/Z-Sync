@@ -55,6 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.BrowserControlsMode
@@ -113,6 +114,8 @@ fun SettingsSheet(
     isDemo: Boolean,
     preferences: PreferencesState,
     normalTabsCapability: ZenSpaces.NormalTabsCapability,
+    /** The synced spaces, for the Essentials page's Zen preview and its containers. */
+    snapshot: ZenSpaces.ZenSnapshot,
     onSignIn: () -> Unit,
     onSetSearchEngine: (SearchEngine) -> Unit,
     onAddSearchEngine: (String, String) -> SearchEngineValidation?,
@@ -121,6 +124,7 @@ fun SettingsSheet(
     onClearWebsiteData: () -> Unit,
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
+    onSetBookmarkSourceEnabled: (BookmarksSource, Boolean) -> Unit,
     onSetLaunchDestination: (LaunchDestination) -> Unit,
     onSetSpacesFullScreen: (Boolean) -> Unit,
     onSetPeekSpaceTabs: (Boolean) -> Unit,
@@ -217,6 +221,30 @@ fun SettingsSheet(
                         onSetSearchEngine = onSetSearchEngine,
                         onDeleteSearchEngine = onDeleteSearchEngine,
                         onOpenAddSearchEngine = { page = SettingsPage.ADD_ENGINE },
+                    )
+                }
+                return@ZenSheet
+            }
+            SettingsPage.ESSENTIALS -> {
+                SettingsSubpage(
+                    title = stringResource(R.string.essentials_title),
+                    onBack = { page = page.parent },
+                    onDone = onDone,
+                ) {
+                    SettingsEssentialsBody(snapshot = snapshot, signedIn = signedIn)
+                }
+                return@ZenSheet
+            }
+            SettingsPage.BOOKMARKS -> {
+                SettingsSubpage(
+                    title = stringResource(R.string.settings_bookmarks),
+                    onBack = { page = page.parent },
+                    onDone = onDone,
+                ) {
+                    SettingsBookmarksBody(
+                        preferences = preferences,
+                        signedIn = signedIn || isDemo,
+                        onSetEnabled = onSetBookmarkSourceEnabled,
                     )
                 }
                 return@ZenSheet
@@ -345,6 +373,11 @@ fun SettingsSheet(
                     onClick = { page = SettingsPage.TABS },
                 )
             }
+
+            SettingsSavedSection(
+                onOpenEssentials = { page = SettingsPage.ESSENTIALS },
+                onOpenBookmarks = { page = SettingsPage.BOOKMARKS },
+            )
 
             SettingsBrowserSection(
                 onOpenSearch = { page = SettingsPage.SEARCH },
@@ -723,7 +756,7 @@ private fun SettingsLaunchDestinationRow(
 
 /** Which screen the sheet shows; [parent] is where Back leads. */
 private enum class SettingsPage {
-    MAIN, SEARCH, TABS, GLOBAL, PRIVACY, ADD_ENGINE, ZEN_SYNC, LICENSES;
+    MAIN, SEARCH, ESSENTIALS, BOOKMARKS, TABS, GLOBAL, PRIVACY, ADD_ENGINE, ZEN_SYNC, LICENSES;
 
     val parent: SettingsPage
         get() = if (this == ADD_ENGINE) SEARCH else MAIN

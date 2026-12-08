@@ -170,6 +170,33 @@ final class SettingsModel {
         }
     }
 
+    /// The Custom bookmarks (kept on the phone): their own page and a place
+    /// to save to. On by default. Stored in the App Group (and the standard
+    /// defaults) through `BookmarksSaving`, so the Share Extension agrees.
+    var bookmarksCustomEnabled: Bool {
+        didSet {
+            guard bookmarksCustomEnabled != oldValue else { return }
+            persistBookmarkSwitch(.local, bookmarksCustomEnabled)
+        }
+    }
+
+    /// The Zen (Firefox Sync) bookmarks: off by default, and only effective
+    /// while signed in. The switch is kept on sign-out.
+    var bookmarksZenEnabled: Bool {
+        didSet {
+            guard bookmarksZenEnabled != oldValue else { return }
+            persistBookmarkSwitch(.zen, bookmarksZenEnabled)
+        }
+    }
+
+    private func persistBookmarkSwitch(_ source: BookmarksSource, _ enabled: Bool) {
+        let key = source == .local ? BookmarksSaving.customEnabledKey : BookmarksSaving.zenEnabledKey
+        preferences.setBool(enabled, key, scope: .appGroup)
+        preferences.setBool(enabled, key, scope: .standard)
+        // Open bookmark pages and the browser's own bookmark state follow at once.
+        BookmarksSaving.notifyChanged()
+    }
+
     /// What a cold start shows. `.tabs` by default; read by `BrowserModel`
     /// once per process launch. The old "Open into search" toggle is folded
     /// into this on first read.
@@ -305,6 +332,8 @@ final class SettingsModel {
         self.customSearchEngines = searchEngine.custom
         self.openSpaceLinksExternally = Self.storedOpenSpaceLinks(in: preferences)
         self.saveKind = Self.loadSaveKind(preferences)
+        self.bookmarksCustomEnabled = Self.loadBookmarkSwitch(.local, preferences)
+        self.bookmarksZenEnabled = Self.loadBookmarkSwitch(.zen, preferences)
         self.peekSpaceTabs = preferences.bool(PreferenceKeys.peekSpaceTabs, scope: .standard)
         self.launchDestination = LaunchDestination.stored(in: preferences)
         self.askBeforeOpeningApps = preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
@@ -378,6 +407,19 @@ final class SettingsModel {
             return value
         }
         return .pinned
+    }
+
+    /// AppGroup first, standard defaults fallback. Without either, the old
+    /// single source choice seeds the switch: a stored `zen` turns Zen on and
+    /// Custom off; otherwise Custom is on and Zen off.
+    private static func loadBookmarkSwitch(_ source: BookmarksSource, _ preferences: PreferencesStoring) -> Bool {
+        let key = source == .local ? BookmarksSaving.customEnabledKey : BookmarksSaving.zenEnabledKey
+        if preferences.hasObject(key, scope: .appGroup) { return preferences.bool(key, scope: .appGroup) }
+        if preferences.hasObject(key, scope: .standard) { return preferences.bool(key, scope: .standard) }
+        let legacy = preferences.string(PreferenceKeys.bookmarksSource, scope: .appGroup)
+            ?? preferences.string(PreferenceKeys.bookmarksSource, scope: .standard)
+        let legacyZen = legacy == BookmarksSource.zen.rawValue
+        return source == .local ? !legacyZen : legacyZen
     }
 
     /// Validates and appends a custom engine, selecting it on success.

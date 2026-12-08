@@ -26,6 +26,22 @@ final class BrowserModel {
         }
     }
     private var storedSelectedIndex = 0
+    /// The pager's leading pages are the bookmarks pages (one per source
+    /// that is on), before the first space. `selectedIndex` keeps meaning a
+    /// space index throughout, so every `spaces[selectedIndex]` site stays
+    /// valid; this says which bookmarks page the pager is on, if any. It is
+    /// never persisted: a launch still restores the last space.
+    private(set) var bookmarkPage: Int?
+    var isShowingBookmarks: Bool { bookmarkPage != nil }
+    /// The bookmark sources that have a page, Custom first.
+    private(set) var bookmarkSources: [BookmarksSource] = BookmarksSaving.effectiveSources()
+    /// Holds the bookmark-source observers, so they are removed with the
+    /// model without touching actor state from `deinit`.
+    private final class SourceObservers {
+        var tokens: [NSObjectProtocol] = []
+        deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
+    }
+    @ObservationIgnored private let sourceObservers = SourceObservers()
     /// A tick is owed the next time the pager comes to rest.
     private var selectionTickArmed = false
     /// The space the last tick was given for: a tap ticks at once, and the
@@ -99,6 +115,14 @@ final class BrowserModel {
             scope: .standard
         )
         self.essentialsColumns = Self.loadEssentialsColumns(preferences)
+        // A source switched on in Settings, or the account changed: the
+        // pager's bookmarks pages follow, even while the spaces view is not
+        // on screen (Settings opened from the browser).
+        sourceObservers.tokens = [Notification.Name.bookmarksDidChange, .zenCompanionSignedOut].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.setBookmarkSources(BookmarksSaving.effectiveSources()) }
+            }
+        }
     }
 
     /// AppGroup first, standard defaults fallback, `.automatic` default.
@@ -164,6 +188,79 @@ final class BrowserModel {
 
     func selectSpace(_ index: Int) {
         selectedIndex = index
+    }
+
+    // MARK: - Bookmarks page
+
+    /// The pager's scroll position: a bookmarks page is negative, a space is
+    /// its index. The pager binds this instead of `selectedIndex` so the
+    /// pages before the first space have a home without renumbering spaces.
+    var pagerPosition: Int {
+        get { bookmarkPage ?? selectedIndex }
+        set { pagerMoved(to: newValue) }
+    }
+
+    /// The pager id of a source's page: the last bookmarks page is -1, the
+    /// one before it -2. Spaces keep their index as their id.
+    func bookmarksPageID(for source: BookmarksSource) -> Int {
+        guard let offset = bookmarkSources.firstIndex(of: source) else { return -1 }
+        return offset - bookmarkSources.count
+    }
+
+    /// The source a bookmarks page id shows.
+    func bookmarkSource(forPage page: Int) -> BookmarksSource? {
+        let offset = page + bookmarkSources.count
+        return bookmarkSources.indices.contains(offset) ? bookmarkSources[offset] : nil
+    }
+
+    /// The first bookmarks page, or nil when no source is on.
+    var firstBookmarksPage: Int? { bookmarkSources.isEmpty ? nil : -bookmarkSources.count }
+
+    /// The sources were switched on or off, or the account changed. A page
+    /// that is gone sends the pager back to the selected space.
+    func setBookmarkSources(_ sources: [BookmarksSource]) {
+        guard sources != bookmarkSources else { return }
+        let shown = bookmarkPage.flatMap { bookmarkSource(forPage: $0) }
+        bookmarkSources = sources
+        if let shown, sources.contains(shown) {
+            bookmarkPage = bookmarksPageID(for: shown)
+        } else if bookmarkPage != nil {
+            bookmarkPage = nil
+        }
+    }
+
+    /// One tick when the reader moves between the bookmarks page and a space,
+    /// at once for a programmatic jump (the drawer row, the switcher), like a
+    /// switcher tap. Settling on the bookmarks page leaves `selectedIndex`
+    /// alone, so the space behind it is still the one the pager returns to.
+    func pagerMoved(to position: Int) {
+        if position < 0 {
+            guard bookmarkSource(forPage: position) != nil, bookmarkPage != position else { return }
+            bookmarkPage = position
+            selectionTickArmed = false
+            haptics.selectionChanged()
+            return
+        }
+        let cameFromBookmarks = isShowingBookmarks
+        bookmarkPage = nil
+        if position != storedSelectedIndex {
+            // The usual path: the write arms the tick and the view's
+            // `onChange(of: selectedIndex)` persists and follows it.
+            selectedIndex = position
+        } else if cameFromBookmarks {
+            // Landing back on the space that was already selected changes no
+            // index, so nothing else would tick or restore the dock.
+            selectionTickArmed = false
+            restedIndex = position
+            haptics.selectionChanged()
+        }
+    }
+
+    /// The drawer row and the switcher's bookmark glyph: jumps the pager to
+    /// the bookmarks page. Only exists while there is a pager to jump in.
+    func showBookmarks() {
+        guard !snapshot.spaces.isEmpty, let first = firstBookmarksPage else { return }
+        pagerMoved(to: first)
     }
 
     /// Moves to a space without treating it as the reader's choice: the launch
@@ -263,6 +360,7 @@ final class BrowserModel {
     private func resetForSignedOut() {
         snapshot = .empty
         restoreSelection(0)
+        bookmarkPage = nil
         displayedIndex = 0
         loading = false
         reloading = false
@@ -279,7 +377,6 @@ final class BrowserModel {
     }
 
     // MARK: - Loading
-
     func initialLoad() async {
         considerLaunchDestination()
         // Signed out there is no account to read: no cached spaces and no
@@ -358,6 +455,7 @@ final class BrowserModel {
                 // likely not enabled on the desktop yet. Dedicated help view.
                 loadError = nil
                 zeroSpaces = true
+                bookmarkPage = nil
                 snapshot = fresh
                 reloading = false
                 loading = false

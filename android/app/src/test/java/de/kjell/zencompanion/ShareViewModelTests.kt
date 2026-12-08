@@ -1,13 +1,21 @@
 package de.kjell.zencompanion
 
+import de.kjell.zencompanion.data.BookmarkDestination
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.share.SharePhase
 import de.kjell.zencompanion.share.ShareRepository
 import de.kjell.zencompanion.share.ShareViewModel
+import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.sync.BookmarkNodeKind
+import de.kjell.zencompanion.sync.BookmarkSaveResult
+import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.SyncError
+import de.kjell.zencompanion.sync.ZEN_BOOKMARKS_READ_ONLY_MESSAGE
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.components.PinDestination
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -16,6 +24,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -483,6 +492,557 @@ class ShareViewModelTests {
         assertTrue(repository.added.isEmpty())
         assertNull(repository.lastSpace)
     }
+
+    @Test
+    fun bookmarkSaveConfirmsThenCloses() = runTest(mainDispatcherRule.testDispatcher) {
+        val space = testSpace("s1")
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(space)),
+            fresh = ZenSpaces.ZenSnapshot(listOf(space)),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        val events = mutableListOf<ShareViewModel.Event>()
+        backgroundScope.launch { vm.events.collect { events += it } }
+
+        vm.saveBookmark()
+        runCurrent()
+
+        assertEquals(listOf("https://example.com/page" to "Page"), repository.bookmarked)
+        assertEquals(SharePhase.saved, vm.state.value.phase)
+        assertTrue(vm.state.value.bookmarkSaved)
+        assertFalse(vm.state.value.bookmarkAlreadySaved)
+        assertTrue(repository.added.isEmpty())
+        assertTrue(events.isEmpty())
+
+        advanceUntilIdle()
+        assertEquals(listOf(ShareViewModel.Event.Finished), events)
+    }
+
+    @Test
+    fun aBookmarkThatWasAlreadySavedSaysSo() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+            fresh = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+        )
+        repository.bookmarkResult = BookmarkSaveResult.ALREADY_SAVED
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+
+        vm.saveBookmark()
+        runCurrent()
+
+        assertEquals(SharePhase.saved, vm.state.value.phase)
+        assertTrue(vm.state.value.bookmarkSaved)
+        assertTrue(vm.state.value.bookmarkAlreadySaved)
+        advanceUntilIdle()
+    }
+
+    /** A bookmark is the app's own list: it works signed out, where save cannot. */
+    @Test
+    fun bookmarkSaveWorksSignedOut() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = false,
+            cached = null,
+            fresh = ZenSpaces.ZenSnapshot(emptyList()),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+        assertEquals(SharePhase.signedOut, vm.state.value.phase)
+
+        vm.saveBookmark()
+        runCurrent()
+
+        assertEquals(1, repository.bookmarked.size)
+        assertEquals(SharePhase.saved, vm.state.value.phase)
+        assertTrue(vm.state.value.bookmarkSaved)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun aFailedBookmarkSaveShowsTheMessage() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+            fresh = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+        )
+        repository.bookmarkFailure = BookmarksReadOnlyException()
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+
+        vm.saveBookmark()
+        runCurrent()
+
+        assertEquals(SharePhase.failed, vm.state.value.phase)
+        assertEquals(ZEN_BOOKMARKS_READ_ONLY_MESSAGE, vm.state.value.errorText)
+        assertFalse(vm.state.value.bookmarkSaved)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun addToBookmarksOpensTheBookmarkFormAtTheRememberedDestination() = runTest(mainDispatcherRule.testDispatcher) {
+        val space = testSpace("s1")
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(space)),
+            fresh = ZenSpaces.ZenSnapshot(listOf(space)),
+        )
+        repository.sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN)
+        repository.lastBookmarkDestination = BookmarkDestination(BookmarksSource.ZEN, "folder-1")
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        assertTrue(vm.state.value.canBookmark)
+        vm.enterBookmarkMode()
+        runCurrent()
+
+        assertTrue(vm.state.value.bookmarkMode)
+        assertEquals(BookmarkDestination(BookmarksSource.ZEN, "folder-1"), vm.state.value.bookmarkDestination)
+
+        val custom = BookmarkDestination(BookmarksSource.LOCAL)
+        vm.selectBookmarkDestination(custom)
+        vm.saveBookmark()
+        runCurrent()
+
+        assertEquals(listOf(custom), repository.bookmarkDestinations)
+        assertEquals(SharePhase.saved, vm.state.value.phase)
+        assertTrue(repository.added.isEmpty())
+        advanceUntilIdle()
+    }
+
+    /** No cached Zen tree must not hold back Custom's folders and the remembered place. */
+    @Test
+    fun cachedBookmarkPlacesAreReadyBeforeTheZenRead() = runTest(mainDispatcherRule.testDispatcher) {
+        val space = testSpace("s1")
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(space)),
+            fresh = ZenSpaces.ZenSnapshot(listOf(space)),
+        )
+        repository.sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN)
+        repository.cachedTrees = mapOf(
+            BookmarksSource.LOCAL to listOf(
+                BookmarkNode(id = "custom-folder", kind = BookmarkNodeKind.FOLDER, title = "Recipes"),
+            ),
+        )
+        repository.lastBookmarkDestination = BookmarkDestination(BookmarksSource.LOCAL, "custom-folder")
+        repository.trees = mapOf(
+            BookmarksSource.ZEN to listOf(
+                BookmarkNode(id = "zen-folder", kind = BookmarkNodeKind.FOLDER, title = "Work"),
+            ),
+        )
+        // The Zen read (bookmarkTrees) is held; the cached form must still open.
+        repository.treesGate = CompletableDeferred()
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        vm.enterBookmarkMode()
+        runCurrent()
+
+        assertTrue(vm.state.value.bookmarkMode)
+        assertEquals(BookmarkDestination(BookmarksSource.LOCAL, "custom-folder"), vm.state.value.bookmarkDestination)
+        assertEquals(listOf("custom-folder"), vm.state.value.bookmarkTrees[BookmarksSource.LOCAL]?.map { it.id })
+
+        // A place picked while the read is in flight survives it.
+        val picked = BookmarkDestination(BookmarksSource.LOCAL)
+        vm.selectBookmarkDestination(picked)
+        repository.treesGate?.complete(Unit)
+        runCurrent()
+
+        assertEquals(picked, vm.state.value.bookmarkDestination)
+        assertEquals(listOf("zen-folder"), vm.state.value.bookmarkTrees[BookmarksSource.ZEN]?.map { it.id })
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun backLeavesTheBookmarkFormForThePinForm() = runTest(mainDispatcherRule.testDispatcher) {
+        val space = testSpace("s1")
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(space)),
+            fresh = ZenSpaces.ZenSnapshot(listOf(space)),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        vm.enterBookmarkMode()
+        runCurrent()
+        vm.exitBookmarkMode()
+
+        assertFalse(vm.state.value.bookmarkMode)
+        assertEquals(SharePhase.pick, vm.state.value.phase)
+        assertTrue(repository.bookmarked.isEmpty())
+    }
+
+    @Test
+    fun signedOutTheBookmarkSheetStillOpens() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = false,
+            cached = null,
+            fresh = ZenSpaces.ZenSnapshot(emptyList()),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        vm.enterBookmarkMode()
+        runCurrent()
+
+        assertTrue(vm.state.value.bookmarkMode)
+    }
+
+    @Test
+    fun noEffectiveSourceHidesAddToBookmarks() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = false,
+            cached = null,
+            fresh = ZenSpaces.ZenSnapshot(emptyList()),
+        )
+        repository.sources = emptyList()
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        assertFalse(vm.state.value.canBookmark)
+        vm.enterBookmarkMode()
+        assertFalse(vm.state.value.bookmarkMode)
+    }
+
+    /** The bookmark form's field starts on the page's name. */
+    @Test
+    fun theBookmarkFormStartsOnThePageTitle() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+            fresh = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        vm.enterBookmarkMode()
+        assertEquals("Page", vm.state.value.bookmarkTitle)
+        advanceUntilIdle()
+    }
+
+    /** A title the user typed is the name the bookmark is saved under. */
+    @Test
+    fun anEditedBookmarkTitleIsSavedAsTyped() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+            fresh = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        vm.enterBookmarkMode()
+        vm.updateBookmarkTitle("  My name  ")
+        vm.saveBookmark()
+        runCurrent()
+
+        assertEquals(listOf("https://example.com/page" to "My name"), repository.bookmarked)
+        advanceUntilIdle()
+    }
+
+    /** Opened on the bookmarks before the page title came in, the untouched
+     * field takes the title once it arrives; an edited one keeps the edit. */
+    @Test
+    fun theBookmarkTitleFieldFollowsALateTitleUntilEdited() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = false,
+            cached = null,
+            fresh = ZenSpaces.ZenSnapshot(emptyList()),
+        )
+        // The lookup is still in flight when the share opens on the bookmarks.
+        val pendingTitle = CompletableDeferred<String>()
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "",
+            titleResolver = { _, _ -> pendingTitle.await() },
+        )
+
+        vm.enterBookmarkMode()
+        assertEquals("example.com", vm.state.value.bookmarkTitle)
+
+        pendingTitle.complete("Late Title")
+        runCurrent()
+
+        assertEquals("Late Title", vm.state.value.bookmarkTitle)
+
+        // Once the field belongs to the user, a late title no longer moves it.
+        val second = FakeShareRepository(
+            signedIn = false,
+            cached = null,
+            fresh = ZenSpaces.ZenSnapshot(emptyList()),
+        )
+        val secondPendingTitle = CompletableDeferred<String>()
+        val edited = ShareViewModel(
+            repository = second,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "",
+            titleResolver = { _, _ -> secondPendingTitle.await() },
+        )
+        edited.enterBookmarkMode()
+        edited.updateBookmarkTitle("Mine")
+        secondPendingTitle.complete("Late Title")
+        runCurrent()
+
+        assertEquals("Mine", edited.state.value.bookmarkTitle)
+        advanceUntilIdle()
+    }
+
+    /** A bookmark save remembers its mode: the next share opens there too. */
+    @Test
+    fun aBookmarkSaveMakesTheNextShareOpenInBookmarkMode() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+            fresh = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+        assertFalse(vm.state.value.bookmarkMode)
+
+        vm.enterBookmarkMode()
+        vm.saveBookmark()
+        runCurrent()
+        assertTrue(vm.state.value.bookmarkSaved)
+        assertTrue(repository.lastWasBookmark)
+
+        val next = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/other",
+            initialPageTitle = "Other",
+        )
+        runCurrent()
+        assertTrue(next.state.value.bookmarkMode)
+        advanceUntilIdle()
+    }
+
+    /** A place the reader picks while the remembered one is still being looked
+     * up must survive: the lookup only fills an empty draft. */
+    @Test
+    fun aPlacePickedDuringTheDefaultLookupSurvives() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+            fresh = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+        )
+        repository.sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN)
+        repository.lastBookmarkDestination = BookmarkDestination(BookmarksSource.ZEN, "folder-1")
+        repository.trees = mapOf(
+            BookmarksSource.LOCAL to listOf(
+                BookmarkNode(id = "f-local", kind = de.kjell.zencompanion.sync.BookmarkNodeKind.FOLDER, title = "Reading"),
+            ),
+        )
+        repository.treesGate = CompletableDeferred()
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        vm.enterBookmarkMode()
+        runCurrent()
+        // The trees are still loading; the reader picks the app's own list.
+        val custom = BookmarkDestination(BookmarksSource.LOCAL)
+        vm.selectBookmarkDestination(custom)
+
+        repository.treesGate?.complete(Unit)
+        runCurrent()
+
+        assertEquals(custom, vm.state.value.bookmarkDestination)
+        assertEquals(repository.trees, vm.state.value.bookmarkTrees)
+        advanceUntilIdle()
+    }
+
+    /** The spaces read owns the Pin view; it never replaces a bookmark write. */
+    @Test
+    fun aSpacesRefreshDoesNotReplaceABookmarkWrite() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = false,
+            cached = null,
+            fresh = ZenSpaces.ZenSnapshot(emptyList()),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+        assertEquals(SharePhase.signedOut, vm.state.value.phase)
+
+        vm.enterBookmarkMode()
+        runCurrent()
+        repository.bookmarkGate = CompletableDeferred()
+        vm.saveBookmark()
+        runCurrent()
+        assertEquals(SharePhase.bookmarkSaving, vm.state.value.phase)
+
+        vm.refreshSpaces()
+        runCurrent()
+        // The empty spaces answer is kept aside, not applied over the write.
+        assertEquals(SharePhase.bookmarkSaving, vm.state.value.phase)
+        assertNull(vm.state.value.errorText)
+
+        repository.bookmarkGate?.complete(Unit)
+        runCurrent()
+        assertEquals(SharePhase.saved, vm.state.value.phase)
+        advanceUntilIdle()
+    }
+
+    /** Leaving the form for Pin shows a spaces failure held back while the
+     * bookmark form owned the screen. */
+    @Test
+    fun aHeldSpacesFailureShowsWhenReturningToPin() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = false,
+            cached = null,
+            fresh = ZenSpaces.ZenSnapshot(emptyList()),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        vm.enterBookmarkMode()
+        runCurrent()
+        vm.refreshSpaces()
+        runCurrent()
+
+        // Still in the form: no sign of the Pin failure.
+        assertNull(vm.state.value.errorText)
+
+        vm.exitBookmarkMode()
+        assertEquals(SharePhase.failed, vm.state.value.phase)
+        assertEquals("no spaces", vm.state.value.errorText)
+        assertFalse(vm.state.value.bookmarkMode)
+    }
+
+    /** A failed bookmark draft leaves the Pin form reachable, error cleared. */
+    @Test
+    fun backFromAFailedBookmarkDraftReturnsToPin() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+            fresh = ZenSpaces.ZenSnapshot(listOf(testSpace("s1"))),
+        )
+        repository.bookmarkFailure = BookmarksReadOnlyException()
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        vm.enterBookmarkMode()
+        runCurrent()
+        vm.saveBookmark()
+        runCurrent()
+        assertEquals(SharePhase.failed, vm.state.value.phase)
+        assertNotNull(vm.state.value.errorText)
+
+        vm.exitBookmarkMode()
+
+        assertFalse(vm.state.value.bookmarkMode)
+        assertEquals(SharePhase.pick, vm.state.value.phase)
+        assertNull(vm.state.value.errorText)
+        advanceUntilIdle()
+    }
+
+    /** Pinning again makes Pin the start of the share after it. */
+    @Test
+    fun pinningAfterABookmarkMakesPinTheStartAgain() = runTest(mainDispatcherRule.testDispatcher) {
+        val space = testSpace("s1")
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(space)),
+            fresh = ZenSpaces.ZenSnapshot(listOf(space)),
+        )
+        val first = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+        first.enterBookmarkMode()
+        first.saveBookmark()
+        runCurrent()
+        assertTrue(repository.lastWasBookmark)
+
+        val second = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+        assertTrue(second.state.value.bookmarkMode)
+
+        // "Pin Tab" in the corner menu: back to the spaces, then save.
+        second.exitBookmarkMode()
+        second.save()
+        runCurrent()
+        assertFalse(repository.lastWasBookmark)
+        assertEquals(1, repository.added.size)
+
+        val third = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+        assertFalse(third.state.value.bookmarkMode)
+        advanceUntilIdle()
+    }
 }
 
 private fun testSpace(id: String, folderId: String? = null): ZenSpaces.ZenSpace = ZenSpaces.ZenSpace(
@@ -538,6 +1098,15 @@ private class FakeShareRepository(
     /** Runs inside [addTab], before it returns, to simulate work landing mid-save. */
     var duringAddTab: (suspend () -> Unit)? = null
 
+    /** Holds [bookmarkTrees] until a test releases it, to pick a place mid-lookup. */
+    var treesGate: CompletableDeferred<Unit>? = null
+
+    /** Holds [saveBookmark] until a test releases it (or cancels the write). */
+    var bookmarkGate: CompletableDeferred<Unit>? = null
+
+    /** The folder trees [bookmarkTrees] hands back. */
+    var trees: Map<BookmarksSource, List<BookmarkNode>> = emptyMap()
+
     override fun isSignedIn(): Boolean = signedIn
 
     override val cachedSnapshot: ZenSpaces.ZenSnapshot?
@@ -577,4 +1146,52 @@ private class FakeShareRepository(
     override fun noSpacesErrorText(): String = "no spaces"
 
     override fun saveKind(): SaveKind = saveKind
+
+    /** What [saveBookmark] answers; tests can flip either one. */
+    var bookmarkResult: BookmarkSaveResult = BookmarkSaveResult.SAVED
+    var bookmarkFailure: Exception? = null
+
+    val bookmarked = mutableListOf<Pair<String, String>>()
+    val bookmarkDestinations = mutableListOf<BookmarkDestination>()
+    var sources: List<BookmarksSource> = listOf(BookmarksSource.LOCAL)
+    var lastBookmarkDestination: BookmarkDestination? = null
+
+    override fun bookmarkSources(): List<BookmarksSource> = sources
+
+    override suspend fun defaultBookmarkDestination(): BookmarkDestination? =
+        lastBookmarkDestination?.takeIf { it.source in sources }
+            ?: sources.firstOrNull()?.let { BookmarkDestination(it) }
+
+    override suspend fun bookmarkTrees(sources: List<BookmarksSource>): Map<BookmarksSource, List<BookmarkNode>> {
+        treesGate?.await()
+        return trees.filterKeys { it in sources }
+    }
+
+    /** The cache-only answer; defaults to empty, so [trees] is the network. */
+    var cachedTrees: Map<BookmarksSource, List<BookmarkNode>> = emptyMap()
+
+    override suspend fun cachedBookmarkTrees(
+        sources: List<BookmarksSource>,
+    ): Map<BookmarksSource, List<BookmarkNode>> = cachedTrees.filterKeys { it in sources }
+
+    override suspend fun saveBookmark(
+        url: String,
+        title: String,
+        destination: BookmarkDestination,
+    ): BookmarkSaveResult {
+        bookmarkGate?.await()
+        bookmarkFailure?.let { throw it }
+        bookmarked += url to title
+        bookmarkDestinations += destination
+        return bookmarkResult
+    }
+
+    /** The share sheet's remembered mode; survives from one VM to the next. */
+    var lastWasBookmark: Boolean = false
+
+    override fun lastShareWasBookmark(): Boolean = lastWasBookmark
+
+    override fun setLastShareWasBookmark(value: Boolean) {
+        lastWasBookmark = value
+    }
 }

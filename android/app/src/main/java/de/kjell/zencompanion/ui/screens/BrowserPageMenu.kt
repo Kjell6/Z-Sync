@@ -38,6 +38,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.IndeterminateCheckBox
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
@@ -74,6 +77,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -113,6 +118,11 @@ import de.kjell.zencompanion.data.blockingSiteKey
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
+import de.kjell.zencompanion.ui.sheets.ZenSheet
+import de.kjell.zencompanion.ui.theme.ZenMenu
+import de.kjell.zencompanion.ui.theme.ZenMenuGroup
+import de.kjell.zencompanion.ui.theme.ZenMenuItem
+import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
 import de.kjell.zencompanion.ui.theme.ZenLayout
 
 /** How long Site Settings takes to push in or out, and the sheet to follow. */
@@ -149,11 +159,18 @@ internal fun BrowserPageMenu(
     canSendToDevice: Boolean,
     onSendToDevice: () -> Unit,
     canPin: Boolean,
+    /** Signed in with spaces: the Pin tile is there (enabled by [canPin]). */
+    pinAvailable: Boolean = false,
     onCopyLink: () -> Unit,
     onFind: () -> Unit,
     onShare: () -> Unit,
     onOpenDownloads: () -> Unit,
     onPin: () -> Unit,
+    /** "Add to Essentials": the row is on and shows the custom set. */
+    canAddEssential: Boolean = false,
+    isEssential: Boolean = false,
+    essentialsFull: Boolean = false,
+    onToggleEssential: () -> Unit = {},
     translation: PageTranslationState,
     onTranslateRow: () -> Unit,
     onDismiss: () -> Unit,
@@ -234,6 +251,7 @@ internal fun BrowserPageMenu(
                             canSendToDevice = canSendToDevice,
                             onSendToDevice = onSendToDevice,
                             canPin = canPin,
+                            pinAvailable = pinAvailable,
                             onCopyLink = onCopyLink,
                             onFind = onFind,
                             onShare = onShare,
@@ -241,6 +259,10 @@ internal fun BrowserPageMenu(
                             onOpenSiteSettings = onOpenSiteSettings,
                             canOpenSiteSettings = host != null,
                             onPin = onPin,
+                            canAddEssential = canAddEssential,
+                            isEssential = isEssential,
+                            essentialsFull = essentialsFull,
+                            onToggleEssential = onToggleEssential,
                             translation = translation,
                             canTranslatePage = canTranslatePage,
                             onTranslateRow = onTranslateRow,
@@ -262,6 +284,8 @@ private fun MenuPage(
     canSendToDevice: Boolean,
     onSendToDevice: () -> Unit,
     canPin: Boolean,
+    /** Signed in with spaces: the Pin tile is there (enabled by [canPin]). */
+    pinAvailable: Boolean = false,
     onCopyLink: () -> Unit,
     onFind: () -> Unit,
     onShare: () -> Unit,
@@ -269,12 +293,20 @@ private fun MenuPage(
     onOpenSiteSettings: () -> Unit,
     canOpenSiteSettings: Boolean,
     onPin: () -> Unit,
+    /** "Add to Essentials": the row is on and shows the custom set. */
+    canAddEssential: Boolean = false,
+    isEssential: Boolean = false,
+    essentialsFull: Boolean = false,
+    onToggleEssential: () -> Unit = {},
     translation: PageTranslationState,
     canTranslatePage: Boolean,
     onTranslateRow: () -> Unit,
     onDismiss: () -> Unit,
     addressRow: (@Composable () -> Unit)?,
 ) {
+    // Opening the menu re-reads the active source: the setting, or the Zen
+    // tree, may have changed since the page loaded.
+    LaunchedEffect(Unit) { viewModel.refreshBookmarkState() }
     Column(verticalArrangement = Arrangement.spacedBy(MenuGroupGap)) {
         // Destinations: the lists the sheet and its pages open.
         ZenListGroup {
@@ -370,11 +402,21 @@ private fun MenuPage(
             }
         }
 
-        // The quick actions: one connected row of equal tiles.
+        // The quick actions: one connected row of equal tiles. Left to right:
+        // Find, Share, Save, Pin.
+        val saveTile = rememberSaveTile(
+            state = state,
+            viewModel = viewModel,
+            canAddEssential = canAddEssential,
+            isEssential = isEssential,
+            essentialsFull = essentialsFull,
+            onToggleEssential = onToggleEssential,
+        )
         val tiles = buildList {
             add(ZenTile(Icons.Outlined.Search, stringResource(R.string.browser_find_short), onFind))
             add(ZenTile(Icons.Outlined.Share, stringResource(R.string.browser_share), onShare))
-            if (signedIn) {
+            saveTile?.let(::add)
+            if (pinAvailable) {
                 val effectiveKind = if (viewModel.allowsNormalTabs) state.saveKind else SaveKind.PINNED
                 add(
                     ZenTile(
@@ -625,6 +667,84 @@ private fun <T> ChoiceRow(
             }
         }
     }
+}
+
+/**
+ * The Save tile: bookmarks and the custom essentials. It only saves: its icon
+ * never shows whether the page is saved already, and tapping it on a saved
+ * page opens the sheet at the place the page is already in instead of
+ * removing it. With both things to save to, a menu offers each.
+ * Null when there is neither.
+ */
+@Composable
+private fun rememberSaveTile(
+    state: MiniBrowserViewModel.State,
+    viewModel: MiniBrowserViewModel,
+    canAddEssential: Boolean,
+    isEssential: Boolean,
+    essentialsFull: Boolean,
+    onToggleEssential: () -> Unit,
+): ZenTile? {
+    val canBookmark = viewModel.canBookmark
+    var menuOpen by remember { mutableStateOf(false) }
+    if (!canBookmark && !canAddEssential) return null
+    val hasPage = state.pageError == null &&
+        (state.currentUrl.startsWith("http://") || state.currentUrl.startsWith("https://"))
+    // The save sheet replaces the menu; the browser screen hosts it.
+    val openSheet = { viewModel.beginBookmark() }
+    val addTo = stringResource(R.string.bookmark_add_to)
+    val essentialLabel = stringResource(
+        if (isEssential) R.string.essentials_remove else R.string.essentials_add_page,
+    )
+    return ZenTile(
+        icon = Icons.Outlined.BookmarkBorder,
+        label = stringResource(R.string.browser_save_short),
+        enabled = hasPage && !(canBookmark && !canAddEssential && state.bookmarkBusy),
+        onClick = {
+            when {
+                canBookmark && canAddEssential -> menuOpen = true
+                canBookmark -> openSheet()
+                isEssential || !essentialsFull -> onToggleEssential()
+            }
+        },
+        anchored = {
+            ZenMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                positionProvider = rememberAnchoredMenuPositionProvider(),
+            ) {
+                ZenMenuGroup(index = 0, count = 1) {
+                    ZenMenuItem(
+                        text = { Text(addTo) },
+                        onClick = {
+                            menuOpen = false
+                            openSheet()
+                        },
+                        index = 0,
+                        count = 2,
+                        leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },
+                        enabled = !state.bookmarkBusy,
+                    )
+                    ZenMenuItem(
+                        text = { Text(essentialLabel) },
+                        onClick = {
+                            menuOpen = false
+                            onToggleEssential()
+                        },
+                        index = 1,
+                        count = 2,
+                        leadingIcon = {
+                            Icon(
+                                if (isEssential) Icons.Outlined.IndeterminateCheckBox else Icons.Outlined.AddBox,
+                                contentDescription = null,
+                            )
+                        },
+                        enabled = isEssential || !essentialsFull,
+                    )
+                }
+            }
+        },
+    )
 }
 
 /** Minus, the readout that resets, plus: the site's own zoom. */

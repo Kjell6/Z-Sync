@@ -147,14 +147,27 @@ final class PageHostView: UIView {
         topOverflow: CGFloat
     ) {
         let wanted = [current, previous?.webView, next?.webView].compactMap { $0 }
-        for view in subviews where view is WKWebView && !wanted.contains(where: { $0 === view }) {
+        var released: [WKWebView] = []
+        for case let view as WKWebView in subviews where !wanted.contains(where: { $0 === view }) {
             view.removeFromSuperview()
+            released.append(view)
         }
         for view in wanted where view.superview !== self {
             view.autoresizingMask = []
             addSubview(view)
         }
         self.current = current
+        Self.hosts.add(self)
+        // A web view can be wanted by two hosts for a moment: a link preview
+        // that becomes a tab hands its live web view to the page's host, and
+        // the card's host may update once more and take it back before it is
+        // dismantled. Whatever this host lets go returns to a host that still
+        // shows it, so the page never stays blank.
+        for view in released where view.superview == nil {
+            Self.hosts.allObjects
+                .first { $0 !== self && $0.shows(view) }?
+                .reattach(view)
+        }
         previousPeek = previous
         nextPeek = next
         self.topOverflow = topOverflow
@@ -168,6 +181,20 @@ final class PageHostView: UIView {
         nextShot.image = next?.shot
         previousShot.isHidden = previous?.shot == nil
         nextShot.isHidden = next?.shot == nil
+        setNeedsLayout()
+        layoutIfNeeded()
+    }
+
+    /// Every live host, so a released web view can find the one showing it.
+    private static let hosts = NSHashTable<PageHostView>.weakObjects()
+
+    private func shows(_ view: WKWebView) -> Bool {
+        current === view || previousPeek?.webView === view || nextPeek?.webView === view
+    }
+
+    private func reattach(_ view: WKWebView) {
+        view.autoresizingMask = []
+        addSubview(view)
         setNeedsLayout()
         layoutIfNeeded()
     }

@@ -11,6 +11,9 @@ struct SettingsSheet: View {
     let account: AccountSnapshot?
     let loadError: String?
     var normalTabsCapability: NormalTabsCapability = .absent
+    /// The synced spaces, for the Essentials page's Zen preview and its
+    /// container choice.
+    var snapshot: ZenSnapshot = .empty
     /// Called right after the user picks the essentials-per-row count, so the
     /// start-page grid re-renders immediately instead of on dismissal.
     var onEssentialsColumnsChange: (EssentialsColumns) -> Void = { _ in }
@@ -19,6 +22,12 @@ struct SettingsSheet: View {
     /// The About row asked for the onboarding. The caller brings it up once
     /// this sheet is gone; it leaves every stored setting and flag alone.
     var onReplayOnboarding: () -> Void = {}
+    /// The sign-out was confirmed. The caller gets the sign-out itself and
+    /// runs it once this sheet is gone: signing out rebuilds the home screen
+    /// that presents this sheet, and rebuilding it mid-dismissal froze a real
+    /// iPhone on a bare background that took no touches. Without a caller it
+    /// runs at once.
+    var onSignOutConfirmed: (@escaping @MainActor () -> Void) -> Void = { $0() }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -53,6 +62,7 @@ struct SettingsSheet: View {
                 VStack(spacing: 20) {
                     zenSyncRow
                     controlsCard
+                    savedSection
                     browsingSection
                     feedbackSection
                     aboutSection
@@ -310,8 +320,9 @@ struct SettingsSheet: View {
             isPresented: $isShowingSignOutConfirm
         ) {
             Button(LocalizedStringKey(account?.isDemo == true ? "demo.exit" : "home.sign_out"), role: .destructive) {
+                let model = model
+                onSignOutConfirmed { model.signOut() }
                 dismiss()
-                model.signOut()
             }
             Button("common.cancel", role: .cancel) {}
         } message: {
@@ -431,6 +442,49 @@ struct SettingsSheet: View {
         }
     }
 
+    // MARK: Saved
+
+    /// What the browser keeps for later: the essentials above the search and
+    /// the bookmarks pages. Each row opens its own page.
+    private var savedSection: some View {
+        SettingsSection(title: "settings.saved", scheme: scheme) {
+            VStack(spacing: 0) {
+                NavigationLink {
+                    EssentialsSettingsPage(
+                        snapshot: snapshot,
+                        isSignedIn: access.isSignedIn,
+                        scheme: scheme
+                    )
+                } label: {
+                    SettingsRow(
+                        title: "essentials.title",
+                        systemImage: "square.grid.3x2",
+                        scheme: scheme
+                    ) {
+                        SettingsChevron(scheme: scheme)
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
+
+                SettingsHairline(scheme: scheme)
+
+                NavigationLink {
+                    BookmarksSettingsPage(model: model, isSignedIn: access.isSignedIn, scheme: scheme)
+                } label: {
+                    SettingsRow(
+                        title: "bookmarks.title",
+                        systemImage: "bookmark",
+                        scheme: scheme
+                    ) {
+                        SettingsChevron(scheme: scheme)
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
+            }
+            .groupedCard(scheme)
+        }
+    }
+
     // MARK: Browsing
 
     /// Three rows, each opening its own page. No values on the right: the
@@ -465,6 +519,7 @@ struct SettingsSheet: View {
                     }
                 }
                 .buttonStyle(PressedButtonStyle())
+
 
                 SettingsHairline(scheme: scheme)
 
@@ -680,6 +735,214 @@ private struct SearchSettingsPage: View {
         }
         .padding(.leading, ListRowMetrics.horizontalInset)
         .padding(.trailing, isCustom ? 6 : ListRowMetrics.horizontalInset)
+    }
+}
+
+/// Essentials: the tiles above the address field while a search starts.
+/// Whether they show, a preview (or, for the custom set, the editor), and
+/// where they come from.
+private struct EssentialsSettingsPage: View {
+    let snapshot: ZenSnapshot
+    let isSignedIn: Bool
+    let scheme: ColorScheme
+
+    @Bindable private var store = SearchEssentialsStore.shared
+    @State private var isAdding = false
+    @State private var newAddress = ""
+    @State private var newName = ""
+    /// Why the last address could not be added: already there, or no address.
+    @State private var refusedAsDuplicate: Bool?
+    @State private var renaming: SearchEssential?
+    @State private var renameDraft = ""
+
+    private var source: SearchEssentialsSource { store.source(signedIn: isSignedIn) }
+    private var containers: [ZenEssentialsContainer] { SearchEssentialsStore.containers(in: snapshot) }
+
+    var body: some View {
+        SettingsSubpage(title: "essentials.title", scheme: scheme) {
+            VStack(alignment: .leading, spacing: 8) {
+                SettingsToggleRow(
+                    title: "essentials.show_in_search",
+                    systemImage: "magnifyingglass",
+                    scheme: scheme,
+                    isOn: $store.isEnabled
+                )
+                .groupedCard(scheme)
+
+                footnote("essentials.show_in_search.footer")
+            }
+
+            if store.isEnabled {
+                SettingsSection(title: source == .custom ? "essentials.edit" : "essentials.preview", scheme: scheme) {
+                    preview
+                }
+
+                SettingsSection(title: "essentials.source", scheme: scheme) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        sourceCard
+                        footnote(sourceFooter)
+                    }
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: store.isEnabled)
+        .animation(.easeOut(duration: 0.2), value: source)
+        .alert(String(localized: "essentials.add_title"), isPresented: $isAdding) {
+            TextField(String(localized: "essentials.address_placeholder"), text: $newAddress)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            TextField(String(localized: "essentials.name_placeholder"), text: $newName)
+            Button("common.cancel", role: .cancel) {}
+            Button("essentials.add_confirm") {
+                if !store.addCustom(typed: newAddress, title: newName) {
+                    refusedAsDuplicate = store.containsCustom(typed: newAddress)
+                }
+            }
+        }
+        .alert(
+            String(localized: refusedAsDuplicate == true ? "essentials.duplicate" : "essentials.invalid_address"),
+            isPresented: Binding(get: { refusedAsDuplicate != nil }, set: { if !$0 { refusedAsDuplicate = nil } })
+        ) {
+            Button("common.ok", role: .cancel) {}
+        } message: {
+            Text(refusedAsDuplicate == true ? "essentials.duplicate.message" : "essentials.invalid_address.message")
+        }
+        .alert(
+            String(localized: "essentials.rename_title"),
+            isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
+        ) {
+            TextField(String(localized: "tabs.rename_placeholder"), text: $renameDraft)
+            Button("common.cancel", role: .cancel) {}
+            Button("tabs.rename") {
+                if let id = renaming?.customID {
+                    store.renameCustom(id: id, title: renameDraft)
+                }
+            }
+        }
+    }
+
+    // MARK: Preview
+
+    /// The search layer itself, as it opens on a new page: the same glass,
+    /// field and tiles in the real proportions, scaled to the card. The
+    /// custom set adds the "+" tile and its edit menu.
+    private var preview: some View {
+        let tiles = store.previewTiles(source: source, snapshot: snapshot)
+        return Group {
+            if source == .zen, tiles.isEmpty {
+                Text("essentials.zen_empty")
+                    .zenFont(13, design: .rounded)
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.5))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 22)
+                    .padding(.horizontal, 12)
+            } else {
+                SearchLayerPreview {
+                    SearchEssentialsGrid(
+                        essentials: tiles,
+                        showsAddTile: source == .custom && store.custom.count < SearchEssentialsStore.customLimit,
+                        onAdd: beginAdding,
+                        onRemove: source == .custom ? { essential in
+                            if let id = essential.customID { store.removeCustom(id: id) }
+                        } : nil,
+                        onRename: source == .custom ? { essential in
+                            renameDraft = essential.title
+                            renaming = essential
+                        } : nil,
+                        onMove: source == .custom ? { essential, offset in
+                            if let id = essential.customID { store.moveCustom(id: id, by: offset) }
+                        } : nil
+                    )
+                }
+                .padding(.top, 18)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .groupedCard(scheme)
+        .clipShape(RoundedRectangle(cornerRadius: Palette.groupedCornerRadius, style: .continuous))
+    }
+
+    private func beginAdding() {
+        newAddress = ""
+        newName = ""
+        isAdding = true
+    }
+
+    // MARK: Source
+
+    private var sourceCard: some View {
+        VStack(spacing: 0) {
+            sourceRow(.custom, title: LocalizedStringKey(AppBrand.name), systemImage: "square.grid.2x2")
+
+            SettingsHairline(scheme: scheme)
+
+            sourceRow(.zen, title: "essentials.source.zen", systemImage: "arrow.triangle.2.circlepath")
+                .disabled(!isSignedIn)
+                .opacity(isSignedIn ? 1 : 0.45)
+
+            if source == .zen, !containers.isEmpty {
+                SettingsHairline(scheme: scheme)
+                containerRow
+            }
+        }
+        .groupedCard(scheme)
+    }
+
+    private func sourceRow(_ value: SearchEssentialsSource, title: LocalizedStringKey, systemImage: String) -> some View {
+        let isSelected = source == value
+        return Button {
+            store.setSource(value)
+        } label: {
+            SettingsRow(title: title, systemImage: systemImage, scheme: scheme) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Palette.accent(scheme))
+                    .opacity(isSelected ? 1 : 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressedButtonStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// Only while Zen keeps its essentials per container: which container's
+    /// set the row shows. Zen syncs no container names, so each one is named
+    /// after the spaces that use it.
+    private var containerRow: some View {
+        let selected = store.resolvedContainer(in: snapshot)
+        let title = containers.first { $0.key == selected }?.title ?? ""
+        return SettingsRow(title: "essentials.container", systemImage: "square.stack", scheme: scheme) {
+            Menu {
+                ForEach(containers) { container in
+                    Button {
+                        store.zenContainer = container.key
+                    } label: {
+                        if container.key == selected {
+                            Label(container.title, systemImage: "checkmark")
+                        } else {
+                            Text(container.title)
+                        }
+                    }
+                }
+            } label: {
+                SettingsMenuValue(text: title, scheme: scheme)
+            }
+        }
+    }
+
+    private var sourceFooter: LocalizedStringKey {
+        if !isSignedIn { return "essentials.source.footer_signed_out" }
+        return source == .custom ? "essentials.source.footer_custom" : "essentials.source.footer_zen \(AppBrand.name)"
+    }
+
+    private func footnote(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .zenFont(12, design: .rounded)
+            .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 4)
     }
 }
 
@@ -1135,6 +1398,61 @@ private struct SettingsRow<Trailing: View>: View {
 }
 
 /// The same row shape, but the whole row toggles and the switch sits right.
+// MARK: - Bookmarks page
+
+/// The two bookmark sources, each with its own switch. Every source that is
+/// on gets its own page before the first space and a place in the save menus.
+private struct BookmarksSettingsPage: View {
+    @Bindable var model: SettingsModel
+    let isSignedIn: Bool
+    let scheme: ColorScheme
+
+    var body: some View {
+        SettingsSubpage(title: "bookmarks.title", scheme: scheme) {
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(spacing: 0) {
+                    SettingsToggleRow(
+                        title: "bookmarks.app_title \(AppBrand.name)",
+                        systemImage: "bookmark",
+                        scheme: scheme,
+                        subtitle: "bookmarks.custom_subtitle",
+                        isOn: $model.bookmarksCustomEnabled
+                    )
+
+                    SettingsHairline(scheme: scheme)
+
+                    SettingsToggleRow(
+                        title: "bookmarks.zen_title",
+                        systemImage: "arrow.triangle.2.circlepath",
+                        scheme: scheme,
+                        subtitle: "bookmarks.zen_subtitle",
+                        isOn: Binding(
+                            get: { isSignedIn && model.bookmarksZenEnabled },
+                            set: { model.bookmarksZenEnabled = $0 }
+                        )
+                    )
+                    .disabled(!isSignedIn)
+                    .opacity(isSignedIn ? 1 : 0.5)
+                }
+                .groupedCard(scheme)
+
+                if !isSignedIn {
+                    note("bookmarks.zen_signed_out")
+                }
+                note("bookmarks.sources_footer")
+            }
+        }
+    }
+
+    private func note(_ key: LocalizedStringKey) -> some View {
+        Text(key)
+            .zenFont(12, design: .rounded)
+            .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 4)
+    }
+}
+
 private struct SettingsToggleRow: View {
     let title: LocalizedStringKey
     let systemImage: String

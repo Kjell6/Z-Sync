@@ -1,10 +1,13 @@
 package de.kjell.zencompanion.ui.screens
 
 import androidx.compose.material3.FilledTonalIconButton
+import de.kjell.zencompanion.data.SearchEssential
+import de.kjell.zencompanion.data.SearchEssentialsStore
 import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.browser.PeekOrigin
 import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.AppLoadClock
+import de.kjell.zencompanion.ui.browser.BookmarkStore
 import de.kjell.zencompanion.ui.browser.BrowserActionNotice
 import de.kjell.zencompanion.ui.theme.BackgroundDark
 import de.kjell.zencompanion.ui.theme.PrivatePageDark
@@ -153,6 +156,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewFeature
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.util.FriendlyError
+import de.kjell.zencompanion.sync.BookmarksReadOnlyException
+import de.kjell.zencompanion.sync.BookmarksSyncService
+import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.BrowserRepository
@@ -187,6 +193,9 @@ import de.kjell.zencompanion.ui.browser.translation.showTranslationFailure
 import de.kjell.zencompanion.ui.browser.translation.siteRuleAction
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.data.BlockCategory
+import de.kjell.zencompanion.data.BookmarkDestination
+import de.kjell.zencompanion.data.BookmarksSaving
+import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.ForceDarkSchedule
@@ -204,6 +213,7 @@ import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
+import de.kjell.zencompanion.ui.components.BookmarkSaveSheet
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenMenu
@@ -222,6 +232,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
@@ -285,6 +296,8 @@ fun MiniBrowserScreen(
     linkPreviews: Boolean = true,
     /** Sends the current page to another device of this account. */
     sendTabProvider: SendTabProvider,
+    /** The essentials row of the search layer, resolved from its source. */
+    essentials: List<SearchEssential> = emptyList(),
     /** The browser goes with nothing left on screen. */
     onDismiss: () -> Unit,
     /** The deck's Settings button; nil on screens without a settings sheet. */
@@ -321,6 +334,14 @@ fun MiniBrowserScreen(
             if (lastUsed != null) pages.activate(lastUsed.id) else pages.open(launchUrl, launchTitle)
         }
         launched = true
+    }
+    // Every page's pin path reads the spaces from its view model. A sign-in,
+    // a sync or an entry into demo after this screen first composed must reach
+    // the pages as well: the remember above ran once, when there were no
+    // spaces yet, and a page opened afterwards inherits that empty list — its
+    // "Save to Zen…" would open nothing.
+    LaunchedEffect(allSpaces, currentSpace.id) {
+        pages.updateSpaces(allSpaces, currentSpace.id)
     }
     val openPages by pages.store.pages.collectAsState()
     val session = pages.active
@@ -1017,6 +1038,7 @@ fun MiniBrowserScreen(
                     minimalChrome = minimalChrome,
                     linkPreviews = linkPreviews,
                     sendTabProvider = sendTabProvider,
+                    essentials = essentials,
                     chromeAlpha = { chromeAlpha.value },
                     // A new page flies in on its own color, not on its way there.
                     colorArrives = excludedCardId != null,
@@ -1255,6 +1277,95 @@ fun MiniBrowserScreen(
 }
 
 /** A new page nothing has loaded in yet. */
+/**
+ * The bookmark store a page reads and writes: both sources, as the app has
+ * them on. The page's Save tile and a link preview's Save use the same one.
+ */
+internal fun liveBookmarkStore(appContext: Context): BookmarkStore = object : BookmarkStore {
+        override fun effectiveSources() = BookmarksSaving.effectiveSources(appContext)
+        override fun isBookmarked(url: String) = BookmarksSaving.isBookmarked(appContext, url)
+        override fun defaultDestination() = BookmarksSaving.defaultDestination(appContext)
+        override fun destination(url: String, source: BookmarksSource) =
+            BookmarksSaving.destination(appContext, url, source)
+        override fun storedTitle(url: String, source: BookmarksSource) =
+            BookmarksSaving.savedTitle(appContext, url, source)
+        override fun trees() = BookmarksSaving.effectiveSources(appContext)
+            .associateWith { BookmarksSaving.tree(appContext, it).orEmpty() }
+        override suspend fun treesFetched(): Map<BookmarksSource, List<BookmarkNode>> =
+            withContext(Dispatchers.IO) {
+                val cached = BookmarksSaving.effectiveSources(appContext)
+                    .associateWith { BookmarksSaving.tree(appContext, it) }
+                    .mapValues { it.value.orEmpty() }
+                // No cached Zen tree yet (Save before the bookmarks page was
+                // ever opened): read the folders now, so the sheet offers the
+                // account's places. A failed read keeps the root fallback.
+                if (cached[BookmarksSource.ZEN]?.isEmpty() == true) {
+                    runCatching { BookmarksSyncService.fetchTree(appContext) }.getOrNull()
+                        ?.let { cached + (BookmarksSource.ZEN to it) }
+                        ?: cached
+                } else {
+                    cached
+                }
+            }
+        override suspend fun save(url: String, title: String, destination: BookmarkDestination) =
+            BookmarksSaving.save(appContext, url, title, destination)
+        override suspend fun move(
+            url: String,
+            title: String,
+            from: BookmarkDestination,
+            to: BookmarkDestination,
+        ) = BookmarksSaving.move(appContext, url, title, from, to)
+        override suspend fun confirmPlacement(
+            url: String,
+            title: String,
+            destination: BookmarkDestination,
+        ) = BookmarksSaving.confirmPlacement(appContext, url, destination)
+        override suspend fun refresh() = BookmarksSaving.refresh(appContext)
+        override fun errorText(error: Exception) =
+            if (error is BookmarksReadOnlyException) {
+                appContext.getString(R.string.bookmark_zen_read_only)
+            } else {
+                appContext.getString(FriendlyError.messageRes(error))
+            }
+    }
+
+/** The bookmark sheet for a page's open draft: save or move, then close. */
+@Composable
+internal fun BrowserBookmarkSheetHost(viewModel: MiniBrowserViewModel) {
+    val bookmarkDraft by viewModel.bookmarkDraft.collectAsState()
+    var bookmarkSaving by remember { mutableStateOf(false) }
+    var bookmarkError by remember { mutableStateOf<String?>(null) }
+    val bookmarkScope = rememberCoroutineScope()
+    bookmarkDraft?.let { open ->
+        BookmarkSaveSheet(
+            draft = open,
+            isSaving = bookmarkSaving,
+            error = bookmarkError,
+            onDismiss = {
+                if (!bookmarkSaving) {
+                    bookmarkError = null
+                    viewModel.dismissBookmarkSheet()
+                }
+            },
+            onSave = { title, destination ->
+                bookmarkSaving = true
+                bookmarkError = null
+                bookmarkScope.launch {
+                    val failure = viewModel.commitBookmark(
+                        open.copy(title = title, destination = destination),
+                    )
+                    bookmarkSaving = false
+                    if (failure == null) {
+                        viewModel.dismissBookmarkSheet()
+                    } else {
+                        bookmarkError = failure
+                    }
+                }
+            },
+        )
+    }
+}
+
 private fun PageSession.isBlank(state: MiniBrowserViewModel.State): Boolean =
     startUrl.isEmpty() && state.currentUrl.isEmpty() && state.pageError == null
 
@@ -1338,6 +1449,8 @@ private fun BrowserPageScreen(
     linkPreviews: Boolean,
     /** Sends the current page to another device of this account. */
     sendTabProvider: SendTabProvider,
+    /** The essentials row of the search layer, resolved from its source. */
+    essentials: List<SearchEssential>,
     /** The bar's opacity: it goes as the page becomes a card. */
     chromeAlpha: () -> Float,
     /** The page's color is there at once, with no blend from the page before. */
@@ -1414,6 +1527,14 @@ private fun BrowserPageScreen(
     // The browser's downloads, not this page's: a popup that started a file
     // may be gone while the capsule still reports it here.
     val downloadTasks by BrowserDownloadCentre.tasks.collectAsState()
+
+    // The Save tile's bookmarks: this screen holds the Context, the view model
+    // holds the state. Any write in this process refreshes the tile.
+    LaunchedEffect(viewModel) {
+        val appContext = context.applicationContext
+        viewModel.installBookmarks(liveBookmarkStore(appContext))
+        BookmarksSaving.changes.collect { viewModel.refreshBookmarkState() }
+    }
 
     // Scroll-driven bar: tucks away on the way down, returns on the way up.
     var barHidden by remember { mutableStateOf(false) }
@@ -1571,6 +1692,7 @@ private fun BrowserPageScreen(
         }
     }
 
+    val essentialsState by SearchEssentialsStore.state.collectAsState()
     val effectiveUrl = state.failedUrl.takeIf { state.pageError != null && it.isNotEmpty() }
         ?: webView?.url
         ?: state.currentUrl.ifEmpty { session.startUrl }
@@ -1932,6 +2054,32 @@ private fun BrowserPageScreen(
             }
         },
     )
+
+    // A link's preview opened in a new tab: the page slides off to the left
+    // and the tab comes in from the right, the same as swiping the bar to it,
+    // so it is plain that the link is in a tab of its own.
+    val slideTarget = pages.slideTarget
+    LaunchedEffect(slideTarget) {
+        val id = slideTarget ?: return@LaunchedEffect
+        if (pages.store.neighbours().second?.id == id && paneWidth > 0) {
+            pages.prepareNeighbours()
+            Haptics.perform(context, Haptics.Kind.SELECTION)
+            pageSwipe.animateTo(-(paneWidth + pageGapPx), PageSpring)
+            colorJumps = true
+            // No frame between these, as with a swipe to a neighbour: the tab
+            // is already composed where it belongs.
+            pages.activate(id)
+            pageSwipe.snap(0f)
+            withFrameNanos { }
+            withFrameNanos { }
+            colorJumps = false
+        } else {
+            pages.activate(id)
+        }
+        pages.finishSwitching()
+        // Cleared last: the effect is keyed on it and would stop mid-slide.
+        pages.slideTarget = null
+    }
 
     // The dock's plus: the page slides off to the left and a blank one takes
     // its place, the same as swiping the bar past the last page. An empty page
@@ -2405,8 +2553,33 @@ private fun BrowserPageScreen(
                             openAddressTarget(target)
                             finishAddressEdit()
                         },
+                        essentials = essentials,
+                        onOpenEssential = { url ->
+                            val target = viewModel.submitAddress(url)
+                            addressSubmitted = target.isNotEmpty()
+                            openAddressTarget(target)
+                            finishAddressEdit()
+                        },
+                        onRemoveEssential = { essential ->
+                            essential.customId?.let { SearchEssentialsStore.removeCustom(context, it) }
+                        },
+                        canAddEssential = essentialsState.acceptsAdditions(signedIn) &&
+                            !session.isPrivate &&
+                            state.pageError == null &&
+                            (effectiveUrl.startsWith("https://") || effectiveUrl.startsWith("http://")),
+                        isEssential = essentialsState.containsCustom(effectiveUrl),
+                        essentialsFull = essentialsState.isFull,
+                        onToggleEssential = {
+                            Haptics.perform(context, Haptics.Kind.SELECTION)
+                            if (essentialsState.containsCustom(effectiveUrl)) {
+                                SearchEssentialsStore.removeCustomUrl(context, effectiveUrl)
+                            } else {
+                                SearchEssentialsStore.addCustom(context, effectiveUrl, state.currentTitle)
+                            }
+                        },
                         // A page that failed to load has nothing worth pinning.
                         canPin = signedIn && allSpaces.isNotEmpty() && state.pageError == null,
+                        pinAvailable = signedIn && allSpaces.isNotEmpty(),
                         onBack = { webView?.goBack() },
                         onForward = { webView?.goForward() },
                         onReload = { reloadPage() },
@@ -2617,6 +2790,9 @@ private fun BrowserPageScreen(
             )
         }
     }
+
+    // The page's title, where it goes, and one check to save or move it.
+    BrowserBookmarkSheetHost(viewModel)
 
     sendTarget?.let { target ->
         SendToDeviceSheet(

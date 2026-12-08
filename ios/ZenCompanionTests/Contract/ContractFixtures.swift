@@ -16,6 +16,23 @@ enum ContractFixtures {
     /// Adding a fixture means adding its name here, in exactly one place.
     static let all: [String] = [
         "auth-errno-103",
+        "bookmarks-decode-table",
+        "bookmarks-tree",
+        "bookmarks-write-add",
+        "bookmarks-write-add-duplicate",
+        "bookmarks-write-add-folder",
+        "bookmarks-write-add-mobile-occupied",
+        "bookmarks-write-add-no-mobile",
+        "bookmarks-write-add-recovery",
+        "bookmarks-write-delete",
+        "bookmarks-write-delete-parent-only",
+        "bookmarks-write-delete-parent-unlisted",
+        "bookmarks-write-delete-recovery",
+        "bookmarks-write-delete-reserved",
+        "bookmarks-write-delete-url-changed",
+        "bookmarks-write-move",
+        "bookmarks-write-readonly",
+        "bookmarks-write-rename",
         "bso-ids-percent-encoding",
         "crypto-bso-envelope-tampered-hmac",
         "crypto-bso-envelope-valid",
@@ -84,6 +101,11 @@ enum ContractFixtures {
     static func cases(_ name: String) -> [[String: Any]] {
         guard let cases = json(name)["cases"] as? [[String: Any]] else {
             fatalError("Contract fixture '\(name).json' must be a multi-case fixture with a \"cases\" array")
+        }
+        // An empty array would make every loop over this fixture pass without
+        // checking anything, so it is never a valid fixture.
+        guard !cases.isEmpty else {
+            fatalError("Contract fixture '\(name).json' has an empty \"cases\" array")
         }
         return cases
     }

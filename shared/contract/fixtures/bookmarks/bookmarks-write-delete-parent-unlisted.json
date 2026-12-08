@@ -1,0 +1,65 @@
+{
+  "contract": 1,
+  "id": "bookmarks-write-delete-parent-unlisted",
+  "purpose": "Deleting a bookmark whose parentid folder does not list it: the parent rewrite is skipped because children does not contain the id, so the POST is the tombstone alone and the folder is left untouched.",
+  "input": {
+    "collection": [
+      {
+        "id": "places",
+        "type": "folder",
+        "title": "root",
+        "children": ["mobile"],
+        "dateAdded": 0
+      },
+      {
+        "id": "mobile",
+        "type": "folder",
+        "parentid": "places",
+        "parentName": "",
+        "title": "mobile",
+        "children": ["b-2"],
+        "dateAdded": 30
+      },
+      {
+        "id": "b-1",
+        "type": "bookmark",
+        "parentid": "mobile",
+        "parentName": "mobile",
+        "title": "Never Listed",
+        "bmkUri": "https://unlisted.example/",
+        "dateAdded": 40,
+        "tags": []
+      },
+      {
+        "id": "b-2",
+        "type": "bookmark",
+        "parentid": "mobile",
+        "parentName": "mobile",
+        "title": "Keep Me",
+        "bmkUri": "https://keep.example/",
+        "dateAdded": 50,
+        "tags": []
+      }
+    ],
+    "metaGlobal": {
+      "storageVersion": 5,
+      "engines": {
+        "spaces": { "version": 3 },
+        "bookmarks": { "version": 2 }
+      }
+    },
+    "action": {
+      "type": "delete",
+      "id": "b-1"
+    }
+  },
+  "expect": {
+    "post": [
+      {
+        "id": "b-1",
+        "deleted": true
+      }
+    ],
+    "outcome": "deleted"
+  }
+}

@@ -1874,11 +1874,19 @@ final class MutableSyncServer: SyncHTTPTransport {
     /// Per-record POST failures: id -> server reason. Forced ids are reported
     /// in `failed` and omitted from `success`; the record is not stored.
     var forcedFailed: [String: String] = [:]
+    /// Requests still to answer with a 401 before the storage server handles
+    /// them, in arrival order: a post-write credential renewal test injects
+    /// one into the retry's planning read.
+    var unauthorizedRemaining = 0
 
     private var clock = 1_000
 
     func send(_ request: SyncHTTPRequest) async throws -> SyncHTTPResponse {
         requests.append(request)
+        if unauthorizedRemaining > 0 {
+            unauthorizedRemaining -= 1
+            return SyncHTTPResponse(statusCode: 401, headers: [:], body: Data())
+        }
         if request.method != "GET" { beforeWrite?(request) }
 
         let components = request.url.path.split(separator: "/").map(String.init)

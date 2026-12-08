@@ -15,6 +15,7 @@ final class MiniBrowserModelTests: XCTestCase {
         writer: FakePinWriter = FakePinWriter(),
         preferences: FakePreferences? = nil,
         allowsNormalTabs: Bool = false,
+        bookmarks: FakeBookmarks = FakeBookmarks(),
         suggestions: RecordingSuggestionClient = RecordingSuggestionClient(),
         suggestionDebounce: Duration = .zero,
         history: BrowserHistoryStore = .shared,
@@ -28,6 +29,7 @@ final class MiniBrowserModelTests: XCTestCase {
             searchEngine: engine,
             haptics: FakeHaptics(),
             preferences: preferences ?? FakePreferences(),
+            bookmarks: bookmarks,
             allowsNormalTabs: allowsNormalTabs,
             suggestionClient: suggestions,
             suggestionDebounce: suggestionDebounce,
@@ -1391,9 +1393,283 @@ final class MiniBrowserModelTests: XCTestCase {
 
         XCTAssertTrue(client.requested.isEmpty)
     }
+
+    // MARK: - Bookmarks
+
+    /// The sheet starts from the page's title and the last place a bookmark
+    /// went; its ✓ saves there and marks the page as saved.
+    func testTheSheetSavesTheBookmarkWhereTheLastOneWent() async {
+        let bookmarks = FakeBookmarks()
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/page")!,
+            bookmarks: bookmarks
+        )
+        model.refreshBookmarkState()
+        XCTAssertTrue(model.canBookmarkPage)
+        XCTAssertTrue(model.offersBookmarks)
+        XCTAssertFalse(model.isBookmarked)
+
+        let draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        XCTAssertNil(draft.existing)
+        XCTAssertEqual(draft.url, "https://example.com/page")
+        XCTAssertEqual(draft.destination, ZenCompanion.BookmarkDestination(source: .local))
+
+        let error = await model.commitBookmark(draft)
+        XCTAssertNil(error)
+        XCTAssertTrue(model.isBookmarked)
+        XCTAssertEqual(bookmarks.saved, ["https://example.com/page"])
+        XCTAssertTrue(bookmarks.removed.isEmpty, "Save never removes")
+    }
+
+    func testABookmarkFailureReturnsTheErrorAndLeavesThePageUnsaved() async {
+        let bookmarks = FakeBookmarks()
+        bookmarks.failSave = true
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/page")!,
+            bookmarks: bookmarks
+        )
+
+        let draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        let error = await model.commitBookmark(draft)
+
+        XCTAssertEqual(error, String(localized: "bookmark.zen_read_only"))
+        XCTAssertFalse(model.isBookmarked)
+        XCTAssertFalse(model.bookmarkBusy)
+    }
+
+    /// A saved page opens the sheet at its place; picking another one moves
+    /// the bookmark there instead of saving it twice.
+    func testPickingAnotherPlaceForASavedPageMovesIt() async {
+        let bookmarks = FakeBookmarks()
+        bookmarks.sources = [.local, .zen]
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/page")!,
+            bookmarks: bookmarks
+        )
+        let first = try! XCTUnwrap(model.makeBookmarkDraft())
+        _ = await model.commitBookmark(first)
+
+        var draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        XCTAssertEqual(draft.existing, ZenCompanion.BookmarkDestination(source: .local))
+        draft.destination = ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work")
+        let error = await model.commitBookmark(draft)
+
+        XCTAssertNil(error)
+        XCTAssertEqual(bookmarks.saved.count, 1)
+        XCTAssertEqual(bookmarks.moves.count, 1)
+        XCTAssertEqual(bookmarks.moves.first?.to, ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+        XCTAssertEqual(model.bookmarkDestination, ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+    }
+
+    func testAnEditedTitleIsWhatGetsSaved() async {
+        let bookmarks = FakeBookmarks()
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/page")!,
+            bookmarks: bookmarks
+        )
+        var draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        draft.title = "  My page  "
+        _ = await model.commitBookmark(draft)
+        XCTAssertEqual(bookmarks.savedTitles, ["My page"])
+    }
+
+    /// A saved page's draft keeps the title it was saved with: the sheet
+    /// cannot edit it, and a cross-source move must not rename it.
+    func testAnExistingBookmarkKeepsItsSavedTitle() async {
+        let bookmarks = FakeBookmarks()
+        let url = "https://example.com/page"
+        bookmarks.places[url] = ZenCompanion.BookmarkDestination(source: .local)
+        bookmarks.trees[.local] = [
+            ZenCompanion.BookmarkNode(id: "b1", kind: .bookmark, title: "My research", url: url)
+        ]
+        let (model, _) = makeModel(initialURL: URL(string: url)!, bookmarks: bookmarks)
+        model.pageTitle = "Welcome"
+
+        let draft = try! XCTUnwrap(model.makeBookmarkDraft())
+
+        XCTAssertEqual(draft.existing, ZenCompanion.BookmarkDestination(source: .local))
+        XCTAssertEqual(draft.title, "My research")
+    }
+
+    /// The cache missed the page but the destination source already had it:
+    /// the ✓ puts that copy in the chosen folder instead of confirming a
+    /// place it never reached.
+    func testAnAlreadySavedPageIsMovedToTheChosenFolder() async {
+        let bookmarks = FakeBookmarks()
+        let url = "https://example.com/page"
+        bookmarks.sources = [.local, .zen]
+        bookmarks.saveResult = .alreadySaved
+        bookmarks.places[url] = ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-other")
+        bookmarks.unseenBeforeSave = [url]
+        let (model, _) = makeModel(initialURL: URL(string: url)!, bookmarks: bookmarks)
+
+        var draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        XCTAssertNil(draft.existing, "the cache did not know the page yet")
+        draft.destination = ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work")
+        let error = await model.commitBookmark(draft)
+
+        XCTAssertNil(error)
+        // The placement is resolved from the source (and moved when needed),
+        // never reported from the cached place.
+        XCTAssertEqual(bookmarks.confirmations, [ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work")])
+        XCTAssertTrue(bookmarks.moves.isEmpty)
+        XCTAssertEqual(model.bookmarkDestination, ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+    }
+
+    /// A matching place is confirmed against the source, never assumed: the
+    /// cached tree can show a folder the record is not stored in.
+    func testAMatchingPlaceIsConfirmedNotSkipped() async {
+        let bookmarks = FakeBookmarks()
+        let url = "https://example.com/page"
+        bookmarks.places[url] = ZenCompanion.BookmarkDestination(source: .local, folderId: "f-1")
+        bookmarks.trees[.local] = [
+            ZenCompanion.BookmarkNode(id: "f-1", kind: .folder, title: "Reading")
+        ]
+        let (model, _) = makeModel(initialURL: URL(string: url)!, bookmarks: bookmarks)
+
+        let draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        XCTAssertEqual(draft.existing, draft.destination)
+        let error = await model.commitBookmark(draft)
+
+        XCTAssertNil(error)
+        XCTAssertEqual(bookmarks.confirmations, [draft.destination])
+        XCTAssertTrue(bookmarks.moves.isEmpty, "a matching place is not moved")
+    }
+
+    /// The confirmation fails (the copy is gone): the sheet stays open.
+    func testAFailedConfirmationKeepsTheSheetOpen() async {
+        let bookmarks = FakeBookmarks()
+        let url = "https://example.com/page"
+        bookmarks.places[url] = ZenCompanion.BookmarkDestination(source: .local)
+        bookmarks.failConfirmation = true
+        let (model, _) = makeModel(initialURL: URL(string: url)!, bookmarks: bookmarks)
+
+        let draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        let error = await model.commitBookmark(draft)
+
+        XCTAssertNotNil(error)
+    }
+
+    /// Save can open before the bookmarks page ever cached Zen: the draft reads
+    /// the folders once instead of offering only the root.
+    func testTheDraftLoadsZenFoldersWhenNothingIsCached() async {
+        let bookmarks = FakeBookmarks()
+        bookmarks.sources = [.zen]
+        bookmarks.fetchedTrees[.zen] = [
+            ZenCompanion.BookmarkNode(id: "f-work", kind: .folder, title: "Work")
+        ]
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/page")!,
+            bookmarks: bookmarks
+        )
+
+        let draft = await model.prepareBookmarkDraft()
+
+        XCTAssertEqual(bookmarks.zenTreeRefreshes, 1)
+        XCTAssertEqual(draft?.trees[.zen]?.map(\.id), ["f-work"])
+    }
+
+    func testNoSourceOnMeansNoBookmarkSheet() {
+        let bookmarks = FakeBookmarks()
+        bookmarks.sources = []
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/page")!,
+            bookmarks: bookmarks
+        )
+        model.refreshBookmarkState()
+
+        XCTAssertFalse(model.offersBookmarks)
+        XCTAssertNil(model.makeBookmarkDraft())
+        XCTAssertTrue(bookmarks.saved.isEmpty)
+    }
+
+    /// A page that is not http(s), or one that failed to load, has nothing the
+    /// bookmark actions could act on.
+    func testTheSaveTileIsOffForANonWebPage() {
+        let (model, _) = makeModel(initialURL: URL(string: "about:blank")!)
+        XCTAssertFalse(model.canBookmarkPage)
+    }
 }
 
 // MARK: - Fakes
+
+@MainActor
+private final class FakeBookmarks: ZenCompanion.BrowserBookmarksProviding {
+    nonisolated init() {}
+
+    var sources: [ZenCompanion.BookmarksSource] = [.local]
+    var saveResult: ZenCompanion.BookmarkSaveResult = .saved
+    var failSave = false
+    var failRemove = false
+    /// The pages the sources hold; the fake cache the sheet reads.
+    var places: [String: ZenCompanion.BookmarkDestination] = [:]
+    /// Pages that exist remotely but not in the cached tree yet.
+    var unseenBeforeSave: Set<String> = []
+    /// Each source's tree, for the draft's title and folder list.
+    var trees: [ZenCompanion.BookmarksSource: [ZenCompanion.BookmarkNode]] = [:]
+    private(set) var saved: [String] = []
+    private(set) var savedTitles: [String] = []
+    private(set) var removed: [String] = []
+    private(set) var moves: [(from: ZenCompanion.BookmarkDestination, to: ZenCompanion.BookmarkDestination)] = []
+
+    func effectiveSources() -> [ZenCompanion.BookmarksSource] { sources }
+
+    func destination(of url: String, in source: ZenCompanion.BookmarksSource) -> ZenCompanion.BookmarkDestination? {
+        guard !unseenBeforeSave.contains(url) else { return nil }
+        guard let place = places[url], place.source == source else { return nil }
+        return place
+    }
+
+    func defaultDestination() -> ZenCompanion.BookmarkDestination? { sources.first.map { ZenCompanion.BookmarkDestination(source: $0) } }
+
+    func save(url: String, title: String, to destination: ZenCompanion.BookmarkDestination) async throws -> ZenCompanion.BookmarkSaveResult {
+        if failSave { throw ZenCompanion.BookmarksSyncError.readOnly }
+        saved.append(url)
+        savedTitles.append(title)
+        if saveResult == .alreadySaved {
+            // The write's refresh fills the cache; the place itself is older.
+            unseenBeforeSave.remove(url)
+        } else {
+            places[url] = destination
+        }
+        return saveResult
+    }
+
+    func remove(url: String, from source: ZenCompanion.BookmarksSource) async throws -> Bool {
+        if failRemove { throw ZenCompanion.BookmarksSyncError.readOnly }
+        guard places[url]?.source == source else { return false }
+        removed.append(url)
+        places[url] = nil
+        return true
+    }
+
+    func move(url: String, title: String, from: ZenCompanion.BookmarkDestination, to: ZenCompanion.BookmarkDestination) async throws {
+        moves.append((from, to))
+        places[url] = to
+    }
+
+    func tree(for source: ZenCompanion.BookmarksSource) -> [ZenCompanion.BookmarkNode] { trees[source] ?? [] }
+
+    /// Trees the network read fills in when the cache had none.
+    var fetchedTrees: [ZenCompanion.BookmarksSource: [ZenCompanion.BookmarkNode]] = [:]
+    private(set) var zenTreeRefreshes = 0
+    /// Places whose placement the sheet confirmed rather than moved to.
+    private(set) var confirmations: [ZenCompanion.BookmarkDestination] = []
+    var failConfirmation = false
+
+    @discardableResult
+    func refreshZenTree() async -> Bool {
+        zenTreeRefreshes += 1
+        for (source, tree) in fetchedTrees { trees[source] = tree }
+        return !fetchedTrees.isEmpty
+    }
+
+    func confirmPlacement(url: String, to destination: ZenCompanion.BookmarkDestination) async throws {
+        if failConfirmation { throw ZenCompanion.BookmarksSyncError.notFound }
+        confirmations.append(destination)
+        places[url] = destination
+    }
+}
 
 @MainActor
 private final class FakePinWriter: PinWriting {

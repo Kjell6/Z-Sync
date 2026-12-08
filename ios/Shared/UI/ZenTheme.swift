@@ -40,9 +40,17 @@ enum Palette {
     /// the faintest green in it. Sheets use `sheet` below, grouped lists
     /// `groupedBackground`.
     static func background(_ scheme: ColorScheme) -> Color {
+        let value = backgroundValue(scheme)
+        return Color(red: value.red, green: value.green, blue: value.blue)
+    }
+
+    /// `background` as components, for the neutral side of the bookmarks
+    /// page's swipe blend: the page and the first space mix in linear light,
+    /// which needs the numbers.
+    static func backgroundValue(_ scheme: ColorScheme) -> ZenColorValue {
         scheme == .dark
-            ? Color(red: 26 / 255, green: 29 / 255, blue: 27 / 255)
-            : Color(red: 248 / 255, green: 250 / 255, blue: 249 / 255)
+            ? ZenColorValue(r255: 26, g255: 29, b255: 27)
+            : ZenColorValue(r255: 248, g255: 250, b255: 249)
     }
 
     /// The paper base under a space, and the ground of a grouped list. A

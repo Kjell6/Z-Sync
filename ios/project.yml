@@ -198,6 +198,9 @@ targets:
       - path: ../shared/contract/fixtures/auth
         name: ContractFixturesAuth
         buildPhase: resources
+      - path: ../shared/contract/fixtures/bookmarks
+        name: ContractFixturesBookmarks
+        buildPhase: resources
       - path: ../shared/contract/http
         name: ContractHTTP
         buildPhase: resources

@@ -353,10 +353,14 @@ struct SpacePageOffsetKey: PreferenceKey {
 @Observable
 final class SpaceSwipeState {
     /// Continuous position in pages: 1.25 is a quarter of the way from the
-    /// second space to the third.
+    /// second space to the third. Negative values are the bookmarks page the
+    /// pager keeps before the first space.
     private(set) var position: Double = 0
     /// The tone at `position`, nil until the pager has reported once.
     private(set) var scheme: ColorScheme?
+    /// Pages before the first space that belong to no space (the bookmarks
+    /// page). Their position is -1, -2, …
+    private(set) var leadingPages = 0
 
     /// Takes the pager's page offsets and settles on the space the finger is
     /// closest to: the page with the smallest offset is the one moving, and
@@ -367,9 +371,12 @@ final class SpaceSwipeState {
         spaces: [ZenSpace],
         systemScheme: ColorScheme,
         darkenDots: Bool,
-        fallback: Int
+        fallback: Int,
+        leadingPages: Int = 0
     ) {
+        self.leadingPages = leadingPages
         guard !spaces.isEmpty else { return }
+        let first = -Double(leadingPages)
         let last = Double(spaces.count - 1)
         let moved: Double
         if pageWidth > 0, let shown = offsets.min(by: { abs($0.value) < abs($1.value) }) {
@@ -379,17 +386,18 @@ final class SpaceSwipeState {
             // only thing known.
             moved = Double(fallback)
         }
-        let next = min(max(moved, 0), last)
-        let blend = SpaceBackgroundBlend.at(
-            position: next,
-            spaces: spaces,
-            systemScheme: systemScheme,
-            darkenDots: darkenDots
-        )
+        let next = min(max(moved, first), last)
         // Only write on a real change: an idle pager repeats the same offsets,
         // and every write invalidates the views reading it.
         if position != next { position = next }
-        if let tone = blend?.scheme, scheme != tone { scheme = tone }
+        if let newTone = tone(
+            at: next,
+            spaces: spaces,
+            systemScheme: systemScheme,
+            darkenDots: darkenDots
+        ), scheme != newTone {
+            scheme = newTone
+        }
     }
 
     /// Works the tone out again where the pager stands, for a change that is
@@ -398,13 +406,49 @@ final class SpaceSwipeState {
     /// swipe.
     func retone(spaces: [ZenSpace], systemScheme: ColorScheme, darkenDots: Bool) {
         guard !spaces.isEmpty else { return }
-        let at = min(max(position, 0), Double(spaces.count - 1))
-        let blend = SpaceBackgroundBlend.at(
-            position: at,
+        guard let newTone = tone(
+            at: position,
             spaces: spaces,
             systemScheme: systemScheme,
             darkenDots: darkenDots
+        ) else { return }
+        if scheme != newTone { scheme = newTone }
+    }
+
+    /// The tone the content reads against at a continuous pager position.
+    ///
+    /// Before the first space (the bookmarks page, positions below 0) this is
+    /// the same blend the background draws there: the app's neutral page
+    /// melting into the first space's theme. Using the system tone across that
+    /// whole interval would leave light text over a nearly light background
+    /// (or the reverse) until the swipe finished at 0.
+    private func tone(
+        at position: Double,
+        spaces: [ZenSpace],
+        systemScheme: ColorScheme,
+        darkenDots: Bool
+    ) -> ColorScheme? {
+        guard !spaces.isEmpty else { return nil }
+        guard position < 0, let first = spaces.first else {
+            return SpaceBackgroundBlend.at(
+                position: max(position, 0),
+                spaces: spaces,
+                systemScheme: systemScheme,
+                darkenDots: darkenDots
+            )?.scheme
+        }
+        let neutral = SpaceBackgroundSide(
+            theme: nil,
+            scheme: systemScheme,
+            darkenDots: darkenDots,
+            paper: Palette.backgroundValue(systemScheme)
         )
-        if let tone = blend?.scheme, scheme != tone { scheme = tone }
+        let side = SpaceBackgroundSide(
+            theme: first.theme,
+            scheme: SpaceBackgroundBlend.tone(of: first, system: systemScheme),
+            darkenDots: darkenDots
+        )
+        let fraction = min(max(position + 1, 0), 1)
+        return SpaceBackgroundBlend.between(neutral, side, fraction: fraction).scheme
     }
 }

@@ -307,7 +307,6 @@ struct SendToDeviceContent: View {
             case .loading:
                 ProgressView()
                     .controlSize(.large)
-                    .tint(Palette.accent(scheme))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 56)
             case .empty:

@@ -1149,7 +1149,6 @@ private struct SettingsToggleRow: View {
             subtitle: subtitle.map { Text($0) },
             tint: Palette.ink(scheme),
             secondary: Palette.ink(scheme).opacity(0.5),
-            switchTint: Palette.accent(scheme),
             isOn: $isOn
         )
     }

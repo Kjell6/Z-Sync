@@ -44,7 +44,6 @@ struct ShareSheetView: View {
             switch model.phase {
             case .loading:
                 ProgressView()
-                    .tint(Palette.accent(effectiveScheme))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .signedOut:
                 status(

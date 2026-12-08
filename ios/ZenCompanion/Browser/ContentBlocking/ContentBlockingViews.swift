@@ -112,7 +112,6 @@ private struct BlockingSwitches: View {
             subtitle: enabled ? nil : Text("blocking.off_in_settings"),
             tint: rowInk,
             secondary: rowSecondary,
-            switchTint: Palette.accent(scheme),
             isOn: Binding(get: { isOn(category) }, set: { onChange(category, $0) })
         )
         .disabled(!enabled)
@@ -152,7 +151,6 @@ private struct BlockingSwitches: View {
             subtitle: Text(cosmeticEnabled ? "blocking.cosmetic_detail" : "blocking.off_in_settings"),
             tint: rowInk,
             secondary: rowSecondary,
-            switchTint: Palette.accent(scheme),
             isOn: Binding(get: { cosmeticOn }, set: onCosmeticChange)
         )
         .disabled(!cosmeticEnabled)
@@ -292,7 +290,6 @@ private struct SiteBlockingCard: View {
                 }
                 .foregroundStyle(Color.primary)
             }
-            .tint(Palette.accent(scheme))
             .disabled(!canChange)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)

@@ -30,11 +30,12 @@ import androidx.compose.ui.graphics.Color
 // and the onboarding wash all follow it. iOS mirrors these values in
 // `ios/Shared/UI/ZenTheme.swift` (`Palette.accentLight` …); keep the two in step.
 
-/** The accent in light mode: a near-black with the faintest green, so it sits
- *  with the Nebelwald fog. Green comes from the background only. */
+/** The app has no brand colour. Material's components still need a primary
+ *  (switches, checkboxes, the cursor), so it is near black in light mode and
+ *  near white in dark, each with a breath of the fog's green. No dynamic
+ *  colour: the wallpaper's would not sit with the Nebelwald. */
 val AccentLight = Color(0xFF111412)
-/** The accent in dark mode: a near-white, the same trace of green. */
-val AccentDark = Color(0xFFF3F5F4)
+val AccentDark = Color(0xFFF0F5F1)
 /** Text and glyphs on a filled accent surface in light mode. Never a surface. */
 val OnAccentLight = Color(0xFFFFFFFF)
 /** Text and glyphs on a filled accent surface in dark mode. Never a surface. */

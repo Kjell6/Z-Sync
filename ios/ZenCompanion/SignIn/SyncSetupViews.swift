@@ -38,7 +38,6 @@ struct ZeroSpacesHelp: View {
 
                 if reloading {
                     ProgressView()
-                        .tint(Palette.accent(scheme))
                         .padding(.top, 4)
                 } else {
                     Button(action: onRetry) {

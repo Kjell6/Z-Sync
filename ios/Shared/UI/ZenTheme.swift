@@ -12,11 +12,12 @@ enum Palette {
     // Android mirrors these values in `ui/theme/Palette.kt` (`AccentLight`,
     // `AccentDark`, `OnAccentLight`, `OnAccentDark`); keep the two in step.
 
-    /// The accent in Light Mode: a near-black with the faintest green, so it
-    /// sits with the Nebelwald fog. Green comes from the background only.
+    /// The app has no brand colour. Switches and spinners keep the system's
+    /// own; these two are only for the few places that must fill something
+    /// in (a picked option, a filled primary button): near black (#111412)
+    /// and near white (#F0F5F1), each with a breath of the fog's green.
     static let accentLight = Color(red: 17 / 255, green: 20 / 255, blue: 18 / 255)
-    /// The accent in Dark Mode: a near-white, the same trace of green.
-    static let accentDark = Color(red: 243 / 255, green: 245 / 255, blue: 244 / 255)
+    static let accentDark = Color(red: 240 / 255, green: 245 / 255, blue: 241 / 255)
     /// Text and glyphs on a filled accent surface in Light Mode.
     static let onAccentLight = Color.white
     /// Text and glyphs on a filled accent surface in Dark Mode.

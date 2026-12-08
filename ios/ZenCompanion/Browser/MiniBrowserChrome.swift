@@ -1262,9 +1262,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 )
             )
             .labelsHidden()
-            // The app's accent, as on Site Settings' switch. The ink is white
-            // on a dark page, and a white track vanished under the white knob.
-            .tint(Palette.accent(scheme))
         }
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)

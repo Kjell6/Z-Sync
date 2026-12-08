@@ -321,12 +321,27 @@ struct OpenPagesOverview: View {
     }
 
     private enum DragAxis { case sideways, up, ignored }
-    /// The grid's one decision per finger: a sideways swipe is the spaces
-    /// drawer's pull, up and down belong to the scroll view. Nil until the
+    /// The grid's one decision per finger: a swipe that sets off to the left
+    /// is the spaces drawer's pull, one to the right a card's, and up and down
+    /// belong to the scroll view. Nil until the
     /// finger has moved far enough to tell, and nil again the moment the
     /// gesture ends — even when it is cancelled, which never reaches
     /// `onEnded` and would leave a plain state stuck on the last answer.
     @GestureState private var gridDragIsSideways: Bool?
+    /// A grid card being swiped to the right to close it, and how far. Gesture
+    /// state, so a swipe that is cancelled springs the card back as well.
+    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.3, bounce: 0.15)))
+    private var gridSwipe: GridSwipe?
+    /// The grid card on its way off to the right after a swipe that closes it.
+    @State private var thrownGridCardID: String?
+
+    /// One finger on a grid card. Left is the spaces drawer's pull, up and
+    /// down the scroll's, so only a swipe that starts to the right moves it.
+    private struct GridSwipe {
+        let id: String
+        let sideways: Bool
+        var x: CGFloat = 0
+    }
 
     init(
         pages: OpenPagesStore,
@@ -474,7 +489,7 @@ struct OpenPagesOverview: View {
                     .padding(.bottom, bottomClearance)
                     .opacity(Double(reveal))
             } else if layout == .grid {
-                grid
+                grid(width: deck.screen.width)
             } else {
                 cards(deck)
             }
@@ -539,7 +554,7 @@ struct OpenPagesOverview: View {
     /// The tab grid: two columns of page cards, top to bottom, the way Safari
     /// lays its tabs out. The same cards as the deck — picture, name, close —
     /// and the same long-press menu, only arranged in a list instead.
-    private var grid: some View {
+    private func grid(width: CGFloat) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVGrid(
@@ -551,7 +566,7 @@ struct OpenPagesOverview: View {
                     spacing: 20
                 ) {
                     ForEach(visiblePages) { page in
-                        gridCard(page)
+                        gridCard(page, screenWidth: width)
                             // The card being opened keeps its place and its
                             // whole picture while the rest of the grid goes:
                             // there is no growth into the page to carry the
@@ -580,8 +595,9 @@ struct OpenPagesOverview: View {
         }
     }
 
-    private func gridCard(_ page: OpenPage) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func gridCard(_ page: OpenPage, screenWidth: CGFloat) -> some View {
+        let swipe = gridSwipeOffset(of: page, screenWidth: screenWidth)
+        return VStack(alignment: .leading, spacing: 8) {
             Group {
                 if page.model.isPrivate {
                     PrivatePageCover()
@@ -620,6 +636,11 @@ struct OpenPagesOverview: View {
         .contentShape(Rectangle())
         .onTapGesture { onOpen(page) }
         .overlay(alignment: .topLeading) { closeButton(page) }
+        // A swipe to the right throws the card away, the way Safari's tab
+        // grid closes a tab with a swipe. It fades as it goes.
+        .offset(x: swipe)
+        .opacity(1 - Double(min(0.7, swipe / max(screenWidth, 1))))
+        .simultaneousGesture(gridSwipeGesture(page, screenWidth: screenWidth))
         .contextMenu { menu(for: page) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: gridTitle(page)))
@@ -638,6 +659,44 @@ struct OpenPagesOverview: View {
             guard TabLayout.stored(in: AppServices.preferences) == .grid else { return }
             pages.dropShot(of: page)
         }
+    }
+
+    /// How far a grid card has been swiped to the right.
+    private func gridSwipeOffset(of page: OpenPage, screenWidth: CGFloat) -> CGFloat {
+        if thrownGridCardID == page.id { return screenWidth }
+        guard let gridSwipe, gridSwipe.id == page.id else { return 0 }
+        return gridSwipe.x
+    }
+
+    /// Right closes the card: far enough, or flicked, and it flies off and
+    /// the grid closes the gap; short of that it springs back. Left stays the
+    /// spaces drawer's, so the card never follows the finger that way.
+    private func gridSwipeGesture(_ page: OpenPage, screenWidth: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .updating($gridSwipe) { value, swipe, _ in
+                if swipe == nil {
+                    let width = value.translation.width
+                    swipe = GridSwipe(
+                        id: page.id,
+                        sideways: width > 0 && width > abs(value.translation.height) * 1.2
+                    )
+                }
+                guard swipe?.sideways == true, spacesDrawer?.isTracking != true else { return }
+                swipe?.x = max(0, value.translation.width)
+            }
+            .onEnded { value in
+                guard thrownGridCardID == nil, spacesDrawer?.isTracking != true else { return }
+                let width = value.translation.width
+                guard width > 0, width > abs(value.translation.height) * 1.2 else { return }
+                let flicked = width > 30 && value.predictedEndTranslation.width > screenWidth * 0.6
+                guard width > screenWidth * 0.3 || flicked else { return }
+                withAnimation(.easeOut(duration: 0.2)) { thrownGridCardID = page.id }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(200))
+                    close(page)
+                    thrownGridCardID = nil
+                }
+            }
     }
 
     /// A page's entry in the grid: the same name the deck's card shows.
@@ -754,15 +813,14 @@ struct OpenPagesOverview: View {
             // cancelled, so the next pull starts from nothing.
             .updating($gridDragIsSideways) { value, sideways, _ in
                 if sideways == nil {
-                    sideways = abs(value.translation.width) > abs(value.translation.height)
+                    sideways = Self.startsDrawerPull(value.translation)
                 }
             }
             .onChanged { value in
                 guard let drawer = spacesDrawer else { return }
                 // The latched answer, or the same rule on the travel so far if
                 // this is the very first event and it has not landed yet.
-                let sideways = gridDragIsSideways
-                    ?? (abs(value.translation.width) > abs(value.translation.height))
+                let sideways = gridDragIsSideways ?? Self.startsDrawerPull(value.translation)
                 guard sideways || drawer.isTracking else { return }
                 // The grid sits where the deck's last card is, so the pull is
                 // the finger's travel alone.
@@ -773,6 +831,13 @@ struct OpenPagesOverview: View {
                 guard let drawer = spacesDrawer, drawer.isTracking else { return }
                 drawer.endTracking(velocity: -value.velocity.width)
             }
+    }
+
+    /// Only a swipe that sets off to the left pulls the drawer. One that sets
+    /// off to the right is a grid card being thrown away, and stays that even
+    /// when the finger turns back past where it started.
+    private static func startsDrawerPull(_ translation: CGSize) -> Bool {
+        translation.width < 0 && abs(translation.width) > abs(translation.height)
     }
 
     /// How far the finger travels to move the deck by one card.

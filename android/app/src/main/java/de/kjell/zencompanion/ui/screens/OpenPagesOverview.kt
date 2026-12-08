@@ -1091,8 +1091,9 @@ private fun GridPageCard(
         modifier
             .fillMaxWidth()
             // Outside the layer that moves the card, so the finger is read
-            // where the cell stands and its speed is the finger's own.
-            .pointerInput(page.id) {
+            // where the cell stands and its speed is the finger's own. Keyed
+            // on the width too, so a turned phone throws the card far enough.
+            .pointerInput(page.id, screenWidth) {
                 val tracker = VelocityTracker()
                 fun settle() {
                     val velocity = tracker.calculateVelocity().x

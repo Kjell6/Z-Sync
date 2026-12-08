@@ -1,5 +1,7 @@
 package de.kjell.zencompanion.ui.screens
 
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Card
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -112,10 +114,9 @@ internal fun SyncSetupHint(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    Card(
         shape = RoundedCornerShape(16.dp),
-        color = LocalZenColors.current.lift,
-        border = liftBorder(),
+        colors = CardDefaults.cardColors(containerColor = LocalZenColors.current.lift),
         modifier = modifier,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

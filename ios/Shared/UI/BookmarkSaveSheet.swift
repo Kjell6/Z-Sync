@@ -51,6 +51,9 @@ struct BookmarkSaveSheet: View {
                 }
             }
             .listStyle(.insetGrouped)
+            // The settings sheet's ground, not the system's grey.
+            .scrollContentBackground(.hidden)
+            .background(Palette.groupedBackground(scheme).ignoresSafeArea())
             // Tighter than a settings page: three short groups in half a screen.
             .listSectionSpacing(.custom(16))
             .contentMargins(.top, 4, for: .scrollContent)
@@ -61,7 +64,7 @@ struct BookmarkSaveSheet: View {
         }
         // The share extension has no app accent: without this the checkmark,
         // the cursor and the segmented control fall back to system blue.
-        .tint(Palette.coral(scheme))
+        .tint(Palette.accent(scheme))
     }
 
     // MARK: - Parts
@@ -79,21 +82,21 @@ struct BookmarkSaveSheet: View {
             if isSaving {
                 ProgressView()
             } else if #available(iOS 26.0, *) {
-                // The primary action carries the app's accent; the rest of
-                // the sheet keeps the system's look. The glyph takes the
-                // on-accent colour itself: the system draws a white check on
-                // our tint, which is 1.6:1 on the pale mint of Dark Mode.
+                // The primary action takes the fallback fill; the rest of the
+                // sheet keeps the system's look. The glyph takes the on-accent
+                // colour itself: the system draws a white check on the tint,
+                // which would vanish on the near-white fill of Dark Mode.
                 Button(role: .confirm, action: onSave) {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(Palette.onCoral(scheme))
+                        .foregroundStyle(Palette.onAccent(scheme))
                 }
                 .accessibilityLabel(Text("bookmark.save_button"))
-                .tint(Palette.coral(scheme))
+                .tint(Palette.accent(scheme))
                 .disabled(!canSave)
             } else {
                 Button("bookmark.save_button", action: onSave)
                     .fontWeight(.semibold)
-                    .tint(Palette.coral(scheme))
+                    .tint(Palette.accent(scheme))
                     .disabled(!canSave)
             }
         }
@@ -239,7 +242,7 @@ struct GlassIconButton: View {
                 if prominent {
                     Button(action: action) { glyph }
                         .buttonStyle(.glassProminent)
-                        .tint(Palette.coral(scheme))
+                        .tint(Palette.accent(scheme))
                 } else {
                     Button(action: action) { glyph }
                         .buttonStyle(.glass)
@@ -252,7 +255,7 @@ struct GlassIconButton: View {
                 glyph
                     .padding(8)
                     .background(
-                        prominent ? AnyShapeStyle(Palette.coral(scheme)) : AnyShapeStyle(.ultraThinMaterial),
+                        prominent ? AnyShapeStyle(Palette.accent(scheme)) : AnyShapeStyle(.ultraThinMaterial),
                         in: Circle()
                     )
             }
@@ -265,7 +268,7 @@ struct GlassIconButton: View {
     private var glyph: some View {
         Image(systemName: systemName)
             .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(prominent ? Palette.onCoral(scheme) : Palette.ink(scheme))
+            .foregroundStyle(prominent ? Palette.onAccent(scheme) : Palette.ink(scheme))
             .frame(width: 28, height: 28)
     }
 }

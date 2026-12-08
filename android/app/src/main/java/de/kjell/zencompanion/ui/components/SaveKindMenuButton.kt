@@ -1,5 +1,8 @@
 package de.kjell.zencompanion.ui.components
 
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -7,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -32,7 +36,6 @@ import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuCheck
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
-import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.util.Haptics
 
@@ -71,26 +74,24 @@ internal fun SaveKindMenuButton(
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(48.dp),
         ) {
-            Surface(
+            FilledTonalIconButton(
                 onClick = {
                     onMenuWillOpen()
                     menuOpen = true
                 },
                 enabled = enabled,
-                shape = CircleShape,
-                color = colors.lift,
-                border = liftBorder(),
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = colors.lift,
+                    contentColor = colors.ink,
+                ),
                 modifier = Modifier
                     .size(44.dp)
-                    .alpha(if (enabled) 1f else 0.55f)
                     .semantics {
                         contentDescription = saveAs
                         stateDescription = kindLabel
                     },
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    SaveKindIcon(kind = selected, size = 16.dp, tint = colors.ink)
-                }
+                SaveKindIcon(kind = selected, size = 16.dp, tint = LocalContentColor.current)
             }
         }
 
@@ -124,7 +125,7 @@ internal fun SaveKindMenuButton(
                                         R.string.share_save_kind_normal_menu
                                     },
                                 ),
-                                style = ZenType.rounded(15, FontWeight.Medium),
+                                style = MaterialTheme.typography.bodyLarge,
                             )
                         },
                         index = index,

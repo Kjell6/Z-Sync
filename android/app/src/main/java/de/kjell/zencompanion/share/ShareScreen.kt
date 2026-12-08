@@ -25,6 +25,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -202,7 +205,7 @@ fun ShareScreen(
             } else {
                 when (phase) {
                     SharePhase.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        ZenLoadingIndicator(color = colors.coral)
+                        ZenLoadingIndicator(color = colors.accent)
                     }
 
                     SharePhase.signedOut -> StatusView(
@@ -227,7 +230,7 @@ fun ShareScreen(
                     )
 
                     SharePhase.bookmarkSaving -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        ZenLoadingIndicator(color = colors.coral)
+                        ZenLoadingIndicator(color = colors.accent)
                     }
                     SharePhase.saved -> {
                         if (bookmarkSaved) {
@@ -345,13 +348,13 @@ private fun StatusView(
         }
         Text(
             title,
-            style = ZenType.rounded(22, FontWeight.SemiBold),
+            style = MaterialTheme.typography.headlineSmall,
             color = colors.ink,
             textAlign = TextAlign.Center,
         )
         Text(
             detail,
-            style = ZenType.rounded(16, FontWeight.Normal),
+            style = MaterialTheme.typography.bodyLarge,
             color = colors.ink62,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 28.dp),
@@ -372,7 +375,7 @@ private fun StatusView(
             ) {
                 Text(
                     text = actionLabel,
-                    style = ZenType.rounded(17, FontWeight.SemiBold),
+                    style = MaterialTheme.typography.titleMedium,
                 )
             }
         }
@@ -384,7 +387,7 @@ private fun StatusView(
             ) {
                 Text(
                     text = secondaryLabel,
-                    style = ZenType.rounded(16, FontWeight.Medium),
+                    style = MaterialTheme.typography.bodyLarge,
                 )
             }
         }
@@ -450,7 +453,7 @@ private fun Picker(
 
         Text(
             text = headlineTitle(pageTitle, url),
-            style = ZenType.rounded(22, FontWeight.SemiBold),
+            style = MaterialTheme.typography.headlineSmall,
             color = colors.ink,
             textAlign = TextAlign.Center,
             maxLines = 3,
@@ -461,7 +464,7 @@ private fun Picker(
         url?.let { urlText ->
             Text(
                 text = urlText,
-                style = ZenType.rounded(14, FontWeight.Normal),
+                style = MaterialTheme.typography.bodyMedium,
                 color = colors.ink45,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
@@ -539,7 +542,7 @@ private fun Picker(
                         text = stringResource(
                             if (saveKind == SaveKind.NORMAL) R.string.share_save_normal else R.string.share_save,
                         ),
-                        style = ZenType.rounded(17, FontWeight.SemiBold),
+                        style = MaterialTheme.typography.titleMedium,
                     )
                 }
             }
@@ -552,7 +555,7 @@ private fun Picker(
             ) {
                 Text(
                     text = stringResource(R.string.common_cancel),
-                    style = ZenType.rounded(16, FontWeight.Medium),
+                    style = MaterialTheme.typography.bodyLarge,
                 )
             }
         }
@@ -590,24 +593,20 @@ private fun ShareActionsButton(
     val showsPin = bookmarkMode && pinAvailable
     val showsBookmark = !bookmarkMode && bookmarkAvailable
     Box(modifier) {
-        Surface(
+        FilledTonalIconButton(
             onClick = { open = true },
             enabled = enabled,
-            shape = CircleShape,
-            color = colors.lift,
-            border = liftBorder(),
-            modifier = Modifier
-                .size(40.dp)
-                .alpha(if (enabled) 1f else 0.55f),
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = colors.lift,
+                contentColor = colors.ink,
+            ),
+            modifier = Modifier.size(40.dp),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.MoreHoriz,
-                    contentDescription = stringResource(R.string.browser_more),
-                    tint = colors.ink,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+            Icon(
+                imageVector = Icons.Outlined.MoreHoriz,
+                contentDescription = stringResource(R.string.browser_more),
+                modifier = Modifier.size(20.dp),
+            )
         }
         ZenMenu(expanded = open, onDismissRequest = { open = false }) {
             val count = listOf(showsPin, showsBookmark, sendAvailable).count { it }
@@ -768,7 +767,7 @@ private fun BookmarkPicker(
         url?.let { urlText ->
             Text(
                 text = urlText,
-                style = ZenType.rounded(14, FontWeight.Normal),
+                style = MaterialTheme.typography.bodyMedium,
                 color = colors.ink45,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
@@ -844,7 +843,7 @@ private fun BookmarkPicker(
                 } else {
                     Text(
                         text = stringResource(R.string.bookmark_save_button),
-                        style = ZenType.rounded(17, FontWeight.SemiBold),
+                        style = MaterialTheme.typography.titleMedium,
                     )
                 }
             }
@@ -857,7 +856,7 @@ private fun BookmarkPicker(
             ) {
                 Text(
                     text = stringResource(R.string.common_cancel),
-                    style = ZenType.rounded(16, FontWeight.Medium),
+                    style = MaterialTheme.typography.bodyLarge,
                 )
             }
         }
@@ -872,13 +871,13 @@ private fun BookmarkTitleField(
     enabled: Boolean,
 ) {
     val colors = LocalZenColors.current
-    val style = ZenType.rounded(22, FontWeight.SemiBold)
+    val style = MaterialTheme.typography.headlineSmall
     BasicTextField(
         value = title,
         onValueChange = onTitleChange,
         enabled = enabled,
         textStyle = style.copy(color = colors.ink, textAlign = TextAlign.Center),
-        cursorBrush = SolidColor(colors.coral),
+        cursorBrush = SolidColor(colors.accent),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         maxLines = 3,
         modifier = Modifier
@@ -920,7 +919,7 @@ private fun BookmarkSourceChips(
                 onClick = { onSelect(source) },
                 enabled = enabled,
                 shape = Capsule,
-                color = if (on) colors.coral else colors.lift,
+                color = if (on) colors.accent else colors.lift,
                 contentColor = if (on) colors.paper else colors.ink,
                 modifier = Modifier.semantics { this.selected = on },
             ) {
@@ -1029,7 +1028,7 @@ private fun BookmarkPlaceRow(
             Spacer(Modifier.width(12.dp))
             Text(
                 text = title,
-                style = ZenType.rounded(16, FontWeight.Medium),
+                style = MaterialTheme.typography.bodyLarge,
                 color = colors.ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

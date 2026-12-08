@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="coral">#264540</color>
     <!-- The window behind Compose, so a cold start never flashes a bare white. -->
     <color name="window_background_light">#F8FAF9</color>
     <color name="window_background_dark">#1A1D1B</color>

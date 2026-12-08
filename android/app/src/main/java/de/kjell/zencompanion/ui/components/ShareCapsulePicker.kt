@@ -1,5 +1,8 @@
 package de.kjell.zencompanion.ui.components
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -38,7 +42,6 @@ import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuGroupGap
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
-import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 
@@ -69,23 +72,20 @@ internal fun ShareCapsulePicker(
 ) {
     val colors = LocalZenColors.current
     Box(modifier) {
-        Surface(
+        FilledTonalButton(
             onClick = {
                 onMenuWillOpen()
                 onSpaceMenuOpenChange(true)
             },
             enabled = enabled,
-            shape = Capsule,
-            color = colors.lift,
-            border = liftBorder(),
-            modifier = Modifier
-                .padding(top = 28.dp)
-                .alpha(if (enabled) 1f else 0.55f),
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = colors.lift,
+                contentColor = colors.ink,
+            ),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
+            modifier = Modifier.padding(top = 28.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 // Changing destinations animates with spring (+ CLOCK_TICK haptic).
                 AnimatedContent(
                     targetState = selected,
@@ -131,7 +131,7 @@ internal fun ShareCapsulePicker(
                         Spacer(Modifier.width(9.dp))
                         Text(
                             text = label,
-                            style = ZenType.rounded(17, FontWeight.SemiBold),
+                            style = MaterialTheme.typography.titleMedium,
                             color = colors.ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -170,7 +170,7 @@ internal fun ShareCapsulePicker(
                         text = {
                             Text(
                                 text = space.name.ifEmpty { stringResource(R.string.share_workspace) },
-                                style = ZenType.rounded(15, FontWeight.Medium),
+                                style = MaterialTheme.typography.bodyLarge,
                             )
                         },
                         index = index,
@@ -190,7 +190,7 @@ internal fun ShareCapsulePicker(
                         text = {
                             Text(
                                 text = stringResource(R.string.pin_folder_menu),
-                                style = ZenType.rounded(15, FontWeight.Medium),
+                                style = MaterialTheme.typography.bodyLarge,
                             )
                         },
                         onClick = {
@@ -246,7 +246,7 @@ internal fun ShareCapsulePicker(
                         text = {
                             Text(
                                 text = space.name.ifEmpty { stringResource(R.string.share_workspace) },
-                                style = ZenType.rounded(15, FontWeight.Medium),
+                                style = MaterialTheme.typography.bodyLarge,
                             )
                         },
                         index = 0,
@@ -273,7 +273,7 @@ internal fun ShareCapsulePicker(
                             text = {
                                 Text(
                                     text = indent + entryName,
-                                    style = ZenType.rounded(15, FontWeight.Normal),
+                                    style = MaterialTheme.typography.bodyLarge,
                                 )
                             },
                             index = index + 1,

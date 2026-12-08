@@ -128,6 +128,7 @@ final class SendToDeviceModel {
 /// and the sheet closes a moment later.
 struct SendToDeviceSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @State private var model: SendToDeviceModel
     private let onSent: () -> Void
 
@@ -144,6 +145,10 @@ struct SendToDeviceSheet: View {
     var body: some View {
         NavigationStack {
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The settings sheet's ground behind every state, the empty
+                // and error ones too, not the system's white.
+                .background(Palette.groupedBackground(scheme).ignoresSafeArea())
                 .navigationTitle("send_tab.title")
                 .navigationBarTitleDisplayMode(.inline)
                 .modifier(SendToDeviceSubtitle(headline: model.headline))
@@ -182,6 +187,9 @@ struct SendToDeviceSheet: View {
                         .listRowBackground(Color.clear)
                 }
                 .listStyle(.insetGrouped)
+                // The settings sheet's ground, not the system's grey.
+                .scrollContentBackground(.hidden)
+                .background(Palette.groupedBackground(scheme).ignoresSafeArea())
             case .empty:
                 ContentUnavailableView {
                     Label {
@@ -235,6 +243,9 @@ struct SendToDeviceSheet: View {
             }
         }
         .listStyle(.insetGrouped)
+        // The settings sheet's ground, not the system's grey.
+        .scrollContentBackground(.hidden)
+        .background(Palette.groupedBackground(scheme).ignoresSafeArea())
     }
 
     private func row(_ device: SendTabDevice) -> some View {
@@ -259,7 +270,7 @@ struct SendToDeviceSheet: View {
                 } else if sent {
                     Image(systemName: "checkmark")
                         .fontWeight(.semibold)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(Palette.accent(scheme))
                 }
             }
         }
@@ -306,7 +317,6 @@ struct SendToDeviceContent: View {
             case .loading:
                 ProgressView()
                     .controlSize(.large)
-                    .tint(Palette.coral(scheme))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 56)
             case .empty:
@@ -402,7 +412,7 @@ private struct SendToDeviceRow: View {
                 } else if sent {
                     Image(systemName: "checkmark")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Palette.coral(scheme))
+                        .foregroundStyle(Palette.accent(scheme))
                 }
             }
             .foregroundStyle(Palette.ink(scheme))
@@ -457,7 +467,7 @@ private struct SendToDeviceStatus: View {
                 Button(action: onAction) {
                     Text(actionLabel)
                         .zenFont(16, weight: .semibold, design: .rounded)
-                        .foregroundStyle(Palette.onCoral(scheme))
+                        .foregroundStyle(Palette.onAccent(scheme))
                         .padding(.horizontal, 24)
                         .padding(.vertical, 12)
                         .background(Palette.ink(scheme), in: Capsule(style: .continuous))

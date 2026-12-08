@@ -1,5 +1,11 @@
 package de.kjell.zencompanion.ui.screens
 
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.platform.LocalConfiguration
@@ -7,10 +13,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.lerp
+import de.kjell.zencompanion.ui.browser.BarGlowLook
 import de.kjell.zencompanion.ui.components.EyesIcons
-import de.kjell.zencompanion.ui.components.GlassBackdrop
-import de.kjell.zencompanion.ui.components.GlassBackdropLayer
-import de.kjell.zencompanion.ui.components.glassFill
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
 import de.kjell.zencompanion.ui.theme.ZenLayout
@@ -24,6 +29,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -90,6 +97,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -100,7 +108,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import de.kjell.zencompanion.ui.theme.zenListSegmentColor
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -115,6 +128,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.animation.core.Spring
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
@@ -164,9 +181,18 @@ import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sheets.icon
 import de.kjell.zencompanion.ui.sheets.title
 import de.kjell.zencompanion.ui.theme.LocalZenColors
-import de.kjell.zencompanion.ui.theme.ZenType
+import de.kjell.zencompanion.ui.theme.chrome
+import de.kjell.zencompanion.ui.browser.LocalBarGlow
+import de.kjell.zencompanion.ui.browser.barPane
+import de.kjell.zencompanion.ui.theme.ZenListItem
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateDpAsState
 import de.kjell.zencompanion.ui.theme.rowPressFeedback
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 
 /**
  * The bar sits on the page's own color, nudged away from it so the plate is
@@ -186,16 +212,39 @@ internal fun Color.nudgedForBar(amount: Float = 0.08f): Color {
 
 /** The chrome's shapes. Its surfaces are glass: the page's own pixels, blurred
  *  and tinted, under a dome and a gradient rim (see `GlassSurface.kt`). */
-private val DockShape = RoundedCornerShape(20.dp)
+private val DockShape = CircleShape
 
-private val BarHeight = 44.dp
-private val DockSide = 44.dp
-private val CloseWidth = 92.dp
-private val CloseHeight = 42.dp
+/** The page's rows: slimmer than iOS's 44 and M3's 48dp touch target. Compose
+ *  still answers a finger within 48dp of a smaller button, so only the look
+ *  shrinks and the bar takes less of the page. */
+private val BarHeight = 38.dp
+private val PageDockSide = 40.dp
+/** The search field keeps M3's full 48: it is typed into, not glanced at. */
+private val ComposerHeight = 48.dp
+/** Glyphs in the page's slimmer rows: smaller than M3's 24, so they keep the
+ *  air around them that the full-size buttons give theirs. */
+private val PageDockIcon = 20.dp
+/**
+ * The overview's dock stands in for the page's while one morphs into the
+ * other: the page's own dock keeps out of sight meanwhile.
+ */
+internal val LocalDockStandIn = compositionLocalOf { false }
+
+/** The dock's wide plus: a touch lower than the round buttons beside it, so
+ *  its broad shape does not read heavier than the address bar above. */
+private val PagePlusHeight = 34.dp
+private val PagePlusWidth = 76.dp
+private val NavIcon = 22.dp
+/** The overview's buttons keep the full 48, as iOS's overview dock does. */
+private val DockSide = 48.dp
+private val CloseWidth = 88.dp
+private val CloseHeight = 48.dp
 /** The overview's plus: the same 100×46 as iOS. */
-private val OverviewPlusWidth = 100.dp
-private val OverviewPlusHeight = 46.dp
+private val OverviewPlusWidth = 96.dp
+private val OverviewPlusHeight = 48.dp
 private val RowGap = 8.dp
+/** Between the address row and the dock: a little tighter than [RowGap]. */
+private val BetweenRows = 5.dp
 
 /** The bar turning into the composer, and the dock fading as it does. */
 internal const val BarMorphMs = 160
@@ -285,6 +334,15 @@ internal fun MiniBrowserBar(
      */
     isPrivate: Boolean? = null,
     onTogglePrivate: () -> Unit = {},
+    /**
+     * Scrolled away in standard mode: the dock folds down and the address bar
+     * shrinks into a small pill with the domain, low on the screen. A tap on
+     * the pill calls [onExpand].
+     */
+    minimized: Boolean = false,
+    onExpand: () -> Unit = {},
+    /** A new page still flying in: its search sheet waits below the screen. */
+    searchHeld: Boolean = false,
     /** The page's answers: a private page's never reach the phone's. */
     permissions: SitePermissionStore = SitePermissions,
     /** The page's translation rules: a private page's never reach the phone's. */
@@ -341,6 +399,8 @@ internal fun MiniBrowserBar(
     essentialsFull: Boolean = false,
     onToggleEssential: () -> Unit = {},
     modifier: Modifier = Modifier,
+    /** Where the controls begin in the window: the page is read above it. */
+    onControlsTop: (Float) -> Unit = {},
 ) {
     val zen = LocalZenColors.current
     // The essentials take the place of the suggestions while nothing has been
@@ -359,6 +419,15 @@ internal fun MiniBrowserBar(
             blockingSettings.isOn(BlockCategory.TRACKERS, blockingHost))
 
     val motion = MaterialTheme.motionScheme
+    // 0 with the full bar, 1 with the pill. One spring drives the pill's
+    // size, the label's scale, the glyphs' fade and the dock folding away, so
+    // they move as one piece and a tap halfway turns it around smoothly.
+    val miniProgress = remember { Animatable(if (minimized) 1f else 0f) }
+    val miniSpec = if (rememberReducedMotion()) snap() else motion.defaultSpatialSpec<Float>()
+    LaunchedEffect(minimized) { miniProgress.animateTo(if (minimized) 1f else 0f, miniSpec) }
+    val mini = { miniProgress.value }
+    val dockGone by remember { derivedStateOf { miniProgress.value >= 0.999f } }
+    val barFull by remember { derivedStateOf { miniProgress.value <= 0.001f } }
     // The suggestions and the bar sit on one sheet that is up for as long as
     // the address is edited: it runs from edge to edge and on under the
     // keyboard, so the keys sit in it like in a system sheet instead of the
@@ -373,7 +442,76 @@ internal fun MiniBrowserBar(
         animationSpec = tween(if (rememberReducedMotion()) 0 else SuggestionMs),
         label = "addressSheetCorner",
     )
-    val sheetColor = zen.sheet
+    // The address panel: its own raised surface, a clear step up from the
+    // dark backdrop the page recedes into, in either mode.
+    val sheetColor = if (zen.isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    // A blank page has no address to morph from: its search sheet slides up
+    // from below the screen with the field on it, like a system sheet, while
+    // the dock fades where it stands. 0 is below the screen, 1 in place.
+    val blank = effectiveUrl.isEmpty()
+    val rise = remember { Animatable(if (state.isAddressFocused && blank) 0f else 1f) }
+    val riseSpec = if (rememberReducedMotion()) snap() else spring<Float>(dampingRatio = 0.9f, stiffness = 260f)
+    // The focus the rise last saw: a field that just opened starts below.
+    var riseSawFocus by remember { mutableStateOf(state.isAddressFocused) }
+    LaunchedEffect(state.isAddressFocused, searchHeld, blank) {
+        val opening = state.isAddressFocused && !riseSawFocus
+        riseSawFocus = state.isAddressFocused
+        when {
+            !state.isAddressFocused || !blank -> rise.snapTo(1f)
+            searchHeld -> rise.snapTo(0f)
+            else -> {
+                if (opening) rise.snapTo(0f)
+                rise.animateTo(1f, riseSpec)
+            }
+        }
+    }
+    val rising = state.isAddressFocused && blank
+    // Read while drawing: the frame the field opens is already below, before
+    // the effect above has run.
+    val riseNow = {
+        if (rising && (searchHeld || !riseSawFocus)) 0f else rise.value
+    }
+    var columnHeight by remember { mutableIntStateOf(0) }
+    val sheetInset = with(LocalDensity.current) { SuggestionSheetTopInset.toPx() }
+    val riseOffset = { (1f - riseNow()) * (columnHeight + sheetInset) }
+    val barGlow = LocalBarGlow.current
+    // Under the open menu the bar takes on the sheet: its ground the sheet's
+    // colour without the rim, its buttons the white of the sheet's rows. While
+    // the address is edited the ground steps aside instead: the address panel
+    // is its own rounded surface over the backdrop.
+    if (barGlow != null) {
+        val menuGround = zen.grouped
+        val menuPane = zenListSegmentColor()
+        SideEffect {
+            barGlow.menuGround = menuGround
+            barGlow.menuPane = menuPane
+        }
+        val reduced = rememberReducedMotion()
+        LaunchedEffect(barGlow, state.menuExpanded) {
+            Animatable(barGlow.menu).animateTo(
+                targetValue = if (state.menuExpanded) 1f else 0f,
+                animationSpec = tween(if (reduced) 0 else MenuCoverMs),
+            ) { barGlow.menu = value }
+        }
+        LaunchedEffect(barGlow, state.isAddressFocused, rising, searchHeld) {
+            // A rising sheet slides over the bar's ground, which stays until
+            // it is covered: only the buttons on it fade. A page still flying
+            // in from the deck has no ground to show at all.
+            if (rising && !searchHeld) {
+                snapshotFlow { riseNow() }.first { it >= 0.999f }
+                barGlow.away = 1f
+                return@LaunchedEffect
+            }
+            Animatable(barGlow.away).animateTo(
+                targetValue = if (state.isAddressFocused) 1f else 0f,
+                animationSpec = tween(if (reduced || searchHeld) 0 else BarMorphMs),
+            ) { barGlow.away = value }
+        }
+    }
     // In minimal mode the upper row's loading fill has no bar to live in: the
     // same fill runs as a thin line along the top edge of the dock instead.
     val dockFillWidth = remember { Animatable(0f) }
@@ -405,25 +543,17 @@ internal fun MiniBrowserBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .onSizeChanged { columnHeight = it.height }
             .drawBehind {
-                if (sheetAlpha <= 0f) return@drawBehind
-                val top = -SuggestionSheetTopInset.toPx()
-                val shadow = SuggestionSheetShadow.toPx()
-                // A soft shadow above the edge: the sheet lifts off the page.
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0f),
-                        1f to Color.Black.copy(alpha = 0.16f * sheetAlpha),
-                        startY = top - shadow,
-                        endY = top,
-                    ),
-                    topLeft = Offset(0f, top - shadow),
-                    size = Size(size.width, shadow),
-                )
+                // Rising, the sheet is whole from the start: the motion is
+                // what brings it, not a fade.
+                val alpha = if (rising) 1f else sheetAlpha
+                if (alpha <= 0f) return@drawBehind
+                val top = -SuggestionSheetTopInset.toPx() + riseOffset()
                 // Down past the bar and off the screen: the sheet never shows
                 // a bottom edge.
                 drawRoundRect(
-                    color = sheetColor.copy(alpha = sheetColor.alpha * sheetAlpha),
+                    color = sheetColor.copy(alpha = sheetColor.alpha * alpha),
                     topLeft = Offset(0f, top),
                     size = Size(
                         width = size.width,
@@ -434,9 +564,23 @@ internal fun MiniBrowserBar(
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // The open menu is a native Material modal sheet: it floats over the
-        // page with its own scrim, and Site Settings is its second page.
-        if (state.menuExpanded) {
+        // The open menu is a sheet that slides up out of the bar and rests on
+        // it: the bar's own buttons stay below it, unchanged and usable. It
+        // shows only above the bar's top edge, never over the buttons.
+        AnimatedVisibility(
+            visible = state.menuExpanded,
+            modifier = Modifier.weight(1f, fill = false).clipToBounds(),
+            // No overshoot: a bounce would lift the sheet off the bar for a
+            // moment and let the page show through the gap.
+            enter = slideInVertically(
+                spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                    visibilityThreshold = IntOffset.VisibilityThreshold,
+                ),
+            ) { it },
+            exit = slideOutVertically(motion.fastSpatialSpec()) { it },
+        ) {
             BrowserPageMenu(
                 state = state,
                 viewModel = viewModel,
@@ -469,70 +613,13 @@ internal fun MiniBrowserBar(
                 onDismiss = viewModel::collapseMenu,
                 onOpenSiteSettings = viewModel::openSiteSettings,
                 onBackToMenu = viewModel::closeSiteSettings,
-                // Minimal controls: the upper row's navigation, last and nearest the
-                // bar. Back, forward and reload act and close the menu; the
-                // address opens the composer, which closes it itself.
-                minimalNav = if (hidesTopBar) {
-                    {
-                        // The row stands in for the upper bar, so it takes the
-                        // bar's swipes too: sideways turns the page behind the
-                        // sheet, upwards opens the pages.
-                        SwipeTouchArea(
-                            swipe = sheetNavSwipe(swipe, onOpenPages, viewModel::collapseMenu),
-                            allowsUp = true,
-                        ) {
-                            NavBar(
-                                canGoBack = state.canGoBack || canReturnToOpener,
-                                canGoForward = state.canGoForward,
-                                effectiveUrl = effectiveUrl,
-                                pageFailed = state.pageError != null,
-                                title = state.currentTitle,
-                                isLoading = state.isLoading,
-                                progress = state.progress,
-                                onBack = {
-                                    viewModel.collapseMenu()
-                                    if (state.canGoBack) onBack() else onReturnToOpener()
-                                },
-                                onForward = {
-                                    viewModel.collapseMenu()
-                                    onForward()
-                                },
-                                onReload = {
-                                    viewModel.collapseMenu()
-                                    onReload()
-                                },
-                                onStop = {
-                                    viewModel.collapseMenu()
-                                    onStop()
-                                },
-                                onHardReload = {
-                                    viewModel.collapseMenu()
-                                    onHardReload()
-                                },
-                                onReloadWithoutBlocking = if (canReloadWithoutBlocking) {
-                                    {
-                                        viewModel.collapseMenu()
-                                        onReloadWithoutBlocking()
-                                    }
-                                } else {
-                                    null
-                                },
-                                onBeginAddressEdit = onBeginAddressEdit,
-                                barColor = barColor,
-                                modifier = Modifier.padding(top = RowGap),
-                            )
-                        }
-                    }
-                } else {
-                    null
-                },
             )
         }
 
         // Part of the address editing state, on the same sheet as the bar: the
-        // list grows up out of it and goes away with the field. It keeps each
-        // row's identity, so an answer that arrives only adds rows to what is
-        // already on screen.
+        // list grows up out of it and goes away with the field. Its rows stay
+        // in place while their text changes, so an answer that arrives only
+        // adds rows to what is already on screen.
         val suggestionMs = if (rememberReducedMotion()) 0 else SuggestionMs
         // The essentials, above the field until something is typed.
         AnimatedVisibility(
@@ -591,7 +678,24 @@ internal fun MiniBrowserBar(
                 // gaps between them and the tier-0 fallback.
                 .drawBehind {
                     val fade = 1f - sheetAlpha
-                    if (fade > 0f) drawRect(zen.background, alpha = fade)
+                    // On the browser's own bar the ground under the strip
+                    // (`barGround`) shows through instead.
+                    if (fade > 0f && barGlow == null) drawRect(zen.background, alpha = fade)
+                    // Under the open menu the controls stand on the sheet's
+                    // colour themselves, reaching a hair up under the sheet:
+                    // the ground below is laid out in dp and the rows in
+                    // rounded pixels, and the page's scrim must not show
+                    // through a pixel left between them. In minimal mode the
+                    // upper row stands over the page anyway.
+                    if (barGlow != null && barGlow.menu > 0f) {
+                        val overlap = 1.dp.toPx()
+                        drawRect(
+                            barGlow.menuGround,
+                            topLeft = Offset(0f, -overlap),
+                            size = Size(size.width, size.height + overlap),
+                            alpha = barGlow.menu,
+                        )
+                    }
                     // Minimal controls: the loading fill above the dock, with the
                     // same progress as the upper row's. A 2dp line needs a
                     // stronger ink than the bar's wide fill to be seen at all.
@@ -608,15 +712,30 @@ internal fun MiniBrowserBar(
                 .widthIn(max = ZenLayout.MaxContentWidth + 32.dp)
                 // The background starts above the address row: it should not end
                 // hard against it.
-                .padding(start = 16.dp, end = 16.dp, top = TopGap),
-            verticalArrangement = Arrangement.spacedBy(RowGap),
+                .padding(start = 16.dp, end = 16.dp, top = TopGap)
+                .onGloballyPositioned { onControlsTop(it.boundsInWindow().top) },
         ) {
             // The bar turns into the composer in place. In minimal mode the
-            // upper slot only comes back while the address is edited.
-            if (!hidesTopBar) {
+            // upper slot comes back while the address is edited, and while the
+            // menu is open: the bar then reads as in standard mode, over the
+            // page rather than taking room from it.
+            AnimatedVisibility(
+                visible = !hidesTopBar || state.menuExpanded,
+                enter = fadeIn(motion.fastEffectsSpec()) +
+                    expandVertically(motion.defaultSpatialSpec(), expandFrom = Alignment.Bottom),
+                exit = fadeOut(motion.fastEffectsSpec()) +
+                    shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = Alignment.Bottom),
+            ) {
+                // The row gap goes and comes with the row, so the hidden row
+                // leaves no gap above the dock.
+                // A blank page's field rides up on its sheet; the empty bar it
+                // replaces is never seen on the way.
                 Crossfade(
                     targetState = state.isAddressFocused,
-                    animationSpec = tween(BarMorphMs),
+                    animationSpec = if (blank) snap() else tween(BarMorphMs),
+                    modifier = Modifier
+                        .padding(bottom = BetweenRows)
+                        .graphicsLayer { translationY = riseOffset() },
                     label = "addressBar",
                 ) { composing ->
                     if (composing) {
@@ -632,7 +751,7 @@ internal fun MiniBrowserBar(
                             onTogglePrivate = onTogglePrivate,
                         )
                     } else {
-                        SwipeableNavBar(swipe = swipe) {
+                        SwipeableNavBar(swipe = swipe, peeks = barFull, swipes = !minimized) {
                             NavBar(
                                 canGoBack = state.canGoBack || canReturnToOpener,
                                 canGoForward = state.canGoForward,
@@ -653,6 +772,9 @@ internal fun MiniBrowserBar(
                                 },
                                 onBeginAddressEdit = onBeginAddressEdit,
                                 barColor = barColor,
+                                mini = mini,
+                                minimized = minimized,
+                                onExpand = onExpand,
                             )
                         }
                     }
@@ -673,16 +795,30 @@ internal fun MiniBrowserBar(
             Box(
                 Modifier.layout { measurable, constraints ->
                     val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
-                    val resting = (DockSide + RowGap + barBottomGap(navigationInset)).roundToPx()
+                    // The dock stands as high as the overview's (a row gap over the
+                    // bottom gap), and `collapsedBarHeight` reserves exactly this:
+                    // any more and the controls would ride up over the page.
+                    val full = (PageDockSide + RowGap + barBottomGap(navigationInset)).roundToPx()
+                    // Under the pill only the bottom gap stays, a little
+                    // lower still: the pill sits just above the handle.
+                    val folded = miniBottomGap(navigationInset).roundToPx()
+                    val resting = (full + (folded - full) * mini()).roundToInt()
                     val lifted = if (ridesKeyboard) keyboard.getBottom(this) else 0
                     val height = if (lifted > 0) maxOf(resting - lifted, 8.dp.roundToPx()) else resting
                     layout(constraints.maxWidth, height) { placeable.place(0, 0) }
                 },
             ) {
-                if (dockAlpha > 0f) {
+                if (dockAlpha > 0f && !dockGone) {
+                    val standIn = LocalDockStandIn.current
                     val dock: @Composable () -> Unit = {
                         Dock(
-                            modifier = Modifier.graphicsLayer { alpha = dockAlpha },
+                            modifier = Modifier.graphicsLayer {
+                                // Fades out in the first part of the fold, and
+                                // sinks a little as it goes.
+                                val fold = mini()
+                                alpha = if (standIn) 0f else dockAlpha * (1f - fold * 1.6f).coerceIn(0f, 1f)
+                                translationY = PageDockSide.toPx() * 0.35f * fold
+                            },
                             ink = zen.ink,
                             pageCount = pageCount,
                             onOpenPages = onOpenPages,
@@ -849,110 +985,38 @@ private val SuggestionSheetCornerOpen = 44.dp
 private val SuggestionSheetTopInset = 14.dp
 /** How far the sheet runs on below the bar: past the keyboard, off the screen. */
 private val SuggestionSheetRunout = 700.dp
-/** Reach of the soft shadow above the sheet's edge. */
-private val SuggestionSheetShadow = 18.dp
 
 /**
  * A pane in the bar: the glass the dock buttons wear too, with no shadow.
  */
 @Composable
-private fun Modifier.pane(shape: Shape, pageColor: Color, onGlass: Boolean = false): Modifier =
-    glassFill(shape, pageColor = pageColor, onGlass = onGlass)
+private fun Modifier.pane(shape: Shape, pageColor: Color, onGlass: Boolean = false): Modifier {
+    // On the browser's bar: a plain see-through fill over the tinted ground
+    // (see `BarGlow`). Elsewhere the milky fill.
+    val glow = LocalBarGlow.current
+    if (glow != null && !onGlass) return barPane({ shape }, LocalZenColors.current.isDark)
+    // Opaque, unlike the see-through lift: the bar sits right over page text.
+    return clip(shape).background(LocalZenColors.current.chrome, shape)
+}
 
 /** Height of the chrome's rows, without the air below the dock. */
 internal fun pageBottomBand(navigationInset: Dp, minimal: Boolean = false): Dp =
     collapsedBarHeight(minimal) + barBottomGap(navigationInset)
+
+/** The page's room under the pill, without the bottom gap: the pill with
+ *  its air above and below, [MiniDrop] lower than the dock would sit. */
+internal fun minimizedBarHeight(): Dp = TopGap + MiniPillHeight + BetweenRows - MiniDrop
+
+/** Under the pill: the bottom gap, [MiniDrop] lower. */
+private fun miniBottomGap(navigationInset: Dp): Dp =
+    (barBottomGap(navigationInset) - MiniDrop).coerceAtLeast(0.dp)
 
 /**
  * Height of the browser's chrome at rest, without the air below the dock: the
  * upper row and its gap normally, the dock alone in minimal mode.
  */
 internal fun collapsedBarHeight(minimal: Boolean): Dp =
-    if (minimal) TopGap + DockSide else TopGap + BarHeight + RowGap + DockSide
-
-// MARK: - Page bottom fade
-
-/** How tall the dissolve at the page's bottom edge is. The same 92 iOS uses. */
-internal val PageBottomFadeHeight: Dp = 92.dp
-
-/**
- * The page's last stretch, ramped into the chrome's colour so the page dissolves
- * into the bar and dock instead of ending on a hard line behind them (iOS
- * `PageBottomFade`). Weak until close to the edge: a page's last line stays
- * readable, and only the strip right above the chrome is covered.
- *
- * With a [backdrop] the page is also progressively blurred into the glass:
- * the captured band is drawn over the page with the same ramp as a mask, so
- * the two meet in a blur rather than in a flat colour.
- *
- * Paints no background of its own and takes no touches.
- */
-@Composable
-internal fun PageBottomFade(
-    /** Read while drawing, so the ramp follows a page swipe without recomposing. */
-    color: () -> Color,
-    modifier: Modifier = Modifier,
-    /** The page pixels behind the chrome, when a capture is available. */
-    backdrop: GlassBackdrop? = null,
-) {
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(PageBottomFadeHeight)
-            .clearAndSetSemantics { },
-    ) {
-        if (backdrop != null) {
-            GlassBackdropLayer(
-                modifier = Modifier.matchParentSize(),
-                backdrop = backdrop,
-                tint = false,
-                mask = Brush.verticalGradient(
-                    *PageBottomFadeStops.map { (at, alpha) ->
-                        at to Color.Black.copy(alpha = alpha * PageBottomFadeBlur)
-                    }.toTypedArray(),
-                ),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .drawBehind {
-                    val wall = color()
-                    drawRect(
-                        Brush.verticalGradient(
-                            *PageBottomFadeStops.map { (at, alpha) ->
-                                at to wall.copy(alpha = alpha * PageBottomFadeVeil)
-                            }.toTypedArray(),
-                            startY = 0f,
-                            endY = size.height,
-                        ),
-                    )
-                },
-        )
-    }
-}
-
-/**
- * How much of the chrome's colour each step of the ramp carries. Eased in, so
- * the first half of the band barely shows and the page is only covered where
- * it meets the chrome.
- */
-private val PageBottomFadeStops: Array<Pair<Float, Float>> = arrayOf(
-    0f to 0f,
-    0.25f to 0.04f,
-    0.5f to 0.16f,
-    0.72f to 0.45f,
-    0.88f to 0.8f,
-    1f to 1f,
-)
-
-/** How much of the captured page the dissolve prints, at the last stop. */
-private const val PageBottomFadeBlur = 0.9f
-
-/** How much of the chrome's colour the dissolve lays down at the last stop.
- *  Below 1 so the page meets the glass in the same blurred tone rather than
- *  under an opaque wall. */
-private const val PageBottomFadeVeil = 0.72f
+    if (minimal) TopGap + PageDockSide + RowGap else TopGap + BarHeight + BetweenRows + PageDockSide + RowGap
 
 // MARK: - Swipe between pages
 
@@ -1084,7 +1148,16 @@ internal data class PeekBar(
 
 /** The bars beside this one wait off the edges and follow the finger. */
 @Composable
-private fun SwipeableNavBar(swipe: PageSwipe, bar: @Composable () -> Unit) {
+private fun SwipeableNavBar(
+    swipe: PageSwipe,
+    /** Only the full bar swipes between pages; the pill and the way to it
+     *  carry no neighbours, which would hold the row at the full height. */
+    peeks: Boolean = true,
+    /** False for the pill: the row is as wide as the screen, and the page
+     *  beside the pill must keep its touches (a banner's buttons). */
+    swipes: Boolean = true,
+    bar: @Composable () -> Unit,
+) {
     val current by rememberUpdatedState(swipe)
     var barWidth by remember { mutableIntStateOf(0) }
     val gap = with(LocalDensity.current) { BarPeekGap.toPx() }
@@ -1095,9 +1168,10 @@ private fun SwipeableNavBar(swipe: PageSwipe, bar: @Composable () -> Unit) {
     SwipeTouchArea(
         swipe = swipe,
         allowsUp = true,
+        enabled = swipes,
         modifier = Modifier.onSizeChanged { barWidth = it.width },
     ) {
-        swipe.previous?.let { peek ->
+        if (peeks) swipe.previous?.let { peek ->
             PeekNavBar(
                 peek,
                 Modifier.graphicsLayer {
@@ -1106,7 +1180,7 @@ private fun SwipeableNavBar(swipe: PageSwipe, bar: @Composable () -> Unit) {
                 },
             )
         }
-        swipe.next?.let { peek ->
+        if (peeks) swipe.next?.let { peek ->
             if (peek.url == null) {
                 NewPagePill(
                     width = { (-barOffset() - gap).coerceAtLeast(0f) },
@@ -1138,6 +1212,7 @@ private fun SwipeTouchArea(
     swipe: PageSwipe,
     allowsUp: Boolean,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val current by rememberUpdatedState(swipe)
@@ -1151,7 +1226,7 @@ private fun SwipeTouchArea(
             .fillMaxWidth()
             .onSizeChanged { width = it.width }
             .onGloballyPositioned { coordinates[0] = it }
-            .pointerInput(allowsUp) {
+            .then(if (!enabled) Modifier else Modifier.pointerInput(allowsUp) {
                 fun inWindow(position: Offset): Offset =
                     coordinates[0]?.takeIf { it.isAttached }?.localToRoot(position) ?: position
                 awaitEachGesture {
@@ -1226,7 +1301,7 @@ private fun SwipeTouchArea(
                         }
                     }
                 }
-            },
+            }),
     ) {
         content()
     }
@@ -1247,7 +1322,7 @@ private fun NewPagePill(width: () -> Float, start: () -> Float) {
             .graphicsLayer { translationX = start() }
             .drawBehind {
                 val radius = CornerRadius(20.dp.toPx())
-                drawRoundRect(zen.lift, size = Size(width(), size.height), cornerRadius = radius)
+                drawRoundRect(zen.chrome, size = Size(width(), size.height), cornerRadius = radius)
             },
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -1272,7 +1347,7 @@ private fun NewPagePill(width: () -> Float, start: () -> Float) {
 @Composable
 private fun PeekNavBar(peek: PeekBar, modifier: Modifier) {
     val zen = LocalZenColors.current
-    Box(modifier) {
+    Box(modifier, contentAlignment = Alignment.BottomCenter) {
         NavBar(
             canGoBack = peek.canGoBack,
             canGoForward = peek.canGoForward,
@@ -1285,7 +1360,7 @@ private fun PeekNavBar(peek: PeekBar, modifier: Modifier) {
             onReload = {},
             onStop = {},
             onBeginAddressEdit = {},
-            barColor = zen.lift,
+            barColor = zen.chrome,
         )
     }
 }
@@ -1295,18 +1370,19 @@ private val BarPeekGap = 12.dp
 
 /** The page count in a rounded square, the way Safari shows open tabs. */
 @Composable
-internal fun PageCountBadge(count: Int, color: Color) {
-    val shape = RoundedCornerShape(7.dp)
+internal fun PageCountBadge(count: Int, color: Color, small: Boolean = false) {
+    val shape = RoundedCornerShape(if (small) 6.dp else 7.dp)
+    val side = if (small) 20.dp else 23.dp
     Box(
         modifier = Modifier
-            .defaultMinSize(minWidth = 23.dp, minHeight = 23.dp)
-            .border(2.dp, color, shape)
-            .padding(horizontal = 4.dp),
+            .defaultMinSize(minWidth = side, minHeight = side)
+            .border(if (small) 1.75.dp else 2.dp, color, shape)
+            .padding(horizontal = if (small) 3.dp else 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = if (count > 99) "99+" else count.toString(),
-            style = ZenType.rounded(13, FontWeight.Bold),
+            style = if (small) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
             color = color,
             maxLines = 1,
         )
@@ -1336,12 +1412,24 @@ private fun NavBar(
     onBeginAddressEdit: () -> Unit,
     barColor: Color,
     modifier: Modifier = Modifier,
+    /** 0 for the full bar, 1 for the pill (see `MiniBrowserBar`). Read while laying out. */
+    mini: () -> Float = { 0f },
+    minimized: Boolean = false,
+    onExpand: () -> Unit = {},
 ) {
     val zen = LocalZenColors.current
+    // The pill's width follows the domain, at the pill's text size.
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.titleMedium
+    val domain = if (effectiveUrl.isNotEmpty()) addressDisplay(effectiveUrl) else ""
+    val labelWidth = remember(domain, labelStyle) {
+        measurer.measure(domain, labelStyle, softWrap = false, maxLines = 1).size.width
+    }
     // However the load ends, the fill first reaches the end of the bar and
     // only then fades away.
     val fillWidth = remember { Animatable(0f) }
     val fillAlpha = remember { Animatable(0f) }
+    val fillTint = MaterialTheme.colorScheme.onSurface.copy(alpha = LoadingFillAlpha)
     val currentProgress by rememberUpdatedState(progress)
     LaunchedEffect(isLoading) {
         if (isLoading) {
@@ -1356,19 +1444,52 @@ private fun NavBar(
             fillWidth.snapTo(0f)
         }
     }
-    Box(modifier = modifier.fillMaxWidth().pane(DockShape, barColor)) {
-        // The page's own pixels, blurred, under the tint: the bar reads as a
-        // pane of glass over the page rather than a plate on it.
-        GlassBackdropLayer(Modifier.matchParentSize())
-        // Loading fills the whole bar from the left, behind its controls.
+    // The full bar is laid out at its own size under the pill and clipped to
+    // it: the pane morphs between the two, the controls inside stay put.
+    val full = remember { IntArray(2) }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .layout { measurable, constraints ->
+                val p = mini()
+                val fullW = constraints.maxWidth
+                val fullH = BarHeight.roundToPx()
+                full[0] = fullW
+                full[1] = fullH
+                val pillW = (labelWidth * MiniTextScale + 2 * MiniPillPadding.toPx())
+                    .roundToInt()
+                    .coerceIn(MiniPillHeight.roundToPx() * 2, fullW)
+                val w = (fullW + (pillW - fullW) * p).roundToInt()
+                val h = (fullH + (MiniPillHeight.roundToPx() - fullH) * p).roundToInt()
+                val placeable = measurable.measure(Constraints.fixed(w, h))
+                layout(fullW, h) { placeable.place((fullW - w) / 2, 0) }
+            }
+            .pane(DockShape, barColor)
+            // Loading fills the whole bar from its left edge, as on iOS: a
+            // line inside would never sit right against the capsule's curve.
+            .drawBehind {
+                val a = fillAlpha.value
+                if (a > 0f) drawRect(
+                    fillTint,
+                    size = Size(size.width * fillWidth.value, size.height),
+                    alpha = a,
+                )
+            },
+    ) {
         Box(
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer { alpha = fillAlpha.value }
-                .drawBehind {
-                    drawRect(zen.ink.copy(alpha = 0.1f), size = size.copy(width = size.width * fillWidth.value))
-                },
-        )
+            // Folded into the pill, the full row's actions are out of reach:
+            // the pill is the one button, for touch and TalkBack alike.
+            (if (minimized) Modifier.clearAndSetSemantics {} else Modifier)
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(Constraints.fixed(full[0], full[1]))
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    placeable.place(
+                        (constraints.maxWidth - full[0]) / 2,
+                        (constraints.maxHeight - full[1]) / 2,
+                    )
+                }
+            },
+        ) {
         NavControls(
             canGoBack = canGoBack,
             canGoForward = canGoForward,
@@ -1383,9 +1504,35 @@ private fun NavBar(
             onHardReload = onHardReload,
             onReloadWithoutBlocking = onReloadWithoutBlocking,
             onBeginAddressEdit = onBeginAddressEdit,
+            mini = mini,
         )
+        }
+        // The pill is one button: a tap anywhere on it brings the bar back.
+        if (minimized) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clickable(
+                        interactionSource = null,
+                        indication = null,
+                        onClickLabel = "Show toolbar",
+                        role = Role.Button,
+                        onClick = onExpand,
+                    )
+                    .semantics { contentDescription = "Show toolbar" },
+            )
+        }
     }
 }
+
+/** The pill: slimmer than iOS's, the domain at 13 of the bar's 16. */
+private val MiniPillHeight = 28.dp
+private val MiniPillPadding = 12.dp
+/** The loading fill's tint over the bar, as light as iOS's. */
+private const val LoadingFillAlpha = 0.1f
+/** How much lower the pill sits than the dock it replaces. */
+private val MiniDrop = 2.dp
+private const val MiniTextScale = 13f / 16f
 
 /**
  * The upper row's controls on their own: back and forward where they lead,
@@ -1408,8 +1555,20 @@ private fun NavControls(
     onReloadWithoutBlocking: (() -> Unit)? = null,
     onBeginAddressEdit: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Toward the pill: the glyphs fade, the domain shrinks. Read while drawing. */
+    mini: () -> Float = { 0f },
 ) {
     val zen = LocalZenColors.current
+    // Pressing the address answers as on iOS: the domain pales under the
+    // finger. No ripple or hover plate: it could only fill the strip between
+    // the glyphs, a box inside the bar's own shape.
+    val addressPress = remember { MutableInteractionSource() }
+    val addressPressed by addressPress.collectIsPressedAsState()
+    val domainAlpha by animateFloatAsState(
+        targetValue = if (addressPressed) PressedDomainAlpha else 1f,
+        animationSpec = tween(if (addressPressed) 60 else 220),
+        label = "domainPress",
+    )
     // The row is at least the bar's own height, and taller when the domain's
     // line is: the label is the tallest thing in it, and at large text sizes it
     // must grow the bar rather than be drawn out of it.
@@ -1419,6 +1578,7 @@ private fun NavControls(
         Row(
             modifier = Modifier
                 .matchParentSize()
+                .graphicsLayer { alpha = (1f - mini() * 2f).coerceIn(0f, 1f) }
                 .padding(horizontal = BarPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1455,17 +1615,20 @@ private fun NavControls(
                 effectiveUrl.isNotEmpty() -> addressDisplay(effectiveUrl)
                 else -> stringResource(R.string.browser_search_placeholder)
             }
-            Surface(
-                onClick = onBeginAddressEdit,
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(BarHeight - 12.dp)
+                    .height(BarHeight - 8.dp)
+                    .clickable(
+                        interactionSource = addressPress,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onBeginAddressEdit,
+                    )
                     // TalkBack hears the page's own name and the connection,
                     // while the eye gets the domain.
                     .semantics { contentDescription = listOfNotNull(name, connection).joinToString(", ") },
-                shape = RoundedCornerShape(10.dp),
-                color = Color.Transparent,
-            ) {}
+            )
 
             NavGlyph(
                 icon = if (isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh,
@@ -1502,14 +1665,23 @@ private fun NavControls(
             // of its top and bottom.
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = BarHeight),
+                .heightIn(min = BarHeight)
+                .graphicsLayer {
+                    val scale = 1f - (1f - MiniTextScale) * mini()
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = domainAlpha
+                },
         )
     }
 }
 
+/** The domain under a finger on the address, as iOS dims it. */
+private const val PressedDomainAlpha = 0.4f
+
 /** The bar's side padding and the width of one glyph slot in it. */
-private val BarPadding = 6.dp
-private val GlyphWidth = 34.dp
+private val BarPadding = 8.dp
+private val GlyphWidth = 40.dp
 
 /** How long the fade is where a domain runs out of room. */
 private val DomainFade = 28.dp
@@ -1549,7 +1721,7 @@ private fun DomainLabel(
                 }
                 Text(
                     text = text,
-                    style = ZenType.rounded(16, FontWeight.SemiBold),
+                    style = MaterialTheme.typography.titleMedium,
                     color = zen.ink.copy(alpha = if (dimmed) 0.55f else 1f),
                     maxLines = 1,
                     softWrap = false,
@@ -1629,24 +1801,20 @@ private fun NavGlyph(
     /** The menu's second item, only where blocking is on for the site. */
     onReloadWithoutBlocking: (() -> Unit)? = null,
 ) {
-    val zen = LocalZenColors.current
-    val contentColor = zen.ink.copy(alpha = 0.8f)
+    val contentColor = MaterialTheme.colorScheme.onSurface
     if (onLongClick == null) {
         IconButton(
             onClick = onClick,
             shapes = IconButtonDefaults.shapes(shape = CircleShape),
-            modifier = Modifier.size(width = 34.dp, height = BarHeight - 12.dp),
             enabled = enabled,
-            colors = IconButtonDefaults.iconButtonColors(
-                containerColor = Color.Transparent,
-                contentColor = contentColor,
-                disabledContentColor = zen.ink.copy(alpha = 0.3f),
-            ),
+            // The bar's ink, like the reload next to it: the inherited
+            // content colour is black even on the dark bar.
+            colors = IconButtonDefaults.iconButtonColors(contentColor = contentColor),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = description,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(NavIcon),
             )
         }
     } else {
@@ -1657,7 +1825,7 @@ private fun NavGlyph(
         Box {
             Box(
                 modifier = Modifier
-                    .size(width = 34.dp, height = BarHeight - 12.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -1671,8 +1839,8 @@ private fun NavGlyph(
                 Icon(
                     imageVector = icon,
                     contentDescription = description,
-                    tint = if (enabled) contentColor else zen.ink.copy(alpha = 0.3f),
-                    modifier = Modifier.size(18.dp),
+                    tint = if (enabled) contentColor else contentColor.copy(alpha = 0.38f),
+                    modifier = Modifier.size(NavIcon),
                 )
             }
             DropdownMenu(
@@ -1702,6 +1870,9 @@ private fun NavGlyph(
     }
 }
 
+/** How long the bar takes to turn into the open menu's colours and back. */
+private const val MenuCoverMs = 220
+
 // MARK: - Dock
 
 @Composable
@@ -1726,20 +1897,16 @@ private fun Dock(
     ) {
         val zen = LocalZenColors.current
         val pagesDescription = pluralStringResource(R.plurals.browser_page_count, pageCount, pageCount)
-        Surface(
+        DockButton(
+            icon = Icons.Outlined.Add,
+            description = pagesDescription,
+            tint = ink,
+            width = PageDockSide,
+            height = PageDockSide,
             onClick = onOpenPages,
-            modifier = Modifier
-                .size(DockSide)
-                .glassFill(DockShape)
-                .semantics { contentDescription = pagesDescription },
-            shape = DockShape,
-            color = Color.Transparent,
-        ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                GlassBackdropLayer(Modifier.matchParentSize())
-                PageCountBadge(count = pageCount, color = ink.copy(alpha = 0.8f))
-            }
-        }
+            modifier = Modifier.semantics { contentDescription = pagesDescription },
+            face = { color -> PageCountBadge(count = pageCount, color = color, small = true) },
+        )
 
         Spacer(Modifier.weight(1f))
 
@@ -1751,12 +1918,14 @@ private fun Dock(
                 icon = Icons.Outlined.Add,
                 description = stringResource(R.string.kept_new_page),
                 tint = ink,
-                width = CloseWidth,
-                height = CloseHeight,
+                width = PagePlusWidth,
+                height = PagePlusHeight,
+                iconSize = PageDockIcon,
+                emphasized = true,
                 onClick = onNewPage,
             )
         } else {
-            LeaveBrowserButton(ink = ink, onClick = onClose)
+            LeaveBrowserButton(ink = ink, side = PageDockSide, iconSize = PageDockIcon, onClick = onClose)
         }
 
         Spacer(Modifier.weight(1f))
@@ -1765,27 +1934,43 @@ private fun Dock(
         // hands the ellipsis over so the address gets the room. A browser
         // without the spaces behind it still ends on its way out.
         if (leavesToSpaces) {
+            // Open, it closes the menu: the ellipsis turns into a cross.
             DockButton(
-                icon = Icons.Outlined.MoreVert,
+                icon = if (menuOpen) Icons.Outlined.Close else Icons.Outlined.MoreVert,
                 description = stringResource(
                     if (menuOpen) R.string.browser_close_menu else R.string.browser_more,
                 ),
                 tint = ink,
+                width = PageDockSide,
+                height = PageDockSide,
                 onClick = onToggleMenu,
+                face = { color ->
+                    Crossfade(targetState = menuOpen, animationSpec = tween(MenuCoverMs), label = "menuGlyph") { open ->
+                        Icon(
+                            imageVector = if (open) Icons.Outlined.Close else Icons.Outlined.MoreVert,
+                            contentDescription = null,
+                            tint = color,
+                            modifier = Modifier.size(PageDockIcon),
+                        )
+                    }
+                },
             )
         } else {
-            LeaveBrowserButton(ink = ink, onClick = onClose)
+            LeaveBrowserButton(ink = ink, side = PageDockSide, iconSize = PageDockIcon, onClick = onClose)
         }
     }
 }
 
 /** The way out of the browser, under the right thumb. */
 @Composable
-private fun LeaveBrowserButton(ink: Color, onClick: () -> Unit) {
+private fun LeaveBrowserButton(ink: Color, side: Dp = DockSide, iconSize: Dp = 24.dp, onClick: () -> Unit) {
     DockButton(
         icon = Icons.Outlined.Close,
         description = stringResource(R.string.browser_close),
         tint = ink,
+        width = side,
+        height = side,
+        iconSize = iconSize,
         onClick = onClick,
     )
 }
@@ -1805,9 +1990,27 @@ internal fun OverviewDock(
     leavesToSpaces: Boolean = false,
     plusMenu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * 0 the overview's own dock, 1 the page's: sizes and glyphs morph between
+     * the two, so a card growing into its page carries one dock into the other.
+     */
+    morph: Float = 0f,
+    pageCount: Int = 0,
 ) {
     val zen = LocalZenColors.current
     val navigationInset = dockNavigationInset()
+    val p = morph.coerceIn(0f, 1f)
+    // The page's buttons are its see-through pane over the bar's ground, and
+    // that ground lies under this dock while it stands in: the fill turns
+    // into the same pane as the shapes morph, so nothing switches when the
+    // page's own dock takes over.
+    // The page's pane is a translucent ink; blending towards it as it is would
+    // drag the colour through grey while its alpha catches up. Its look over
+    // the bar's ground is the opaque end of the blend.
+    val pageFill = BarGlowLook.pane(zen.isDark).compositeOver(BarGlowLook.ground(zen.isDark))
+    val fill = androidx.compose.ui.graphics.lerp(zen.chrome, pageFill, p)
+    val side = lerp(DockSide, PageDockSide, p)
+    val glyph = lerp(24.dp, PageDockIcon, p)
 
     /** A tap opens a new page, a long press closes everything. */
     val plus: @Composable () -> Unit = {
@@ -1820,18 +2023,23 @@ internal fun OverviewDock(
                 // The same label the custom action carries: a long press is
                 // invisible to TalkBack, so the action has to be listed.
                 onLongClickLabel = stringResource(R.string.kept_close_all_label),
-                // The overview's plus is a little wider than a page's: 100×46
-                // like iOS, so three even buttons sit centred.
-                width = OverviewPlusWidth,
-                height = OverviewPlusHeight,
+                width = lerp(OverviewPlusWidth, PagePlusWidth, p),
+                height = lerp(OverviewPlusHeight, PagePlusHeight, p),
+                iconSize = glyph,
+                container = fill,
+                emphasized = true,
                 onClick = onNewPage,
             )
             plusMenu()
         }
     }
 
+    // Morphing into the page's dock, the buttons look like the page's but
+    // would still act as the overview's: while the dock stands in it takes
+    // no taps and offers no actions.
+    Box(modifier, contentAlignment = Alignment.BottomCenter) {
     Row(
-        modifier = modifier
+        modifier = Modifier
             // The same column as the browser bar on a wide screen.
             .widthIn(max = ZenLayout.MaxContentWidth + 32.dp)
             .fillMaxWidth()
@@ -1846,7 +2054,27 @@ internal fun OverviewDock(
             icon = Icons.Outlined.Inventory2,
             description = stringResource(R.string.archive_title),
             tint = zen.ink,
+            width = side,
+            height = side,
+            container = fill,
             onClick = onOpenHistory,
+            face = { color ->
+                Box(contentAlignment = Alignment.Center) {
+                    if (p < 1f) {
+                        Icon(
+                            Icons.Outlined.Inventory2,
+                            contentDescription = null,
+                            tint = color,
+                            modifier = Modifier.size(glyph).graphicsLayer { alpha = 1f - p },
+                        )
+                    }
+                    if (p > 0f) {
+                        Box(Modifier.graphicsLayer { alpha = p }) {
+                            PageCountBadge(count = pageCount, color = color, small = true)
+                        }
+                    }
+                }
+            },
         )
         Spacer(Modifier.weight(1f))
         if (leavesToSpaces) {
@@ -1858,7 +2086,30 @@ internal fun OverviewDock(
                 icon = Icons.Outlined.Laptop,
                 description = "Show spaces",
                 tint = zen.ink,
+                width = side,
+                height = side,
+                container = fill,
                 onClick = onLeave,
+                face = { color ->
+                    Box(contentAlignment = Alignment.Center) {
+                        if (p < 1f) {
+                            Icon(
+                                Icons.Outlined.Laptop,
+                                contentDescription = null,
+                                tint = color,
+                                modifier = Modifier.size(glyph).graphicsLayer { alpha = 1f - p },
+                            )
+                        }
+                        if (p > 0f) {
+                            Icon(
+                                Icons.Outlined.MoreVert,
+                                contentDescription = null,
+                                tint = color,
+                                modifier = Modifier.size(PageDockIcon).graphicsLayer { alpha = p },
+                            )
+                        }
+                    }
+                },
             )
         } else {
             DockButton(
@@ -1875,54 +2126,92 @@ internal fun OverviewDock(
             LeaveBrowserButton(ink = zen.ink, onClick = onLeave)
         }
     }
+    if (p > 0f) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .clearAndSetSemantics {}
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                .changes.forEach { it.consume() }
+                        }
+                    }
+                },
+        )
+    }
+    }
 }
 
+/**
+ * One dock action as a Material 3 Expressive tonal icon button on the neutral
+ * grey fill (`emphasized` is kept for its call sites and changes nothing). Round
+ * at rest; the shape morphs on press. A long press falls back to a tonal
+ * surface with the same shape, since the icon buttons expose no long click.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DockButton(
     icon: ImageVector,
     description: String,
-    tint: Color,
+    @Suppress("UNUSED_PARAMETER") tint: Color,
     width: Dp = DockSide,
     height: Dp = DockSide,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    emphasized: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Drawn instead of [icon] (the page count), in the content colour. */
+    face: (@Composable (Color) -> Unit)? = null,
+    iconSize: Dp = 24.dp,
+    /** A fill of its own instead of the chrome's (the overview's dock morphing). */
+    container: Color? = null,
 ) {
-    val zen = LocalZenColors.current
-    val content: @Composable () -> Unit = {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            GlassBackdropLayer(Modifier.matchParentSize())
-            Icon(
-                imageVector = icon,
-                contentDescription = description,
-                tint = tint.copy(alpha = 0.8f),
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-    if (onLongClick == null) {
-        // A native Material surface: the theme's ripple and press motion.
-        Surface(
+    val glow = LocalBarGlow.current
+    if (onLongClick == null && glow == null) {
+        FilledTonalIconButton(
             onClick = onClick,
-            modifier = modifier.size(width, height).glassFill(DockShape),
-            shape = DockShape,
-            color = Color.Transparent,
-            content = content,
-        )
+            modifier = modifier.size(width, height),
+            shapes = IconButtonDefaults.shapes(),
+            colors = if (container != null) {
+                IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = container,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                )
+            } else {
+                dockButtonColors()
+            },
+        ) {
+            if (face != null) face(LocalContentColor.current) else Icon(imageVector = icon, contentDescription = description, modifier = Modifier.size(iconSize))
+        }
     } else {
-        // The overview's plus also has a long press, which a Material surface
-        // does not expose: the same look with the theme's press and ripple.
+        val scheme = MaterialTheme.colorScheme
+        val fill = container ?: LocalZenColors.current.chrome
+        val content = scheme.onSurface
         val source = remember { MutableInteractionSource() }
+        val pressed by source.collectIsPressedAsState()
+        // The Expressive press: the round shape squares off while held.
+        val corner by animateDpAsState(
+            targetValue = if (pressed) 16.dp else height / 2,
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "dockPressCorner",
+        )
+        val shape = RoundedCornerShape(corner)
         Box(
             modifier = modifier
                 .size(width, height)
-                .rowPressFeedback(source)
-                .glassFill(DockShape)
+                .then(
+                    if (glow != null) {
+                        Modifier.barPane({ RoundedCornerShape(corner) }, LocalZenColors.current.isDark)
+                    } else {
+                        Modifier.clip(shape).background(fill, shape)
+                    },
+                )
                 .combinedClickable(
                     interactionSource = source,
-                    indication = ripple(color = zen.ink),
+                    indication = ripple(color = content),
                     onClick = onClick,
                     onLongClick = onLongClick,
                     onLongClickLabel = onLongClickLabel,
@@ -1931,7 +2220,7 @@ internal fun DockButton(
                 // down. The same action as its own entry makes it reachable
                 // from the actions list as well.
                 .then(
-                    if (onLongClickLabel != null) {
+                    if (onLongClickLabel != null && onLongClick != null) {
                         Modifier.semantics {
                             customActions = listOf(
                                 CustomAccessibilityAction(onLongClickLabel) {
@@ -1946,10 +2235,17 @@ internal fun DockButton(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            content()
+            if (face != null) face(content) else Icon(imageVector = icon, contentDescription = description, tint = content, modifier = Modifier.size(iconSize))
         }
     }
 }
+
+/** The dock's milky chrome fill, opaque: it floats over the live page. */
+@Composable
+private fun dockButtonColors() = IconButtonDefaults.filledTonalIconButtonColors(
+    containerColor = LocalZenColors.current.chrome,
+    contentColor = MaterialTheme.colorScheme.onSurface,
+)
 
 // MARK: - Suggestions
 
@@ -1957,9 +2253,9 @@ internal fun DockButton(
  * The address list on the sheet the bar sits on: only the rows, in the app's
  * own row metrics.
  *
- * One list, keyed by what each row says: the model puts the pages from the
- * history first and appends the engine's phrases, so a row that stays is not
- * rebuilt when an answer changes the rows around it.
+ * One list, keyed by each row's place: the model puts the pages from the
+ * history first and appends the engine's phrases, and each keystroke only
+ * rewrites the text in rows already on screen.
  */
 @Composable
 private fun SuggestionPanel(
@@ -1982,7 +2278,10 @@ private fun SuggestionPanel(
             .padding(top = 4.dp, bottom = 4.dp),
     ) {
         rows.forEachIndexed { index, row ->
-            key(row.id) {
+            // Keyed by place, not by text: a new letter rewrites the rows
+            // where they stand instead of one list fading out and another in.
+            // Only a row the list did not have before fades in.
+            key(index) {
                 SuggestionRowFade(tween(motionMs)) {
                     SuggestionRow(
                         row = row,
@@ -2008,84 +2307,42 @@ private fun SuggestionRowFade(motion: FiniteAnimationSpec<Float>, content: @Comp
 }
 
 /**
- * One line per row: a page prints only its name, a search its phrase. The
- * arrow on the right puts the row into the field without opening it, as in
- * most browsers. A row has no pressed look at all: what is tapped looks the
- * same until it acts.
+ * One Material list item per row: a page prints only its name, a search its
+ * phrase. The arrow on the right puts the row into the field without opening
+ * it, as in most browsers.
  */
 @Composable
 private fun SuggestionRow(
     row: AddressSuggestion,
-    last: Boolean,
+    @Suppress("UNUSED_PARAMETER") last: Boolean,
     onSelectVisit: (BrowserVisit) -> Unit,
     onSelect: (String) -> Unit,
     onComplete: (String) -> Unit,
 ) {
-    val zen = LocalZenColors.current
     val visit = row.visit
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { if (visit != null) onSelectVisit(visit) else onSelect(row.text) },
-                )
-                .heightIn(min = 44.dp)
-                .padding(start = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
-                if (visit != null) {
-                    Favicon(urlString = visit.url, size = 18.dp)
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        tint = zen.ink45,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
+    ZenListItem(
+        headline = row.text,
+        singleLine = true,
+        onClick = { if (visit != null) onSelectVisit(visit) else onSelect(row.text) },
+        leadingContent = {
+            if (visit != null) {
+                Favicon(urlString = visit.url, size = 22.dp)
+            } else {
+                Icon(imageVector = Icons.Outlined.Search, contentDescription = null)
             }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = row.text,
-                style = ZenType.rounded(16, FontWeight.Medium),
-                color = zen.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            // The arrow's slot, on top of the row, so its own tap wins.
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { onComplete(visit?.displayAddress ?: row.text) },
-                    ),
-                contentAlignment = Alignment.Center,
+        },
+        trailingContent = {
+            IconButton(
+                onClick = { onComplete(visit?.displayAddress ?: row.text) },
+                shapes = IconButtonDefaults.shapes(),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ArrowOutward,
                     contentDescription = stringResource(R.string.browser_complete_suggestion),
-                    tint = zen.ink50,
-                    modifier = Modifier.size(16.dp),
                 )
             }
-        }
-        if (!last) {
-            Box(
-                Modifier
-                    .padding(start = 48.dp, end = 16.dp)
-                    .fillMaxWidth()
-                    .height(0.5.dp)
-                    .background(zen.separator),
-            )
-        }
-    }
+        },
+    )
 }
 
 // MARK: - Composer
@@ -2114,7 +2371,7 @@ private fun ComposerBar(
             .fillMaxWidth()
             .pane(DockShape, barColor, onGlass = true)
             .padding(horizontal = 6.dp)
-            .height(BarHeight),
+            .height(ComposerHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Left: leave the field. Android browsers put the way back here, and
@@ -2138,7 +2395,7 @@ private fun ComposerBar(
             value = addressText,
             onValueChange = onAddressTextChange,
             singleLine = true,
-            textStyle = ZenType.rounded(16, FontWeight.Medium).copy(color = zen.ink),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = zen.ink),
             cursorBrush = SolidColor(zen.ink),
             keyboardOptions = KeyboardOptions(
                 imeAction = ImeAction.Go,
@@ -2168,7 +2425,7 @@ private fun ComposerBar(
                     if (addressText.text.isEmpty()) {
                         Text(
                             text = stringResource(R.string.browser_search_placeholder),
-                            style = ZenType.rounded(16, FontWeight.Medium),
+                            style = MaterialTheme.typography.bodyLarge,
                             color = zen.ink.copy(alpha = 0.5f),
                             maxLines = 1,
                         )

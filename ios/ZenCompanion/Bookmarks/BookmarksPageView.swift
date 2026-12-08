@@ -93,7 +93,6 @@ struct BookmarksPageView: View {
             if model.loading && model.tree.isEmpty {
                 ProgressView()
                     .controlSize(.large)
-                    .tint(Palette.coral(scheme))
                     .frame(maxWidth: .infinity)
                     .padding(.top, 60)
             } else if model.showsEmptyState {
@@ -365,7 +364,7 @@ struct BookmarksPageView: View {
         .background {
             if intoTarget {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Palette.coral(scheme).opacity(0.2))
+                    .fill(Palette.accent(scheme).opacity(0.2))
             }
         }
         .contentShape(Rectangle())

@@ -227,14 +227,17 @@ private fun DrawScope.drawGrain(dark: Boolean, grainBrush: ShaderBrush) {
 }
 
 /**
- * The ramp iOS fixes: white core, pale green at 0.9, fog at the rim.
+ * The ramp as iOS actually shows it on screen. Its code asks for a white core
+ * fading to fog at the rim, but on the device the fog comes out as an even
+ * green haze with only a faint lift up top (measured in the tab switcher:
+ * about #E3EAE5 over the #F8FAF9 base in light mode). Android drew the white
+ * core literally and looked bare white, so this ramp matches the iOS screen,
+ * not the iOS stops: a pale wash at the core, an even light veil over the rest.
  */
 private val FogStops: Array<Pair<Float, Color>> = arrayOf(
-    0f to Color.White,
-    0.5f to Color.White,
-    0.75f to Color(0xFFEEF5EF),
-    0.9f to Nebelwald.Light,
-    1f to Nebelwald.Fog,
+    0f to Color.White.copy(alpha = 0.4f),
+    0.45f to Color.White.copy(alpha = 0.15f),
+    1f to Color.White.copy(alpha = 0.15f),
 )
 
 /**

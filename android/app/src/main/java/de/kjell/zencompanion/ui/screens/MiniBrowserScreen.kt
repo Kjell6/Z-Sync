@@ -1,5 +1,6 @@
 package de.kjell.zencompanion.ui.screens
 
+import androidx.compose.material3.FilledTonalIconButton
 import de.kjell.zencompanion.data.SearchEssential
 import de.kjell.zencompanion.data.SearchEssentialsStore
 import de.kjell.zencompanion.ui.browser.PictureInPicture
@@ -8,11 +9,6 @@ import de.kjell.zencompanion.ui.browser.PrivateBrowsing
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.BookmarkStore
 import de.kjell.zencompanion.ui.browser.BrowserActionNotice
-import de.kjell.zencompanion.ui.browser.ChromeBandCapture
-import de.kjell.zencompanion.ui.browser.GlassCapturePump
-import de.kjell.zencompanion.ui.browser.bandFrameFitsWindow
-import de.kjell.zencompanion.ui.browser.glassBackdropFrame
-import de.kjell.zencompanion.ui.browser.hasSecureWindow
 import de.kjell.zencompanion.ui.theme.BackgroundDark
 import de.kjell.zencompanion.ui.theme.PrivatePageDark
 import de.kjell.zencompanion.ui.theme.PrivateInk
@@ -118,6 +114,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -169,7 +166,14 @@ import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.AddressEditClose
 import de.kjell.zencompanion.ui.browser.AddressEditExit
 import de.kjell.zencompanion.ui.browser.BrowserDownloadCentre
+import de.kjell.zencompanion.ui.browser.BarGlow
+import de.kjell.zencompanion.ui.browser.BarGlowSampler
 import de.kjell.zencompanion.ui.browser.BrowserPages
+import de.kjell.zencompanion.ui.browser.LocalBarGlow
+import de.kjell.zencompanion.ui.browser.barGround
+import android.view.ViewTreeObserver
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import de.kjell.zencompanion.ui.browser.DownloadFailure
 import de.kjell.zencompanion.ui.browser.DownloadState
 import de.kjell.zencompanion.ui.browser.DownloadSummary
@@ -202,9 +206,6 @@ import de.kjell.zencompanion.data.TranslationSettings
 import de.kjell.zencompanion.data.siteTranslationKey
 import de.kjell.zencompanion.ui.components.PinDestinationPicker
 import de.kjell.zencompanion.ui.components.SaveKindMenuButton
-import de.kjell.zencompanion.ui.components.ChromeGlassLook
-import de.kjell.zencompanion.ui.components.GlassBackdrop
-import de.kjell.zencompanion.ui.components.LocalChromeGlass
 import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.components.openURLInApp
@@ -219,7 +220,7 @@ import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenTheme
-import de.kjell.zencompanion.ui.theme.ZenType
+import de.kjell.zencompanion.ui.theme.Nebelwald
 import de.kjell.zencompanion.ui.theme.nebelwaldBackground
 import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
@@ -412,6 +413,20 @@ fun MiniBrowserScreen(
     val chromeAlpha = remember { DragValue(if (startsOnPage) 1f else 0f) }
     /** How far the tapped card has grown back into its page. */
     val cardExpansion = remember { Animatable(0f) }
+    /**
+     * While a card grows back into its page, the page's bar already stands
+     * over the deck at the foot of the screen and fades in as the deck's dock
+     * fades out: the one set of controls turns into the other in the move.
+     */
+    val barOverDeck = remember { Animatable(0f) }
+    /**
+     * The overview's dock stands in for the page's while the page and the
+     * deck trade places, morphing from one to the other ([dockMorph]: 0 the
+     * overview's, 1 the page's), so there is one dock that changes, never one
+     * going and another coming.
+     */
+    var dockHandoff by remember { mutableStateOf(false) }
+    val dockMorph = remember { DragValue(0f) }
     var overviewControls by remember { mutableStateOf(showOverview) }
     /** The page is above the deck, moving with the finger or landing on its card. */
     var pageFloats by remember { mutableStateOf(false) }
@@ -492,6 +507,7 @@ fun MiniBrowserScreen(
         hiddenCardId = null
         pageFloats = false
         committingPull = false
+        dockHandoff = false
     }
 
     /** The finger took hold of the page: the deck goes in behind it right away. */
@@ -523,6 +539,8 @@ fun MiniBrowserScreen(
         // Covered from this moment, before the next frame says so: a page
         // still preparing may not claim the download question behind the deck.
         page.onScreen = false
+        dockHandoff = true
+        dockMorph.snap(1f)
         showOverview = true
         pages.capture(page)
     }
@@ -543,6 +561,7 @@ fun MiniBrowserScreen(
         poseBandCut.snap(bottomBand * eased)
         overviewReveal.snap(appearing * appearing * (3f - 2f * appearing))
         chromeAlpha.snap(1f - ((progress - 0.1f) / 0.3f).coerceIn(0f, 1f))
+        dockMorph.snap(1f - appearing)
         val passed = progress > PullCommitPoint
         if (passed != pullPassedPoint) {
             pullPassedPoint = passed
@@ -561,13 +580,12 @@ fun MiniBrowserScreen(
             return
         }
         committingPull = true
+        overviewControls = true
         transition {
-            launch {
-                chromeAlpha.animateTo(0f, tween(120))
-                overviewControls = true
-            }
+            launch { chromeAlpha.animateTo(0f, tween(120)) }
             val spec = spring<Float>(stiffness = 300f, visibilityThreshold = 0.5f)
             listOf(
+                launch { dockMorph.animateTo(0f, spring(stiffness = 300f, visibilityThreshold = 0.002f)) },
                 launch { poseX.animateTo(card.x, spec) },
                 launch { poseY.animateTo(card.y, spec, initialVelocity = velocity) },
                 launch { poseScale.animateTo(card.scale, spring(stiffness = 300f, visibilityThreshold = 0.001f)) },
@@ -577,6 +595,7 @@ fun MiniBrowserScreen(
             hiddenCardId = null
             pageFloats = false
             committingPull = false
+            dockHandoff = false
             poseX.snap(0f)
             poseY.snap(0f)
             poseScale.snap(1f)
@@ -599,9 +618,11 @@ fun MiniBrowserScreen(
                 launch { poseBandCut.animateTo(0f, spec) },
                 launch { overviewReveal.animateTo(0f, spring(stiffness = 400f, visibilityThreshold = 0.002f)) },
                 launch { chromeAlpha.animateTo(1f, tween(180)) },
+                launch { dockMorph.animateTo(1f, spring(stiffness = 400f, visibilityThreshold = 0.002f)) },
                 launch { privateCoverFade.animateTo(0f, tween(250)) },
             ).joinAll()
             showOverview = false
+            dockHandoff = false
             pageFloats = false
             hiddenCardId = null
             aheadReveal.snapTo(1f)
@@ -650,6 +671,7 @@ fun MiniBrowserScreen(
         pageFloats = false
         committingPull = false
         overviewControls = true
+        dockHandoff = false
         showOverview = true
         transition {
             cardExpansion.snapTo(0f)
@@ -677,6 +699,7 @@ fun MiniBrowserScreen(
         pageFloats = false
         committingPull = false
         overviewControls = false
+        dockHandoff = false
         transition {
             overviewReveal.snap(0f)
             aheadReveal.snapTo(1f)
@@ -754,7 +777,12 @@ fun MiniBrowserScreen(
             privateCoverHolds = true
             scope.launch { privateCoverFade.snapTo(1f) }
         }
+        dockHandoff = true
+        dockMorph.snap(0f)
         transition {
+            chromeAlpha.snap(1f)
+            launch { barOverDeck.animateTo(1f, tween(220, delayMillis = 60)) }
+            launch { dockMorph.animateTo(1f, DeckOpenSpring) }
             if (grows) {
                 launch { overviewReveal.animateTo(0f, DeckOpenSpring) }
                 // The spring's last stretch is invisible; the page takes over
@@ -794,8 +822,21 @@ fun MiniBrowserScreen(
                     privateCoverHolds = false
                 }
             }
-            // The bar sits under the deck until now.
-            chromeAlpha.animateTo(1f, tween(150))
+            // The bar has been over the deck since the card began to grow.
+            barOverDeck.snapTo(0f)
+            dockMorph.snap(1f)
+            dockHandoff = false
+        }
+        // Cut short, the bar goes back under the page as usual.
+        // Cut short, the card's hold on the overview ends with it too.
+        move[0]?.invokeOnCompletion { cause ->
+            scope.launch {
+                barOverDeck.snapTo(0f)
+                if (cause != null) {
+                    expandingCardId = null
+                    dockHandoff = false
+                }
+            }
         }
     }
 
@@ -806,8 +847,11 @@ fun MiniBrowserScreen(
     fun openNewPage() {
         pages.releaseSwitchingOrder()
         val arriving = pages.open(null)
-        // Not under the deck: the field and the keyboard come once it is nearly here.
+        // In its search from the start, so the flight shows no bar; the
+        // keyboard and the sheet come once it has landed.
         arriving.opensWithSearch = false
+        arriving.holdsSearch = true
+        arriving.viewModel.beginAddressEdit()
         // The deck stays as it was while it goes: no card joins it on the way out.
         excludedCardId = arriving.id
         overviewControls = false
@@ -840,11 +884,12 @@ fun MiniBrowserScreen(
             showOverview = false
             excludedCardId = null
             // Only now: the keyboard would stop the move dead in the middle.
-            arriving.viewModel.beginAddressEdit()
-            // The bar turns into the field first, out of sight.
-            delay(BarMorphMs.toLong())
-            chromeAlpha.animateTo(1f, tween(200))
+            // The sheet is still below the screen; it rises from there.
+            arriving.holdsSearch = false
+            chromeAlpha.snap(1f)
         }
+        // A flight cut short by another move must not leave the field waiting.
+        move[0]?.invokeOnCompletion { arriving.holdsSearch = false }
     }
 
     /** From home the overview fades in over the spaces; a recreated screen just comes back. */
@@ -953,8 +998,15 @@ fun MiniBrowserScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .zIndex(if (pageFloats) 2f else 0f)
+                    .zIndex(if (pageFloats || barOverDeck.value > 0f) 2f else 0f)
                     .graphicsLayer {
+                        if (!pageFloats && barOverDeck.value > 0f) {
+                            // Only the bar's strip comes over the deck; the
+                            // growing card shows the rest.
+                            alpha = barOverDeck.value
+                            shape = BottomStrip(bottomBand)
+                            clip = true
+                        }
                         if (pageFloats) {
                             transformOrigin = TransformOrigin(0.5f, 1f)
                             scaleX = poseScale.value
@@ -980,6 +1032,7 @@ fun MiniBrowserScreen(
                     }
                     .then(if (showOverview) Modifier.clearAndSetSemantics { } else Modifier),
             ) {
+                CompositionLocalProvider(LocalDockStandIn provides (dockHandoff && showOverview)) {
                 BrowserPageScreen(
                     session = session,
                     pages = pages,
@@ -1006,6 +1059,7 @@ fun MiniBrowserScreen(
                     onOpenDownloads = { downloadsVisible = true },
                     onLeave = ::leaveBrowser,
                 )
+                }
                 // On its way to its card the page already is the card: the site
                 // never shows in the move.
                 if ((pageFloats || privateCoverHolds) && session.isPrivate) {
@@ -1112,9 +1166,12 @@ fun MiniBrowserScreen(
         LaunchedEffect(overviewControls) {
             dockFade.animateTo(if (overviewControls) 1f else 0f, tween(200))
         }
-        val dockAlpha = dockFade.value
+        // Standing in for the page's dock it is whole: the morph is what changes.
+        val dockAlpha = if (dockHandoff) 1f else dockFade.value
         if (showOverview && dockAlpha > 0f) {
             OverviewDock(
+                morph = if (dockHandoff) dockMorph.value else 0f,
+                pageCount = openPages.size,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .zIndex(3f)
@@ -1340,13 +1397,19 @@ private fun PrivatePageNote() {
         Spacer(Modifier.height(12.dp))
         Text(
             text = stringResource(R.string.browser_incognito_note),
-            style = ZenType.rounded(19, FontWeight.SemiBold),
+            style = MaterialTheme.typography.titleLarge,
             color = PrivateInk,
         )
     }
 }
 
 /** The floating page's outline: rounded, and short of the strip under the page. */
+/** The bottom [height] pixels of a box: a page's bar strip alone. */
+private class BottomStrip(private val height: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rectangle(Rect(0f, (size.height - height).coerceAtLeast(0f), size.width, size.height))
+}
+
 private class PageCardClip(
     private val radius: Float,
     private val topRadius: Float,
@@ -1487,59 +1550,21 @@ private fun BrowserPageScreen(
     // Written on every scroll packet; a state write would recompose the screen.
     val scroll = remember { ScrollTracker() }
 
-    // The page behind the floating chrome: one small capture per refresh,
-    // blurred by the glass. Null means the tint alone (Tier 0): a private
-    // page, a secure window, or a blank GPU surface.
-    var glassBackdrop by remember(session.id) { mutableStateOf<GlassBackdrop?>(null) }
-    val glassScrolling = remember(session.id) { mutableStateOf(false) }
-    val glassCapture = remember(session.id) { ChromeBandCapture() }
-    val glassDensity = LocalDensity.current
-    // The band runs a little past the page's edge, mirrored, so the dock and
-    // the bar have page pixels under them.
-    val glassExtensionPx = with(glassDensity) {
-        (collapsedBarHeight(minimal = false) + 24.dp).roundToPx()
-    }
-    fun captureGlassBand() {
-        val view = session.webView
-        // A private page, or a window the OS will not let us copy, keeps to the
-        // tint: its pixels never reach the glass, and a band from before the
-        // page became private is dropped rather than left under the chrome.
-        if (session.isPrivate || view == null || view.hasSecureWindow()) {
-            glassBackdrop = null
-            return
+    // The bar's faint colour cast, read off the screen from the page's last
+    // visible rows (see `BarGlow`). Every draw of the window pokes the
+    // sampler; it reads at most every 80 ms and only while the bar shows.
+    val barGlow = remember { BarGlow() }
+    val glowSampler = remember { BarGlowSampler(barGlow) }
+    LaunchedEffect(barGlow) { barGlow.run { withFrameNanos { it } } }
+    DisposableEffect(hostView) {
+        glowSampler.window = context.activity()?.window
+        val listener = ViewTreeObserver.OnDrawListener { glowSampler.poke() }
+        val observer = hostView.viewTreeObserver
+        observer.addOnDrawListener(listener)
+        onDispose {
+            if (observer.isAlive) observer.removeOnDrawListener(listener)
+            glowSampler.dispose()
         }
-        val fill = state.siteThemeColor
-            .takeIf { state.pageError == null }
-            ?.toArgb()
-            ?: android.graphics.Color.WHITE
-        val image = glassCapture.capture(view, fill, glassExtensionPx)
-        val frame = if (image != null) glassBackdropFrame(view, glassExtensionPx) else null
-        val root = view.rootView
-        // A blank capture (WebGL, a video surface), a view not drawn yet, or
-        // one the window does not show where it was captured — a page sliding
-        // in the pager, a WebView still laid out at its old size after a turn —
-        // has no band to draw: the tint alone is honest, and a band from
-        // somewhere else would put sharp or shifted page pixels under the
-        // chrome.
-        if (image == null || frame == null || root == null ||
-            !bandFrameFitsWindow(frame, view.width, IntSize(root.width, root.height), glassExtensionPx)
-        ) {
-            glassBackdrop = null
-            return
-        }
-        glassBackdrop = GlassBackdrop(image, frame)
-    }
-    val captureGlassState = rememberUpdatedState<() -> Unit>(::captureGlassBand)
-    val glassPump = remember {
-        GlassCapturePump(
-            Handler(Looper.getMainLooper()),
-            onScrolling = { glassScrolling.value = it },
-        ) { captureGlassState.value() }
-    }
-    DisposableEffect(glassPump) { onDispose { glassPump.dispose() } }
-    // A page that turns private keeps no page pixels behind the chrome.
-    LaunchedEffect(session.isPrivate) {
-        if (session.isPrivate) glassBackdrop = null
     }
 
     val onPageScroll: (Int, Boolean) -> Unit = { scrollY, userDriven ->
@@ -1556,10 +1581,6 @@ private fun BrowserPageScreen(
             BarScrollDecision.SHOW -> barHidden = false
             BarScrollDecision.HIDE -> barHidden = true
         }
-        // The glass drops to its tint while the page moves and takes its
-        // capture on the pause; the pump skips everything when the bar is
-        // tucked away.
-        glassPump.onScroll()
     }
 
     // Another page came on screen: the chrome starts over for it.
@@ -1586,6 +1607,14 @@ private fun BrowserPageScreen(
         onDispose { viewModel.commitPendingPinSave() }
     }
 
+    // A page that slid in blank is in its search from its first frame: the
+    // bar it would have for a moment before is never seen.
+    fun arrivesInSearch(arriving: PageSession) {
+        if (!arriving.opensWithSearch) return
+        arriving.opensWithSearch = false
+        arriving.viewModel.beginAddressEdit()
+    }
+
     // A new page goes straight into the address field.
     LaunchedEffect(session.id) {
         if (session.opensWithSearch) {
@@ -1605,8 +1634,8 @@ private fun BrowserPageScreen(
     // The composer is only composed while the address is being edited, so the
     // focus request has to wait for it: a request made before the field exists
     // is an unattached FocusRequester and leaves the bar dead under the finger.
-    LaunchedEffect(state.isAddressFocused) {
-        if (state.isAddressFocused) {
+    LaunchedEffect(state.isAddressFocused, session.holdsSearch) {
+        if (state.isAddressFocused && !session.holdsSearch) {
             focusRequester.requestFocus()
         }
     }
@@ -1654,11 +1683,12 @@ private fun BrowserPageScreen(
     BackHandler(enabled = !drawerOpen) {
         when {
             state.findVisible -> viewModel.closeFind()
-            state.readerArticle != null -> viewModel.closeReader()
-            // The site's switches are a page inside the menu: back returns to
-            // the menu's own page, not out of the browser.
+            // The menu sits over everything, the reader too: it closes first.
+            // Site Settings is a page inside the menu: back returns to the
+            // menu's own page, not out of the browser.
             state.menuSiteSettings -> viewModel.closeSiteSettings()
             state.menuExpanded -> viewModel.collapseMenu()
+            state.readerArticle != null -> viewModel.closeReader()
             else -> when (viewModel.onBackPressed(webView?.canGoBack() == true)) {
                 MiniBrowserViewModel.BackAction.Handled -> Unit
                 // The edit ended: a new page nothing was typed into ends with
@@ -1818,51 +1848,20 @@ private fun BrowserPageScreen(
             state.pageError != null
         )
 
-    // The glass never refreshes while the bar is away, and takes a fresh
-    // capture whenever the bar comes back.
-    LaunchedEffect(barVisible) {
-        glassPump.setBarVisible(barVisible)
-        if (barVisible) glassPump.refreshNow()
-    }
-    // A load ends, the menu opens, a page is switched: the band is recaptured
-    // so the glass shows what is actually behind it. Two frames let a swapped
-    // WebView be measured before it is drawn; a page that has just committed
-    // can still return a blank first frame, so one retry lands the glass
-    // without waiting for the reader to scroll.
-    LaunchedEffect(session.id, state.isLoading, state.pageError, state.menuExpanded) {
-        if (state.isLoading && !state.menuExpanded) return@LaunchedEffect
-        withFrameNanos { }
-        withFrameNanos { }
-        glassPump.refreshNow()
-        // A freshly committed page can return a blank first frame while its
-        // first paint lands, and a page that is still sliding into place has
-        // no band yet; retrying for a couple of seconds makes the glass read
-        // from the page without waiting for the reader to scroll.
-        repeat(GlassCapturePump.RETRIES) {
-            if (glassBackdrop != null) return@LaunchedEffect
-            delay(GlassCapturePump.RETRY_MS)
-            glassPump.refreshNow()
-        }
-    }
+    // Scrolled away in standard mode the bar does not leave: it shrinks into
+    // the pill (see `MiniBrowserBar`'s `minimized`). Minimal mode, the find
+    // bar and a link's peek card still put it away outright.
+    val barMinimized = !barVisible && !linkPeekShowing && !hidesTopBar &&
+        !state.findVisible && effectiveUrl.isNotEmpty()
+    val chromeShown = barVisible || barMinimized
 
-    // A turn, a fold or a resized window changes where the page's pixels sit
-    // and how big the band is: a capture from the old shape can never line up
-    // with the chrome again. It is dropped at once — the plain tint is always
-    // its own size — and retaken when the WebView is laid out at the new one.
-    val pageWindowSize = LocalWindowInfo.current.containerSize
-    var capturedWindowSize by remember(session.id) { mutableStateOf(pageWindowSize) }
-    LaunchedEffect(pageWindowSize) {
-        if (capturedWindowSize == pageWindowSize) return@LaunchedEffect
-        capturedWindowSize = pageWindowSize
-        glassBackdrop = null
-        withFrameNanos { }
-        withFrameNanos { }
-        glassPump.refreshNow()
-        repeat(GlassCapturePump.RETRIES) {
-            if (glassBackdrop != null) return@LaunchedEffect
-            delay(GlassCapturePump.RETRY_MS)
-            glassPump.refreshNow()
-        }
+    // The page right above the bar is read while it is the page: not while
+    // the bar is away, nor under the menu's scrim or the receded address
+    // card. A private page's pixels never reach the bar.
+    val glowReads = pageVisible && chromeShown && !session.isPrivate && !state.menuExpanded && !state.isAddressFocused
+    LaunchedEffect(glowReads, session.isPrivate) {
+        glowSampler.enabled = glowReads
+        if (session.isPrivate) barGlow.set(null)
     }
 
     // The page's color as-is, so the browser starts on the app's paper; the
@@ -1880,26 +1879,35 @@ private fun BrowserPageScreen(
     // (`76-youtube.png`). A private page is dark whatever the system says.
     val ambient = LocalZenColors.current
     val chromeIsDark = session.isPrivate || ambient.isDark
-    // The chrome's own ground. The floating surfaces bring the captured page
-    // and their tint; this is the wall between and below them, and the colour
-    // the page dissolves into at its bottom edge (`PageBottomFade`).
+    // The chrome's own ground.
     val chromeSurface = if (session.isPrivate) BackgroundDark else ambient.background
 
-    // The status bar sits on the page; the navigation bar sits on the chrome.
+    // The status bar sits on the page, or on the dimmed backdrop while the
+    // page steps back for the address; the navigation bar sits on the chrome.
+    // Only while the page is on screen: over the tab overview the deck owns the
+    // bars. The page never puts back what it found on a change of its own
+    // colour, or it would undo the deck's choice under the overview; it does
+    // so only when it leaves.
     val view = LocalView.current
-    DisposableEffect(view, pageIsDark, chromeIsDark) {
-        val window = (view.context as? Activity)?.window
-        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
-        val lightStatusBars = bars?.isAppearanceLightStatusBars
-        val lightNavigationBars = bars?.isAppearanceLightNavigationBars
-        bars?.isAppearanceLightStatusBars = !pageIsDark
-        bars?.isAppearanceLightNavigationBars = !chromeIsDark
+    val systemBars = remember(view) {
+        (view.context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }
+    }
+    DisposableEffect(systemBars) {
+        val lightStatusBars = systemBars?.isAppearanceLightStatusBars
+        val lightNavigationBars = systemBars?.isAppearanceLightNavigationBars
         onDispose {
-            if (bars != null && lightStatusBars != null && lightNavigationBars != null) {
-                bars.isAppearanceLightStatusBars = lightStatusBars
-                bars.isAppearanceLightNavigationBars = lightNavigationBars
+            if (systemBars != null && lightStatusBars != null && lightNavigationBars != null) {
+                systemBars.isAppearanceLightStatusBars = lightStatusBars
+                systemBars.isAppearanceLightNavigationBars = lightNavigationBars
             }
         }
+    }
+    // The receded backdrop is always a dark ground.
+    val statusOnDark = pageRecedes || pageIsDark
+    LaunchedEffect(systemBars, pageVisible, statusOnDark, chromeIsDark) {
+        if (systemBars == null || !pageVisible) return@LaunchedEffect
+        systemBars.isAppearanceLightStatusBars = !statusOnDark
+        systemBars.isAppearanceLightNavigationBars = !chromeIsDark
     }
 
     // Asking for a language pack: one clear question before about 30 MB comes
@@ -1952,13 +1960,18 @@ private fun BrowserPageScreen(
     }
 
     val navigationBarInset = dockNavigationInset()
-    val reservedHeight = collapsedBarHeight(hidesTopBar) + barBottomGap(navigationBarInset)
+    val reservedHeight = if (barMinimized) {
+        minimizedBarHeight() + barBottomGap(navigationBarInset)
+    } else {
+        collapsedBarHeight(hidesTopBar) + barBottomGap(navigationBarInset)
+    }
     val reservedBottom by animateDpAsState(
-        targetValue = if (barVisible) reservedHeight else 0.dp,
+        targetValue = if (chromeShown) reservedHeight else 0.dp,
         // When the bar tucks away the page must take the space in one step.
         // Animating it made the web view grow in slices, with a band of empty
-        // bar background left over below it the whole time.
-        animationSpec = if (barVisible) tween(durationMillis = 180) else snap(),
+        // bar background left over below it the whole time. Into and out of
+        // the pill the ground shrinks with the bar, on the bar's own spring.
+        animationSpec = if (chromeShown) MaterialTheme.motionScheme.defaultSpatialSpec() else snap(),
         label = "barReserve",
     )
 
@@ -2037,7 +2050,7 @@ private fun BrowserPageScreen(
                         // A new page has yet to be composed. The old one only
                         // comes off the swipe once it has taken over, its color
                         // included, or it is back on screen for a moment.
-                        val arriving = pages.open(null).id
+                        val arriving = pages.open(null).also(::arrivesInSearch).id
                         while (shownSession.id != arriving) withFrameNanos { }
                         withFrameNanos { }
                     }
@@ -2094,7 +2107,7 @@ private fun BrowserPageScreen(
                     pageSwipe.animateTo(-(paneWidth + pageGapPx), PageSpring)
                 }
                 colorJumps = true
-                val arriving = pages.open(null).id
+                val arriving = pages.open(null).also(::arrivesInSearch).id
                 while (shownSession.id != arriving) withFrameNanos { }
                 withFrameNanos { }
                 pageSwipe.snap(0f)
@@ -2108,9 +2121,17 @@ private fun BrowserPageScreen(
     // Behind the page: the tab switcher's fog while a new page is still
     // empty, and while a loaded page steps back for the address. Otherwise it
     // is fully transparent and the page's own plate shows.
-    val recededBackdrop = Modifier.nebelwaldBackground(
-        alpha = { if (showsEmptyPage) 1f else recede },
-    )
+    val recededBackdrop = Modifier
+        .nebelwaldBackground(alpha = { if (showsEmptyPage) 1f else 0f })
+        // The page steps back into the dark: one flat ground behind the card,
+        // status bar included, so the area above the card, beside it and
+        // beside the address panel are all the same colour.
+        .drawBehind {
+            if (recede > 0f) {
+                drawRect(Nebelwald.base(chromeIsDark), alpha = recede)
+                drawRect(Color.Black, alpha = recededBackdropScrim(chromeIsDark) * recede)
+            }
+        }
 
     Surface(
         modifier = modifier
@@ -2151,7 +2172,8 @@ private fun BrowserPageScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .onSizeChanged { paneWidth = it.width }
-                    .clipToBounds(),
+                    // The receded card runs on below the pane.
+                    .then(if (recede > 0f) Modifier else Modifier.clipToBounds()),
             ) {
                 // While the address is edited the page steps back: a dimmed
                 // card with round corners, the app's own background behind it.
@@ -2171,9 +2193,20 @@ private fun BrowserPageScreen(
                                 }
                                 translationY = 6.dp.toPx() * recede
                             }
-                            shape = RoundedCornerShape(40.dp * recede)
-                            clip = recede > 0f
-                        },
+                        }
+                        // The page ends where the bar begins; while it stands
+                        // back its plate runs on below it, behind the address
+                        // panel and off the screen, so the card never shows a
+                        // bottom edge.
+                        .drawBehind {
+                            if (recede > 0f) {
+                                val plate = Rect(0f, size.height - 1f, size.width, size.height * 2f)
+                                drawRect(livePageColor(), plate.topLeft, plate.size)
+                                drawRect(Color.Black.copy(alpha = RecededCardDim * recede), plate.topLeft, plate.size)
+                            }
+                        }
+                        // Round corners at the top only.
+                        .clip(RoundedCornerShape(topStart = 40.dp * recede, topEnd = 40.dp * recede)),
                 ) {
                     PageStack(
                         pages = pages,
@@ -2247,6 +2280,18 @@ private fun BrowserPageScreen(
                             },
                         )
                     }
+
+                    // The card itself dims as it steps back; the backdrop
+                    // around it has its own, deeper shade.
+                    if (recede > 0f) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .drawBehind {
+                                    drawRect(Color.Black, alpha = RecededCardDim * recede)
+                                },
+                        )
+                    }
                 }
 
                 // The receded card takes no touches: a tap ends the edit, as
@@ -2254,8 +2299,6 @@ private fun BrowserPageScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = recede }
-                        .background(Color.Black.copy(alpha = 0.18f))
                         .then(
                             if (pageRecedes) {
                                 Modifier.pointerInput(Unit) {
@@ -2274,25 +2317,6 @@ private fun BrowserPageScreen(
                         ),
                 )
 
-                // The page's last stretch dissolves into the chrome's colour
-                // (iOS `PageBottomFade`), so the page does not stop on a hard
-                // line against the bar. Away with the chrome (a tucked-down bar
-                // leaves the page running to the screen's edge) and with the
-                // page as it becomes a card, as on iOS.
-                val pageFade by animateFloatAsState(
-                    targetValue = if (barVisible) 1f else 0f,
-                    animationSpec = tween(if (rememberReducedMotion()) 0 else 300),
-                    label = "pageBottomFade",
-                )
-                if (pageFade > 0f) {
-                    PageBottomFade(
-                        color = { chromeSurface },
-                        backdrop = if (glassScrolling.value) null else glassBackdrop,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .graphicsLayer { alpha = pageFade * chromeAlpha() },
-                    )
-                }
 
                 if (state.findVisible) {
                     ZenTheme(darkTheme = chromeIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
@@ -2404,11 +2428,41 @@ private fun BrowserPageScreen(
                 }
             }
 
-                Spacer(Modifier.height(reservedBottom))
+                // The bar's ground: solid, so the page ends above it, with a
+                // breath of the page's colours. Its top edge is where the
+                // sampler reads the page.
+                val glowRowsPx = with(LocalDensity.current) { 3.dp.roundToPx() }
+                Spacer(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(reservedBottom)
+                        .onGloballyPositioned {
+                            val b = it.boundsInWindow()
+                            glowSampler.setGround(b.left, b.top, b.right, glowRowsPx)
+                        }
+                        .barGround(barGlow, chromeIsDark),
+                )
             }
 
-            // The open menu owns the screen, as on iOS: the page behind it takes
+            // The open menu owns the screen, the page behind it takes
             // no touches, and a touch anywhere outside the bar closes the menu.
+            // The sheet's scrim dims the page only: the bars sit above it,
+            // untouched, as when the menu is closed.
+            val menuScrim by animateFloatAsState(
+                targetValue = if (state.menuExpanded) 1f else 0f,
+                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                label = "menuScrim",
+            )
+            if (menuScrim > 0f) {
+                // Over the page only: the bar's ground below stays as bright
+                // as its buttons, so the bars read untouched.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(bottom = reservedBottom)
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f * menuScrim)),
+                )
+            }
             if (state.menuExpanded) {
                 Box(
                     Modifier
@@ -2428,7 +2482,7 @@ private fun BrowserPageScreen(
             }
 
             AnimatedVisibility(
-                visible = barVisible,
+                visible = chromeShown,
                 enter = slideInVertically(initialOffsetY = { it }),
                 exit = slideOutVertically(targetOffsetY = { it }),
                 modifier = Modifier
@@ -2439,14 +2493,14 @@ private fun BrowserPageScreen(
                     .then(if (ridesKeyboard) Modifier.imePadding() else Modifier),
             ) {
                 ZenTheme(darkTheme = chromeIsDark, jumps = colorJumps, systemInk = session.isPrivate) {
-                    CompositionLocalProvider(
-                        LocalChromeGlass provides ChromeGlassLook(
-                            dark = chromeIsDark,
-                            pageColor = barColor,
-                            backdrop = if (glassScrolling.value) null else glassBackdrop,
-                        ),
-                    ) {
+                    CompositionLocalProvider(LocalBarGlow provides barGlow) {
                     MiniBrowserBar(
+                        searchHeld = session.holdsSearch,
+                        minimized = barMinimized,
+                        onExpand = {
+                            barHidden = false
+                            scroll.downRun = 0
+                        },
                         state = state,
                         viewModel = viewModel,
                         signedIn = signedIn,
@@ -2639,6 +2693,7 @@ private fun BrowserPageScreen(
                             }
                         },
                         barColor = barColor,
+                        onControlsTop = glowSampler::setControlsTop,
                     )
                     }
                 }
@@ -2850,13 +2905,11 @@ private fun PageStack(
         // The screen leaving ends the video's full screen with it.
         onDispose { PictureInPicture.fullscreenChanged(false) }
     }
-    // A blank page is the bare plate, in the app's paper: the same background
-    // the Settings sheet uses, not a darker version of it.
-    val surface = MaterialTheme.colorScheme.surface
     val pageCorners = RoundedCornerShape(28.dp)
 
-    // What waits past the last page: not a page yet, so it does not pretend to
-    // be one. A blank sheet grows up as the finger pulls it in.
+    // What waits past the last page: the tab switcher's fog, the same a new
+    // tab shows once it is there, so pulling one in is no colour change (iOS
+    // `newPagePeek`). It grows up as the finger pulls it in.
     if (offersNewPage) {
         Box(
             Modifier
@@ -2871,7 +2924,7 @@ private fun PageStack(
                     shape = pageCorners
                     clip = true
                 }
-                .background(surface),
+                .nebelwaldBackground(),
         )
     }
 
@@ -3129,24 +3182,22 @@ private fun BoxScope.PageKeyboardDone(
     onClick: () -> Unit,
 ) {
     val zen = LocalZenColors.current
-    Surface(
+    FilledTonalIconButton(
         onClick = onClick,
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = zen.lift,
+            contentColor = zen.ink,
+        ),
         modifier = Modifier
             .align(Alignment.BottomEnd)
             .padding(end = 20.dp, bottom = bottomInset)
             .size(44.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = zen.lift,
-        border = liftBorder(),
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = Icons.Outlined.Check,
-                contentDescription = stringResource(R.string.common_done),
-                tint = zen.ink,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Icon(
+            imageVector = Icons.Outlined.Check,
+            contentDescription = stringResource(R.string.common_done),
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
@@ -3494,7 +3545,7 @@ private fun MiniBrowserFindBar(
                 value = query,
                 onValueChange = onQueryChange,
                 singleLine = true,
-                textStyle = ZenType.rounded(15, FontWeight.Medium).copy(color = zen.ink),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = zen.ink),
                 cursorBrush = SolidColor(zen.ink),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onSearch = { onNext() }),
@@ -3504,7 +3555,7 @@ private fun MiniBrowserFindBar(
                         if (query.isEmpty()) {
                             Text(
                                 text = stringResource(R.string.browser_find_on_page),
-                                style = ZenType.rounded(15, FontWeight.Medium),
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = zen.ink.copy(alpha = 0.55f),
                             )
                         }
@@ -3515,7 +3566,7 @@ private fun MiniBrowserFindBar(
             if (progress != null) {
                 Text(
                     text = progress,
-                    style = ZenType.rounded(13, FontWeight.Medium),
+                    style = MaterialTheme.typography.labelMedium,
                     color = zen.ink.copy(alpha = 0.6f),
                 )
             }
@@ -3564,3 +3615,10 @@ internal fun shareUrl(context: Context, url: String, title: String) {
     }
     runCatching { context.startActivity(Intent.createChooser(intent, null)) }
 }
+
+/** How dark the page card goes while it stands back for the address. */
+private const val RecededCardDim = 0.42f
+
+/** The backdrop behind the receded card: a dark ground in either mode, so
+ *  the status bar's glyphs go light on it and the address panel stands off it. */
+private fun recededBackdropScrim(dark: Boolean) = if (dark) 0.55f else 0.62f

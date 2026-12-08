@@ -41,6 +41,9 @@ import de.kjell.zencompanion.sync.SendTabDevice
 import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceModel
 import de.kjell.zencompanion.ui.theme.ZenTheme
+import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.ZenListGroup
+import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.util.Haptics
 import de.kjell.zencompanion.util.PageTitle
 
@@ -84,6 +87,7 @@ fun SendToDeviceSheet(
         ZenSheet(
             onDismiss = onDismiss,
             skipPartiallyExpanded = true,
+            containerColor = LocalZenColors.current.grouped,
         ) {
             Column(
                 Modifier
@@ -133,6 +137,7 @@ fun SendToDeviceSheet(
                     SendToDeviceModel.Phase.SENT,
                     -> {
                         Column {
+                            ZenListGroup(Modifier.padding(horizontal = 16.dp)) {
                             state.devices.forEach { device ->
                                 DeviceRow(
                                     device = device,
@@ -141,6 +146,7 @@ fun SendToDeviceSheet(
                                     enabled = state.phase == SendToDeviceModel.Phase.LIST,
                                     onSelect = { model.send(device) },
                                 )
+                            }
                             }
                             val failure = state.errorText ?: state.errorRes?.let { stringResource(it) }
                             if (failure != null) {
@@ -167,28 +173,15 @@ private fun DeviceRow(
     enabled: Boolean,
     onSelect: () -> Unit,
 ) {
-    ListItem(
-        headlineContent = {
-            Text(
-                text = device.name,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        leadingContent = {
-            Icon(
-                imageVector = deviceIcon(device.type),
-                contentDescription = null,
-            )
-        },
+    ZenListItem(
+        headline = device.name,
+        singleLine = true,
+        onClick = onSelect,
+        enabled = enabled,
+        leadingContent = { Icon(imageVector = deviceIcon(device.type), contentDescription = null) },
         trailingContent = when {
             sending -> {
-                {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                    )
-                }
+                { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
             }
             sent -> {
                 {
@@ -201,7 +194,6 @@ private fun DeviceRow(
             }
             else -> null
         },
-        modifier = Modifier.clickable(enabled = enabled, onClick = onSelect),
     )
 }
 

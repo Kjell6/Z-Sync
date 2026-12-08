@@ -32,6 +32,10 @@ struct BrowserDownloadsView: View {
     var body: some View {
         NavigationStack {
             content
+                // The settings sheet's ground, not the system's grey, empty
+                // or not.
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Palette.groupedBackground(scheme).ignoresSafeArea())
                 .navigationTitle(Text("browser.downloads.title"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -90,6 +94,7 @@ struct BrowserDownloadsView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
         }
     }
 

@@ -38,7 +38,6 @@ struct ZeroSpacesHelp: View {
 
                 if reloading {
                     ProgressView()
-                        .tint(Palette.coral(scheme))
                         .padding(.top, 4)
                 } else {
                     Button(action: onRetry) {
@@ -70,10 +69,10 @@ struct SyncSetupHint: View {
                 HStack(spacing: 12) {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Palette.coral(scheme))
+                        .foregroundStyle(Palette.accent(scheme))
                         .frame(width: 34, height: 34)
                         .background(
-                            Palette.coral(scheme).opacity(scheme == .dark ? 0.22 : 0.12),
+                            Palette.accent(scheme).opacity(scheme == .dark ? 0.22 : 0.12),
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                         )
 
@@ -186,7 +185,7 @@ struct SyncSetupSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("common.done") { dismiss() }
                         .zenFont(16, weight: .semibold, design: .rounded)
-                        .foregroundStyle(Palette.coral(scheme))
+                        .foregroundStyle(Palette.accent(scheme))
                 }
             }
         }
@@ -196,9 +195,9 @@ struct SyncSetupSheet: View {
         HStack(alignment: .top, spacing: 12) {
             Text(verbatim: "\(number)")
                 .zenFont(14, weight: .semibold, design: .rounded)
-                .foregroundStyle(Palette.onCoral(scheme))
+                .foregroundStyle(Palette.onAccent(scheme))
                 .frame(width: 26, height: 26)
-                .background(Palette.coral(scheme), in: Circle())
+                .background(Palette.accent(scheme), in: Circle())
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)

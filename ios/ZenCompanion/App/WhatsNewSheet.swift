@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The What's New sheet: one short, scrollable release note, centred like the
-/// onboarding, with the app's coral as the only accent. One hero image, then a short row of feature pills that wraps onto as many lines as the text size needs,
+/// onboarding, with the app's accent (`Palette.accent`) as the only accent. One hero image, then a short row of feature pills that wraps onto as many lines as the text size needs,
 /// so the content scrolls rather than clipping. The Done button is pinned
 /// below the scroll area; there is no close button, so Done or a swipe down
 /// dismisses the sheet.
@@ -30,9 +30,9 @@ struct WhatsNewSheet: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 4)
                 .padding(.bottom, 20)
-                .background(Palette.sheet(scheme))
+                .background(Palette.groupedBackground(scheme))
         }
-        .background(Palette.sheet(scheme).ignoresSafeArea())
+        .background(Palette.groupedBackground(scheme).ignoresSafeArea())
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         // Swiping down is a valid dismissal; the caller already marks the

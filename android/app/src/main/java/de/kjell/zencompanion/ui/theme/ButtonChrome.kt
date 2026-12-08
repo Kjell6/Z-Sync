@@ -49,83 +49,54 @@ private const val EssentialRimAlpha = 0.07f
 
 /** Rim color shared by `liftRim` and `LiftCard`. */
 @Composable
-internal fun liftRimColor(): Color {
-    val zen = LocalZenColors.current
-    return (if (zen.isDark) Color.White else Color.Black).copy(alpha = LiftRimAlpha)
-}
-
-/** The shared rim as a `BorderStroke`, for `Card`/`Surface` call sites. */
-@Composable
-internal fun liftBorder(): BorderStroke = BorderStroke(LiftRimWidth, liftRimColor())
+internal fun liftRimColor(): Color = Color.Transparent
 
 /**
- * The essentials' lighter hairline (iOS `essentialRimOpacity`, 7%): flat tiles
- * in a dense grid, where the full card rim would read as a grid of outlines.
+ * Material 3 tonal surfaces carry no outline: kept as an empty stroke so the
+ * `Card`/`Surface` call sites that still pass it draw nothing.
  */
+@Composable
+internal fun liftBorder(): BorderStroke = BorderStroke(0.dp, Color.Transparent)
+
+/** No rim on essentials tiles either: their tonal fill is the edge. */
 @Composable
 internal fun essentialRimBorder(isDark: Boolean = LocalZenColors.current.isDark): BorderStroke =
-    BorderStroke(
-        LiftRimWidth,
-        (if (isDark) Color.White else Color.Black).copy(alpha = EssentialRimAlpha),
-    )
+    BorderStroke(0.dp, Color.Transparent)
 
-/** Flat hairline, just above the lift fill. */
+/** No-op: tonal surfaces have no hairline. */
 @Composable
-internal fun Modifier.liftRim(shape: Shape): Modifier =
-    border(width = LiftRimWidth, color = liftRimColor(), shape = shape)
+internal fun Modifier.liftRim(shape: Shape): Modifier = this
 
 /**
- * The one card look: lift fill plus the hairline rim on the shared 16dp
- * corner. Use for every tappable card so buttons read the same.
+ * A tonal tile: Material's surfaceContainerHigh on the given corner.
  */
 @Composable
-internal fun Modifier.liftCard(shape: Shape = RoundedCornerShape(16.dp)): Modifier {
-    val zen = LocalZenColors.current
-    return this
+internal fun Modifier.liftCard(shape: Shape = RoundedCornerShape(16.dp)): Modifier =
+    this
         .clip(shape)
-        .background(zen.lift, shape)
-        .liftRim(shape)
-}
+        .background(MaterialTheme.colorScheme.secondaryContainer, shape)
 
-/** Card-shaped version of [liftCard] for the sheet surfaces. */
+/** A native filled card on surfaceContainerHigh. */
 @Composable
 internal fun LiftCard(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(16.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val zen = LocalZenColors.current
     Card(
         modifier = modifier,
         shape = shape,
-        colors = CardDefaults.cardColors(containerColor = zen.lift),
-        border = liftBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
         content = content,
     )
 }
 
 /**
- * Shrinks and dims while the finger is down. Pass the same source to the clickable.
+ * Formerly a hand-made shrink-and-dim. Material components carry their own
+ * press state (ripple, shape morph), so this is a no-op.
  */
 @Composable
-internal fun Modifier.pressFeedback(source: MutableInteractionSource): Modifier {
-    val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = tween(durationMillis = 80),
-        label = "pressScale",
-    )
-    val alpha by animateFloatAsState(
-        targetValue = if (pressed) 0.58f else 1f,
-        animationSpec = tween(durationMillis = 80),
-        label = "pressAlpha",
-    )
-    return this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-        this.alpha = alpha
-    }
-}
+internal fun Modifier.pressFeedback(source: MutableInteractionSource): Modifier = this
 
 /** How far a tile tightens its corners while pressed. */
 private const val PressedCornerScale = 0.5f
@@ -143,24 +114,7 @@ private const val RowPressedScale = 0.98f
  * ripple runs. With Reduce Motion on it snaps instead.
  */
 @Composable
-internal fun Modifier.rowPressFeedback(source: MutableInteractionSource): Modifier {
-    val pressed by source.collectIsPressedAsState()
-    val reduced = rememberReducedMotion()
-    val spec: AnimationSpec<Float> = if (reduced) {
-        snap()
-    } else {
-        MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    }
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) RowPressedScale else 1f,
-        animationSpec = spec,
-        label = "rowPressScale",
-    )
-    return this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-    }
-}
+internal fun Modifier.rowPressFeedback(source: MutableInteractionSource): Modifier = this
 
 /**
  * Everything a press-morphing lift tile needs: the shape to render this frame

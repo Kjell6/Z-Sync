@@ -192,24 +192,58 @@ enum BookmarksSaving {
     static func move(url: String, title: String, from: BookmarkDestination, to: BookmarkDestination) async throws {
         guard from != to else { return }
         rememberDestination(to)
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         if from.source == to.source {
-            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
             switch to.source {
             case .local:
                 guard let item = LocalBookmarksStore.shared.bookmark(forURL: trimmed) else { return }
                 try LocalBookmarksStore.shared.move(id: item.id, toParent: to.folderId)
             case .zen:
-                let tree = try await zenTree()
-                guard let id = bookmarkID(in: tree, url: trimmed) else { throw BookmarksSyncError.notFound }
-                let parent = tree.location(of: id)?.parent
-                try await BookmarksSyncService.move(id: id, parentid: to.zenParentID, from: parent)
+                var tree = try await zenTree()
+                var node = bookmarkNode(in: tree, url: trimmed)
+                if node == nil, isPendingZenSave(trimmed) {
+                    // A save whose post-write refresh failed left the cache
+                    // without the page: read the collection once before
+                    // calling it gone. A failed read throws rather than
+                    // reporting the bookmark as missing.
+                    tree = try await BookmarksSyncService.fetchTree()
+                    node = bookmarkNode(in: tree, url: trimmed)
+                }
+                guard let node else { throw BookmarksSyncError.notFound }
+                let parent = tree.location(of: node.id)?.parent
+                try await BookmarksSyncService.move(id: node.id, parentid: to.zenParentID, from: parent)
                 if !runsInShareExtension { await refreshZenCache(pending: nil) }
             }
             notifyChanged()
             return
         }
-        _ = try await save(url: url, title: title, to: to)
+        let result = try await save(url: url, title: title, to: to)
+        if result == .alreadySaved {
+            // The destination already held the page, so `save` wrote nothing.
+            // Move that copy into the chosen folder first: removing the
+            // origin would otherwise leave the page somewhere else entirely.
+            try await moveExistingCopy(trimmed, to: to)
+        }
         _ = try await remove(url: url, from: from.source)
+    }
+
+    /// A move whose destination already had the page: puts that existing
+    /// record in the destination folder. A no-op when it is already there.
+    private static func moveExistingCopy(_ url: String, to destination: BookmarkDestination) async throws {
+        switch destination.source {
+        case .local:
+            guard let item = LocalBookmarksStore.shared.bookmark(forURL: url),
+                  item.parentId != destination.folderId else { return }
+            try LocalBookmarksStore.shared.move(id: item.id, toParent: destination.folderId)
+            notifyChanged()
+        case .zen:
+            let tree = try await zenTree()
+            guard let node = bookmarkNode(in: tree, url: url) else { return }
+            let parent = tree.location(of: node.id)?.parent
+            try await BookmarksSyncService.move(id: node.id, parentid: destination.zenParentID, from: parent)
+            if !runsInShareExtension { await refreshZenCache(pending: nil) }
+            notifyChanged()
+        }
     }
 
     /// The cached Zen tree, or a fresh read when nothing is cached.
@@ -374,8 +408,11 @@ enum BookmarksSaving {
             } else {
                 tree = try await BookmarksSyncService.fetchTree()
             }
-            if let id = bookmarkID(in: tree, url: trimmed) {
-                return try await deleteZenBookmark(id: id, url: trimmed)
+            if let node = bookmarkNode(in: tree, url: trimmed) {
+                // The record's own address goes into the guard: a saved
+                // `…/page` must still match a lookup for `…/page/`, and a
+                // later server-side rename must still read as changed.
+                return try await deleteZenBookmark(id: node.id, url: node.url ?? trimmed)
             }
             // A write whose post-write refresh failed left the cache without
             // the address; read the collection once before saying it is gone.
@@ -383,8 +420,8 @@ enum BookmarksSaving {
             // caller shows the error rather than claiming no bookmark.
             guard isPendingZenSave(trimmed) || tree.isEmpty else { return false }
             let fresh = try await BookmarksSyncService.fetchTree()
-            guard let id = bookmarkID(in: fresh, url: trimmed) else { return false }
-            return try await deleteZenBookmark(id: id, url: trimmed)
+            guard let node = bookmarkNode(in: fresh, url: trimmed) else { return false }
+            return try await deleteZenBookmark(id: node.id, url: node.url ?? trimmed)
         }
     }
 
@@ -428,10 +465,10 @@ enum BookmarksSaving {
     }
 
     /// The first bookmark node for `url`, its children included.
-    private static func bookmarkID(in nodes: [BookmarkNode], url: String) -> String? {
+    private static func bookmarkNode(in nodes: [BookmarkNode], url: String) -> BookmarkNode? {
         for node in nodes {
-            if node.kind == .bookmark, BookmarkURL.same(node.url, url) { return node.id }
-            if let found = bookmarkID(in: node.children, url: url) { return found }
+            if node.kind == .bookmark, BookmarkURL.same(node.url, url) { return node }
+            if let found = bookmarkNode(in: node.children, url: url) { return found }
         }
         return nil
     }
@@ -450,8 +487,8 @@ enum BookmarksSaving {
             // page is not bookmarked here any more.
             if isPendingZenRemoval(trimmed) { return nil }
             if let tree = BookmarksSyncService.cachedTree(),
-               let id = bookmarkID(in: tree, url: trimmed) {
-                return BookmarkDestination(source: .zen, folderId: tree.location(of: id)?.parent)
+               let node = bookmarkNode(in: tree, url: trimmed) {
+                return BookmarkDestination(source: .zen, folderId: tree.location(of: node.id)?.parent)
             }
             return isPendingZenSave(trimmed) ? BookmarkDestination(source: .zen) : nil
         }

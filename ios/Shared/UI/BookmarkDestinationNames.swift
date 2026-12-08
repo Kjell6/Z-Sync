@@ -46,7 +46,11 @@ enum BookmarkDestinationNames {
     }
 
     static func folderName(_ node: BookmarkNode) -> String {
-        node.title.isEmpty ? String(localized: "bookmarks.untitled_folder") : node.title
+        // A record may keep a title that is only spaces or newlines: the
+        // picker must still show a name. The stored title is left as it is.
+        node.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? String(localized: "bookmarks.untitled_folder")
+            : node.title
     }
 
     /// The pill's text: the source at its root, its folder otherwise. The

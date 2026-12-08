@@ -524,9 +524,13 @@ object ZenBookmarksWriter {
 
     /**
      * Rule 10: moves a kept bookmark, separator or folder into a kept folder
-     * at [index] (null is the end). [from] is the parent the caller saw when
-     * it planned the move, so a retry still clears it. A move that changes
-     * nothing is [BookmarkWritePlan.Saved].
+     * at [index] (null is the end). [index] is a position in the
+     * destination's **visible** children — the ids its `children` lists, then
+     * the kept children that only name it through `parentid` — so a reorder of
+     * a folder whose stored `children` is partial still lands where the page
+     * shows it. [from] is the parent the caller saw when it planned the move,
+     * so a retry still clears it. A move that changes nothing is
+     * [BookmarkWritePlan.Saved].
      */
     fun planMove(
         collection: List<JSONObject>,
@@ -554,9 +558,7 @@ object ZenBookmarksWriter {
                 .put("parentName", parentName(destination))
         }
 
-        val sources = listOfNotNull(target.parentId, from)
-            .filter { it != parentId }
-            .distinct()
+        val sources = sourceIds(id, target, from, parentId, byId)
         for (sourceId in sources) {
             val source = byId[sourceId] ?: continue
             if (source.kind != BookmarkNodeKind.FOLDER || id !in source.children) continue
@@ -565,9 +567,7 @@ object ZenBookmarksWriter {
         }
 
         val current = destination.children
-        val children = current.filter { it != id }.toMutableList()
-        val position = (index ?: children.size).coerceIn(0, children.size)
-        children.add(position, id)
+        val children = movedChildren(id, destination, index, byId)
         if (children != current) {
             writes += JSONObject(destination.cleartext.toString()).put("children", stringArray(children))
         }
@@ -575,18 +575,101 @@ object ZenBookmarksWriter {
         return if (writes.isEmpty()) BookmarkWritePlan.Saved else BookmarkWritePlan.Post(writes)
     }
 
+    /**
+     * The folders a move clears [id] from, in POST order: the target's current
+     * parent, the caller's [from], then every other kept folder whose
+     * `children` still lists the id, in ascending id order — each at most once
+     * and never the destination. The extra folders are what a retry needs: the
+     * first POST may have targeted a folder the caller's [from] never named (it
+     * only saw the displayed parent), and the fresh read still lists the id
+     * there, so the retry repairs that folder instead of reporting the move
+     * done (SPEC §7.6 rule 10).
+     */
+    private fun sourceIds(
+        id: String,
+        target: ZenBookmarkRecord,
+        from: String?,
+        destinationId: String,
+        byId: Map<String, ZenBookmarkRecord>,
+    ): List<String> {
+        val sources = mutableListOf<String>()
+        for (candidate in listOfNotNull(target.parentId, from)) {
+            if (candidate != destinationId && candidate !in sources) sources += candidate
+        }
+        val listing = byId.values
+            .filter { it.kind == BookmarkNodeKind.FOLDER && id in it.children }
+            .map { it.id }
+            .sorted()
+        for (candidate in listing) {
+            if (candidate != destinationId && candidate !in sources) sources += candidate
+        }
+        return sources
+    }
+
+    /**
+     * [destination]'s `children` with [id] at visible position [index]: the
+     * visible order is the kept ids the array lists, then the kept children
+     * that only name the folder through `parentid` (by `dateAdded` then id —
+     * the tree's own order). Writing that order is what pins the position for
+     * the unlisted children too; a folder whose array already lists them
+     * yields exactly the old insert-at-[index] result. Ids the array holds that
+     * are not visible (no kept record, or a reserved root) keep their entry
+     * after the visible ones, so a move never drops an edge it cannot place.
+     */
+    private fun movedChildren(
+        id: String,
+        destination: ZenBookmarkRecord,
+        index: Int?,
+        byId: Map<String, ZenBookmarkRecord>,
+    ): List<String> {
+        val children = visibleChildIds(destination, byId).filter { it != id }.toMutableList()
+        val position = (index ?: children.size).coerceIn(0, children.size)
+        children.add(position, id)
+        val placed = children.toSet()
+        return children + destination.children.filter { it !in placed && it != id }
+    }
+
+    /**
+     * One folder's children in the order the page shows them (SPEC §7.6 tree
+     * rule 1): the kept ids its `children` lists, then the kept records whose
+     * `parentId` names it, each id once. Reserved ids are never child edges.
+     */
+    private fun visibleChildIds(
+        folder: ZenBookmarkRecord,
+        byId: Map<String, ZenBookmarkRecord>,
+    ): List<String> {
+        val ids = mutableListOf<String>()
+        val listed = mutableSetOf<String>()
+        for (childId in folder.children) {
+            if (childId in ZEN_BOOKMARK_ROOT_IDS) continue
+            if (childId !in byId) continue
+            if (listed.add(childId)) ids += childId
+        }
+        val unlisted = byId.values
+            .filter { it.parentId == folder.id && it.id !in ZEN_BOOKMARK_ROOT_IDS && it.id !in listed }
+            .sortedWith(compareBy({ it.dateAdded ?: 0L }, { it.id }))
+            .map { it.id }
+        return ids + unlisted
+    }
+
     /** The `parentName` a child of [folder] carries: a root's id, otherwise its title (rule 9). */
     private fun parentName(folder: ZenBookmarkRecord): String =
         if (folder.id in ZEN_BOOKMARK_ROOT_IDS) folder.id else folder.title
 
-    /** Every id reachable from [id] through kept folders' children, each visited once. */
+    /**
+     * Every id reachable from [id] through both kinds of child edge in the
+     * fresh read, each visited once. A partial remote move can leave a folder's
+     * `parentId` naming its parent while that parent's `children` omits it
+     * (SPEC §7.6 tree rule 1 shows such a child anyway), and that edge alone
+     * makes the folder a descendant, so the check traverses both.
+     */
     private fun descendantIds(id: String, byId: Map<String, ZenBookmarkRecord>): Set<String> {
         val result = mutableSetOf<String>()
         val pending = ArrayDeque(listOf(id))
         while (pending.isNotEmpty()) {
             val folder = byId[pending.removeLast()] ?: continue
             if (folder.kind != BookmarkNodeKind.FOLDER) continue
-            for (child in folder.children) if (result.add(child)) pending.addLast(child)
+            for (child in visibleChildIds(folder, byId)) if (result.add(child)) pending.addLast(child)
         }
         return result
     }

@@ -85,7 +85,12 @@ struct ShareSheetView: View {
                 if model.bookmarkSaved {
                     status(
                         title: String(localized: model.bookmarkAlreadySaved ? "bookmark.already" : "bookmark.saved"),
-                        detail: model.savedBookmarkDestinationName,
+                        // An existing bookmark may sit in another folder: the
+                        // requested destination would be a lie, so the title
+                        // stands in for it.
+                        detail: model.bookmarkAlreadySaved
+                            ? model.headlineTitle
+                            : model.savedBookmarkDestinationName,
                         systemImage: "checkmark",
                         action: nil,
                         run: {}

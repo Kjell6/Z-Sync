@@ -325,6 +325,12 @@ final class ShareModel {
     private let preferredSaveKind: SaveKind
     @ObservationIgnored private var hasChosenSaveKind = false
     @ObservationIgnored private var resolveTask: Task<Void, Never>?
+    /// A spaces request that failed while the bookmark picker was up: the
+    /// Pin view shows it when the picker is left.
+    @ObservationIgnored private var deferredSpacesError: String?
+    /// Bumped by every opening of the bookmark picker: only the newest one
+    /// may publish a Zen folder list.
+    @ObservationIgnored private var bookmarkPickingGeneration = 0
 
     init(
         session: ShareSessioning,
@@ -423,13 +429,11 @@ final class ShareModel {
             guard !fresh.spaces.isEmpty else {
                 // Nothing cached and nothing synced: say so instead of
                 // spinning forever.
-                if spaces.isEmpty {
-                    error = session.noSpacesErrorText()
-                    phase = .failed
-                }
+                if spaces.isEmpty { noteSpacesUnavailable(session.noSpacesErrorText(), as: .failed) }
                 return
             }
             spaces = fresh.spaces
+            deferredSpacesError = nil
             applyCapability(fresh.normalTabsCapability)
             if !fresh.spaces.contains(where: { $0.id == destination.spaceId }) {
                 destination = lastDestination(fallback: fresh.spaces)
@@ -447,10 +451,25 @@ final class ShareModel {
             }
         } catch {
             if spaces.isEmpty {
-                self.error = session.errorText(error)
-                phase = session.isSignedIn() ? .failed : .signedOut
+                noteSpacesUnavailable(
+                    session.errorText(error),
+                    as: session.isSignedIn() ? .failed : .signedOut
+                )
             }
         }
+    }
+
+    /// The spaces request failed or came back empty. The Pin view says why,
+    /// but the bookmark picker keeps its own save state: the extension can
+    /// restore Bookmark mode while this request is still running, and
+    /// replacing `.bookmarkSaving` or the confirmation would re-enable Save.
+    private func noteSpacesUnavailable(_ message: String, as unavailable: Phase) {
+        guard !isPickingBookmark else {
+            deferredSpacesError = message
+            return
+        }
+        error = message
+        phase = unavailable
     }
 
     func save() async {
@@ -497,16 +516,44 @@ final class ShareModel {
         var trees: [BookmarksSource: [BookmarkNode]] = [:]
         for source in bookmarkSources { trees[source] = session.bookmarkTree(for: source) }
         bookmarkTrees = trees
-        bookmarkDestination = session.defaultBookmarkDestination()
+        // Coming back to the picker in the same share keeps the place chosen
+        // a moment ago; a new draft, or a place that is gone, starts at the
+        // remembered default.
+        if let previous = bookmarkDestination, Self.isAvailable(previous, in: trees) {
+            bookmarkDestination = previous
+        } else {
+            bookmarkDestination = session.defaultBookmarkDestination()
+        }
         bookmarkTitle = headlineTitle
         bookmarkTitleSeed = bookmarkTitle
         isPickingBookmark = true
+        bookmarkPickingGeneration += 1
+        let generation = bookmarkPickingGeneration
         if bookmarkSources.contains(.zen) {
             Task { [weak self] in
                 guard let self, let fresh = await self.session.refreshZenBookmarks() else { return }
+                // Only the newest opening publishes its folder list: a slower
+                // older refresh must not bring back a deleted folder.
+                guard generation == self.bookmarkPickingGeneration else { return }
                 self.bookmarkTrees[.zen] = fresh
+                // A selected Zen folder that the refresh no longer has needs
+                // a new choice; a still-valid one stays.
+                if let selected = self.bookmarkDestination, selected.source == .zen,
+                   !Self.isAvailable(selected, in: [.zen: fresh]) {
+                    self.bookmarkDestination = nil
+                }
             }
         }
+    }
+
+    /// Whether `destination` still names a place that exists in `trees`.
+    private static func isAvailable(
+        _ destination: BookmarkDestination,
+        in trees: [BookmarksSource: [BookmarkNode]]
+    ) -> Bool {
+        guard let tree = trees[destination.source] else { return false }
+        guard let folderId = destination.folderId else { return true }
+        return tree.contains { $0.node(withID: folderId)?.kind == .folder }
     }
 
     /// The last share went to the bookmarks: this one opens there too, once
@@ -529,6 +576,13 @@ final class ShareModel {
         guard phase != .bookmarkSaving else { return }
         isPickingBookmark = false
         if phase == .failed, !spaces.isEmpty { phase = .pick }
+        // A spaces request that failed while the picker was up now has the
+        // Pin view to report itself to.
+        if spaces.isEmpty, let message = deferredSpacesError {
+            deferredSpacesError = nil
+            error = message
+            phase = session.isSignedIn() ? .failed : .signedOut
+        }
     }
 
     func selectBookmarkDestination(_ destination: BookmarkDestination) {

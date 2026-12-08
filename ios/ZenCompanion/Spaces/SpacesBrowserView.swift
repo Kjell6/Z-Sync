@@ -96,9 +96,11 @@ struct SpacesBrowserView: View {
     @State private var swipe = SpaceSwipeState()
     /// One model per bookmarks page: Custom and Zen. The pager shows the
     /// sources that are on; the sheet used when there is no pager shows the
-    /// first of them.
+    /// source picked in the sheet, or the first of them.
     @State private var customBookmarks = BookmarksModel(source: .local)
     @State private var zenBookmarks = BookmarksModel(source: .zen)
+    /// The source the standalone bookmark sheet shows while both are on.
+    @State private var sheetBookmarkSource: BookmarksSource?
 
     private func bookmarksModel(for source: BookmarksSource) -> BookmarksModel {
         source == .local ? customBookmarks : zenBookmarks
@@ -609,14 +611,36 @@ struct SpacesBrowserView: View {
             case .bookmarks:
                 // Signed out or without spaces there is no pager to hold the
                 // page, so the drawer row opens it here. The page keeps its
-                // own title and Done.
-                BookmarksPageView(
-                    model: bookmarksModel(for: model.bookmarkSources.first ?? .local),
-                    scheme: scheme,
-                    onOpen: { openBookmark($0) },
-                    onClose: { activeSheet = nil },
-                    drawsBackground: true
-                )
+                // own title and Done. Both sources are on: the sheet lets the
+                // reader choose, since there is no pager to swipe.
+                let sources = model.bookmarkSources
+                let sheetSource = sheetBookmarkSource.flatMap { sources.contains($0) ? $0 : nil }
+                    ?? sources.first ?? .local
+                VStack(spacing: 0) {
+                    if sources.count > 1 {
+                        Picker(String(localized: "bookmarks.destination"), selection: Binding(
+                            get: { sheetSource },
+                            set: { sheetBookmarkSource = $0 }
+                        )) {
+                            ForEach(sources, id: \.self) { source in
+                                Text(BookmarkDestinationNames.shortTitle(source)).tag(source)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, BookmarksPageView.sideMargin + 8)
+                        .padding(.top, 10)
+                    }
+                    BookmarksPageView(
+                        model: bookmarksModel(for: sheetSource),
+                        scheme: scheme,
+                        onOpen: { openBookmark($0) },
+                        onClose: { activeSheet = nil },
+                        drawsBackground: true
+                    )
+                    // Each source's page keeps its own open folders: a new
+                    // identity per source, as the pager gives its pages.
+                    .id(sheetSource)
+                }
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }

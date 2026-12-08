@@ -100,6 +100,21 @@ object BookmarksSaving {
         }
     }
 
+    /** The title [source] holds [url] under, if it does. Zen answers from the last fetched tree. */
+    fun savedTitle(context: Context, url: String, source: BookmarksSource): String? {
+        val key = url.trim()
+        return when (source) {
+            BookmarksSource.LOCAL -> {
+                LocalBookmarks.start(context)
+                LocalBookmarks.bookmarkForUrl(key)?.title
+            }
+            BookmarksSource.ZEN -> {
+                val tree = BookmarksSyncService.cachedTree(context).orEmpty()
+                findBookmarkNode(tree, key)?.title
+            }
+        }
+    }
+
     /** Every effective source that holds [url]. */
     fun sourcesHolding(context: Context, url: String): List<BookmarksSource> =
         effectiveSources(context).filter { destination(context, url, it) != null }
@@ -207,8 +222,50 @@ object BookmarksSaving {
             notifyChanged()
             return
         }
-        save(context, url, title, to)
+        val result = save(context, url, title, to)
+        if (result == BookmarkSaveResult.ALREADY_SAVED) {
+            // The destination source already held the page, perhaps in another
+            // folder: put that copy where the user asked before dropping the
+            // origin, or the move would report success and place nothing.
+            moveExistingToFolder(context, url, to)
+        }
         remove(context, url, from.source)
+    }
+
+    /**
+     * Moves the copy [to]'s source already holds into [to]'s folder. A copy
+     * that is not there is left alone; a copy already in the folder needs no
+     * write. Throws like [move] when the write is refused, and when the copy
+     * the save just saw cannot be found or placed: the caller must not drop
+     * the origin for a move that placed nothing.
+     */
+    private suspend fun moveExistingToFolder(context: Context, url: String, to: BookmarkDestination) {
+        val key = url.trim()
+        val moved = withContext(Dispatchers.IO) {
+            when (to.source) {
+                BookmarksSource.LOCAL -> {
+                    LocalBookmarks.start(context)
+                    val item = LocalBookmarks.bookmarkForUrl(key) ?: return@withContext false
+                    if (item.parentId == to.folderId) return@withContext false
+                    if (!LocalBookmarks.move(item.id, to.folderId)) throw SyncError.TargetMissing
+                    true
+                }
+                BookmarksSource.ZEN -> {
+                    // The save reported ALREADY_SAVED from a fresh read, so the
+                    // copy may be newer than the cached tree: resolve it from
+                    // the server, never from the cache, or a stale cache would
+                    // no-op (or move the wrong folder) and the origin would
+                    // still be deleted.
+                    val tree = BookmarksSyncService.fetchTree(context)
+                    val node = findBookmarkNode(tree, key) ?: throw SyncError.TargetMissing
+                    val from = zenParentOf(tree, node.id)
+                    if (from == to.zenParentId) return@withContext false
+                    BookmarksSyncService.move(context, node.id, to.zenParentId, from = from)
+                    true
+                }
+            }
+        }
+        if (moved) notifyChanged()
     }
 
     /**
@@ -242,11 +299,13 @@ object BookmarksSaving {
                 // The id came from a possibly stale cache: the fresh read must
                 // still carry this URL, or another device re-pointed it. A
                 // record that now holds another URL was not removed, and the
-                // caller must not report a removal for it.
+                // caller must not report a removal for it. The comparison stays
+                // exact, so it names the URL the matched record actually has
+                // (the browser's spelling may differ only by a trailing slash).
                 return@withContext BookmarksSyncService.delete(
                     context,
                     node.id,
-                    expectedBmkUri = url,
+                    expectedBmkUri = node.url ?: url,
                 ) == BookmarkDeleteResult.DELETED
             }
             LocalBookmarks.start(context)

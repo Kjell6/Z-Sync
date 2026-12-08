@@ -700,11 +700,16 @@ struct SpaceBackgroundBlend {
         let aIsDark = fieldGrey(a, b, at: 0) < threshold
         let bIsDark = fieldGrey(a, b, at: 1) < threshold
         guard aIsDark != bIsDark else { return 0.5 }
+        // `low` stays on `a`'s side of the crossing and `high` on `b`'s,
+        // whichever way the field darkens. Asking only for "darker than half"
+        // searches for a dark-to-light crossing, so a light-to-dark pair (the
+        // bookmarks page melting into a dark first space) put the crossing next
+        // to 0 and flipped the ink almost the moment the finger moved.
         var low = 0.0
         var high = 1.0
         for _ in 0..<24 {
             let mid = (low + high) / 2
-            if fieldGrey(a, b, at: mid) < threshold {
+            if (fieldGrey(a, b, at: mid) < threshold) == aIsDark {
                 low = mid
             } else {
                 high = mid

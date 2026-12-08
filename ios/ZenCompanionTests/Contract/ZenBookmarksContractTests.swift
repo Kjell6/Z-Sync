@@ -845,6 +845,7 @@ final class BookmarkCachePublicationTests: XCTestCase {
     private var previousSecureStore: AccountSecureStore!
     private var previousFileStore: AccountFileStore!
     private var previousZenEnabled: Any?
+    private var previousCustomEnabled: Any?
     private var cacheDirectory: URL!
 
     override func setUp() {
@@ -859,6 +860,12 @@ final class BookmarkCachePublicationTests: XCTestCase {
         BookmarksSyncService.cacheURLOverride = cacheDirectory.appendingPathComponent("cache.json")
         BookmarksSyncService.clearCache()
         previousZenEnabled = AppGroup.defaults.object(forKey: BookmarksSaving.zenEnabledKey)
+        // These tests assert Zen's own state through `isBookmarked`, which
+        // also answers for Custom: a Custom copy of the same address (left in
+        // the shared App Group by the app) would decide the answer instead.
+        // Custom is off for the suite and its stored preference restored after.
+        previousCustomEnabled = AppGroup.defaults.object(forKey: BookmarksSaving.customEnabledKey)
+        AppGroup.defaults.set(false, forKey: BookmarksSaving.customEnabledKey)
         BookmarksSaving.forgetPendingZenWrites()
         BookmarksSaving.refreshTreeOverride = nil
     }
@@ -874,6 +881,11 @@ final class BookmarkCachePublicationTests: XCTestCase {
             AppGroup.defaults.set(previousZenEnabled, forKey: BookmarksSaving.zenEnabledKey)
         } else {
             AppGroup.defaults.removeObject(forKey: BookmarksSaving.zenEnabledKey)
+        }
+        if let previousCustomEnabled {
+            AppGroup.defaults.set(previousCustomEnabled, forKey: BookmarksSaving.customEnabledKey)
+        } else {
+            AppGroup.defaults.removeObject(forKey: BookmarksSaving.customEnabledKey)
         }
         AccountStore.secureStore = previousSecureStore
         AccountStore.fileStore = previousFileStore

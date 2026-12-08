@@ -1499,15 +1499,38 @@ final class MiniBrowserModel {
               let start = bookmarkDestination ?? bookmarks.defaultDestination() else { return nil }
         reloadBookmarkTrees()
         // A page restored without its load yet has no title: the host stands in.
-        let title = pageTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        var title = pageTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.isEmpty { title = url.host() ?? url.absoluteString }
+        // An existing bookmark keeps the title it was saved with: the sheet
+        // cannot edit it, and a cross-source move writes this title.
+        if let existing = bookmarkDestination,
+           let saved = savedBookmarkTitle(for: url.absoluteString, at: existing),
+           !saved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            title = saved
+        }
         return BookmarkDraft(
-            title: title.isEmpty ? (url.host() ?? url.absoluteString) : title,
+            title: title,
             url: url.absoluteString,
             destination: start,
             existing: bookmarkDestination,
             sources: bookmarkSources,
             trees: bookmarkTrees
         )
+    }
+
+    /// The title a saved bookmark carries in `destination`'s tree; nil when
+    /// the tree is not cached or does not hold the page.
+    private func savedBookmarkTitle(for url: String, at destination: BookmarkDestination) -> String? {
+        guard let tree = bookmarkTrees[destination.source] else { return nil }
+        return bookmarkNode(in: tree, url: url)?.title
+    }
+
+    private func bookmarkNode(in nodes: [BookmarkNode], url: String) -> BookmarkNode? {
+        for node in nodes {
+            if node.kind == .bookmark, BookmarkURL.same(node.url, url) { return node }
+            if let found = bookmarkNode(in: node.children, url: url) { return found }
+        }
+        return nil
     }
 
     /// The sheet's ✓: saves a new bookmark, or moves a saved one to the
@@ -1526,7 +1549,16 @@ final class MiniBrowserModel {
                     try await bookmarks.move(url: draft.url, title: title, from: existing, to: draft.destination)
                 }
             } else {
-                _ = try await bookmarks.save(url: draft.url, title: title, to: draft.destination)
+                let result = try await bookmarks.save(url: draft.url, title: title, to: draft.destination)
+                if result == .alreadySaved {
+                    // The page was already in that source, somewhere the
+                    // draft did not know (no cached tree). Put it where the
+                    // sheet says instead of confirming the wrong place.
+                    if let actual = resolvedDestination(of: draft.url, in: draft.destination.source),
+                       actual != draft.destination {
+                        try await bookmarks.move(url: draft.url, title: title, from: actual, to: draft.destination)
+                    }
+                }
             }
             isBookmarked = true
             bookmarkDestination = draft.destination
@@ -1535,6 +1567,11 @@ final class MiniBrowserModel {
         } catch {
             return BookmarksSaving.errorText(error)
         }
+    }
+
+    /// Where a page is saved right now, in `source`; nil when not there.
+    private func resolvedDestination(of url: String, in source: BookmarksSource) -> BookmarkDestination? {
+        bookmarks.destination(of: url, in: source)
     }
 
     private func reloadBookmarkTrees() {

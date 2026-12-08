@@ -80,10 +80,16 @@ struct BookmarkSaveSheet: View {
                 ProgressView()
             } else if #available(iOS 26.0, *) {
                 // The primary action carries the app's accent; the rest of
-                // the sheet keeps the system's look.
-                Button(role: .confirm, action: onSave)
-                    .tint(Palette.coral(scheme))
-                    .disabled(!canSave)
+                // the sheet keeps the system's look. The glyph takes the
+                // on-accent colour itself: the system draws a white check on
+                // our tint, which is 1.6:1 on the pale mint of Dark Mode.
+                Button(role: .confirm, action: onSave) {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(Palette.onCoral(scheme))
+                }
+                .accessibilityLabel(Text("bookmark.save_button"))
+                .tint(Palette.coral(scheme))
+                .disabled(!canSave)
             } else {
                 Button("bookmark.save_button", action: onSave)
                     .fontWeight(.semibold)

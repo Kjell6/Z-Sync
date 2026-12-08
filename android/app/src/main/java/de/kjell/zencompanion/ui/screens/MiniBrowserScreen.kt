@@ -1236,6 +1236,8 @@ internal fun liveBookmarkStore(appContext: Context): BookmarkStore = object : Bo
         override fun defaultDestination() = BookmarksSaving.defaultDestination(appContext)
         override fun destination(url: String, source: BookmarksSource) =
             BookmarksSaving.destination(appContext, url, source)
+        override fun storedTitle(url: String, source: BookmarksSource) =
+            BookmarksSaving.savedTitle(appContext, url, source)
         override fun trees() = BookmarksSaving.effectiveSources(appContext)
             .associateWith { BookmarksSaving.tree(appContext, it).orEmpty() }
         override suspend fun save(url: String, title: String, destination: BookmarkDestination) =

@@ -33,6 +33,8 @@ struct BookmarksPageView: View {
     @State private var renameDraft = ""
     @State private var isAddingFolder = false
     @State private var folderDraft = ""
+    /// The folder a new subfolder goes into; nil is the top level.
+    @State private var folderParentID: String?
     /// The row being dragged, and where a drop would land right now.
     @State private var draggedID: String?
     @State private var dropTarget: DropTarget?
@@ -126,11 +128,16 @@ struct BookmarksPageView: View {
         }
         .alert(String(localized: "bookmarks.new_folder"), isPresented: $isAddingFolder) {
             TextField(String(localized: "bookmarks.new_folder_placeholder"), text: $folderDraft)
-            Button("common.cancel", role: .cancel) { folderDraft = "" }
+            Button("common.cancel", role: .cancel) {
+                folderDraft = ""
+                folderParentID = nil
+            }
             Button(String(localized: "bookmarks.create")) {
                 let title = folderDraft
+                let parent = folderParentID
                 folderDraft = ""
-                model.newFolder(title: title)
+                folderParentID = nil
+                model.newFolder(title: title, parentId: parent)
             }
         }
     }
@@ -161,6 +168,7 @@ struct BookmarksPageView: View {
             if model.isLocal {
                 GlassIconButton(systemName: "folder.badge.plus", scheme: scheme, label: "bookmarks.new_folder") {
                     folderDraft = ""
+                    folderParentID = nil
                     isAddingFolder = true
                 }
             }
@@ -430,9 +438,14 @@ struct BookmarksPageView: View {
     }
 
     /// Where `zone` of `row` puts the dragged entry: its parent and index,
-    /// or nil when nothing can land there.
-    fileprivate func placement(for row: BookmarkRow, zone: DropTarget.Zone) -> (parent: String?, index: Int?)? {
-        guard let dragged = draggedID, dragged != row.id else { return nil }
+    /// or nil when nothing can land there. `dragged` overrides the page's
+    /// state so a drop can be resolved after the drag was cleared.
+    fileprivate func placement(
+        for row: BookmarkRow,
+        zone: DropTarget.Zone,
+        dragged draggedOverride: String? = nil
+    ) -> (parent: String?, index: Int?)? {
+        guard let dragged = draggedOverride ?? draggedID, dragged != row.id else { return nil }
         switch zone {
         case .into:
             guard row.isFolder, model.canDrop(dragged, into: row.id) else { return nil }
@@ -489,22 +502,32 @@ struct BookmarksPageView: View {
         if dropTarget != target { dropTarget = target }
     }
 
-    fileprivate func performDrop(target: DropTarget?) -> Bool {
-        defer {
-            dropTarget = nil
-            draggedID = nil
-            clearTask?.cancel()
-            hoverOpenTask?.cancel()
+    fileprivate func performDrop(row: BookmarkRow?, zone: DropTarget.Zone?, providers: [NSItemProvider]) -> Bool {
+        let dragged = draggedID
+        dropTarget = nil
+        draggedID = nil
+        clearTask?.cancel()
+        hoverOpenTask?.cancel()
+        guard let dragged,
+              let provider = providers.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else {
+            return false
         }
-        guard let dragged = draggedID else { return false }
-        if let target, let row = visibleRow(id: target.rowID) {
-            guard let place = placement(for: row, zone: target.zone) else { return false }
-            Task { await model.move(id: dragged, toParent: place.parent, index: place.index) }
-        } else {
-            guard model.canDrop(dragged, into: nil) else { return false }
-            Task { await model.move(id: dragged, toParent: nil, index: nil) }
+        // A drag that ended without a drop leaves `draggedID` behind, so a
+        // later text drop could move that row. Only a drop carrying the row's
+        // own id may move it.
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let payload = object as? NSString, payload as String == dragged else { return }
+            Task { @MainActor in
+                if let row, let zone {
+                    guard let place = placement(for: row, zone: zone, dragged: dragged) else { return }
+                    await model.move(id: dragged, toParent: place.parent, index: place.index)
+                } else {
+                    guard model.canDrop(dragged, into: nil) else { return }
+                    await model.move(id: dragged, toParent: nil, index: nil)
+                }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
         }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         return true
     }
 
@@ -566,6 +589,17 @@ struct BookmarksPageView: View {
                 } label: {
                     Label(String(localized: "bookmarks.move"), systemImage: "folder")
                 }
+            }
+        }
+        // A folder's own menu makes a subfolder: the header button still
+        // makes top-level ones.
+        if model.isLocal, row.isFolder {
+            Button {
+                folderDraft = ""
+                folderParentID = row.id
+                isAddingFolder = true
+            } label: {
+                Label(String(localized: "bookmarks.new_folder"), systemImage: "folder.badge.plus")
             }
         }
         if model.canDelete(row) {
@@ -650,7 +684,7 @@ private struct RowDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         let zone = page.zone(for: row, y: info.location.y)
-        return page.performDrop(target: .init(rowID: row.id, zone: zone))
+        return page.performDrop(row: row, zone: zone, providers: info.itemProviders(for: [.text]))
     }
 }
 
@@ -668,7 +702,13 @@ private struct GapDropDelegate: DropDelegate {
 
     func dropExited(info: DropInfo) { page.scheduleClear() }
 
-    func performDrop(info: DropInfo) -> Bool { page.performDrop(target: target) }
+    func performDrop(info: DropInfo) -> Bool {
+        page.performDrop(
+            row: page.visibleRow(id: target.rowID),
+            zone: target.zone,
+            providers: info.itemProviders(for: [.text])
+        )
+    }
 }
 
 /// The space under the last row: the end of the top level.
@@ -682,5 +722,7 @@ private struct EndDropDelegate: DropDelegate {
         return DropProposal(operation: page.canDropAtEnd() ? .move : .forbidden)
     }
 
-    func performDrop(info: DropInfo) -> Bool { page.performDrop(target: nil) }
+    func performDrop(info: DropInfo) -> Bool {
+        page.performDrop(row: nil, zone: nil, providers: info.itemProviders(for: [.text]))
+    }
 }

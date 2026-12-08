@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -238,9 +239,20 @@ fun ShareScreen(
                                         R.string.bookmark_saved_title
                                     },
                                 ),
-                                detail = bookmarkDestination?.let {
-                                    BookmarkDestinationNames.title(it, bookmarkTrees, showsSource = bookmarkSources.size > 1)
-                                } ?: headlineTitle(pageTitle, url),
+                                // Already saved: the bookmark may sit in
+                                // another folder, so naming the requested one
+                                // would be wrong. The page names it instead.
+                                detail = if (bookmarkAlreadySaved) {
+                                    headlineTitle(pageTitle, url)
+                                } else {
+                                    bookmarkDestination?.let {
+                                        BookmarkDestinationNames.title(
+                                            it,
+                                            bookmarkTrees,
+                                            showsSource = bookmarkSources.size > 1,
+                                        )
+                                    } ?: headlineTitle(pageTitle, url)
+                                },
                                 systemImageRes = R.drawable.ic_checkmark,
                             )
                         } else {
@@ -709,7 +721,14 @@ private fun BookmarkPicker(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.fillMaxSize(),
+        // The share activity is edge-to-edge and the form has no resize
+        // support of its own (adjustResize crashes the IME on API 26/27):
+        // lift it above the keyboard and let the whole form scroll, so the
+        // title, a folder and Save/Cancel stay reachable.
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .verticalScroll(rememberScrollState()),
     ) {
         // The corner menu stays in both modes: it is the only way to switch.
         Row(
@@ -781,7 +800,6 @@ private fun BookmarkPicker(
                 trees = trees,
                 enabled = !saving,
                 modifier = Modifier
-                    .weight(1f, fill = false)
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp),
                 onSelect = { picked ->
@@ -945,7 +963,9 @@ private fun BookmarkPlacesCard(
             .clip(RoundedCornerShape(22.dp))
             .background(colors.lift),
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+        // No inner scroll: the whole bookmark form scrolls as one, so the
+        // keyboard never traps the Save and Cancel row below the fold.
+        Column {
             BookmarkPlaceRow(
                 title = stringResource(R.string.bookmarks_title),
                 depth = 0,

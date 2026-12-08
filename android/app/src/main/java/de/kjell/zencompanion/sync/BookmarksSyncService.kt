@@ -137,8 +137,9 @@ object BookmarksSyncService {
     )
 
     /**
-     * Moves [id] into [parentId] at [index] (null: the end), SPEC §7.6 rule 10.
-     * [from] is the parent the caller saw, so a retry still clears it.
+     * Moves [id] into [parentId] at [index] in the destination's visible
+     * children (null: the end), SPEC §7.6 rule 10. [from] is the parent the
+     * caller saw, so a retry still clears it.
      */
     suspend fun move(context: Context, id: String, parentId: String, index: Int? = null, from: String? = null) {
         if (AccountStore.isDemo(context)) {

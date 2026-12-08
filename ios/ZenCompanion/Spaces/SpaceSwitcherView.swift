@@ -178,7 +178,6 @@ struct SpaceSwitcher: View {
                 size: iconSize,
                 foreground: ink
             )
-            .opacity(opacity)
         } else {
             Circle()
                 .fill(ink)

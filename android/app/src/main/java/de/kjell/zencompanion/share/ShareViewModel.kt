@@ -15,6 +15,7 @@ import de.kjell.zencompanion.data.SnapshotCache
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkSaveResult
 import de.kjell.zencompanion.sync.BookmarksReadOnlyException
+import de.kjell.zencompanion.sync.BookmarksSyncService
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.ZEN_BOOKMARKS_READ_ONLY_MESSAGE
 import de.kjell.zencompanion.sync.ZenSpaces
@@ -101,7 +102,18 @@ internal class AndroidShareRepository(context: Context) : ShareRepository {
     override suspend fun bookmarkTrees(
         sources: List<BookmarksSource>,
     ): Map<BookmarksSource, List<BookmarkNode>> = withContext(Dispatchers.IO) {
-        sources.mapNotNull { source -> BookmarksSaving.tree(appContext, source)?.let { source to it } }.toMap()
+        sources.mapNotNull { source ->
+            val cached = BookmarksSaving.tree(appContext, source)
+            // No cached Zen tree yet: read the folders now, so a signed-in
+            // account's Work folder is selectable. A failed read falls back
+            // to the root (the empty map entry is simply absent).
+            val tree = cached ?: if (source == BookmarksSource.ZEN) {
+                runCatching { BookmarksSyncService.fetchTree(appContext) }.getOrNull()
+            } else {
+                null
+            }
+            tree?.let { source to it }
+        }.toMap()
     }
     override suspend fun saveBookmark(
         url: String,
@@ -220,6 +232,12 @@ class ShareViewModel(
     private var hasChosenSaveKind = false
     /** The title the bookmark form's field started from; edited means saved as typed. */
     private var bookmarkTitleSeed = ""
+    /**
+     * A spaces read that failed while the bookmark form owned the screen: its
+     * error and phase are shown when the user goes back to Pin, never applied
+     * over the bookmark form's own progress.
+     */
+    private var pendingSpacesFailure: Pair<String, SharePhase>? = null
 
     init {
         viewModelScope.launch { bootstrap() }
@@ -330,10 +348,16 @@ class ShareViewModel(
         }
         viewModelScope.launch {
             val trees = repository.bookmarkTrees(sources)
-            val destination = _state.value.bookmarkDestination
-                ?.takeIf { it.source in sources }
-                ?: repository.defaultBookmarkDestination()
-            _state.update { it.copy(bookmarkTrees = trees, bookmarkDestination = destination) }
+            // Publish the folders on their own: a destination the user picks
+            // while the remembered one is being looked up must survive it.
+            if (trees.isNotEmpty()) {
+                _state.update { it.copy(bookmarkTrees = trees) }
+            }
+            val remembered = repository.defaultBookmarkDestination()
+            _state.update { current ->
+                val picked = current.bookmarkDestination?.takeIf { it.source in sources }
+                if (picked != null) current else current.copy(bookmarkDestination = remembered)
+            }
         }
     }
 
@@ -359,7 +383,21 @@ class ShareViewModel(
     /** "Back" in the bookmark form: the pin form again. */
     fun exitBookmarkMode() {
         if (_state.value.phase == SharePhase.bookmarkSaving) return
-        _state.update { it.copy(bookmarkMode = false) }
+        val pending = pendingSpacesFailure
+        pendingSpacesFailure = null
+        _state.update { current ->
+            when {
+                // A spaces read failed while the bookmark form was up: the
+                // Pin form is where that error belongs.
+                pending != null && current.spaces.isEmpty() ->
+                    current.copy(bookmarkMode = false, phase = pending.second, errorText = pending.first)
+                // Leaving a failed bookmark draft with spaces to pin into:
+                // the Pin form again, not a dead failure screen.
+                current.phase == SharePhase.failed && current.canReturnToPin ->
+                    current.copy(bookmarkMode = false, phase = SharePhase.pick, errorText = null)
+                else -> current.copy(bookmarkMode = false)
+            }
+        }
     }
 
     /**
@@ -407,9 +445,7 @@ class ShareViewModel(
                 // Nothing cached and nothing synced: say so instead of
                 // spinning forever.
                 if (_state.value.spaces.isEmpty()) {
-                    _state.update {
-                        it.copy(errorText = repository.noSpacesErrorText(), phase = SharePhase.failed)
-                    }
+                    showSpacesFailure(repository.noSpacesErrorText(), SharePhase.failed)
                 }
                 return
             }
@@ -453,16 +489,33 @@ class ShareViewModel(
                     },
                 )
             }
+            // Spaces are here again: a failure held back for the Pin form is
+            // no longer true.
+            pendingSpacesFailure = null
         } catch (e: Exception) {
             if (_state.value.spaces.isEmpty()) {
-                _state.update {
-                    it.copy(
-                        errorText = repository.errorText(e),
-                        phase = if (repository.isSignedIn()) SharePhase.failed else SharePhase.signedOut,
-                    )
-                }
+                val phase = if (repository.isSignedIn()) SharePhase.failed else SharePhase.signedOut
+                showSpacesFailure(repository.errorText(e), phase)
             }
         }
+    }
+
+    /**
+     * Shows a spaces failure on the Pin form. While the bookmark form is up
+     * (or a bookmark write is in flight or just confirmed) it is kept aside:
+     * that form's own state must not be replaced by the Pin view's.
+     */
+    private fun showSpacesFailure(error: String, phase: SharePhase) {
+        val current = _state.value
+        if (
+            current.bookmarkMode ||
+            current.phase == SharePhase.bookmarkSaving ||
+            current.phase == SharePhase.saved
+        ) {
+            pendingSpacesFailure = error to phase
+            return
+        }
+        _state.update { it.copy(errorText = error, phase = phase) }
     }
 
     /**

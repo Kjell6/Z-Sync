@@ -10,20 +10,32 @@ import de.kjell.zencompanion.data.LocalBookmarksFile
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkNodeKind
 import de.kjell.zencompanion.data.localBookmarkTree
+import de.kjell.zencompanion.sync.BookmarksSyncService
+import de.kjell.zencompanion.sync.SyncHttpTransport
 import de.kjell.zencompanion.ui.bookmarks.BookmarkDropPlacement
 import de.kjell.zencompanion.ui.bookmarks.BookmarkDropZone
 import de.kjell.zencompanion.ui.bookmarks.BookmarkGroupEdge
+import de.kjell.zencompanion.ui.bookmarks.BookmarkRowKey
 import de.kjell.zencompanion.ui.bookmarks.BookmarkRowKind
 import de.kjell.zencompanion.ui.bookmarks.BookmarksExpansion
 import de.kjell.zencompanion.ui.bookmarks.BookmarksModel
 import de.kjell.zencompanion.ui.bookmarks.BookmarksState
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +57,10 @@ class BookmarksStateTests {
 
     private lateinit var context: StateContext
 
+    /** The transports a signed-in test replaced, put back after it. */
+    private var previousAuth: SyncHttpTransport? = null
+    private var previousSync: SyncHttpTransport? = null
+
     @Before
     fun setUp() {
         // Signed out: the live source is the app's own list.
@@ -57,7 +73,13 @@ class BookmarksStateTests {
 
     @After
     fun tearDown() {
+        BookmarksSyncService.beforeCachePublish = null
+        previousSync?.let { AccountStore.syncTransport = it }
+        previousAuth?.let { AccountStore.authTransport = it }
+        previousSync = null
+        previousAuth = null
         AccountStore.resetForTests()
+        AccountStore.restoreDefaultFactoriesForTests()
     }
 
     private fun newState(scope: CoroutineScope, dispatcher: kotlinx.coroutines.CoroutineDispatcher) =
@@ -226,6 +248,206 @@ class BookmarksStateTests {
         assertTrue(BookmarksModel.canDelete(BookmarksSource.ZEN, row("bm-2")))
         assertTrue(BookmarksModel.canRename(BookmarksSource.LOCAL, row("folder-1")))
     }
+
+    @Test
+    fun aNewFolderCanBeCreatedInsideTheOpenFolder() = runTest {
+        LocalBookmarks.start(context)
+        val outer = LocalBookmarks.addFolder("Reading")!!
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        val state = newState(scope, StandardTestDispatcher(testScheduler))
+        state.start()
+        advanceUntilIdle()
+
+        val outerRow = state.state.value.rows.single()
+        // The folder's own menu creates inside it, not at the top level.
+        state.addFolder("Recipes", outer.id)
+        advanceUntilIdle()
+
+        val file = LocalBookmarksFile(File(context.filesDir, "bookmarks.json"))
+        assertEquals(listOf("Recipes"), file.children(outer.id).map { it.title })
+        assertTrue("the folder stays at the top level", file.children(null).map { it.id } == listOf(outer.id))
+
+        state.toggleExpanded(outer.id)
+        assertEquals(listOf("Reading", "Recipes"), state.state.value.rows.map { it.title })
+        assertTrue(outerRow.id in state.state.value.expanded)
+        scope.cancel()
+    }
+
+    @Test
+    fun aRefusedMoveIsReportedInsteadOfShownAsDone() = runTest {
+        LocalBookmarks.start(context)
+        val bookmark = LocalBookmarks.addBookmark("https://loose.example/", "Loose")!!
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        val state = newState(scope, StandardTestDispatcher(testScheduler))
+        state.start()
+        advanceUntilIdle()
+
+        // The destination folder is gone by the time the queued write runs.
+        state.move(state.state.value.rows.single(), "gone", index = 0)
+        advanceUntilIdle()
+
+        assertEquals(listOf("Loose"), state.state.value.rows.map { it.title })
+        assertEquals(bookmark.id, LocalBookmarks.items.value.single().id)
+        assertNull(LocalBookmarks.items.value.single().parentId)
+        assertTrue("a refused move sets an error", state.state.value.errorRes != null)
+        scope.cancel()
+    }
+
+    @Test
+    fun anEmptyFolderLineHasItsOwnKey() {
+        // A bookmark id may be spelled like the old placeholder key; the empty
+        // folder's line must still be a different row.
+        val tree = listOf(
+            BookmarkNode(
+                id = "empty:f",
+                kind = BookmarkNodeKind.BOOKMARK,
+                title = "Trick",
+                url = "https://trick.example/",
+            ),
+            BookmarkNode(id = "f", kind = BookmarkNodeKind.FOLDER, title = "Empty"),
+        )
+        val rows = BookmarksModel.rows(tree, setOf("f"))
+        assertEquals(3, rows.size)
+        assertEquals(rows.size, rows.map { it.key }.toSet().size)
+        assertEquals(
+            listOf(BookmarkRowKind.BOOKMARK, BookmarkRowKind.FOLDER, BookmarkRowKind.EMPTY),
+            rows.map { it.kind },
+        )
+        assertEquals("https://trick.example/", rows.first().url)
+    }
+
+    @Test
+    fun aDragKeyNamesTheBookmarkNotTheEmptyLine() {
+        val tree = listOf(
+            BookmarkNode(
+                id = "toolbar",
+                kind = BookmarkNodeKind.FOLDER,
+                title = "Bookmarks Toolbar",
+                isRoot = true,
+                children = listOf(
+                    BookmarkNode(
+                        id = "empty:f",
+                        kind = BookmarkNodeKind.BOOKMARK,
+                        title = "Trick",
+                        url = "https://trick.example/",
+                    ),
+                    BookmarkNode(id = "f", kind = BookmarkNodeKind.FOLDER, title = "Empty"),
+                ),
+            ),
+            BookmarkNode(id = "target", kind = BookmarkNodeKind.FOLDER, title = "Target", isRoot = true),
+        )
+        val rows = BookmarksModel.rows(tree, setOf("toolbar", "f"))
+        val dragged = rows.first { it.key == BookmarkRowKey.Node("empty:f") }
+        val target = rows.first { it.id == "target" }
+
+        val placement = BookmarksModel.dropPlacement(
+            rows,
+            tree,
+            BookmarksSource.ZEN,
+            dragged.key,
+            target,
+            BookmarkDropZone.INTO,
+        )
+
+        assertEquals(BookmarkDropPlacement("target", null), placement)
+    }
+
+    /**
+     * A failed Zen write rereads the server to restore the truth. That read is
+     * slower than the page: a newer read that lands meanwhile must win, so the
+     * older snapshot must never be published over it, and the cache must not
+     * count as caught up because of it.
+     */
+    @Test
+    fun aFailedMovesRereadDoesNotPublishOverANewerTree() = runBlocking {
+        val server = BookmarkSyncTestServer(testAccountKb, testStorageKeys())
+        server.records = zenBookmarkRecords(bookmarkTitle = "One", bookmarkParent = "folder-a")
+        previousAuth = AccountStore.authTransport
+        previousSync = AccountStore.syncTransport
+        signInForTests(context, server)
+
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val state = BookmarksState(context, scope, BookmarksSource.ZEN, Dispatchers.IO)
+        // Both latches are counted down more than once, so the test can always
+        // let a parked read go, even on the way out.
+        val parked = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val held = AtomicBoolean(false)
+        try {
+            state.start()
+            state.refresh()
+            awaitUntil("the first tree") { state.state.value.tree.isNotEmpty() }
+
+            // The failed write's reread parks here, holding the older tree.
+            BookmarksSyncService.beforeCachePublish = {
+                if (held.compareAndSet(false, true)) {
+                    parked.countDown()
+                    resume.await(5, TimeUnit.SECONDS)
+                }
+            }
+
+            state.toggleExpanded("toolbar")
+            state.toggleExpanded("folder-a")
+            val row = state.state.value.rows.first { it.id == "b-1" }
+
+            // Zen refuses this write (no writable meta/global), so the page
+            // rereads the server to undo its optimistic placement.
+            state.move(row, "folder-b")
+            assertTrue("the reread never started", parked.await(5, TimeUnit.SECONDS))
+
+            // Another device moved the bookmark: the next read is newer than
+            // the parked one, which has already seen the old tree.
+            server.records = zenBookmarkRecords(bookmarkTitle = "Two", bookmarkParent = "folder-b")
+            state.refresh()
+            awaitUntil("the newer tree") {
+                BookmarksModel.node(state.state.value.tree, "b-1")?.title == "Two"
+            }
+
+            resume.countDown()
+
+            // The parked snapshot must not replace the newer one, not even a
+            // moment later.
+            repeat(10) {
+                delay(30)
+                assertEquals("folder-b", BookmarksModel.parentOf(state.state.value.tree, "b-1"))
+                assertEquals("Two", BookmarksModel.node(state.state.value.tree, "b-1")?.title)
+            }
+        } finally {
+            resume.countDown()
+            scope.cancel()
+            BookmarksSyncService.beforeCachePublish = null
+        }
+    }
+
+    /** Waits for [condition] on the coroutines' own threads, failing after 5 s. */
+    private fun awaitUntil(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            if (condition()) return
+            Thread.sleep(10)
+        }
+        throw AssertionError("timed out waiting for $what")
+    }
+
+    /** Both bookmark positions of the fixture: the same records, one move apart. */
+    private fun zenBookmarkRecords(bookmarkTitle: String, bookmarkParent: String): List<JSONObject> = listOf(
+        zenFolder("toolbar", "places", "Bookmarks Toolbar", listOf("folder-a", "folder-b")),
+        zenFolder("folder-a", "toolbar", "Reading", if (bookmarkParent == "folder-a") listOf("b-1") else emptyList()),
+        zenFolder("folder-b", "toolbar", "Later", if (bookmarkParent == "folder-b") listOf("b-1") else emptyList()),
+        JSONObject()
+            .put("id", "b-1")
+            .put("type", "bookmark")
+            .put("parentid", bookmarkParent)
+            .put("title", bookmarkTitle)
+            .put("bmkUri", "https://one.example/"),
+    )
+
+    private fun zenFolder(id: String, parent: String, title: String, children: List<String>) = JSONObject()
+        .put("id", id)
+        .put("type", "folder")
+        .put("parentid", parent)
+        .put("title", title)
+        .put("children", JSONArray(children))
 
     private fun zenTree() = listOf(
         BookmarkNode(

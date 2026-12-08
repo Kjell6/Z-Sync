@@ -24,6 +24,7 @@ import de.kjell.zencompanion.ui.screens.BrowserPageError
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -217,6 +218,44 @@ class MiniBrowserViewModelTests {
             assertTrue(store.moves.isEmpty())
             assertTrue(vm.state.value.bookmarked)
         }
+
+    /** A saved page keeps its own name: moving it must not save the page title. */
+    @Test
+    fun aDraftForASavedPageKeepsItsSavedTitle() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore(sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN))
+        store.marked = true
+        store.destinationBySource = mapOf(BookmarksSource.LOCAL to BookmarkDestination(BookmarksSource.LOCAL))
+        store.titlesBySource = mapOf(BookmarksSource.LOCAL to "Custom name")
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+        runCurrent()
+
+        val draft = vm.makeBookmarkDraft()
+
+        assertEquals("Custom name", draft?.title)
+        assertTrue("the page is saved, so the sheet only moves it", draft?.existing != null)
+    }
+
+    /** A recreation cancels the replaceable composition's commit; the shared
+     * page must not stay blocked on a busy flag it never clears. */
+    @Test
+    fun aCancelledCommitClearsTheBusyFlag() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore()
+        store.saveGate = CompletableDeferred()
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+        runCurrent()
+        val draft = vm.makeBookmarkDraft() ?: error("a draft is expected")
+
+        val job = launch { vm.commitBookmark(draft) }
+        runCurrent()
+        assertTrue(vm.state.value.bookmarkBusy)
+
+        job.cancel()
+        runCurrent()
+
+        assertFalse(vm.state.value.bookmarkBusy)
+    }
 
     @Test
     fun aFailedSaveReturnsTheErrorText() = runTest(mainDispatcherRule.testDispatcher) {
@@ -973,8 +1012,12 @@ private class FakeBookmarkStore(
     var marked = false
     /** Where each source holds the page, as a real store's cache would say. */
     var destinationBySource: Map<BookmarksSource, BookmarkDestination> = emptyMap()
+    /** The saved title each source holds the page under, for a move-only sheet. */
+    var titlesBySource: Map<BookmarksSource, String> = emptyMap()
     /** The place the last save used, handed back as the default. */
     var lastDestination: BookmarkDestination? = null
+    /** Holds [save] until a test releases it (or cancels the write). */
+    var saveGate: CompletableDeferred<Unit>? = null
     val saved = mutableListOf<Pair<String, String>>()
     val destinations = mutableListOf<BookmarkDestination>()
     val moves = mutableListOf<Triple<String, BookmarkDestination, BookmarkDestination>>()
@@ -989,7 +1032,11 @@ private class FakeBookmarkStore(
     override fun destination(url: String, source: BookmarksSource): BookmarkDestination? =
         destinationBySource[source]
 
+    override fun storedTitle(url: String, source: BookmarksSource): String? =
+        titlesBySource[source]
+
     override suspend fun save(url: String, title: String, destination: BookmarkDestination): BookmarkSaveResult {
+        saveGate?.await()
         failure?.let { throw it }
         saved += url to title
         destinations += destination

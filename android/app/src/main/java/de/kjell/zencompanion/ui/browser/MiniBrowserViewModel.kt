@@ -123,6 +123,9 @@ interface BookmarkStore {
     /** Where [source] holds [url], if it does. */
     fun destination(url: String, source: BookmarksSource): BookmarkDestination? = null
 
+    /** The saved title of [url] in [source], for a sheet that only moves it. */
+    fun storedTitle(url: String, source: BookmarksSource): String? = null
+
     /** Each effective source's tree as last read, for the save sheet's places. */
     fun trees(): Map<BookmarksSource, List<BookmarkNode>> = emptyMap()
 
@@ -387,12 +390,19 @@ class MiniBrowserViewModel(
             val sources = runCatching { store.effectiveSources() }.getOrDefault(emptyList())
             if (sources.isEmpty()) return@withContext null
             val existing = sources.firstNotNullOfOrNull { source -> store.destination(url, source) }
+            // A saved page keeps the name it was saved under: the sheet has no
+            // title field for one, and a cross-source move would otherwise
+            // overwrite it with the page's own title.
+            val existingTitle = existing?.let { saved ->
+                runCatching { store.storedTitle(url, saved.source) }
+                    .getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            }
             val start = existing
                 ?: store.defaultDestination()?.takeIf { it.source in sources }
                 ?: BookmarkDestination(sources.first())
             val trees = runCatching { store.trees() }.getOrDefault(emptyMap())
             BookmarkDraft(
-                title = PageTitle.headline(_state.value.currentTitle, url),
+                title = existingTitle ?: PageTitle.headline(_state.value.currentTitle, url),
                 url = url,
                 destination = start,
                 existing = existing,
@@ -434,8 +444,12 @@ class MiniBrowserViewModel(
             throw cancelled
         } catch (e: Exception) {
             failure = store.errorText(e)
+        } finally {
+            // A recreation while a save is suspended cancels this commit. The
+            // page keeps this view model (it is shared), so the flag must not
+            // stay on and block every later bookmark action.
+            _state.update { it.copy(bookmarkBusy = false) }
         }
-        _state.update { it.copy(bookmarkBusy = false) }
         // The Zen tree only learns of the write on its next read, and an
         // "already saved" answer usually means this cache was stale. A failed
         // refresh leaves the cache without the new bookmark: the saved flag

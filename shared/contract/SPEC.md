@@ -894,27 +894,48 @@ this client's own POST already carried.
     into a kept folder at a position. The target MUST NOT be reserved and MUST be a
     kept `bookmark`, `separator` or `folder`; the destination MUST be a kept `folder`
     other than `places` and other than the target. Moving a folder into itself or
-    into one of its descendants (reached through kept folders' `children`, each id
-    visited once) is refused. A missing target or destination is `notFound`; every
-    other refusal is `invalidTarget`; neither sends a request. Otherwise the POST
-    carries, in this order and only when the record changes:
+    into one of its descendants is refused. The descendant edges of the fresh read are
+    **both** kinds of child edge the tree shows (§7.6 tree rule 1): the kept ids a
+    folder's `children` lists **and** the kept records whose `parentid` names the
+    folder. A partial move by another client can leave the second kind without the
+    first — a folder whose `parentid` names a folder that does not list it — and
+    that edge alone makes the destination a descendant, so it refuses the move
+    just the same (`bookmarks-write-move/descendant-parentid-only`). Each id is
+    visited once.
+    A missing target or destination is `notFound`; every other refusal is
+    `invalidTarget`; neither sends a request. Otherwise the POST carries, in this
+    order and only when the record changes:
     - the target rewritten with `parentid` set to the destination and `parentName` set
       to the destination's parent name (rule 9), when its `parentid` differs;
     - each **source folder**, rewritten with the id removed from `children`. The
-      source folders are the kept folders named by the target's current `parentid`
-      and by the action's `from` (the parent the client saw when it planned the
-      move), in that order, each at most once, excluding the destination, and only
-      when its `children` lists the id;
-    - the destination, rewritten with the id removed from its `children` and then
-      inserted at `index` (clamped to `0…count` of the remaining children; absent
-      means the end), when that changes its `children`.
+      source folders are, in this order and each at most once, excluding the
+      destination: the kept folder named by the target's current `parentid`; the kept
+      folder named by the action's `from` (the parent the client saw when it planned
+      the move); and every other kept folder whose `children` still lists the id, in
+      ascending id order. A folder is rewritten only when its `children` lists the id;
+    - the destination, rewritten with the id at `index` in its **visible** children,
+      when that changes its `children`. The visible children are the kept ids its
+      `children` lists, then the kept records that only name it through `parentid`,
+      by `dateAdded` then `id` — the tree's own order (§7.6 tree rule 1). `index`
+      counts that combined list once the id is out of it, clamped to `0…count`; absent
+      means the end. The rewritten `children` is that visible order with the id
+      inserted, so a reorder of a folder whose stored `children` is partial (some
+      displayed children only have `parentid`) still lands at the position the page
+      shows rather than being clamped back into the listed entries
+      (`bookmarks-write-move/visible-order-unlisted-end`,
+      `bookmarks-write-move/visible-order-unlisted-middle`). For a folder whose
+      `children` already lists all of its displayed children this is exactly the
+      insert at `index`. Ids the destination's `children` holds that are not visible
+      (no kept record, or a reserved id) keep an entry after the visible ones.
 
     Every other field of every rewritten record is unchanged. A move whose records
     would all stay unchanged sends nothing and still reports `moved`. Re-planning
     after a 412 or a partial 200 (rule 1) is the same computation against the fresh
-    read: because `from` keeps naming the original parent, a retry after the target
-    and destination were stored still repairs a source folder that kept listing the
-    id (`bookmarks-write-move`).
+    read. Because the source folders come from the fresh read and not only from
+    `from`, a retry after the target and destination were stored still repairs a
+    source folder that kept listing the id, even one `from` never named: the page's
+    `from` is the parent the user saw, which need not be the parent the first POST
+    rewrote (`bookmarks-write-move`, `bookmarks-write-move/retry-stale-from`).
 
 **Fixtures.** `shared/contract/fixtures/bookmarks/` holds cleartext wire-level
 vectors; they are not platform models.
@@ -973,6 +994,14 @@ vectors; they are not platform models.
   `restored`, nothing sent) and `restored-url-changed` (the same with a differing
   `expectedBmkUri` → `changed`). `bookmarks-write-delete-parent-unlisted` is the
   delete whose `parentid` folder does not list the id: a tombstone-only POST.
+- **Third-round additions.** `bookmarks-write-move` gains
+  `descendant-parentid-only` (the destination is a child of the target only through
+  its `parentid`; the move is `invalidTarget` with no request),
+  `visible-order-unlisted-end` and `visible-order-unlisted-middle` (a reorder inside
+  a folder whose `children` omits displayed children; the POST writes the visible
+  order with the id at `index`) and `retry-stale-from` (a partial 200 where `from`
+  names `toolbar` but the first POST rewrote `f-work`; the retry repairs `f-work`
+  from the fresh read).
 
 ---
 

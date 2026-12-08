@@ -402,7 +402,8 @@ enum ZenBookmarksTree {
         return top
     }
 
-    private static func siblingOrder(_ a: ZenBookmarkRecord, _ b: ZenBookmarkRecord) -> Bool {
+    /// The display order of a folder's unlisted children (§7.6 tree rule 1).
+    static func siblingOrder(_ a: ZenBookmarkRecord, _ b: ZenBookmarkRecord) -> Bool {
         let first = a.dateAdded ?? 0
         let second = b.dateAdded ?? 0
         if first != second { return first < second }
@@ -618,8 +619,12 @@ enum ZenBookmarksWriter {
     }
 
     /// §7.6 rule 10: move a kept bookmark, separator or folder into a kept
-    /// folder at `index` (nil is the end). `from` is the parent the caller saw
-    /// when it planned the move, so a retry still clears it.
+    /// folder at `index` (nil is the end). `index` is a position in the
+    /// destination's **visible** children — the ids its `children` lists, then
+    /// the kept children that only name it through `parentid` — so a reorder
+    /// of a folder whose stored `children` is partial still lands where the
+    /// page shows it. `from` is the parent the caller saw when it planned the
+    /// move, so a retry still clears it.
     static func planMove(
         collection: [[String: Any]],
         metaGlobal: [String: Any]?,
@@ -647,12 +652,13 @@ enum ZenBookmarksWriter {
             writes.append(rewritten)
         }
 
-        var sources: [String] = []
-        for candidate in [target.parentid, from].compactMap({ $0 }) where
-            candidate != destinationID && !sources.contains(candidate) {
-            sources.append(candidate)
-        }
-        for sourceID in sources {
+        for sourceID in sourceIDs(
+            of: id,
+            target: target,
+            from: from,
+            destinationID: destinationID,
+            kept: kept
+        ) {
             guard let source = kept[sourceID], source.kind == .folder, source.children.contains(id) else {
                 continue
             }
@@ -662,9 +668,7 @@ enum ZenBookmarksWriter {
         }
 
         let current = ZenBookmarksDecoder.stringEntries(destination.cleartext["children"])
-        var children = current.filter { $0 != id }
-        let position = min(max(index ?? children.count, 0), children.count)
-        children.insert(id, at: position)
+        let children = movedChildIDs(of: id, into: destination, at: index, kept: kept)
         if children != current {
             var rewritten = destination.cleartext
             rewritten["children"] = children
@@ -674,19 +678,101 @@ enum ZenBookmarksWriter {
         return writes.isEmpty ? .nothingToDo : .post(writes)
     }
 
+    /// The folders a move clears `id` from, in POST order: the target's current
+    /// parent, the caller's `from`, then every other kept folder whose
+    /// `children` still lists the id, in ascending id order — each at most once
+    /// and never the destination. The extra folders are what a retry needs: the
+    /// first POST may have targeted a folder the caller's `from` never named
+    /// (the caller only saw the displayed parent), and the fresh read still
+    /// lists the id there, so the retry repairs that folder instead of
+    /// reporting the move done (SPEC §7.6 rule 10).
+    private static func sourceIDs(
+        of id: String,
+        target: ZenBookmarkRecord,
+        from: String?,
+        destinationID: String,
+        kept: [String: ZenBookmarkRecord]
+    ) -> [String] {
+        var sources: [String] = []
+        for candidate in [target.parentid, from].compactMap({ $0 })
+        where candidate != destinationID && !sources.contains(candidate) {
+            sources.append(candidate)
+        }
+        let listing = kept.values
+            .filter { $0.kind == .folder && $0.children.contains(id) }
+            .map(\.id)
+            .sorted()
+        for candidate in listing where candidate != destinationID && !sources.contains(candidate) {
+            sources.append(candidate)
+        }
+        return sources
+    }
+
     /// The `parentName` a child of `folder` carries: a root's id, otherwise
     /// the folder's title (§7.6 rule 9).
     private static func parentName(of folder: ZenBookmarkRecord) -> String {
         ZenBookmarksTree.allRootIDs.contains(folder.id) ? folder.id : folder.title
     }
 
-    /// Every id reachable from `id` through kept folders' children.
+    /// The destination's `children` with `id` at visible position `index`: the
+    /// visible order is the kept ids the array lists, then the kept children
+    /// that only name the folder through `parentid` (by `dateAdded` then id —
+    /// the tree's own order). Writing that order is what pins the position for
+    /// the unlisted children too; a folder whose array already lists them
+    /// yields exactly the old insert-at-`index` result. Ids the array holds
+    /// that are not visible (no kept record, or a reserved root) keep their
+    /// entry after the visible ones, so a move never drops an edge it cannot
+    /// place.
+    private static func movedChildIDs(
+        of id: String,
+        into destination: ZenBookmarkRecord,
+        at index: Int?,
+        kept: [String: ZenBookmarkRecord]
+    ) -> [String] {
+        var children = visibleChildIDs(of: destination, in: kept).filter { $0 != id }
+        let position = min(max(index ?? children.count, 0), children.count)
+        children.insert(id, at: position)
+        let placed = Set(children)
+        let current = ZenBookmarksDecoder.stringEntries(destination.cleartext["children"])
+        children += current.filter { !placed.contains($0) && $0 != id }
+        return children
+    }
+
+    /// One folder's children in the order the page shows them (§7.6 tree rule
+    /// 1): the kept ids its `children` lists, then the kept records whose
+    /// `parentid` names it, each id once. Reserved ids are never child edges.
+    static func visibleChildIDs(
+        of folder: ZenBookmarkRecord,
+        in kept: [String: ZenBookmarkRecord]
+    ) -> [String] {
+        var ids: [String] = []
+        var listed = Set<String>()
+        for childID in folder.children where !ZenBookmarksTree.allRootIDs.contains(childID) {
+            guard kept[childID] != nil, listed.insert(childID).inserted else { continue }
+            ids.append(childID)
+        }
+        let unlisted = kept.values
+            .filter {
+                $0.parentid == folder.id
+                    && !ZenBookmarksTree.allRootIDs.contains($0.id)
+                    && !listed.contains($0.id)
+            }
+            .sorted(by: ZenBookmarksTree.siblingOrder)
+            .map(\.id)
+        return ids + unlisted
+    }
+
+    /// Every id reachable from `id` through both kinds of child edge in the
+    /// fresh read. A partial remote move can leave a folder's `parentid`
+    /// naming its parent while that parent's `children` omits it (SPEC §7.6
+    /// tree rule 1 shows such a child anyway), and that edge alone makes the
+    /// folder a descendant, so the check traverses both.
     private static func descendantIDs(of id: String, in kept: [String: ZenBookmarkRecord]) -> Set<String> {
         var result: Set<String> = []
         var pending = [id]
         while let current = pending.popLast() {
             guard let folder = kept[current], folder.kind == .folder else { continue }
-            for child in folder.children where result.insert(child).inserted {
+            for child in visibleChildIDs(of: folder, in: kept) where result.insert(child).inserted {
                 pending.append(child)
             }
         }

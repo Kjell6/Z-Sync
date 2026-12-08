@@ -13,12 +13,18 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -44,6 +50,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Velocity
 import androidx.lifecycle.Lifecycle
@@ -61,6 +68,8 @@ import de.kjell.zencompanion.ui.browser.PictureInPicture
 import de.kjell.zencompanion.ui.browser.ScrollHandover
 import de.kjell.zencompanion.ui.browser.SpacePeekOverlay
 import de.kjell.zencompanion.ui.browser.SpacePeekScrim
+import de.kjell.zencompanion.ui.bookmarks.BookmarkDestinationNames
+import de.kjell.zencompanion.ui.components.BookmarkSourceIcon
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.screens.DrawerMotion
@@ -246,6 +255,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // The bookmarks page on its own, for when there is no pager to hold it
     // (signed out, or an account without spaces).
     var showBookmarksSheet by remember { mutableStateOf(false) }
+    // The source the standalone bookmarks sheet shows. With two sources on it
+    // starts on the one opened last; its chips switch between them.
+    var sheetSourceChoice by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingPage by rememberSaveable(stateSaver = PendingPageSaver) { mutableStateOf<PendingPage?>(null) }
     val sessionNotice by viewModel.sessionNotice.collectAsState()
     val context = LocalContext.current
@@ -581,10 +593,15 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             bookmarkSources = bookmarkSources,
             onShowBookmarks = { page ->
                 // With a pager, the switcher animates to that page. Without
-                // one (signed out, no spaces) the first source opens on its own.
+                // one (signed out, no spaces) the first source opens on its
+                // own; with both sources on, the reader picks which one.
                 if (signedIn && spaces.isNotEmpty()) {
                     viewModel.showBookmarks(page)
                 } else if (bookmarkSources.isNotEmpty()) {
+                    // Keep the last used source when it is still on.
+                    if (bookmarkSources.none { it.storageValue == sheetSourceChoice }) {
+                        sheetSourceChoice = bookmarkSources.first().storageValue
+                    }
                     showBookmarksSheet = true
                 }
             },
@@ -925,21 +942,44 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         )
     }
 
-    val sheetSource = bookmarkSources.firstOrNull()
+    val sheetSource = bookmarkSources.firstOrNull { it.storageValue == sheetSourceChoice }
+        ?: bookmarkSources.firstOrNull()
     if (showBookmarksSheet && sheetSource != null) {
         ZenSheet(
             onDismiss = { showBookmarksSheet = false },
             skipPartiallyExpanded = true,
         ) {
-            BookmarksPage(
-                source = sheetSource,
-                showsSourceInTitle = false,
-                onOpenUrl = { url, title ->
-                    showBookmarksSheet = false
-                    openBrowser(url, title)
-                },
-                onClose = { showBookmarksSheet = false },
-            )
+            Column(Modifier.fillMaxSize()) {
+                if (bookmarkSources.size > 1) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 24.dp, end = 24.dp, top = 8.dp),
+                    ) {
+                        bookmarkSources.forEach { source ->
+                            FilterChip(
+                                selected = source == sheetSource,
+                                onClick = { sheetSourceChoice = source.storageValue },
+                                label = { Text(BookmarkDestinationNames.shortTitle(source)) },
+                                leadingIcon = {
+                                    BookmarkSourceIcon(source = source, size = 16.dp)
+                                },
+                            )
+                        }
+                    }
+                }
+                BookmarksPage(
+                    source = sheetSource,
+                    showsSourceInTitle = false,
+                    onOpenUrl = { url, title ->
+                        showBookmarksSheet = false
+                        openBrowser(url, title)
+                    },
+                    onClose = { showBookmarksSheet = false },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 

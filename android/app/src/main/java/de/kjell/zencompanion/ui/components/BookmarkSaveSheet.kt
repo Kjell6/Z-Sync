@@ -102,7 +102,7 @@ internal fun BookmarkSaveSheet(
 
     // One fill for the whole sheet, handle included: the grouped page the
     // cards sit on, as iOS's inset-grouped list.
-    ZenSheet(onDismiss = onDismiss, containerColor = zen.grouped) {
+    ZenSheet(onDismiss = onDismiss, containerColor = zen.grouped, dismissible = !isSaving) {
         Column(modifier = Modifier.fillMaxSize()) {
             // The downloads sheet's own top bar: the title between a close on
             // the left and the one confirming action on the right.

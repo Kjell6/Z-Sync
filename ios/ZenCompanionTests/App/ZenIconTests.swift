@@ -195,6 +195,41 @@ final class SpaceBackgroundBlendTests: XCTestCase {
         XCTAssertLessThan(flip, 1)
     }
 
+    /// The same crossing found from the lighter side: a bookmarks page blending
+    /// into a dark first space is a light-to-dark pair, and it has to change
+    /// tone around mid grey too, not just off the page's resting position.
+    func testLightToDarkPairChangesToneAroundMidGrey() {
+        let neutral = SpaceBackgroundSide(
+            theme: nil, scheme: .light, darkenDots: false, paper: Palette.backgroundValue(.light)
+        )
+        let dark = SpaceBackgroundSide(
+            theme: space(["#1B3A4B", "#2E6B6B"]).theme, scheme: .dark, darkenDots: false
+        )
+
+        var flip: Double?
+        var previous = SpaceBackgroundBlend.between(neutral, dark, fraction: 0).scheme
+        for step in 1...200 {
+            let t = Double(step) / 200
+            let blend = SpaceBackgroundBlend.between(neutral, dark, fraction: t)
+            if blend.scheme != previous {
+                flip = t
+                previous = blend.scheme
+                break
+            }
+        }
+        guard let flip else { return XCTFail("the tone never changed") }
+
+        let paper = SpaceColourMix.mix(neutral.paper, dark.paper, at: flip)
+        let base = SpaceColourMix.mix(neutral.base, dark.base, at: flip)
+        let raw = neutral.rawOpacity + (dark.rawOpacity - neutral.rawOpacity) * flip
+        let grey = SpaceColourMix.grey(
+            SpaceColourMix.over(base, paper, alpha: SpaceBackgroundBlend.drawOpacity(raw))
+        )
+        XCTAssertEqual(grey, 0.5, accuracy: 0.02)
+        XCTAssertGreaterThan(flip, 0.4, "the crossing sits near the middle, not at the page's rest")
+        XCTAssertLessThan(flip, 0.9)
+    }
+
     /// A pair with the same number of dots keeps that structure, so a two-dot
     /// space at rest draws exactly the gradient it always did.
     func testEqualThemesKeepTheirDotCount() {
@@ -299,5 +334,87 @@ final class SpaceSwipeStateRetoneTests: XCTestCase {
         state.retone(spaces: [], systemScheme: .dark, darkenDots: true)
         XCTAssertNil(state.scheme)
         XCTAssertEqual(state.position, 0)
+    }
+}
+
+/// Covers the pager positions before the first space: with two bookmark pages
+/// in front, every bookmark page reads in the neutral system tone at rest, and
+/// only the swipe from the last one into the first space blends into that
+/// space's own tone.
+@MainActor
+final class SpaceSwipeStateLeadingPagesTests: XCTestCase {
+    /// The test target compiles `Shared/` itself, so its `ZenSpace` is not the
+    /// one `SpaceSwipeState` (app module only) takes: name the app's.
+    private func space(_ hexes: [String]?) -> ZenCompanion.ZenSpace {
+        ZenCompanion.ZenSpace(
+            id: hexes?.joined() ?? "plain",
+            name: "space",
+            theme: hexes.map { ZenCompanion.ZenSpaceTheme(gradientColors: $0, opacity: 0.85) }
+        )
+    }
+
+    private let width: CGFloat = 390
+
+    /// The offsets the space pages report while the pager rests at `position`:
+    /// space `i` stands `(i - position)` pages from the pager's leading edge.
+    private func offsets(for position: Double, count: Int) -> [Int: CGFloat] {
+        Dictionary(uniqueKeysWithValues: (0..<count).map {
+            ($0, CGFloat(Double($0) - position) * width)
+        })
+    }
+
+    private func state(
+        at position: Double,
+        spaces: [ZenCompanion.ZenSpace],
+        systemScheme: ColorScheme = .light
+    ) -> SpaceSwipeState {
+        let swipe = SpaceSwipeState()
+        swipe.update(
+            offsets: offsets(for: position, count: spaces.count),
+            pageWidth: width,
+            spaces: spaces,
+            systemScheme: systemScheme,
+            darkenDots: systemScheme == .dark,
+            fallback: Int(position.rounded()),
+            leadingPages: 2
+        )
+        return swipe
+    }
+
+    /// Both bookmark pages keep the position the pager really rests at, and the
+    /// neutral tone that goes with it.
+    func testBothBookmarkPagesRestInTheSystemTone() {
+        let spaces = [space(["#1B3A4B", "#2E6B6B"]), space(nil)]
+        for position in [-2.0, -2.0 + 1e-9, -1.0, -1.0 + 1e-9] {
+            let swipe = state(at: position, spaces: spaces)
+            XCTAssertEqual(swipe.position, position, accuracy: 1e-6, "at \(position)")
+            XCTAssertEqual(swipe.scheme, .light, "at \(position)")
+        }
+    }
+
+    /// Regression: the pager settles a hair short of the page, and the ink must
+    /// not jump to the dark first space's tone for that sliver of a fraction —
+    /// that left white text on the bookmarks page's near-white surface.
+    func testAThousandthOfASwipeStaysNeutral() {
+        let spaces = [space(["#1B3A4B", "#2E6B6B"])]
+        let swipe = state(at: -1.0007, spaces: spaces)
+        XCTAssertEqual(swipe.position, -1.0007, accuracy: 1e-6)
+        XCTAssertEqual(swipe.scheme, .light)
+    }
+
+    /// Pulling the first space in does blend: the ink follows the background's
+    /// own crossing into that space's dark tone before the page settles.
+    func testSwipeIntoTheFirstSpaceBlendsToItsTone() {
+        let spaces = [space(["#1B3A4B", "#2E6B6B"])]
+        XCTAssertEqual(state(at: -0.5, spaces: spaces).scheme, .light)
+        XCTAssertEqual(state(at: -0.2, spaces: spaces).scheme, .dark)
+    }
+
+    /// The same the other way round: a light first space on a dark system keeps
+    /// the neutral dark tone at rest and only turns light once pulled in.
+    func testDarkSystemKeepsTheNeutralToneUntilTheLightSpaceIsPulledIn() {
+        let spaces = [space(["#F7F1E7", "#E8D5BF"])]
+        XCTAssertEqual(state(at: -1.0007, spaces: spaces, systemScheme: .dark).scheme, .dark)
+        XCTAssertEqual(state(at: -0.2, spaces: spaces, systemScheme: .dark).scheme, .light)
     }
 }

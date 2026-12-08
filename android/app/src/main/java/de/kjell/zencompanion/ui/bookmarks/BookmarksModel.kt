@@ -21,12 +21,25 @@ internal enum class BookmarkRowKind {
 internal data class BookmarkGroupEdge(val top: Boolean, val bottom: Boolean)
 
 /**
+ * A row's identity in the list: a real node's id, or the empty line of a
+ * folder that has nothing in it. The two are distinct types because a
+ * bookmark's id is any nonempty string: one may be spelled like a placeholder
+ * key, and the empty line must never resolve to it (or the reverse).
+ */
+internal sealed interface BookmarkRowKey {
+    data class Node(val id: String) : BookmarkRowKey
+    data class Empty(val folderId: String) : BookmarkRowKey
+}
+
+/**
  * One visible row of the bookmarks list: the tree flattened with every
  * expanded folder's children right under it. Pure data, so the page renders
  * both sources alike and the drop logic stays testable.
  */
 internal data class BookmarkRow(
     val id: String,
+    /** The list key: a node id, or a folder's empty line. */
+    val key: BookmarkRowKey = BookmarkRowKey.Node(id),
     val kind: BookmarkRowKind,
     val title: String,
     /** The address of a bookmark; null otherwise. */
@@ -89,7 +102,8 @@ internal object BookmarksModel {
                 if (open) {
                     if (node.children.isEmpty()) {
                         out += BookmarkRow(
-                            id = emptyRowId(node.id),
+                            id = node.id,
+                            key = BookmarkRowKey.Empty(node.id),
                             kind = BookmarkRowKind.EMPTY,
                             title = "",
                             parentId = node.id,
@@ -121,8 +135,6 @@ internal object BookmarksModel {
             )
         }
     }
-
-    fun emptyRowId(folderId: String): String = "empty:$folderId"
 
     // MARK: - Edit rules
 
@@ -244,13 +256,13 @@ internal object BookmarksModel {
         rows: List<BookmarkRow>,
         tree: List<BookmarkNode>,
         source: BookmarksSource,
-        draggedId: String,
+        draggedKey: BookmarkRowKey,
         target: BookmarkRow,
         zone: BookmarkDropZone,
     ): BookmarkDropPlacement? {
-        val dragged = rows.firstOrNull { it.id == draggedId } ?: return null
+        val dragged = rows.firstOrNull { it.key == draggedKey } ?: return null
         if (!canMove(source, dragged)) return null
-        val excluded = subtreeIds(tree, draggedId)
+        val excluded = subtreeIds(tree, dragged.id)
         if (target.id in excluded) return null
 
         val placement = when {
@@ -261,7 +273,7 @@ internal object BookmarksModel {
             target.kind == BookmarkRowKind.FOLDER && target.expanded && zone == BookmarkDropZone.AFTER ->
                 BookmarkDropPlacement(target.id, 0)
             else -> {
-                val siblings = siblingIds(tree, target.parentId).filter { it != draggedId }
+                val siblings = siblingIds(tree, target.parentId).filter { it != dragged.id }
                 val position = siblings.indexOf(target.id).takeIf { it >= 0 } ?: return null
                 BookmarkDropPlacement(
                     target.parentId,
@@ -273,6 +285,17 @@ internal object BookmarksModel {
         if (source == BookmarksSource.ZEN && placement.parentId == null) return null
         return placement
     }
+
+    /** [dropPlacement] for a dragged node id. */
+    fun dropPlacement(
+        rows: List<BookmarkRow>,
+        tree: List<BookmarkNode>,
+        source: BookmarksSource,
+        draggedId: String,
+        target: BookmarkRow,
+        zone: BookmarkDropZone,
+    ): BookmarkDropPlacement? =
+        dropPlacement(rows, tree, source, BookmarkRowKey.Node(draggedId), target, zone)
 
     /** The zone a finger at [fraction] of a row's height (0 top … 1 bottom) points at. */
     fun dropZone(kind: BookmarkRowKind, fraction: Float): BookmarkDropZone = when (kind) {

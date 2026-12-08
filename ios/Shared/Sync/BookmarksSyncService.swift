@@ -288,8 +288,9 @@ enum BookmarksSyncService {
     }
 
     /// Moves a bookmark, separator or non-root folder into `parentid` at
-    /// `index` (nil is the end), §7.6 rule 10. `from` is the parent the
-    /// caller saw, so a retry still clears it.
+    /// `index` in the destination's visible children (nil is the end), §7.6
+    /// rule 10. `from` is the parent the caller saw, so a retry still clears
+    /// it.
     static func move(id: String, parentid: String, index: Int? = nil, from: String? = nil) async throws {
         if AccountStore.isDemo {
             demoMove(id: id, parentid: parentid, index: index)
@@ -335,8 +336,10 @@ enum BookmarksSyncService {
                 case .applied:
                     return
                 case .conflict, .partial:
-                    // The next read re-plans the same move; `from` keeps the
-                    // original parent in view (§7.6 rule 10).
+                    // The next read re-plans the same move; the planner repairs
+                    // every folder the fresh read still lists the id in, so a
+                    // source folder the first POST included is not lost (§7.6
+                    // rule 10).
                     if attempt == 1 { throw SyncError.conflict }
                 }
             }

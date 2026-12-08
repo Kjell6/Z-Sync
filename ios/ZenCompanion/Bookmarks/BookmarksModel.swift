@@ -91,6 +91,10 @@ final class BookmarksModel {
     /// one must not publish its tree, error or loading state.
     private var refreshGeneration = 0
 
+    /// Bumped when the account ends. A write that was in flight for the
+    /// departing account must not touch the page when it comes back.
+    private var sessionToken = 0
+
     private(set) var tree: [BookmarkNode] = []
     /// Open folders. Kept while the app runs; a folder that disappears just
     /// stops matching.
@@ -245,6 +249,7 @@ final class BookmarksModel {
 
     private func sessionEnded() {
         guard source == .zen else { return }
+        sessionToken += 1
         refreshGeneration += 1
         tree = []
         error = nil
@@ -363,24 +368,54 @@ final class BookmarksModel {
             }
         case .zen:
             guard let parent else { return }
+            let session = sessionToken
+            let origin = before.location(of: id)
             do {
                 try await zen.move(id: id, parentid: parent, index: index, from: from)
+                // Signing out meanwhile: the page is gone and the departed
+                // account's tree must not be published by this completion.
+                guard session == sessionToken else { return }
                 BookmarksSaving.notifyChanged()
                 await refreshZen()
             } catch {
-                tree = before
+                guard session == sessionToken else { return }
+                // A failed write may still have landed in part on the other
+                // devices, and another move may have run meanwhile: a whole
+                // tree snapshot is never put back. The server is read again;
+                // when that read fails too, only this entry is undone.
+                await reconcileFailedMove(id: id, origin: origin)
                 self.error = BookmarksSaving.errorText(error)
             }
         }
     }
 
-    /// Custom only: a new folder at the top level.
-    func newFolder(title: String) {
+    /// A failed Zen move's tree: the server's answer when it can be read
+    /// (authoritative), otherwise the one moved entry put back where it was
+    /// against the tree on screen, so another move's placement survives.
+    private func reconcileFailedMove(id: String, origin: (parent: String?, index: Int)?) async {
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        do {
+            let fresh = try await zen.fetchTree()
+            guard generation == refreshGeneration else { return }
+            tree = fresh
+            return
+        } catch {
+            guard generation == refreshGeneration else { return }
+        }
+        guard let origin, let parent = origin.parent,
+              let reverted = tree.moving(id, into: parent, at: origin.index) else { return }
+        tree = reverted
+    }
+
+    /// Custom only: a new folder, at the top level or inside `parentId`.
+    func newFolder(title: String, parentId: String? = nil) {
         guard source == .local else { return }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         do {
-            try store.addFolder(title: trimmed, parentId: nil)
+            try store.addFolder(title: trimmed, parentId: parentId)
+            if let parentId { expanded.insert(parentId) }
             tree = store.tree()
             BookmarksSaving.notifyChanged()
         } catch {

@@ -321,8 +321,9 @@ struct OpenPagesOverview: View {
     }
 
     private enum DragAxis { case sideways, up, ignored }
-    /// The grid's one decision per finger: a sideways swipe is the spaces
-    /// drawer's pull, up and down belong to the scroll view. Nil until the
+    /// The grid's one decision per finger: a swipe that sets off to the left
+    /// is the spaces drawer's pull, one to the right a card's, and up and down
+    /// belong to the scroll view. Nil until the
     /// finger has moved far enough to tell, and nil again the moment the
     /// gesture ends — even when it is cancelled, which never reaches
     /// `onEnded` and would leave a plain state stuck on the last answer.
@@ -812,15 +813,14 @@ struct OpenPagesOverview: View {
             // cancelled, so the next pull starts from nothing.
             .updating($gridDragIsSideways) { value, sideways, _ in
                 if sideways == nil {
-                    sideways = abs(value.translation.width) > abs(value.translation.height)
+                    sideways = Self.startsDrawerPull(value.translation)
                 }
             }
             .onChanged { value in
                 guard let drawer = spacesDrawer else { return }
                 // The latched answer, or the same rule on the travel so far if
                 // this is the very first event and it has not landed yet.
-                let sideways = gridDragIsSideways
-                    ?? (abs(value.translation.width) > abs(value.translation.height))
+                let sideways = gridDragIsSideways ?? Self.startsDrawerPull(value.translation)
                 guard sideways || drawer.isTracking else { return }
                 // The grid sits where the deck's last card is, so the pull is
                 // the finger's travel alone.
@@ -831,6 +831,13 @@ struct OpenPagesOverview: View {
                 guard let drawer = spacesDrawer, drawer.isTracking else { return }
                 drawer.endTracking(velocity: -value.velocity.width)
             }
+    }
+
+    /// Only a swipe that sets off to the left pulls the drawer. One that sets
+    /// off to the right is a grid card being thrown away, and stays that even
+    /// when the finger turns back past where it started.
+    private static func startsDrawerPull(_ translation: CGSize) -> Bool {
+        translation.width < 0 && abs(translation.width) > abs(translation.height)
     }
 
     /// How far the finger travels to move the deck by one card.

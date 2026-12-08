@@ -321,6 +321,7 @@ private struct SpacePeekCard: View {
     @State private var dragY: CGFloat = 0
     /// The link handed to Send to Device, while its sheet is up.
     @State private var sendTarget: PeekSendTarget?
+    @State private var bookmarkDraft: MiniBrowserModel.BookmarkDraft?
 
     /// The chrome's own round button size and glyph.
     private static let buttonSide: CGFloat = MiniBrowserChromeMetrics.dockHeight
@@ -586,6 +587,9 @@ private struct SpacePeekCard: View {
         // and closes, and a glass label got a square backing in that flight.
         .floatingGlassCapsule()
         .accessibilityLabel(Text("More"))
+        .sheet(item: $bookmarkDraft) { draft in
+            BrowserBookmarkSheet(draft: draft, model: peek, scheme: scheme)
+        }
         .sheet(item: $sendTarget) { target in
             SendToDeviceSheet(
                 provider: SendTabProviders.current(),
@@ -601,15 +605,14 @@ private struct SpacePeekCard: View {
     /// essentials while the search shows them.
     private var saveMenu: some View {
         Menu {
-            Button {
-                peek.toggleBookmark()
-            } label: {
-                Label(
-                    peek.isBookmarked ? "bookmark.remove" : "bookmark.add",
-                    systemImage: peek.isBookmarked ? "bookmark.slash" : "bookmark"
-                )
+            // The same sheet as a page's Save tile: place, title, ✓.
+            if peek.canBookmarkPage {
+                Button {
+                    bookmarkDraft = peek.makeBookmarkDraft()
+                } label: {
+                    Label("bookmark.add", systemImage: peek.isBookmarked ? "bookmark.fill" : "bookmark")
+                }
             }
-            .disabled(peek.bookmarkBusy)
 
             if offersAddToEssentials, let url = peek.pageURL {
                 let store = SearchEssentialsStore.shared

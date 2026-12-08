@@ -1226,6 +1226,72 @@ fun MiniBrowserScreen(
 }
 
 /** A new page nothing has loaded in yet. */
+/**
+ * The bookmark store a page reads and writes: both sources, as the app has
+ * them on. The page's Save tile and a link preview's Save use the same one.
+ */
+internal fun liveBookmarkStore(appContext: Context): BookmarkStore = object : BookmarkStore {
+        override fun effectiveSources() = BookmarksSaving.effectiveSources(appContext)
+        override fun isBookmarked(url: String) = BookmarksSaving.isBookmarked(appContext, url)
+        override fun defaultDestination() = BookmarksSaving.defaultDestination(appContext)
+        override fun destination(url: String, source: BookmarksSource) =
+            BookmarksSaving.destination(appContext, url, source)
+        override fun trees() = BookmarksSaving.effectiveSources(appContext)
+            .associateWith { BookmarksSaving.tree(appContext, it).orEmpty() }
+        override suspend fun save(url: String, title: String, destination: BookmarkDestination) =
+            BookmarksSaving.save(appContext, url, title, destination)
+        override suspend fun move(
+            url: String,
+            title: String,
+            from: BookmarkDestination,
+            to: BookmarkDestination,
+        ) = BookmarksSaving.move(appContext, url, title, from, to)
+        override suspend fun refresh() = BookmarksSaving.refresh(appContext)
+        override fun errorText(error: Exception) =
+            if (error is BookmarksReadOnlyException) {
+                appContext.getString(R.string.bookmark_zen_read_only)
+            } else {
+                appContext.getString(FriendlyError.messageRes(error))
+            }
+    }
+
+/** The bookmark sheet for a page's open draft: save or move, then close. */
+@Composable
+internal fun BrowserBookmarkSheetHost(viewModel: MiniBrowserViewModel) {
+    val bookmarkDraft by viewModel.bookmarkDraft.collectAsState()
+    var bookmarkSaving by remember { mutableStateOf(false) }
+    var bookmarkError by remember { mutableStateOf<String?>(null) }
+    val bookmarkScope = rememberCoroutineScope()
+    bookmarkDraft?.let { open ->
+        BookmarkSaveSheet(
+            draft = open,
+            isSaving = bookmarkSaving,
+            error = bookmarkError,
+            onDismiss = {
+                if (!bookmarkSaving) {
+                    bookmarkError = null
+                    viewModel.dismissBookmarkSheet()
+                }
+            },
+            onSave = { title, destination ->
+                bookmarkSaving = true
+                bookmarkError = null
+                bookmarkScope.launch {
+                    val failure = viewModel.commitBookmark(
+                        open.copy(title = title, destination = destination),
+                    )
+                    bookmarkSaving = false
+                    if (failure == null) {
+                        viewModel.dismissBookmarkSheet()
+                    } else {
+                        bookmarkError = failure
+                    }
+                }
+            },
+        )
+    }
+}
+
 private fun PageSession.isBlank(state: MiniBrowserViewModel.State): Boolean =
     startUrl.isEmpty() && state.currentUrl.isEmpty() && state.pageError == null
 
@@ -1386,32 +1452,7 @@ private fun BrowserPageScreen(
     // holds the state. Any write in this process refreshes the tile.
     LaunchedEffect(viewModel) {
         val appContext = context.applicationContext
-        viewModel.installBookmarks(
-            object : BookmarkStore {
-                override fun effectiveSources() = BookmarksSaving.effectiveSources(appContext)
-                override fun isBookmarked(url: String) = BookmarksSaving.isBookmarked(appContext, url)
-                override fun defaultDestination() = BookmarksSaving.defaultDestination(appContext)
-                override fun destination(url: String, source: BookmarksSource) =
-                    BookmarksSaving.destination(appContext, url, source)
-                override fun trees() = BookmarksSaving.effectiveSources(appContext)
-                    .associateWith { BookmarksSaving.tree(appContext, it).orEmpty() }
-                override suspend fun save(url: String, title: String, destination: BookmarkDestination) =
-                    BookmarksSaving.save(appContext, url, title, destination)
-                override suspend fun move(
-                    url: String,
-                    title: String,
-                    from: BookmarkDestination,
-                    to: BookmarkDestination,
-                ) = BookmarksSaving.move(appContext, url, title, from, to)
-                override suspend fun refresh() = BookmarksSaving.refresh(appContext)
-                override fun errorText(error: Exception) =
-                    if (error is BookmarksReadOnlyException) {
-                        appContext.getString(R.string.bookmark_zen_read_only)
-                    } else {
-                        appContext.getString(FriendlyError.messageRes(error))
-                    }
-            },
-        )
+        viewModel.installBookmarks(liveBookmarkStore(appContext))
         BookmarksSaving.changes.collect { viewModel.refreshBookmarkState() }
     }
 
@@ -2680,38 +2721,7 @@ private fun BrowserPageScreen(
     }
 
     // The page's title, where it goes, and one check to save or move it.
-    val bookmarkDraft by viewModel.bookmarkDraft.collectAsState()
-    var bookmarkSaving by remember { mutableStateOf(false) }
-    var bookmarkError by remember { mutableStateOf<String?>(null) }
-    val bookmarkScope = rememberCoroutineScope()
-    bookmarkDraft?.let { open ->
-        BookmarkSaveSheet(
-            draft = open,
-            isSaving = bookmarkSaving,
-            error = bookmarkError,
-            onDismiss = {
-                if (!bookmarkSaving) {
-                    bookmarkError = null
-                    viewModel.dismissBookmarkSheet()
-                }
-            },
-            onSave = { title, destination ->
-                bookmarkSaving = true
-                bookmarkError = null
-                bookmarkScope.launch {
-                    val failure = viewModel.commitBookmark(
-                        open.copy(title = title, destination = destination),
-                    )
-                    bookmarkSaving = false
-                    if (failure == null) {
-                        viewModel.dismissBookmarkSheet()
-                    } else {
-                        bookmarkError = failure
-                    }
-                }
-            },
-        )
-    }
+    BrowserBookmarkSheetHost(viewModel)
 
     sendTarget?.let { target ->
         SendToDeviceSheet(

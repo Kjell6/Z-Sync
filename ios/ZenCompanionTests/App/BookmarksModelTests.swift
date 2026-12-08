@@ -28,6 +28,21 @@ final class BookmarksModelTests: XCTestCase {
         BookmarksModel(source: source, store: store, zen: zen)
     }
 
+    /// Bounded polling for a task's effect, so a test never asserts after a
+    /// fixed sleep. The condition runs on the main actor between attempts.
+    private func awaitUntil(
+        _ message: String,
+        timeout: Duration = .seconds(2),
+        _ condition: @escaping () -> Bool
+    ) async {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail(message)
+    }
+
     private static let zenTree: [ZenCompanion.BookmarkNode] = [
         ZenCompanion.BookmarkNode(id: "toolbar", kind: .folder, title: "Bookmarks Toolbar", children: [
             ZenCompanion.BookmarkNode(id: "f-work", kind: .folder, title: "Work", children: [
@@ -357,14 +372,201 @@ final class BookmarksModelTests: XCTestCase {
         let move = Task { await model.move(id: "b-m1", toParent: "f-work") }
         await zen.waitUntilMoveStarted("b-m1")
         NotificationCenter.default.post(name: .zenCompanionSignedOut, object: nil)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertTrue(model.tree.isEmpty)
+        // The observer starts its own task: wait for the cleared page, not a
+        // fixed delay, before the move is allowed to resume.
+        await awaitUntil("the signed-out page cleared") { model.tree.isEmpty }
 
         zen.releaseMove("b-m1")
         await move.value
 
         XCTAssertTrue(model.tree.isEmpty, "the departed account's tree never comes back")
         XCTAssertNil(model.error)
+    }
+
+    /// F44: signing out while the failed move's recovery read runs must keep
+    /// the departed account's error off the page.
+    func testSigningOutDuringTheFailedMovesRecoveryReadLeavesNoError() async {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen)
+        await model.load()
+
+        // Gate only the reads and writes under test: a fetch blocked during
+        // `load` would never be released.
+        zen.moveError = URLError(.notConnectedToInternet)
+        zen.fetchError = URLError(.notConnectedToInternet)
+        zen.blocksMoves = true
+        zen.blocksFetches = true
+        let base = zen.fetches
+
+        let move = Task { await model.move(id: "b-m1", toParent: "f-work") }
+        await zen.waitUntilMoveStarted("b-m1")
+        zen.releaseMove("b-m1")
+        await zen.waitUntilFetchStarted(base + 1)
+
+        // The recovery read is in flight when the account ends.
+        NotificationCenter.default.post(name: .zenCompanionSignedOut, object: nil)
+        await awaitUntil("the signed-out page cleared") { model.tree.isEmpty }
+
+        zen.releaseFetch()
+        await move.value
+
+        XCTAssertTrue(model.tree.isEmpty)
+        XCTAssertNil(model.error, "the departed account's error never lands")
+    }
+
+    /// F45: a pull-to-refresh that supersedes a failed move's recovery read and
+    /// then fails itself must still undo the rejected move.
+    func testAFailedRefreshAppliesThePendingUndo() async {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen)
+        await model.load()
+
+        // Gate only the reads and writes under test: a fetch blocked during
+        // `load` would never be released.
+        zen.moveError = URLError(.notConnectedToInternet)
+        zen.fetchError = URLError(.notConnectedToInternet)
+        zen.blocksMoves = true
+        zen.blocksFetches = true
+        let base = zen.fetches
+
+        let move = Task { await model.move(id: "b-m1", toParent: "f-work") }
+        await zen.waitUntilMoveStarted("b-m1")
+        zen.releaseMove("b-m1")
+        await zen.waitUntilFetchStarted(base + 1)
+        XCTAssertEqual(model.tree.location(of: "b-m1")?.parent, "f-work")
+
+        // The refresh's own read supersedes the recovery read; both fail.
+        let refreshing = Task { await model.refresh() }
+        await zen.waitUntilFetchStarted(base + 2)
+        zen.releaseFetch()
+        zen.releaseFetch()
+        await refreshing.value
+        // The move's own follow-up reads are not under test: let them through.
+        zen.blocksFetches = false
+        zen.releaseAllFetches()
+        await move.value
+
+        XCTAssertEqual(
+            model.tree.location(of: "b-m1")?.parent,
+            "mobile",
+            "the rejected move does not stay on screen"
+        )
+        XCTAssertNotNil(model.error)
+    }
+
+    /// F46/X3: the undo follows the order the moves were applied, not the
+    /// order their failed writes and reads came back. `b-m2` fails first here,
+    /// and both rows started from index 0.
+    func testFailedMovesUndoInReverseMoveOrderWhateverOrderTheirFailuresComeBack() async {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen)
+        await model.load()
+
+        zen.moveError = URLError(.notConnectedToInternet)
+        zen.fetchError = URLError(.notConnectedToInternet)
+        zen.blocksMoves = true
+        zen.blocksFetches = true
+        let base = zen.fetches
+
+        let first = Task { await model.move(id: "b-m1", toParent: "f-work") }
+        await zen.waitUntilMoveStarted("b-m1")
+        let second = Task { await model.move(id: "b-m2", toParent: "f-work") }
+        await zen.waitUntilMoveStarted("b-m2")
+
+        // The second move fails first, and its recovery read is the older one.
+        zen.releaseMove("b-m2")
+        await zen.waitUntilFetchStarted(base + 1)
+        zen.releaseMove("b-m1")
+        await zen.waitUntilFetchStarted(base + 2)
+
+        zen.releaseFetch()
+        zen.releaseFetch()
+        await first.value
+        await second.value
+
+        XCTAssertEqual(model.tree.location(of: "b-m1")?.parent, "mobile")
+        XCTAssertEqual(model.tree.location(of: "b-m2")?.parent, "mobile")
+        XCTAssertEqual(
+            model.tree.compactMap { $0.node(withID: "mobile") }.first?.children.map(\.id),
+            ["b-m1", "b-m2"],
+            "the original sibling order comes back"
+        )
+        XCTAssertNotNil(model.error)
+    }
+
+    /// A refresh that fails while another move is still in flight must not
+    /// undo the earlier failed move alone: both rows left `mobile` from index
+    /// 0, and undoing them in two batches would bring them back swapped.
+    func testAFailedRefreshWaitsForMovesStillInFlightBeforeUndoing() async {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen)
+        await model.load()
+
+        zen.moveError = URLError(.notConnectedToInternet)
+        zen.fetchError = URLError(.notConnectedToInternet)
+        zen.blocksMoves = true
+        zen.blocksFetches = true
+        let base = zen.fetches
+
+        let first = Task { await model.move(id: "b-m1", toParent: "f-work") }
+        await zen.waitUntilMoveStarted("b-m1")
+        let second = Task { await model.move(id: "b-m2", toParent: "f-work") }
+        await zen.waitUntilMoveStarted("b-m2")
+
+        // m1 fails; a pull to refresh supersedes its recovery read and fails.
+        zen.releaseMove("b-m1")
+        await zen.waitUntilFetchStarted(base + 1)
+        let refreshing = Task { await model.refresh() }
+        await zen.waitUntilFetchStarted(base + 2)
+        zen.releaseFetch()
+        zen.releaseFetch()
+        await refreshing.value
+        await first.value
+
+        // m2 fails too, and so does its recovery read.
+        zen.releaseMove("b-m2")
+        await zen.waitUntilFetchStarted(base + 3)
+        zen.blocksFetches = false
+        zen.releaseAllFetches()
+        await second.value
+
+        XCTAssertEqual(
+            model.tree.compactMap { $0.node(withID: "mobile") }.first?.children.map(\.id),
+            ["b-m1", "b-m2"],
+            "the original sibling order comes back"
+        )
+    }
+
+    /// A confirmed move of a row replaces an older failed move of that row:
+    /// a later failing read must not put the row back where it once was.
+    func testAConfirmedMoveDropsTheOlderUndoOfTheSameRow() async {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen)
+        await model.load()
+
+        zen.moveError = URLError(.notConnectedToInternet)
+        zen.fetchError = URLError(.notConnectedToInternet)
+        zen.blocksMoves = true
+        zen.blocksFetches = true
+        let base = zen.fetches
+
+        let first = Task { await model.move(id: "b-m1", toParent: "f-work") }
+        await zen.waitUntilMoveStarted("b-m1")
+        let second = Task { await model.move(id: "b-m1", toParent: "f-work", index: 0) }
+        // m1's first move fails; its recovery read parks.
+        zen.releaseMove("b-m1")
+        await zen.waitUntilFetchStarted(base + 1)
+        // The second move of the same row is confirmed; its read fails.
+        zen.moveError = nil
+        while zen.moves.count < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        zen.releaseMove("b-m1")
+        await zen.waitUntilFetchStarted(base + 2)
+        zen.blocksFetches = false
+        zen.releaseAllFetches()
+        await first.value
+        await second.value
+
+        XCTAssertEqual(model.tree.location(of: "b-m1")?.parent, "f-work", "the confirmed placement stays")
     }
 
     /// Saving from the mini-browser must not fetch the whole Zen collection
@@ -389,7 +591,7 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertFalse(model.rows.isEmpty)
 
         NotificationCenter.default.post(name: .zenCompanionSignedOut, object: nil)
-        try? await Task.sleep(for: .milliseconds(50))
+        await awaitUntil("the signed-out page cleared") { model.rows.isEmpty }
 
         XCTAssertTrue(model.rows.isEmpty)
     }
@@ -456,6 +658,11 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
     var blocksFetches = false
     private(set) var fetches = 0
     private var fetchWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The stub runs off the main actor: a release can come before the read
+    /// or move it is meant for has parked. It is kept as a credit then.
+    private let gate = NSLock()
+    private var fetchCredits = 0
+    private var moveCredits: [String: Int] = [:]
 
     init(cached: [ZenCompanion.BookmarkNode]? = nil, result: Result<[ZenCompanion.BookmarkNode], Error> = .success([])) {
         self.cached = cached
@@ -464,11 +671,23 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
 
     func cachedTree() -> [ZenCompanion.BookmarkNode]? { cached }
     func fetchTree() async throws -> [ZenCompanion.BookmarkNode] {
-        fetches += 1
         if blocksFetches {
             await withCheckedContinuation { continuation in
-                fetchWaiters.append(continuation)
+                gate.lock()
+                fetches += 1
+                if fetchCredits > 0 {
+                    fetchCredits -= 1
+                    gate.unlock()
+                    continuation.resume()
+                } else {
+                    fetchWaiters.append(continuation)
+                    gate.unlock()
+                }
             }
+        } else {
+            gate.lock()
+            fetches += 1
+            gate.unlock()
         }
         if let fetchError { throw fetchError }
         return try result.get()
@@ -476,14 +695,23 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
     func rename(id: String, title: String) async throws {}
     func delete(id: String) async throws {}
     func move(id: String, parentid: String, placement: ZenCompanion.BookmarkMovePlacement, from: String?) async throws {
+        gate.lock()
         moves.append(Move(id: id, parentid: parentid, placement: placement, from: from))
-        for waiter in startWaiters where waiter.id == id {
-            waiter.continuation.resume()
-        }
+        let started = startWaiters.filter { $0.id == id }
         startWaiters.removeAll { $0.id == id }
+        gate.unlock()
+        for waiter in started { waiter.continuation.resume() }
         if blocksMoves {
             await withCheckedContinuation { continuation in
-                moveWaiters.append((id, continuation))
+                gate.lock()
+                if let credit = moveCredits[id], credit > 0 {
+                    moveCredits[id] = credit - 1
+                    gate.unlock()
+                    continuation.resume()
+                } else {
+                    moveWaiters.append((id, continuation))
+                    gate.unlock()
+                }
             }
         }
         if let moveError { throw moveError }
@@ -491,15 +719,27 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
 
     /// Waits until `move` for `id` has started and is awaiting its answer.
     func waitUntilMoveStarted(_ id: String) async {
-        guard !moves.contains(where: { $0.id == id }) else { return }
         await withCheckedContinuation { continuation in
-            startWaiters.append((id, continuation))
+            gate.lock()
+            if moves.contains(where: { $0.id == id }) {
+                gate.unlock()
+                continuation.resume()
+            } else {
+                startWaiters.append((id, continuation))
+                gate.unlock()
+            }
         }
     }
 
     func releaseMove(_ id: String) {
-        guard let index = moveWaiters.firstIndex(where: { $0.id == id }) else { return }
+        gate.lock()
+        guard let index = moveWaiters.firstIndex(where: { $0.id == id }) else {
+            moveCredits[id, default: 0] += 1
+            gate.unlock()
+            return
+        }
         let waiter = moveWaiters.remove(at: index)
+        gate.unlock()
         waiter.continuation.resume()
     }
 
@@ -512,9 +752,24 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
 
     /// Lets the oldest parked fetch answer (with its error, if any).
     func releaseFetch() {
-        guard !fetchWaiters.isEmpty else { return }
+        gate.lock()
+        guard !fetchWaiters.isEmpty else {
+            fetchCredits += 1
+            gate.unlock()
+            return
+        }
         let waiter = fetchWaiters.removeFirst()
+        gate.unlock()
         waiter.resume()
+    }
+
+    /// Lets every parked fetch answer (later ones too: the gate is open).
+    func releaseAllFetches() {
+        gate.lock()
+        let waiters = fetchWaiters
+        fetchWaiters.removeAll()
+        gate.unlock()
+        for waiter in waiters { waiter.resume() }
     }
 }
 

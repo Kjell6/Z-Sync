@@ -129,6 +129,15 @@ class ZenBookmarksContractTests {
             val tree = ZenBookmarksTree.build(records)
             val expected = case.getJSONObject("expect").getJSONArray("top")
             assertEquals(label, normalize(expected), normalize(JSONArray(tree.map(::nodeJson))))
+            // The synthetic marker is part of the tree model, not of the wire:
+            // `expect.synthetic` lists the top-level ids that carry it. A case
+            // published without it says nothing about the marker.
+            val synthetic = case.getJSONObject("expect").optJSONArray("synthetic")
+                ?.let { array -> (0 until array.length()).mapNotNull { array.optString(it) }.toSet() }
+                ?: continue
+            for (node in tree) {
+                assertEquals("$label[${node.id}]: synthetic marker", node.id in synthetic, node.isSynthetic)
+            }
         }
     }
 
@@ -174,6 +183,7 @@ class ZenBookmarksContractTests {
                 parentId = action.getString("parentid"),
                 placement = placementOf(action),
                 from = if (action.has("from")) action.getString("from") else null,
+                expectedBmkUri = if (action.has("expectedBmkUri")) action.getString("expectedBmkUri") else null,
             )
             "rename" -> ZenBookmarksWriter.planRename(
                 collection = collection,

@@ -98,9 +98,19 @@ final class BookmarksModel {
     private var sessionToken = 0
 
     /// Failed Zen moves whose undo no fresh tree has confirmed yet, oldest
-    /// first: two moves can fail and their rereads overlap, and the last
-    /// failing read is what puts every one of them back.
-    private var pendingReverts: [(id: String, origin: (parent: String?, index: Int))] = []
+    /// applied first: two moves can fail and their rereads overlap, and the
+    /// last failing read is what puts every one of them back. `order` is when
+    /// this model applied the optimistic move — two moves can start from the
+    /// same index and fail in either order, and only undoing them
+    /// newest-applied first restores the sibling order (§F46/X3).
+    private var pendingReverts: [(id: String, origin: (parent: String?, index: Int), order: Int)] = []
+    /// Numbers the optimistic Zen moves: only [pendingReverts] order uses it.
+    private var moveOrder = 0
+    /// Zen moves whose write has not answered yet. Pending undos wait for the
+    /// last of them: an undo of the same parent split into two batches would
+    /// reinsert same-index siblings in the wrong order, and the sort only
+    /// orders entries undone together.
+    private var zenMovesInFlight = 0
 
     private(set) var tree: [BookmarkNode] = []
     /// Open folders. Kept while the app runs; a folder that disappears just
@@ -286,6 +296,10 @@ final class BookmarksModel {
         } catch {
             guard generation == refreshGeneration else { return }
             self.error = error.zenUserMessage
+            // No fresh tree is coming from this read, and a failed move may be
+            // waiting for exactly this one: put it back instead of leaving the
+            // rejected placement on screen.
+            applyPendingReverts()
         }
         guard generation == refreshGeneration else { return }
         loading = false
@@ -359,6 +373,8 @@ final class BookmarksModel {
         let before = tree
         let from = tree.location(of: id)?.parent
         let origin = before.location(of: id)
+        moveOrder += 1
+        let order = moveOrder
         // The relation is read from the page as drawn: the optimistic move
         // below already puts the entry where it will be.
         let placement = anchor ?? parent.map { movePlacement(of: id, in: $0, at: index, tree: before) } ?? .end
@@ -386,22 +402,31 @@ final class BookmarksModel {
         case .zen:
             guard let parent else { return }
             let session = sessionToken
+            zenMovesInFlight += 1
             do {
                 try await zen.move(id: id, parentid: parent, placement: placement, from: from)
+                zenMovesInFlight -= 1
                 // Signing out meanwhile: the page is gone and the departed
                 // account's tree must not be published by this completion.
                 guard session == sessionToken else { return }
+                // This row is where the server now has it: an older failed
+                // move of the same row must not put it back.
+                pendingReverts.removeAll { $0.id == id }
                 BookmarksSaving.notifyChanged()
                 await refreshZen()
             } catch {
+                zenMovesInFlight -= 1
                 guard session == sessionToken else { return }
                 // A failed write may still have landed in part on the other
                 // devices, and another move may have run meanwhile: a whole
                 // tree snapshot is never put back. The server is read again;
                 // when that read fails too, every failed move still pending is
                 // undone, one entry at a time.
-                if let origin { pendingReverts.append((id: id, origin: origin)) }
+                if let origin { pendingReverts.append((id: id, origin: origin, order: order)) }
                 await reconcileFailedMove()
+                // Signing out while the recovery read ran clears the page: the
+                // departed account's error must not land on it.
+                guard session == sessionToken else { return }
                 self.error = BookmarksSaving.errorText(error)
             }
         }
@@ -444,12 +469,20 @@ final class BookmarksModel {
             // undoes them all instead of dropping an undo on the floor.
             guard generation == refreshGeneration else { return }
         }
+        applyPendingReverts()
+    }
+
+    /// Puts every failed move a fresh tree has not confirmed back where it was,
+    /// newest applied move first: a later move recorded its origin index in a
+    /// tree the earlier moves were already out of, so undoing them in failure
+    /// order would reverse same-index siblings ([b-m1, b-m2] would come back
+    /// as [b-m2, b-m1]).
+    private func applyPendingReverts() {
+        // A move still in flight settles with its own read: the undo waits
+        // for it, so every pending entry is undone in one ordered batch.
+        guard !pendingReverts.isEmpty, zenMovesInFlight == 0 else { return }
         var reverted = tree
-        // Newest failure first: a later move recorded its origin index in a
-        // tree the earlier moves were already out of, so undoing them in
-        // failure order would reverse same-index siblings ([b-m1, b-m2]
-        // would come back as [b-m2, b-m1]).
-        for pending in pendingReverts.reversed() {
+        for pending in pendingReverts.sorted(by: { $0.order > $1.order }) {
             guard let parent = pending.origin.parent,
                   let moved = reverted.moving(pending.id, into: parent, at: pending.origin.index)
             else { continue }

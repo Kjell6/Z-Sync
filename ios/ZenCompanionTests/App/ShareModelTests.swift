@@ -780,9 +780,46 @@ final class ShareModelTests: XCTestCase {
         XCTAssertFalse(model.canSaveBookmark)
     }
 
-    /// A folder the refresh still has stays selected.
-    func testARefreshKeepsAStillValidZenFolder() async {
+    /// F33: a remembered Zen folder that only the read knows comes back after it.
+    func testTheRememberedZenFolderIsRestoredAfterTheFetch() async {
         let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.sources = [.local, .zen]
+        // Before the read nothing is cached, so the remembered `Work` reads as
+        // the Zen root; the read is what makes it visible.
+        session.defaultDestinations = [
+            ZenCompanion.BookmarkDestination(source: .zen),
+            ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"),
+        ]
+        session.zenRefreshResults = [[zenFolder("f-work", title: "Work")]]
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"))
+
+        model.startBookmark()
+        XCTAssertEqual(model.bookmarkDestination, ZenCompanion.BookmarkDestination(source: .zen))
+
+        let work = ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work")
+        await awaitUntil("the remembered folder came back") { model.bookmarkDestination == work }
+        await model.saveBookmark()
+
+        XCTAssertEqual(session.bookmarked.first?.destination, work)
+    }
+
+    /// Bounded polling for a task's effect, so a test never asserts after a
+    /// fixed sleep.
+    private func awaitUntil(
+        _ message: String,
+        timeout: Duration = .seconds(2),
+        _ condition: @escaping () -> Bool
+    ) async {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail(message)
+    }
+
+    /// A folder the refresh still has stays selected.
+    func testARefreshKeepsAStillValidZenFolder() async {        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
         session.sources = [.local, .zen]
         session.trees[.zen] = [zenFolder("f-work", title: "Work")]
         session.zenRefreshResults = [[zenFolder("f-work", title: "Work")]]
@@ -908,6 +945,8 @@ private final class FakeShareSession: ZenCompanion.ShareSessioning {
         let destination: ZenCompanion.BookmarkDestination
     }
     var sources: [ZenCompanion.BookmarksSource] = [.local]
+    /// One answer per `defaultBookmarkDestination()` call; the last one sticks.
+    var defaultDestinations: [ZenCompanion.BookmarkDestination?] = []
     var bookmarkResult: ZenCompanion.BookmarkSaveResult = .saved
     var failBookmark = false
     private(set) var bookmarked: [Bookmarked] = []
@@ -938,7 +977,9 @@ private final class FakeShareSession: ZenCompanion.ShareSessioning {
         waiters.forEach { $0.resume() }
     }
     func defaultBookmarkDestination() -> ZenCompanion.BookmarkDestination? {
-        sources.first.map { ZenCompanion.BookmarkDestination(source: $0) }
+        if defaultDestinations.count > 1 { return defaultDestinations.removeFirst() }
+        if let last = defaultDestinations.first { return last }
+        return sources.first.map { ZenCompanion.BookmarkDestination(source: $0) }
     }
 
     func saveBookmark(

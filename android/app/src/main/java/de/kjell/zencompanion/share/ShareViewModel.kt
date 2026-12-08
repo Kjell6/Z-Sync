@@ -13,12 +13,14 @@ import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SnapshotCache
 import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.sync.BookmarkNodeKind
 import de.kjell.zencompanion.sync.BookmarkSaveResult
 import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.BookmarksSyncService
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.ZEN_BOOKMARKS_READ_ONLY_MESSAGE
 import de.kjell.zencompanion.sync.ZenSpaces
+import de.kjell.zencompanion.ui.bookmarks.BookmarksModel
 import de.kjell.zencompanion.ui.components.PinDestination
 import de.kjell.zencompanion.ui.components.PinDestinationModel
 import de.kjell.zencompanion.util.FriendlyError
@@ -246,6 +248,12 @@ class ShareViewModel(
     /** The title the bookmark form's field started from; edited means saved as typed. */
     private var bookmarkTitleSeed = ""
     /**
+     * True once the reader picks a bookmark place for this share: the
+     * automatic destination resolved before or after a Zen read must never
+     * replace that choice.
+     */
+    private var hasChosenBookmarkDestination = false
+    /**
      * A spaces read that failed while the bookmark form owned the screen: its
      * error and phase are shown when the user goes back to Pin, never applied
      * over the bookmark form's own progress.
@@ -378,7 +386,34 @@ class ShareViewModel(
             if (trees.isNotEmpty()) {
                 _state.update { it.copy(bookmarkTrees = trees) }
             }
+            // The remembered place may only be known now (a Zen folder and no
+            // cache before the read): resolve the automatic destination once
+            // more, never a place picked while the read ran.
+            // A Save already under way (or done) keeps the place it writes
+            // to, and the place shown must not drift from it. An automatic place the fresh
+            // tree no longer has (its cache write may have failed) is dropped
+            // rather than left to fail the save.
+            if (!hasChosenBookmarkDestination) {
+                val resolved = (repository.defaultBookmarkDestination() ?: remembered)
+                    ?.takeIf { isAvailable(it, _state.value.bookmarkTrees) }
+                _state.update { current ->
+                    if (hasChosenBookmarkDestination || current.phase == SharePhase.bookmarkSaving ||
+                        current.phase == SharePhase.saved ||
+                        current.phase == SharePhase.failed) {
+                        current
+                    } else {
+                        current.copy(bookmarkDestination = resolved)
+                    }
+                }
+            }
         }
+    }
+
+    /** Whether [destination] still names a place in [trees] (a missing tree is unknown, not gone). */
+    private fun isAvailable(destination: BookmarkDestination, trees: Map<BookmarksSource, List<BookmarkNode>>): Boolean {
+        val tree = trees[destination.source] ?: return true
+        val folderId = destination.folderId ?: return true
+        return BookmarksModel.node(tree, folderId)?.kind == BookmarkNodeKind.FOLDER
     }
 
     /**
@@ -397,6 +432,7 @@ class ShareViewModel(
     }
 
     fun selectBookmarkDestination(destination: BookmarkDestination) {
+        hasChosenBookmarkDestination = true
         _state.update { it.copy(bookmarkDestination = destination) }
     }
 

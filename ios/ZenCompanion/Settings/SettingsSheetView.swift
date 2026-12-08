@@ -1651,61 +1651,49 @@ private struct TabLayoutPicker: View {
     }
 }
 
-/// Three staggered cards for the app switcher, four tiles for the grid.
+/// A phone outline, like the Controls previews: the app switcher's cards
+/// tucked behind the front one, or the grid's three rows of two tiles.
 private struct TabLayoutPreview: View {
     let layout: TabLayout
     let isSelected: Bool
     let scheme: ColorScheme
 
     var body: some View {
+        let tint = isSelected ? Palette.accent(scheme) : Palette.ink(scheme).opacity(0.6)
         ZStack {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Palette.groupedBackground(scheme))
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(
-                    isSelected ? Palette.accent(scheme) : Palette.separator(scheme),
-                    lineWidth: isSelected ? 1.2 : 0.5
-                )
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(tint, lineWidth: 1.4)
 
             switch layout {
             case .appSwitcher:
                 ZStack {
-                    card(width: 38, height: 46)
+                    card(tint.opacity(0.3), width: 20, height: 36)
                         .scaleEffect(0.82)
-                        .opacity(0.55)
-                        .offset(x: -26)
-                    card(width: 38, height: 46)
-                        .scaleEffect(0.82)
-                        .opacity(0.55)
-                        .offset(x: 26)
-                    card(width: 38, height: 46)
+                        .offset(x: -10)
+                    card(tint.opacity(0.55), width: 20, height: 36)
+                        .scaleEffect(0.91)
+                        .offset(x: -4)
+                    card(tint, width: 20, height: 36)
+                        .offset(x: 4)
                 }
             case .grid:
-                VStack(spacing: 6) {
-                    HStack(spacing: 7) {
-                        card(width: 30, height: 17)
-                        card(width: 30, height: 17)
-                    }
-                    HStack(spacing: 7) {
-                        card(width: 30, height: 17)
-                        card(width: 30, height: 17)
+                VStack(spacing: 3) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        HStack(spacing: 4) {
+                            card(tint, width: 15, height: 15)
+                            card(tint, width: 15, height: 15)
+                        }
                     }
                 }
             }
         }
-        .frame(height: 62)
-        .frame(maxWidth: .infinity)
-        .clipped()
+        .frame(width: 46, height: 72)
         .accessibilityHidden(true)
     }
 
-    private func card(width: CGFloat, height: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(Palette.cell(scheme))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Palette.separator(scheme), lineWidth: 0.5)
-            )
+    private func card(_ fill: Color, width: CGFloat, height: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 3, style: .continuous)
+            .fill(fill)
             .frame(width: width, height: height)
     }
 }

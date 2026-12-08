@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import android.view.RoundedCorner
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -14,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -991,6 +993,8 @@ private fun OpenPagesGrid(
             ) {
                 items(cells, key = { it.id }) { page ->
                     GridPageCard(
+                        // The cards after a closed one move up into its place.
+                        modifier = Modifier.animateItem(),
                         page = page,
                         pages = pages,
                         // A card on its way to being the page is not the page.
@@ -1130,6 +1134,7 @@ private fun GridCardFlight(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GridPageCard(
+    modifier: Modifier = Modifier,
     page: OpenPage,
     pages: BrowserPages,
     isCurrent: Boolean,
@@ -1177,8 +1182,55 @@ private fun GridPageCard(
             session?.let(pages::dropShot)
         }
     }
+    // A swipe to the right throws the card away, the way Safari's tab grid
+    // closes a tab with a swipe; iOS does the same. Left stays still: on iOS
+    // it is the spaces drawer's pull, and the two grids move alike.
+    val scope = rememberCoroutineScope()
+    val swipe = remember(page.id) { DragValue(0f, min = 0f) }
+    var thrown by remember(page.id) { mutableStateOf(false) }
+    val currentOnClose by rememberUpdatedState(onClose)
+    val screenWidth = LocalView.current.width.toFloat().coerceAtLeast(1f)
 
-    Column(Modifier.fillMaxWidth().graphicsLayer { this.alpha = alpha() }) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            // Outside the layer that moves the card, so the finger is read
+            // where the cell stands and its speed is the finger's own. Keyed
+            // on the width too, so a turned phone throws the card far enough.
+            .pointerInput(page.id, screenWidth) {
+                val tracker = VelocityTracker()
+                fun settle() {
+                    val velocity = tracker.calculateVelocity().x
+                    val distance = swipe.value
+                    val flicked = distance > 30.dp.toPx() && velocity > 1200f
+                    if (distance > screenWidth * 0.3f || flicked) {
+                        thrown = true
+                        scope.launch {
+                            swipe.animateTo(screenWidth, tween(200), initialVelocity = velocity)
+                            currentOnClose()
+                        }
+                    } else {
+                        scope.launch { swipe.animateTo(0f, spring(dampingRatio = 0.8f), velocity) }
+                    }
+                }
+                detectHorizontalDragGestures(
+                    onDragStart = { tracker.resetTracking() },
+                    onDragEnd = { if (!thrown) settle() },
+                    onDragCancel = {
+                        if (!thrown) scope.launch { swipe.animateTo(0f, spring(dampingRatio = 0.8f)) }
+                    },
+                ) { change, delta ->
+                    if (thrown) return@detectHorizontalDragGestures
+                    change.consume()
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    swipe.snap(swipe.value + delta)
+                }
+            }
+            .graphicsLayer {
+                translationX = swipe.value
+                this.alpha = alpha() * (1f - min(0.7f, swipe.value / screenWidth))
+            },
+    ) {
         // The menu sits outside the clipped picture, as it does on a deck card.
         Box(Modifier.fillMaxWidth()) {
             Box(

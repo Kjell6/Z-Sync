@@ -51,6 +51,13 @@ object BookmarksSyncService {
      */
     internal var beforeCachePublish: (() -> Unit)? = null
 
+    /**
+     * Test seam: runs after a fetch's cache publication attempt has finished,
+     * whatever its outcome. A test can wait on it instead of sleeping to learn
+     * that a superseded read is done.
+     */
+    internal var afterCachePublish: (() -> Unit)? = null
+
     // MARK: - Read
 
     /** The visible tree from the server (demo: the bundled catalog). */
@@ -92,6 +99,7 @@ object BookmarksSyncService {
             if (context != null) {
                 beforeCachePublish?.invoke()
                 cache(context, tree, generation, account, readId)
+                afterCachePublish?.invoke()
             }
             tree
         }

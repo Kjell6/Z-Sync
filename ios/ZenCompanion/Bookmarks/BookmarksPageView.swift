@@ -281,6 +281,7 @@ struct BookmarksPageView: View {
             url: node.url,
             isRoot: node.isRoot,
             parentId: parent,
+            isAppended: node.isAppended,
             index: index,
             groups: Array(repeating: "", count: level),
             isExpanded: node.kind == .folder && model.expanded.contains(node.id),
@@ -453,13 +454,14 @@ struct BookmarksPageView: View {
             guard row.isFolder, model.canDrop(dragged, into: row.id) else { return nil }
             return (row.id, nil, .end)
         case .before, .after:
-            // Dropping right under an open folder's row lands at its top.
+            // Dropping right under an open folder's row lands at its top. The
+            // first slot is a relation of its own: the folder's first child in
+            // the fresh read may differ from the one on the page, and a fresh
+            // child the tree only appends under `unfiled` is not a writable
+            // anchor at all (§7.6 rule 10).
             if zone == .after, row.isExpanded {
                 guard model.canDrop(dragged, into: row.id) else { return nil }
-                let folder = model.tree.compactMap { $0.node(withID: row.id) }.first
-                let first = folder?.children.first(where: { $0.id != dragged })?.id
-                let anchor: BookmarkMovePlacement = first.map { BookmarkMovePlacement.before($0) } ?? .end
-                return (row.id, 0, anchor)
+                return (row.id, 0, .start)
             }
             // A row the tree only appends under `unfiled` has no child edge
             // (rule 2): a sibling slot next to it would rewrite a record the
@@ -531,9 +533,13 @@ struct BookmarksPageView: View {
                 // The tree may have been refreshed while the payload loaded:
                 // resolve the target again so the relation is read from the
                 // row that is on screen now, not the one the drop started on.
-                let current = row.flatMap { visibleRow(id: $0.id) }
-                if let current, let zone {
-                    guard let place = placement(for: current, zone: zone, dragged: dragged) else { return }
+                // A zone whose row is gone (the original or the re-resolved
+                // one) has nowhere to land: abort instead of falling through
+                // to the top level's end slot, which would move the entry.
+                if let zone {
+                    guard let current = row.flatMap({ visibleRow(id: $0.id) }),
+                          let place = placement(for: current, zone: zone, dragged: dragged)
+                    else { return }
                     await model.move(
                         id: dragged,
                         toParent: place.parent,

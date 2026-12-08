@@ -421,6 +421,7 @@ final class BookmarksModel {
             .map(\.id)
             .filter { $0 != id }
         guard let index, index >= 0, index < siblings.count else { return .end }
+        if index == 0 { return .start }
         return .before(siblings[index])
     }
 
@@ -444,7 +445,11 @@ final class BookmarksModel {
             guard generation == refreshGeneration else { return }
         }
         var reverted = tree
-        for pending in pendingReverts {
+        // Newest failure first: a later move recorded its origin index in a
+        // tree the earlier moves were already out of, so undoing them in
+        // failure order would reverse same-index siblings ([b-m1, b-m2]
+        // would come back as [b-m2, b-m1]).
+        for pending in pendingReverts.reversed() {
             guard let parent = pending.origin.parent,
                   let moved = reverted.moving(pending.id, into: parent, at: pending.origin.index)
             else { continue }

@@ -244,7 +244,7 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertEqual(zen.moves.count, 1)
         XCTAssertEqual(zen.moves.first?.id, "b-m2")
         XCTAssertEqual(zen.moves.first?.parentid, "f-work")
-        XCTAssertEqual(zen.moves.first?.placement, .before("b-a"))
+        XCTAssertEqual(zen.moves.first?.placement, .start)
         XCTAssertEqual(zen.moves.first?.from, "mobile")
     }
 
@@ -258,6 +258,12 @@ final class BookmarksModelTests: XCTestCase {
         await model.move(id: "b-m1", toParent: "mobile", index: nil, anchor: .after("b-m2"))
 
         XCTAssertEqual(zen.moves.first?.placement, .after("b-m2"))
+
+        // The first slot is a relation of its own, not "before the page's
+        // first child": the fresh read's first child may differ.
+        await model.move(id: "b-m1", toParent: "mobile", index: 0)
+
+        XCTAssertEqual(zen.moves.last?.placement, .start)
     }
 
     /// A4: two failed moves whose reconciliation reads overlap are both undone
@@ -293,6 +299,12 @@ final class BookmarksModelTests: XCTestCase {
 
         XCTAssertEqual(model.tree.location(of: "b-m1")?.parent, "mobile")
         XCTAssertEqual(model.tree.location(of: "b-m2")?.parent, "mobile")
+        // Both came out of `mobile` at index 0: the undo must restore their
+        // sibling order too, not only their parent ([b-m1, b-m2]).
+        XCTAssertEqual(
+            model.tree.compactMap { $0.node(withID: "mobile") }.first?.children.map(\.id),
+            ["b-m1", "b-m2"]
+        )
         XCTAssertNotNil(model.error)
     }
 

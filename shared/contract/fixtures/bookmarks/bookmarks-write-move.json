@@ -1,7 +1,7 @@
 {
   "contract": 1,
   "id": "bookmarks-write-move",
-  "purpose": "Rule 10: a move re-parents or reorders a kept bookmark, separator or folder. The POST carries the target (only when its parentid changes), the source folders that still list it (current parentid, then action.from, then any other kept folder whose children lists the id, in ascending id order), and the destination with the id placed next to the sibling the page showed. The action's placement is {end: true}, {before: id} or {after: id}; it is resolved against the destination's visible children (the ids its children lists, then the kept children that only name it through parentid, by dateAdded then id) with the moved id out, and an absent or unresolvable sibling means the end. A relation, not an index, is what keeps the move where the user put it when the fresh read's order differs, or when the folder's stored children is partial. A move whose records would all stay unchanged sends nothing and reports moved. A folder into itself or into a descendant is invalidTarget whether the descendant edge is listed in children or only named by the child's parentid; reserved targets, places or a non-folder destination are invalidTarget; missing ids notFound. A retry after a partial 200 repairs every source folder the fresh read still lists it in, even one action.from never named. A folder that lists itself has its parent change and the self-edge removal merged into one record (two records under one id would overwrite each other by id). A placement anchored on an orphan the tree only appends under unfiled is invalidTarget: honouring it would rewrite a record the move does not own.",
+  "purpose": "Rule 10: a move re-parents or reorders a kept bookmark, separator or folder. The POST carries the target (only when its parentid changes), the source folders that still list it (current parentid, then action.from, then any other kept folder whose children lists the id, in ascending id order), and the destination with the id placed next to the sibling the page showed. The action's placement is {end: true}, {before: id} or {after: id}; it is resolved against the destination's visible children (the ids its children lists, then the kept children that only name it through parentid, by dateAdded then id) with the moved id out, and an absent or unresolvable sibling means the end. A relation, not an index, is what keeps the move where the user put it when the fresh read's order differs, or when the folder's stored children is partial. A move whose records would all stay unchanged sends nothing and reports moved. A folder into itself or into a descendant is invalidTarget whether the descendant edge is listed in children or only named by the child's parentid; reserved targets, places or a non-folder destination are invalidTarget; missing ids notFound. A retry after a partial 200 repairs every source folder the fresh read still lists it in, even one action.from never named. A folder that lists itself has its parent change and the self-edge removal merged into one record (two records under one id would overwrite each other by id). A placement anchored on an orphan the tree only appends under unfiled is invalidTarget: honouring it would rewrite a record the move does not own. A placement of {start: true} means the destination's first visible slot, resolved against the fresh read like a sibling relation (what a drop under an open folder sends); an initially empty folder receives the id at index 0.",
   "cases": [
     {
       "id": "into-other-folder",
@@ -3503,6 +3503,277 @@
       "expect": {
         "post": null,
         "outcome": "invalidTarget"
+      }
+    },
+    {
+      "id": "start-reordered",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-list"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-list",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "List",
+            "children": [
+              "b-c",
+              "b-b"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-b",
+            "type": "bookmark",
+            "parentid": "f-list",
+            "parentName": "List",
+            "title": "B",
+            "bmkUri": "https://b.example/",
+            "dateAdded": 21,
+            "tags": []
+          },
+          {
+            "id": "b-c",
+            "type": "bookmark",
+            "parentid": "f-list",
+            "parentName": "List",
+            "title": "C",
+            "bmkUri": "https://c.example/",
+            "dateAdded": 22,
+            "tags": []
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-a"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "move",
+          "id": "b-a",
+          "parentid": "f-list",
+          "placement": {
+            "start": true
+          },
+          "from": "mobile"
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-list",
+            "parentName": "List",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [],
+            "dateAdded": 30
+          },
+          {
+            "id": "f-list",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "List",
+            "children": [
+              "b-a",
+              "b-c",
+              "b-b"
+            ],
+            "dateAdded": 15
+          }
+        ],
+        "outcome": "moved"
+      }
+    },
+    {
+      "id": "start-empty-folder",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-empty"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-empty",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Empty",
+            "children": [],
+            "dateAdded": 15
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-a"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "move",
+          "id": "b-a",
+          "parentid": "f-empty",
+          "placement": {
+            "start": true
+          },
+          "from": "mobile"
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-empty",
+            "parentName": "Empty",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [],
+            "dateAdded": 30
+          },
+          {
+            "id": "f-empty",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Empty",
+            "children": [
+              "b-a"
+            ],
+            "dateAdded": 15
+          }
+        ],
+        "outcome": "moved"
       }
     }
   ]

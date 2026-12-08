@@ -290,7 +290,7 @@ internal class BookmarksState(
             .map { it.id }
             .filter { it != id }
         return if (index != null && index in siblings.indices) {
-            BookmarkMovePlacement.Before(siblings[index])
+            if (index == 0) BookmarkMovePlacement.Start else BookmarkMovePlacement.Before(siblings[index])
         } else {
             BookmarkMovePlacement.End
         }

@@ -89,7 +89,11 @@ enum BookmarksSyncService {
 
     // MARK: - Tree cache
 
-    private static let cacheVersion = 1
+    /// Bumped when the cached tree's shape changes: version 2 added
+    /// `isAppended`, and a version-1 tree cannot tell which `unfiled` children
+    /// are appended orphans, so a drop could be offered that the planner
+    /// refuses. An older cache is never read; the first fetch replaces it.
+    private static let cacheVersion = 2
 
     /// Test seam: a cache file of the test's own instead of the App Group's,
     /// so a suite never reads or deletes the installed app's tree.

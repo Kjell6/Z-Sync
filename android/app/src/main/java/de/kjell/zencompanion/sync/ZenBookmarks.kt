@@ -195,6 +195,11 @@ object ZenBookmarksTree {
             .sortedWith(compareBy({ it.dateAdded ?: 0L }, { it.id }))
 
         val visited = mutableSetOf<String>()
+        // An orphan that `unfiled.children` lists is placed by that child edge
+        // (rule 1), so it is not "appended": it owns a writable edge and a
+        // drop may anchor on it. Only the rest are extras.
+        val listedByUnfiled = byId[ZEN_BOOKMARKS_UNFILED]?.children?.toSet().orEmpty()
+        val appendedOrphans = orphans.filter { it.id !in listedByUnfiled }
 
         fun node(record: ZenBookmarkRecord, extras: List<ZenBookmarkRecord> = emptyList()): BookmarkNode? {
             if (!visited.add(record.id)) return null
@@ -222,7 +227,7 @@ object ZenBookmarksTree {
             val root = byId[rootId] ?: continue
             if (root.kind != BookmarkNodeKind.FOLDER) continue
             // Orphans land after `unfiled`'s own children, not sorted in.
-            val extras = if (rootId == ZEN_BOOKMARKS_UNFILED) orphans else emptyList()
+            val extras = if (rootId == ZEN_BOOKMARKS_UNFILED) appendedOrphans else emptyList()
             val before = visited.toSet()
             val rebuilt = node(root, extras)
             if (rebuilt == null || rebuilt.children.isEmpty()) {
@@ -257,7 +262,14 @@ object ZenBookmarksTree {
  * cleared the cache while a fetch was still in flight).
  */
 object ZenBookmarksCache {
-    private const val VERSION = 2
+    /**
+     * Bumped when the cached tree's shape changes: version 3 added the
+     * `appended` marker, and a version-2 tree cannot tell which `unfiled`
+     * children are appended orphans, so a drop could be offered that the
+     * planner refuses. An older cache is never decoded; the first fetch
+     * replaces it.
+     */
+    private const val VERSION = 3
 
     fun encode(nodes: List<BookmarkNode>, account: String?): String =
         JSONObject()
@@ -341,29 +353,34 @@ data class BookmarkPostResult(
 }
 
 /**
- * Where a move lands among the destination's visible children: the end, or
- * next to a sibling the page showed (rule 10). The sibling is a recorded
- * relation, not a position, so the move keeps the user's choice when the fresh
- * read's order differs; one that is no longer a displayed child of the
- * destination falls back to the end.
+ * Where a move lands among the destination's visible children: the first slot,
+ * the end, or next to a sibling the page showed (rule 10). A sibling is a
+ * recorded relation, not a position, so the move keeps the user's choice when
+ * the fresh read's order differs; one that is no longer a displayed child of
+ * the destination falls back to the end. [Start] is the first slot itself: a
+ * drop under an open folder sends it instead of naming that folder's first
+ * child, which may be another row in the fresh read.
  */
 sealed interface BookmarkMovePlacement {
+    data object Start : BookmarkMovePlacement
+
     data object End : BookmarkMovePlacement
 
     data class Before(val siblingId: String) : BookmarkMovePlacement
 
     data class After(val siblingId: String) : BookmarkMovePlacement
 
-    /** The sibling this placement names, or null for the end. */
+    /** The sibling this placement names, or null for the first slot and the end. */
     val anchorId: String?
         get() = when (this) {
-            End -> null
+            Start, End -> null
             is Before -> siblingId
             is After -> siblingId
         }
 
     /** The index this placement means among [siblings] (the moved id already out). */
     fun indexIn(siblings: List<String>): Int = when (this) {
+        Start -> 0
         End -> siblings.size
         is Before -> siblings.indexOf(siblingId).takeIf { it >= 0 } ?: siblings.size
         is After -> siblings.indexOf(siblingId).let { if (it >= 0) it + 1 else siblings.size }

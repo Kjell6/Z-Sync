@@ -298,14 +298,12 @@ internal object BookmarksModel {
                 BookmarkDropPlacement(target.parentId, null, BookmarkMovePlacement.End)
             target.kind == BookmarkRowKind.FOLDER && zone == BookmarkDropZone.INTO ->
                 BookmarkDropPlacement(target.id, null, BookmarkMovePlacement.End)
-            // Below an open folder is its first child's slot.
+            // Below an open folder is its first child's slot. That is the
+            // first slot itself, not the page's first child: the fresh read's
+            // first child may differ, and one the tree only appends under
+            // `unfiled` is not a writable anchor (SPEC §7.6 rule 10).
             target.kind == BookmarkRowKind.FOLDER && target.expanded && zone == BookmarkDropZone.AFTER -> {
-                val first = siblingIds(tree, target.id).firstOrNull { it != dragged.id }
-                BookmarkDropPlacement(
-                    target.id,
-                    0,
-                    if (first != null) BookmarkMovePlacement.Before(first) else BookmarkMovePlacement.End,
-                )
+                BookmarkDropPlacement(target.id, 0, BookmarkMovePlacement.Start)
             }
             else -> {
                 // A row the tree only appends under `unfiled` has no child

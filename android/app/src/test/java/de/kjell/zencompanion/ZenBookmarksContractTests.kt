@@ -192,10 +192,11 @@ class ZenBookmarksContractTests {
         }
     }
 
-    /** A fixture's `placement`: `{end: true}`, `{before: id}` or `{after: id}`. */
+    /** A fixture's `placement`: `{start: true}`, `{end: true}`, `{before: id}` or `{after: id}`. */
     private fun placementOf(action: JSONObject): BookmarkMovePlacement {
         if (!action.has("placement") || action.isNull("placement")) return BookmarkMovePlacement.End
         val placement = action.getJSONObject("placement")
+        if (placement.optBoolean("start", false)) return BookmarkMovePlacement.Start
         if (placement.has("before")) return BookmarkMovePlacement.Before(placement.getString("before"))
         if (placement.has("after")) return BookmarkMovePlacement.After(placement.getString("after"))
         return BookmarkMovePlacement.End

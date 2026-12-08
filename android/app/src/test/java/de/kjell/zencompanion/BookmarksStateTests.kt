@@ -79,6 +79,7 @@ class BookmarksStateTests {
     @After
     fun tearDown() {
         BookmarksSyncService.beforeCachePublish = null
+        BookmarksSyncService.afterCachePublish = null
         previousSync?.let { AccountStore.syncTransport = it }
         previousAuth?.let { AccountStore.authTransport = it }
         previousSync = null
@@ -226,6 +227,39 @@ class BookmarksStateTests {
         assertEquals(
             BookmarkDropPlacement("toolbar", 0, BookmarkMovePlacement.Before("folder-1")),
             BookmarksModel.dropPlacement(rows, tree, BookmarksSource.ZEN, "bm-2", row("folder-1"), BookmarkDropZone.BEFORE),
+        )
+        // Below an open folder is its first slot itself, not the page's first
+        // child: the fresh read's order may differ, and that child may be an
+        // appended orphan with no writable edge (SPEC §7.6 rule 10).
+        assertEquals(
+            BookmarkDropPlacement("folder-1", 0, BookmarkMovePlacement.Start),
+            BookmarksModel.dropPlacement(rows, tree, BookmarksSource.ZEN, "bm-2", row("folder-1"), BookmarkDropZone.AFTER),
+        )
+        // The same drop on an open folder with nothing in it is still its
+        // first slot.
+        val emptyTree = listOf(
+            BookmarkNode(
+                id = "toolbar",
+                kind = BookmarkNodeKind.FOLDER,
+                title = "Bookmarks Toolbar",
+                isRoot = true,
+                children = listOf(
+                    BookmarkNode(id = "f-empty", kind = BookmarkNodeKind.FOLDER, title = "Empty"),
+                    BookmarkNode(id = "bm-x", kind = BookmarkNodeKind.BOOKMARK, title = "X", url = "https://x.example/"),
+                ),
+            ),
+        )
+        val emptyRows = BookmarksModel.rows(emptyTree, setOf("toolbar", "f-empty"))
+        assertEquals(
+            BookmarkDropPlacement("f-empty", 0, BookmarkMovePlacement.Start),
+            BookmarksModel.dropPlacement(
+                emptyRows,
+                emptyTree,
+                BookmarksSource.ZEN,
+                "bm-x",
+                emptyRows.first { it.id == "f-empty" },
+                BookmarkDropZone.AFTER,
+            ),
         )
         // A folder never goes into itself or its own child.
         assertNull(
@@ -378,6 +412,10 @@ class BookmarksStateTests {
         // let a parked read go, even on the way out.
         val parked = CountDownLatch(1)
         val resume = CountDownLatch(1)
+        // Set when the parked read is let go, and consumed by the next
+        // publication attempt so its completion can be awaited, not slept for.
+        val released = AtomicBoolean(false)
+        val completed = CountDownLatch(1)
         val held = AtomicBoolean(false)
         try {
             state.start()
@@ -389,7 +427,11 @@ class BookmarksStateTests {
                 if (held.compareAndSet(false, true)) {
                     parked.countDown()
                     resume.await(5, TimeUnit.SECONDS)
+                    released.set(true)
                 }
+            }
+            BookmarksSyncService.afterCachePublish = {
+                if (released.compareAndSet(true, false)) completed.countDown()
             }
 
             state.toggleExpanded("toolbar")
@@ -411,23 +453,23 @@ class BookmarksStateTests {
 
             resume.countDown()
 
-            // The parked snapshot must not replace the newer one, not even a
-            // moment later, and the older read's cache write must not land.
-            repeat(10) {
-                delay(30)
-                assertEquals("folder-b", BookmarksModel.parentOf(state.state.value.tree, "b-1"))
-                assertEquals("Two", BookmarksModel.node(state.state.value.tree, "b-1")?.title)
-                assertEquals(
-                    "the older read must not overwrite the cache",
-                    "Two",
-                    BookmarksSyncService.cachedTree(context)
-                        ?.let { BookmarksModel.node(it, "b-1") }?.title,
-                )
-            }
+            // The parked read is done: its publication attempt ran to the end
+            // (and was skipped as older). Everything it could clobber is now
+            // settled, so the holder and the cache are read once, not sampled.
+            assertTrue("the parked reread never finished", completed.await(5, TimeUnit.SECONDS))
+            assertEquals("folder-b", BookmarksModel.parentOf(state.state.value.tree, "b-1"))
+            assertEquals("Two", BookmarksModel.node(state.state.value.tree, "b-1")?.title)
+            assertEquals(
+                "the older read must not overwrite the cache",
+                "Two",
+                BookmarksSyncService.cachedTree(context)
+                    ?.let { BookmarksModel.node(it, "b-1") }?.title,
+            )
         } finally {
             resume.countDown()
             scope.cancel()
             BookmarksSyncService.beforeCachePublish = null
+            BookmarksSyncService.afterCachePublish = null
         }
     }
 
@@ -530,6 +572,29 @@ class BookmarksStateTests {
         assertEquals(listOf(false, true), tree.single().children.map { it.isAppended })
     }
 
+    /**
+     * An orphan `unfiled.children` lists is placed by that edge, not appended:
+     * it has a writable sibling slot, so the page must not refuse it.
+     */
+    @Test
+    fun anOrphanListedByUnfiledIsNotMarkedAppended() {
+        val tree = ZenBookmarksTree.build(
+            listOf(
+                JSONObject()
+                    .put("id", "unfiled")
+                    .put("type", "folder")
+                    .put("parentid", "places")
+                    .put("title", "unfiled")
+                    .put("children", JSONArray().put("b-a").put("b-listed")),
+                zenBookmark("b-a", "unfiled", "A", "https://a.example/"),
+                zenBookmark("b-listed", "gone", "Listed", "https://listed.example/"),
+                zenBookmark("b-o", "gone-too", "O", "https://o.example/"),
+            ),
+        )
+        assertEquals(listOf("b-a", "b-listed", "b-o"), tree.single().children.map { it.id })
+        assertEquals(listOf(false, false, true), tree.single().children.map { it.isAppended })
+    }
+
     /** A drop next to an appended orphan would rewrite a record the move does not own. */
     @Test
     fun aDropBesideAnAppendedOrphanIsRefused() {
@@ -602,6 +667,12 @@ class BookmarksStateTests {
                 BookmarksModel.parentOf(state.state.value.tree, "b-1") == "folder-a" &&
                     BookmarksModel.parentOf(state.state.value.tree, "b-2") == "folder-a"
             }
+            // Both came from the same folder at index 0 and 1: the undo must
+            // restore their sibling order, not just their parent.
+            assertEquals(
+                listOf("b-1", "b-2"),
+                BookmarksModel.node(state.state.value.tree, "folder-a")?.children?.map { it.id },
+            )
         } finally {
             resume.countDown()
             server.beforeBookmarkRead = null

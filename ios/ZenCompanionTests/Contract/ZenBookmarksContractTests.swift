@@ -195,9 +195,11 @@ final class ZenBookmarksContractTests: XCTestCase {
         XCTAssertEqual(outcomeLabel(for: plan, action: type), expectedOutcome, name)
     }
 
-    /// A fixture's `placement`: `{end: true}`, `{before: id}` or `{after: id}`.
+    /// A fixture's `placement`: `{start: true}`, `{end: true}`, `{before: id}`
+    /// or `{after: id}`.
     private func movePlacement(_ raw: Any?) -> BookmarkMovePlacement {
         guard let object = raw as? [String: Any] else { return .end }
+        if object["start"] as? Bool == true { return .start }
         if let sibling = object["before"] as? String { return .before(sibling) }
         if let sibling = object["after"] as? String { return .after(sibling) }
         return .end
@@ -997,6 +999,33 @@ final class BookmarkCachePublicationTests: XCTestCase {
             "Two",
             "the older read's tree must not replace the newer one"
         )
+    }
+
+    /// A tree cached before the `isAppended` marker existed cannot tell an
+    /// appended orphan from a listed child, so the page could offer a drop the
+    /// planner refuses. The older schema is never read: the next fetch replaces
+    /// it.
+    func testACacheFromTheOlderSchemaIsNotRead() throws {
+        let oldTree: [String: Any] = [
+            "version": 1,
+            "tree": [
+                [
+                    "id": "unfiled",
+                    "kind": "folder",
+                    "title": "Other Bookmarks",
+                    "children": [],
+                    "isRoot": true,
+                ],
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: oldTree)
+        try FileManager.default.createDirectory(
+            at: BookmarksSyncService.cacheURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try data.write(to: BookmarksSyncService.cacheURL)
+
+        XCTAssertNil(BookmarksSyncService.cachedTree())
     }
 
     /// A save's refresh that fails after a sign-out must not record the

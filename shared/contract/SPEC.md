@@ -923,8 +923,16 @@ this client's own POST already carried.
       ascending id order. A folder is rewritten only when its `children` lists the id;
     - the destination, rewritten with the id at the action's `placement` among its
       **visible** children, when that changes its `children`. `placement` is
-      `{end: true}`, `{before: id}` or `{after: id}`; absent means the end. The visible
-      children are the kept ids its `children` lists, then the kept records that only
+      `{end: true}`, `{start: true}`, `{before: id}` or `{after: id}`; absent means
+      the end. `start` is the destination's first visible slot itself: the id is
+      inserted at index 0 of that order, so it stays first when the fresh read's
+      first child differs from the page's, and an initially empty folder holds it
+      as its only child (`bookmarks-write-move/start-reordered`,
+      `bookmarks-write-move/start-empty-folder`). It is what a drop just under an
+      open folder sends: the slot is a relation of its own, never the page's
+      current first child, which may be gone or an appended orphan the planner
+      refuses.
+      The visible children are the kept ids its `children` lists, then the kept records that only
       name it through `parentid`, by `dateAdded` then `id` — the tree's own order
       (§7.6 tree rule 1). They are resolved with the moved id out of them: `before`
       inserts at that sibling's position and `after` one past it. A sibling that is
@@ -982,7 +990,7 @@ vectors; they are not platform models.
   (`{type: "add", id, bmkUri, title, dateAdded, parentid?}` for add, `{type: "rename",
   id, title}` for rename, `{type: "delete", id, expectedBmkUri?}` for delete,
   `{type: "move", id, parentid, placement?, from?}` for move, where `placement` is
-  `{end: true}`, `{before: id}` or `{after: id}`; `expectedBmkUri` is the
+  `{end: true}`, `{start: true}`, `{before: id}` or `{after: id}`; `expectedBmkUri` is the
   optional expected URL of rule 6 and `parentid` on an add the folder of rule 9). `expect.post` is the
   records of the single POST in order, or `null` when nothing is sent, and
   `expect.outcome` is one of `saved`, `alreadySaved`, `renamed`, `deleted`, `moved`, `changed`,
@@ -1031,6 +1039,12 @@ vectors; they are not platform models.
   `C`; the fresh read is `[D,A,B,C]`, and the POST writes `[D,B,C,A]`) and
   `anchor-missing-falls-back-to-end` (the anchor is no longer a visible child of the
   destination, so the id is appended).
+- **Fifth-round addition.** `placement` also accepts `{start: true}`, the
+  destination's first visible slot resolved against the fresh read (a drop just
+  under an open folder sends it instead of naming the page's first child).
+  `bookmarks-write-move` gains `start-reordered` (the page showed the folder as
+  `[B,C]`, the fresh read is `[C,B]`, and the POST writes `[A,C,B]`) and
+  `start-empty-folder` (an initially empty destination receives the id at index 0).
 
 ---
 

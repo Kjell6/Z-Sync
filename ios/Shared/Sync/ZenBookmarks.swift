@@ -49,8 +49,8 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
         case id, kind, title, url, children, isRoot, isAppended
     }
 
-    /// A cache written before `isAppended` existed decodes with `false`: the
-    /// next read replaces the tree anyway.
+    /// A cache written before `isAppended` existed decodes with `false`; the
+    /// cache version was bumped so such a tree is never read at all.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -495,20 +495,23 @@ struct BookmarkWriteResponse: Equatable {
     }
 }
 
-/// Where a move lands among the destination's visible children: the end, or
-/// next to a sibling the page showed (§7.6 rule 10). The sibling is a recorded
-/// relation, not a position, so the move keeps the user's choice when the
-/// fresh read's order differs; one that is no longer a displayed child of the
-/// destination falls back to the end.
+/// Where a move lands among the destination's visible children: the first
+/// slot, the end, or next to a sibling the page showed (§7.6 rule 10). A
+/// sibling is a recorded relation, not a position, so the move keeps the
+/// user's choice when the fresh read's order differs; one that is no longer a
+/// displayed child of the destination falls back to the end. `start` is the
+/// first slot itself: a drop under an open folder sends it instead of naming
+/// that folder's first child, which may be another row in the fresh read.
 enum BookmarkMovePlacement: Equatable {
+    case start
     case end
     case before(String)
     case after(String)
 
-    /// The sibling this placement names, or nil for the end.
+    /// The sibling this placement names, or nil for the first slot and the end.
     var anchorID: String? {
         switch self {
-        case .end: return nil
+        case .start, .end: return nil
         case .before(let sibling), .after(let sibling): return sibling
         }
     }
@@ -517,6 +520,8 @@ enum BookmarkMovePlacement: Equatable {
     /// visible children with the moved id already out of them.
     func index(in siblings: [String]) -> Int {
         switch self {
+        case .start:
+            return 0
         case .end:
             return siblings.count
         case .before(let sibling):

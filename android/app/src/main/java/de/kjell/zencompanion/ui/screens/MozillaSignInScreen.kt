@@ -643,7 +643,8 @@ fun MozillaSignInScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         ZenLoadingIndicator(
-                            color = colors.accent,
+                            // The pill is white in both modes: the light accent.
+                            color = de.kjell.zencompanion.ui.theme.AccentLight,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(

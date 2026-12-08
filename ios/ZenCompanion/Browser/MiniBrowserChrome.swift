@@ -1518,6 +1518,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 )
             )
             .labelsHidden()
+            // The system's switch colour, not the browser's ink around it.
+            .tint(Color(uiColor: .systemGreen))
         }
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)

@@ -1347,7 +1347,7 @@ private fun NewPagePill(width: () -> Float, start: () -> Float) {
 @Composable
 private fun PeekNavBar(peek: PeekBar, modifier: Modifier) {
     val zen = LocalZenColors.current
-    Box(modifier) {
+    Box(modifier, contentAlignment = Alignment.BottomCenter) {
         NavBar(
             canGoBack = peek.canGoBack,
             canGoForward = peek.canGoForward,
@@ -1477,7 +1477,10 @@ private fun NavBar(
             },
     ) {
         Box(
-            Modifier.layout { measurable, constraints ->
+            // Folded into the pill, the full row's actions are out of reach:
+            // the pill is the one button, for touch and TalkBack alike.
+            (if (minimized) Modifier.clearAndSetSemantics {} else Modifier)
+            .layout { measurable, constraints ->
                 val placeable = measurable.measure(Constraints.fixed(full[0], full[1]))
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     placeable.place(
@@ -1509,7 +1512,14 @@ private fun NavBar(
             Box(
                 Modifier
                     .matchParentSize()
-                    .pointerInput(Unit) { detectTapGestures { onExpand() } },
+                    .clickable(
+                        interactionSource = null,
+                        indication = null,
+                        onClickLabel = "Show toolbar",
+                        role = Role.Button,
+                        onClick = onExpand,
+                    )
+                    .semantics { contentDescription = "Show toolbar" },
             )
         }
     }
@@ -2024,8 +2034,12 @@ internal fun OverviewDock(
         }
     }
 
+    // Morphing into the page's dock, the buttons look like the page's but
+    // would still act as the overview's: while the dock stands in it takes
+    // no taps and offers no actions.
+    Box(modifier, contentAlignment = Alignment.BottomCenter) {
     Row(
-        modifier = modifier
+        modifier = Modifier
             // The same column as the browser bar on a wide screen.
             .widthIn(max = ZenLayout.MaxContentWidth + 32.dp)
             .fillMaxWidth()
@@ -2111,6 +2125,22 @@ internal fun OverviewDock(
             Spacer(Modifier.weight(1f))
             LeaveBrowserButton(ink = zen.ink, onClick = onLeave)
         }
+    }
+    if (p > 0f) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .clearAndSetSemantics {}
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                .changes.forEach { it.consume() }
+                        }
+                    }
+                },
+        )
+    }
     }
 }
 

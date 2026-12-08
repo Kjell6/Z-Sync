@@ -54,6 +54,8 @@ import kotlin.math.roundToInt
 internal class BarGlow {
     private val target = FloatArray(Bins * 3)
     private val shown = FloatArray(Bins * 3)
+    /** The target the last redraw was asked for: small steps add up against it. */
+    private val requested = FloatArray(Bins * 3)
     private var targetStrength = 0f
     private var shownStrength = 0f
 
@@ -97,7 +99,7 @@ internal class BarGlow {
             val first = shownStrength == 0f && targetStrength == 0f
             var changed = targetStrength != 1f
             for (i in target.indices) {
-                if (abs(target[i] - colors[i]) > ChangeEpsilon) changed = true
+                if (abs(requested[i] - colors[i]) > ChangeEpsilon) changed = true
                 target[i] = colors[i]
             }
             targetStrength = 1f
@@ -105,6 +107,7 @@ internal class BarGlow {
             // sweep in from grey.
             if (first) colors.copyInto(shown)
             if (!changed) return
+            colors.copyInto(requested)
         }
         wake.trySend(Unit)
     }
@@ -282,6 +285,8 @@ internal class BarGlowSampler(private val glow: BarGlow) {
     private val pixels = IntArray(SampleWidth * SampleRows)
     private val bins = FloatArray(BarGlow.Bins * 3)
     private var inFlight = false
+    /** A draw asked for a reading while one was still being copied. */
+    private var pending = false
     private var scheduled = false
     private var lastMs = Long.MIN_VALUE / 2
 
@@ -352,7 +357,8 @@ internal class BarGlowSampler(private val glow: BarGlow) {
         val w = window
         if (!enabled || w == null || source.isEmpty) return
         if (inFlight) {
-            poke()
+            // Asked again from the copy's own callback, after the gap.
+            pending = true
             return
         }
         inFlight = true
@@ -360,6 +366,10 @@ internal class BarGlowSampler(private val glow: BarGlow) {
         try {
             PixelCopy.request(w, android.graphics.Rect(source), bitmap, { result ->
                 inFlight = false
+                if (pending) {
+                    pending = false
+                    poke()
+                }
                 if (result == PixelCopy.SUCCESS) {
                     failures = 0
                     if (enabled) read()

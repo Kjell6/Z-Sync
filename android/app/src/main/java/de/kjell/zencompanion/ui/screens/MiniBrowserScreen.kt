@@ -828,7 +828,16 @@ fun MiniBrowserScreen(
             dockHandoff = false
         }
         // Cut short, the bar goes back under the page as usual.
-        move[0]?.invokeOnCompletion { scope.launch { barOverDeck.snapTo(0f) } }
+        // Cut short, the card's hold on the overview ends with it too.
+        move[0]?.invokeOnCompletion { cause ->
+            scope.launch {
+                barOverDeck.snapTo(0f)
+                if (cause != null) {
+                    expandingCardId = null
+                    dockHandoff = false
+                }
+            }
+        }
     }
 
     /**
@@ -1674,11 +1683,12 @@ private fun BrowserPageScreen(
     BackHandler(enabled = !drawerOpen) {
         when {
             state.findVisible -> viewModel.closeFind()
-            state.readerArticle != null -> viewModel.closeReader()
+            // The menu sits over everything, the reader too: it closes first.
             // Site Settings is a page inside the menu: back returns to the
             // menu's own page, not out of the browser.
             state.menuSiteSettings -> viewModel.closeSiteSettings()
             state.menuExpanded -> viewModel.collapseMenu()
+            state.readerArticle != null -> viewModel.closeReader()
             else -> when (viewModel.onBackPressed(webView?.canGoBack() == true)) {
                 MiniBrowserViewModel.BackAction.Handled -> Unit
                 // The edit ended: a new page nothing was typed into ends with
@@ -1848,7 +1858,7 @@ private fun BrowserPageScreen(
     // The page right above the bar is read while it is the page: not while
     // the bar is away, nor under the menu's scrim or the receded address
     // card. A private page's pixels never reach the bar.
-    val glowReads = chromeShown && !session.isPrivate && !state.menuExpanded && !state.isAddressFocused
+    val glowReads = pageVisible && chromeShown && !session.isPrivate && !state.menuExpanded && !state.isAddressFocused
     LaunchedEffect(glowReads, session.isPrivate) {
         glowSampler.enabled = glowReads
         if (session.isPrivate) barGlow.set(null)

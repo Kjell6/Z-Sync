@@ -1800,7 +1800,7 @@ private struct AddSearchEngineView: View {
         } label: {
             Text("Add Search Engine")
                 .zenFont(15.5, weight: .semibold, design: .rounded)
-                .foregroundStyle(.white)
+                .foregroundStyle(Palette.onAccent(scheme))
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 48)
                 .modifier(DomedFill(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), scheme: scheme, fill: Palette.accent(scheme)))

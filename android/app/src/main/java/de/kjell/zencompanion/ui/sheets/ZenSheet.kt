@@ -10,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -102,7 +104,8 @@ fun ZenSheet(
         modifier = Modifier
             .windowInsetsPadding(WindowInsets.statusBars)
             .padding(top = SheetTopClearance),
-        contentWindowInsets = { WindowInsets.navigationBars },
+        // The keyboard too: a field in the sheet rises above it.
+        contentWindowInsets = { WindowInsets.navigationBars.union(WindowInsets.ime) },
         sheetState = state,
         sheetGesturesEnabled = dismissible,
         shape = shape,

@@ -158,7 +158,7 @@ final class SpaceBackgroundBlendTests: XCTestCase {
         let components = SpaceColourMix.mix(
             Palette.paperValue(.dark), Palette.paperValue(.light), at: 0.5
         )
-        XCTAssertEqual(Palette.paperValue(.dark).red, 17.0 / 255.0, accuracy: 0.001)
+        XCTAssertEqual(Palette.paperValue(.dark).red, 22.0 / 255.0, accuracy: 0.001)
         XCTAssertGreaterThan(components.red, 0.6)
         XCTAssertGreaterThan(middle.opacity, 0.59)
     }

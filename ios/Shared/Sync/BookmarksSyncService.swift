@@ -324,14 +324,28 @@ enum BookmarksSyncService {
     /// Moves a bookmark, separator or non-root folder into `parentid` at
     /// `placement` among the destination's visible children (the end by
     /// default), §7.6 rule 10. `from` is the parent the caller saw, so a retry
-    /// still clears it.
-    static func move(id: String, parentid: String, placement: BookmarkMovePlacement = .end, from: String? = nil) async throws {
+    /// still clears it. `expectedBmkUri` pins the URL the caller matched the
+    /// record by; a record repointed meanwhile is refused (`changed`).
+    static func move(
+        id: String,
+        parentid: String,
+        placement: BookmarkMovePlacement = .end,
+        from: String? = nil,
+        expectedBmkUri: String? = nil
+    ) async throws {
         if AccountStore.isDemo {
             demoMove(id: id, parentid: parentid, placement: placement)
             return
         }
         try await AccountStore.withClientWithoutRestart { client in
-            try await move(client: client, id: id, parentid: parentid, placement: placement, from: from)
+            try await move(
+                client: client,
+                id: id,
+                parentid: parentid,
+                placement: placement,
+                from: from,
+                expectedBmkUri: expectedBmkUri
+            )
         }
     }
 
@@ -341,6 +355,7 @@ enum BookmarksSyncService {
         parentid: String,
         placement: BookmarkMovePlacement,
         from: String?,
+        expectedBmkUri: String? = nil,
         renewal: @escaping (SyncClient) async throws -> SyncClient = BookmarkEditSession.renewCredentials
     ) async throws {
         var session = BookmarkEditSession(client: client, renew: renewal)
@@ -352,13 +367,18 @@ enum BookmarksSyncService {
                 id: id,
                 parentid: parentid,
                 placement: placement,
-                from: from
+                from: from,
+                expectedBmkUri: expectedBmkUri
             ) {
             case .readOnly:
                 throw BookmarksSyncError.readOnly
             case .notFound:
                 throw BookmarksSyncError.notFound
-            case .invalidTarget, .changed, .restored, .mobileOccupied:
+            case .changed:
+                // Another client repointed the record to a different URL: the
+                // move did not place the one the caller meant (§7.6 rule 10).
+                throw BookmarksSyncError.changed
+            case .invalidTarget, .restored, .mobileOccupied:
                 throw BookmarksSyncError.notMovable
             case .alreadySaved, .nothingToDo:
                 return

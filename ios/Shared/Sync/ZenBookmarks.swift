@@ -722,20 +722,26 @@ enum ZenBookmarksWriter {
     /// end. An anchor the tree only appends under `unfiled` as an orphan is
     /// refused instead: placing next to it would rewrite a record the move
     /// does not own. `from` is the parent the caller saw when it planned the
-    /// move, so a retry still clears it.
+    /// move, so a retry still clears it. `expectedBmkUri` pins the URL the
+    /// caller matched the record by: when another client repointed the record
+    /// in between, the move is `changed` and nothing is sent, so a caller that
+    /// drops the other source's copy afterwards never does so for a URL the
+    /// move did not place.
     static func planMove(
         collection: [[String: Any]],
         metaGlobal: [String: Any]?,
         id: String,
         parentid destinationID: String,
         placement: BookmarkMovePlacement = .end,
-        from: String? = nil
+        from: String? = nil,
+        expectedBmkUri: String? = nil
     ) -> BookmarkWritePlan {
         guard allowsWrites(metaGlobal: metaGlobal) else { return .readOnly }
         guard !ZenBookmarksTree.allRootIDs.contains(id) else { return .invalidTarget }
         guard destinationID != "places", destinationID != id else { return .invalidTarget }
         let kept = keptRecords(collection)
         guard let target = kept[id] else { return .notFound }
+        if let expectedBmkUri, target.url != expectedBmkUri { return .changed }
         guard let destination = kept[destinationID] else { return .notFound }
         guard destination.kind == .folder else { return .invalidTarget }
         if target.kind == .folder,

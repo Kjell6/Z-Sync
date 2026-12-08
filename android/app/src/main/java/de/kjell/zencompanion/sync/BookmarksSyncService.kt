@@ -160,6 +160,7 @@ object BookmarksSyncService {
         parentId: String,
         placement: BookmarkMovePlacement = BookmarkMovePlacement.End,
         from: String? = null,
+        expectedBmkUri: String? = null,
     ) {
         if (AccountStore.isDemo(context)) {
             val siblings = demoDestinationChildren(id, parentId)
@@ -169,7 +170,7 @@ object BookmarksSyncService {
             return
         }
         AccountStore.withRenewingClient(context) { client, renew ->
-            move(client, id, parentId, placement, from, renew)
+            move(client, id, parentId, placement, from, renew, expectedBmkUri)
         }
     }
 
@@ -194,11 +195,16 @@ object BookmarksSyncService {
         placement: BookmarkMovePlacement = BookmarkMovePlacement.End,
         from: String? = null,
         renew: (suspend () -> SyncClient)? = null,
+        expectedBmkUri: String? = null,
     ) {
         write(
             session = EditSession(client, renew),
             detail = "move bookmark '$id'",
-            plan = { records, meta, _ -> ZenBookmarksWriter.planMove(records, meta, id, parentId, placement, from) },
+            // A record repointed to another URL plans `Changed`, which throws
+            // before the caller can drop the other source's copy.
+            plan = { records, meta, _ ->
+                ZenBookmarksWriter.planMove(records, meta, id, parentId, placement, from, expectedBmkUri)
+            },
             onSaved = { Unit },
             onAlreadySaved = { Unit },
         )

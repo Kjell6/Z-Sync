@@ -892,7 +892,7 @@ this client's own POST already carried.
 
    The **parent name** of a folder is its id for a root (`toolbar`, `menu`, `mobile`,
    `unfiled`) and its `title` otherwise.
-10. **Move.** A move (`{type: "move", id, parentid, placement?, from?}`) puts a kept
+10. **Move.** A move (`{type: "move", id, parentid, placement?, from?, expectedBmkUri?}`) puts a kept
     record into a kept folder next to the sibling the page showed. The target MUST NOT
     be reserved and MUST be a kept `bookmark`, `separator` or `folder`; the destination
     MUST be a kept `folder` other than `places` and other than the target. Moving a
@@ -904,6 +904,13 @@ this client's own POST already carried.
     list it — and that edge alone makes the destination a descendant, so it refuses
     the move just the same (`bookmarks-write-move/descendant-parentid-only`). Each id
     is visited once.
+    A move MAY carry an expected URL (`expectedBmkUri`, as in rule 6): the URL the
+    caller matched the record by. When the fresh target's `bmkUri` differs from it —
+    another client repointed the record in between — the move reports `changed` and
+    sends nothing (`bookmarks-write-move/url-changed`); a matching URL plans the move
+    unchanged (`bookmarks-write-move/url-matches`). A caller that moves one source's
+    copy so it can drop the other source's copy MUST send it, and MUST keep the
+    other copy on `changed`.
     A missing target or destination is `notFound`; every other refusal is
     `invalidTarget`; neither sends a request. Otherwise the POST carries, in this
     order and only when the record changes:
@@ -989,7 +996,7 @@ vectors; they are not platform models.
   `input.metaGlobal` (the parsed meta/global payload, or `null`) and `input.action`
   (`{type: "add", id, bmkUri, title, dateAdded, parentid?}` for add, `{type: "rename",
   id, title}` for rename, `{type: "delete", id, expectedBmkUri?}` for delete,
-  `{type: "move", id, parentid, placement?, from?}` for move, where `placement` is
+  `{type: "move", id, parentid, placement?, from?, expectedBmkUri?}` for move, where `placement` is
   `{end: true}`, `{start: true}`, `{before: id}` or `{after: id}`; `expectedBmkUri` is the
   optional expected URL of rule 6 and `parentid` on an add the folder of rule 9). `expect.post` is the
   records of the single POST in order, or `null` when nothing is sent, and
@@ -1113,6 +1120,11 @@ fixtures, but fixtures do not pin them and future work SHOULD remove them:
 
 ## 11. Changelog
 
+- **2026-12-08 — Bookmark moves can pin the URL.** §7.6 rule 10's move action takes
+  an optional `expectedBmkUri`; a target whose fresh `bmkUri` differs is `changed`
+  with no request, so moving a copy across sources never drops the origin for a
+  record another client repointed. Added fixture cases `url-matches` and
+  `url-changed`. Contract-Version stays 1: the wire format is unchanged.
 - **2026-12-08 — Bookmark moves name a sibling relation.** §7.6 rule 10's move
   action sends a `placement` (`{end: true}`, `{before: id}` or `{after: id}`)
   instead of an `index`, resolved against the fresh read's visible children. The

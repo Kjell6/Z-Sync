@@ -603,12 +603,16 @@ object ZenBookmarksWriter {
         parentId: String,
         placement: BookmarkMovePlacement = BookmarkMovePlacement.End,
         from: String? = null,
+        expectedBmkUri: String? = null,
     ): BookmarkWritePlan {
         if (!isWritable(metaGlobal)) return BookmarkWritePlan.ReadOnly
         if (id in ZEN_BOOKMARK_ROOT_IDS) return BookmarkWritePlan.InvalidTarget
         if (parentId == ZEN_BOOKMARKS_PLACES || parentId == id) return BookmarkWritePlan.InvalidTarget
         val byId = keptById(ZenBookmarksDecoder.kept(collection))
         val target = byId[id] ?: return BookmarkWritePlan.NotFound
+        // The URL the caller matched the record by: a record another client
+        // repointed meanwhile is not the page the caller means to place.
+        if (expectedBmkUri != null && target.url != expectedBmkUri) return BookmarkWritePlan.Changed
         val destination = byId[parentId] ?: return BookmarkWritePlan.NotFound
         if (destination.kind != BookmarkNodeKind.FOLDER) return BookmarkWritePlan.InvalidTarget
         if (target.kind == BookmarkNodeKind.FOLDER &&

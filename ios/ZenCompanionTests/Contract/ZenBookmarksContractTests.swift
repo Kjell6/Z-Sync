@@ -168,7 +168,8 @@ final class ZenBookmarksContractTests: XCTestCase {
                 id: action["id"] as? String ?? "",
                 parentid: action["parentid"] as? String ?? "",
                 placement: movePlacement(action["placement"]),
-                from: action["from"] as? String
+                from: action["from"] as? String,
+                expectedBmkUri: action["expectedBmkUri"] as? String
             )
         default:
             XCTFail("\(name): unknown action \(type)")

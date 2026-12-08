@@ -231,7 +231,14 @@ enum BookmarksSaving {
                 }
                 guard let node else { throw BookmarksSyncError.notFound }
                 let parent = tree.location(of: node.id)?.parent
-                try await BookmarksSyncService.move(id: node.id, parentid: to.zenParentID, from: parent)
+                // The URL the record was matched by: a record another client
+                // repointed meanwhile is refused instead of moved.
+                try await BookmarksSyncService.move(
+                    id: node.id,
+                    parentid: to.zenParentID,
+                    from: parent,
+                    expectedBmkUri: node.url ?? trimmed
+                )
                 if !runsInShareExtension { await refreshZenCache(pending: nil) }
             }
             notifyChanged()
@@ -274,7 +281,15 @@ enum BookmarksSaving {
                 throw BookmarksSyncError.notFound
             }
             let parent = tree.location(of: node.id)?.parent
-            try await BookmarksSyncService.move(id: node.id, parentid: destination.zenParentID, from: parent)
+            // The planner rechecks the matched URL on its own read: a record
+            // another client repointed meanwhile throws `changed`, so the
+            // caller keeps the origin.
+            try await BookmarksSyncService.move(
+                id: node.id,
+                parentid: destination.zenParentID,
+                from: parent,
+                expectedBmkUri: node.url ?? url
+            )
             if !runsInShareExtension { await refreshZenCache(pending: nil) }
             notifyChanged()
         }

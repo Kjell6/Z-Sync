@@ -174,6 +174,7 @@ class ZenBookmarksContractTests {
                 parentId = action.getString("parentid"),
                 placement = placementOf(action),
                 from = if (action.has("from")) action.getString("from") else null,
+                expectedBmkUri = if (action.has("expectedBmkUri")) action.getString("expectedBmkUri") else null,
             )
             "rename" -> ZenBookmarksWriter.planRename(
                 collection = collection,

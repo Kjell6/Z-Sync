@@ -215,6 +215,9 @@ object BookmarksSaving {
                             node.id,
                             to.zenParentId,
                             from = zenParentOf(tree, node.id),
+                            // The planner rechecks the matched URL on its own read, so a
+                            // record another client repointed is refused, not moved.
+                            expectedBmkUri = node.url ?: key,
                         )
                     }
                 }
@@ -265,6 +268,9 @@ object BookmarksSaving {
                         node.id,
                         to.zenParentId,
                         from = zenParentOf(tree, node.id),
+                        // The planner rechecks the matched URL on its own read, so a
+                        // record another client repointed is refused, not moved.
+                        expectedBmkUri = node.url ?: key,
                     )
                     true
                 }

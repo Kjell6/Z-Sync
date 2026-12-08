@@ -244,7 +244,7 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertEqual(zen.moves.count, 1)
         XCTAssertEqual(zen.moves.first?.id, "b-m2")
         XCTAssertEqual(zen.moves.first?.parentid, "f-work")
-        XCTAssertEqual(zen.moves.first?.index, 0)
+        XCTAssertEqual(zen.moves.first?.placement, .before("b-a"))
         XCTAssertEqual(zen.moves.first?.from, "mobile")
     }
 
@@ -353,7 +353,7 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
     struct Move: Equatable {
         let id: String
         let parentid: String
-        let index: Int?
+        let placement: ZenCompanion.BookmarkMovePlacement
         let from: String?
     }
 
@@ -377,8 +377,8 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
     func fetchTree() async throws -> [ZenCompanion.BookmarkNode] { try result.get() }
     func rename(id: String, title: String) async throws {}
     func delete(id: String) async throws {}
-    func move(id: String, parentid: String, index: Int?, from: String?) async throws {
-        moves.append(Move(id: id, parentid: parentid, index: index, from: from))
+    func move(id: String, parentid: String, placement: ZenCompanion.BookmarkMovePlacement, from: String?) async throws {
+        moves.append(Move(id: id, parentid: parentid, placement: placement, from: from))
         for waiter in startWaiters where waiter.id == id {
             waiter.continuation.resume()
         }
@@ -423,5 +423,5 @@ private final class CountingZenBookmarks: ZenCompanion.ZenBookmarksProviding {
     }
     func rename(id: String, title: String) async throws {}
     func delete(id: String) async throws {}
-    func move(id: String, parentid: String, index: Int?, from: String?) async throws {}
+    func move(id: String, parentid: String, placement: ZenCompanion.BookmarkMovePlacement, from: String?) async throws {}
 }

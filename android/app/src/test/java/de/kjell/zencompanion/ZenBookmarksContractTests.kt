@@ -2,6 +2,7 @@ package de.kjell.zencompanion
 
 import de.kjell.zencompanion.sync.BookmarkDeleteResult
 import de.kjell.zencompanion.sync.BookmarkDropReason
+import de.kjell.zencompanion.sync.BookmarkMovePlacement
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkPostResult
 import de.kjell.zencompanion.sync.BookmarkSaveResult
@@ -171,7 +172,7 @@ class ZenBookmarksContractTests {
                 metaGlobal = meta,
                 id = action.getString("id"),
                 parentId = action.getString("parentid"),
-                index = if (action.has("index")) action.getInt("index") else null,
+                placement = placementOf(action),
                 from = if (action.has("from")) action.getString("from") else null,
             )
             "rename" -> ZenBookmarksWriter.planRename(
@@ -189,6 +190,15 @@ class ZenBookmarksContractTests {
             )
             else -> fail("unknown action '${action.getString("type")}'")
         }
+    }
+
+    /** A fixture's `placement`: `{end: true}`, `{before: id}` or `{after: id}`. */
+    private fun placementOf(action: JSONObject): BookmarkMovePlacement {
+        if (!action.has("placement") || action.isNull("placement")) return BookmarkMovePlacement.End
+        val placement = action.getJSONObject("placement")
+        if (placement.has("before")) return BookmarkMovePlacement.Before(placement.getString("before"))
+        if (placement.has("after")) return BookmarkMovePlacement.After(placement.getString("after"))
+        return BookmarkMovePlacement.End
     }
 
     /** Asserts one case: nothing sent, or exactly the ordered POST records. */

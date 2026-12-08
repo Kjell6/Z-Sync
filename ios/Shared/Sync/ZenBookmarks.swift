@@ -439,6 +439,30 @@ struct BookmarkWriteResponse: Equatable {
     }
 }
 
+/// Where a move lands among the destination's visible children: the end, or
+/// next to a sibling the page showed (§7.6 rule 10). The sibling is a recorded
+/// relation, not a position, so the move keeps the user's choice when the
+/// fresh read's order differs; one that is no longer a displayed child of the
+/// destination falls back to the end.
+enum BookmarkMovePlacement: Equatable {
+    case end
+    case before(String)
+    case after(String)
+
+    /// The index this placement means among `siblings` — the destination's
+    /// visible children with the moved id already out of them.
+    func index(in siblings: [String]) -> Int {
+        switch self {
+        case .end:
+            return siblings.count
+        case .before(let sibling):
+            return siblings.firstIndex(of: sibling) ?? siblings.count
+        case .after(let sibling):
+            return siblings.firstIndex(of: sibling).map { $0 + 1 } ?? siblings.count
+        }
+    }
+}
+
 /// The single POST a bookmark edit needs, or why nothing is written.
 enum BookmarkWritePlan {
     /// Cleartext records for one conditional `POST /storage/bookmarks`, in
@@ -619,18 +643,21 @@ enum ZenBookmarksWriter {
     }
 
     /// §7.6 rule 10: move a kept bookmark, separator or folder into a kept
-    /// folder at `index` (nil is the end). `index` is a position in the
-    /// destination's **visible** children — the ids its `children` lists, then
-    /// the kept children that only name it through `parentid` — so a reorder
-    /// of a folder whose stored `children` is partial still lands where the
-    /// page shows it. `from` is the parent the caller saw when it planned the
-    /// move, so a retry still clears it.
+    /// folder at `placement` (the end by default). `placement` names the
+    /// sibling relation the user chose, resolved against the destination's
+    /// **visible** children — the ids its `children` lists, then the kept
+    /// children that only name it through `parentid` — so a reorder of a folder
+    /// whose stored `children` is partial, or whose order changed on the server
+    /// before this write, still keeps the relation the page showed; a sibling
+    /// that is no longer a visible child of the destination falls back to the
+    /// end. `from` is the parent the caller saw when it planned the move, so a
+    /// retry still clears it.
     static func planMove(
         collection: [[String: Any]],
         metaGlobal: [String: Any]?,
         id: String,
         parentid destinationID: String,
-        index: Int? = nil,
+        placement: BookmarkMovePlacement = .end,
         from: String? = nil
     ) -> BookmarkWritePlan {
         guard allowsWrites(metaGlobal: metaGlobal) else { return .readOnly }
@@ -668,7 +695,7 @@ enum ZenBookmarksWriter {
         }
 
         let current = ZenBookmarksDecoder.stringEntries(destination.cleartext["children"])
-        let children = movedChildIDs(of: id, into: destination, at: index, kept: kept)
+        let children = movedChildIDs(of: id, into: destination, at: placement, kept: kept)
         if children != current {
             var rewritten = destination.cleartext
             rewritten["children"] = children
@@ -714,24 +741,23 @@ enum ZenBookmarksWriter {
         ZenBookmarksTree.allRootIDs.contains(folder.id) ? folder.id : folder.title
     }
 
-    /// The destination's `children` with `id` at visible position `index`: the
-    /// visible order is the kept ids the array lists, then the kept children
-    /// that only name the folder through `parentid` (by `dateAdded` then id —
-    /// the tree's own order). Writing that order is what pins the position for
-    /// the unlisted children too; a folder whose array already lists them
-    /// yields exactly the old insert-at-`index` result. Ids the array holds
-    /// that are not visible (no kept record, or a reserved root) keep their
-    /// entry after the visible ones, so a move never drops an edge it cannot
-    /// place.
+    /// The destination's `children` with `id` at `placement` among its visible
+    /// children: the visible order is the kept ids the array lists, then the
+    /// kept children that only name the folder through `parentid` (by
+    /// `dateAdded` then id — the tree's own order). Writing that order is what
+    /// pins the position for the unlisted children too; a sibling that is not
+    /// among them (deleted or moved away since the page was drawn) falls back
+    /// to the end. Ids the array holds that are not visible (no kept record, or
+    /// a reserved root) keep their entry after the visible ones, so a move never
+    /// drops an edge it cannot place.
     private static func movedChildIDs(
         of id: String,
         into destination: ZenBookmarkRecord,
-        at index: Int?,
+        at placement: BookmarkMovePlacement,
         kept: [String: ZenBookmarkRecord]
     ) -> [String] {
         var children = visibleChildIDs(of: destination, in: kept).filter { $0 != id }
-        let position = min(max(index ?? children.count, 0), children.count)
-        children.insert(id, at: position)
+        children.insert(id, at: placement.index(in: children))
         let placed = Set(children)
         let current = ZenBookmarksDecoder.stringEntries(destination.cleartext["children"])
         children += current.filter { !placed.contains($0) && $0 != id }

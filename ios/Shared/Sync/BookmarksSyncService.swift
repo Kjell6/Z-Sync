@@ -288,16 +288,16 @@ enum BookmarksSyncService {
     }
 
     /// Moves a bookmark, separator or non-root folder into `parentid` at
-    /// `index` in the destination's visible children (nil is the end), §7.6
-    /// rule 10. `from` is the parent the caller saw, so a retry still clears
-    /// it.
-    static func move(id: String, parentid: String, index: Int? = nil, from: String? = nil) async throws {
+    /// `placement` among the destination's visible children (the end by
+    /// default), §7.6 rule 10. `from` is the parent the caller saw, so a retry
+    /// still clears it.
+    static func move(id: String, parentid: String, placement: BookmarkMovePlacement = .end, from: String? = nil) async throws {
         if AccountStore.isDemo {
-            demoMove(id: id, parentid: parentid, index: index)
+            demoMove(id: id, parentid: parentid, placement: placement)
             return
         }
         try await AccountStore.withClientWithoutRestart { client in
-            try await move(client: client, id: id, parentid: parentid, index: index, from: from)
+            try await move(client: client, id: id, parentid: parentid, placement: placement, from: from)
         }
     }
 
@@ -305,7 +305,7 @@ enum BookmarksSyncService {
         client: SyncClient,
         id: String,
         parentid: String,
-        index: Int?,
+        placement: BookmarkMovePlacement,
         from: String?,
         renewal: @escaping (SyncClient) async throws -> SyncClient = BookmarkEditSession.renewCredentials
     ) async throws {
@@ -317,7 +317,7 @@ enum BookmarksSyncService {
                 metaGlobal: read.meta,
                 id: id,
                 parentid: parentid,
-                index: index,
+                placement: placement,
                 from: from
             ) {
             case .readOnly:
@@ -619,9 +619,11 @@ enum BookmarksSyncService {
         return .saved
     }
 
-    private static func demoMove(id: String, parentid: String, index: Int?) {
+    private static func demoMove(id: String, parentid: String, placement: BookmarkMovePlacement) {
         updateDemoTree { tree in
-            tree = tree.moving(id, into: parentid, at: index) ?? tree
+            let destination = tree.lazy.compactMap { $0.node(withID: parentid) }.first
+            let siblings = (destination?.children ?? []).map(\.id).filter { $0 != id }
+            tree = tree.moving(id, into: parentid, at: placement.index(in: siblings)) ?? tree
         }
     }
 

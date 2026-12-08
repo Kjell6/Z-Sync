@@ -9,7 +9,7 @@ protocol ZenBookmarksProviding {
     func fetchTree() async throws -> [BookmarkNode]
     func rename(id: String, title: String) async throws
     func delete(id: String) async throws
-    func move(id: String, parentid: String, index: Int?, from: String?) async throws
+    func move(id: String, parentid: String, placement: BookmarkMovePlacement, from: String?) async throws
 }
 
 /// The real Zen bookmarks: the cached tree first, then the sync service.
@@ -22,8 +22,8 @@ struct LiveZenBookmarks: ZenBookmarksProviding {
     func delete(id: String) async throws {
         try await BookmarksSyncService.delete(id: id)
     }
-    func move(id: String, parentid: String, index: Int?, from: String?) async throws {
-        try await BookmarksSyncService.move(id: id, parentid: parentid, index: index, from: from)
+    func move(id: String, parentid: String, placement: BookmarkMovePlacement, from: String?) async throws {
+        try await BookmarksSyncService.move(id: id, parentid: parentid, placement: placement, from: from)
     }
 }
 
@@ -345,6 +345,9 @@ final class BookmarksModel {
         guard canDrop(id, into: parent) else { return }
         let before = tree
         let from = tree.location(of: id)?.parent
+        // The relation is read from the page as drawn: the optimistic move
+        // below already puts the entry where it will be.
+        let placement = parent.map { movePlacement(of: id, in: $0, at: index, tree: before) } ?? .end
         if let parent {
             guard let moved = tree.moving(id, into: parent, at: index) else { return }
             tree = moved
@@ -371,7 +374,7 @@ final class BookmarksModel {
             let session = sessionToken
             let origin = before.location(of: id)
             do {
-                try await zen.move(id: id, parentid: parent, index: index, from: from)
+                try await zen.move(id: id, parentid: parent, placement: placement, from: from)
                 // Signing out meanwhile: the page is gone and the departed
                 // account's tree must not be published by this completion.
                 guard session == sessionToken else { return }
@@ -387,6 +390,23 @@ final class BookmarksModel {
                 self.error = BookmarksSaving.errorText(error)
             }
         }
+    }
+
+    /// The sibling relation `index` means among `parent`'s displayed children,
+    /// with the moved entry out of them: the row it lands before, or the end.
+    /// The page sends the relation rather than the position, so the user's
+    /// choice survives an order change on the server (§7.6 rule 10).
+    private func movePlacement(
+        of id: String,
+        in parent: String,
+        at index: Int?,
+        tree: [BookmarkNode]
+    ) -> BookmarkMovePlacement {
+        let siblings = (tree.lazy.compactMap { $0.node(withID: parent) }.first?.children ?? [])
+            .map(\.id)
+            .filter { $0 != id }
+        guard let index, index >= 0, index < siblings.count else { return .end }
+        return .before(siblings[index])
     }
 
     /// A failed Zen move's tree: the server's answer when it can be read

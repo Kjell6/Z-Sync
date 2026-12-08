@@ -1,7 +1,7 @@
 {
   "contract": 1,
   "id": "bookmarks-write-move",
-  "purpose": "Rule 10: a move re-parents or reorders a kept bookmark, separator or folder. The POST carries the target (only when its parentid changes), the source folders that still list it (current parentid, then action.from, then any other kept folder whose children lists the id, in ascending id order), and the destination with the id inserted at index — a position in the destination's visible children (the ids its children lists, then the kept children that only name it through parentid, by dateAdded then id), so a reorder of a partially listed folder still lands at the shown position. A move whose records would all stay unchanged sends nothing and reports moved. A folder into itself or into a descendant is invalidTarget whether the descendant edge is listed in children or only named by the child's parentid; reserved targets, places or a non-folder destination are invalidTarget; missing ids notFound. A retry after a partial 200 repairs every source folder the fresh read still lists it in, even one action.from never named.",
+  "purpose": "Rule 10: a move re-parents or reorders a kept bookmark, separator or folder. The POST carries the target (only when its parentid changes), the source folders that still list it (current parentid, then action.from, then any other kept folder whose children lists the id, in ascending id order), and the destination with the id placed next to the sibling the page showed. The action's placement is {end: true}, {before: id} or {after: id}; it is resolved against the destination's visible children (the ids its children lists, then the kept children that only name it through parentid, by dateAdded then id) with the moved id out, and an absent or unresolvable sibling means the end. A relation, not an index, is what keeps the move where the user put it when the fresh read's order differs, or when the folder's stored children is partial. A move whose records would all stay unchanged sends nothing and reports moved. A folder into itself or into a descendant is invalidTarget whether the descendant edge is listed in children or only named by the child's parentid; reserved targets, places or a non-folder destination are invalidTarget; missing ids notFound. A retry after a partial 200 repairs every source folder the fresh read still lists it in, even one action.from never named.",
   "cases": [
     {
       "id": "into-other-folder",
@@ -128,6 +128,9 @@
           "type": "move",
           "id": "b-m2",
           "parentid": "f-work",
+          "placement": {
+            "end": true
+          },
           "from": "mobile"
         }
       },
@@ -297,7 +300,9 @@
           "type": "move",
           "id": "b-m2",
           "parentid": "f-work",
-          "index": 0,
+          "placement": {
+            "before": "b-a"
+          },
           "from": "mobile"
         }
       },
@@ -467,7 +472,9 @@
           "type": "move",
           "id": "b-a",
           "parentid": "mobile",
-          "index": 1,
+          "placement": {
+            "before": "b-m2"
+          },
           "from": "f-work"
         }
       },
@@ -637,7 +644,9 @@
           "type": "move",
           "id": "b-m3",
           "parentid": "mobile",
-          "index": 0,
+          "placement": {
+            "before": "b-m1"
+          },
           "from": "mobile"
         }
       },
@@ -785,7 +794,9 @@
           "type": "move",
           "id": "b-m1",
           "parentid": "mobile",
-          "index": 99,
+          "placement": {
+            "end": true
+          },
           "from": "mobile"
         }
       },
@@ -933,6 +944,9 @@
           "type": "move",
           "id": "b-m3",
           "parentid": "mobile",
+          "placement": {
+            "end": true
+          },
           "from": "mobile"
         }
       },
@@ -1066,7 +1080,9 @@
           "type": "move",
           "id": "b-m2",
           "parentid": "mobile",
-          "index": 1,
+          "placement": {
+            "before": "b-m3"
+          },
           "from": "mobile"
         }
       },
@@ -1200,6 +1216,9 @@
           "type": "move",
           "id": "f-sub",
           "parentid": "mobile",
+          "placement": {
+            "end": true
+          },
           "from": "f-work"
         }
       },
@@ -1368,6 +1387,9 @@
           "type": "move",
           "id": "f-work",
           "parentid": "f-sub",
+          "placement": {
+            "end": true
+          },
           "from": "menu"
         }
       },
@@ -1501,6 +1523,9 @@
           "type": "move",
           "id": "f-work",
           "parentid": "f-work",
+          "placement": {
+            "end": true
+          },
           "from": "menu"
         }
       },
@@ -1634,6 +1659,9 @@
           "type": "move",
           "id": "mobile",
           "parentid": "f-work",
+          "placement": {
+            "end": true
+          },
           "from": "places"
         }
       },
@@ -1767,6 +1795,9 @@
           "type": "move",
           "id": "b-m1",
           "parentid": "b-a",
+          "placement": {
+            "end": true
+          },
           "from": "mobile"
         }
       },
@@ -1900,6 +1931,9 @@
           "type": "move",
           "id": "b-m1",
           "parentid": "places",
+          "placement": {
+            "end": true
+          },
           "from": "mobile"
         }
       },
@@ -2033,6 +2067,9 @@
           "type": "move",
           "id": "b-gone",
           "parentid": "f-work",
+          "placement": {
+            "end": true
+          },
           "from": "mobile"
         }
       },
@@ -2166,6 +2203,9 @@
           "type": "move",
           "id": "b-m1",
           "parentid": "f-gone",
+          "placement": {
+            "end": true
+          },
           "from": "mobile"
         }
       },
@@ -2289,6 +2329,9 @@
           "type": "move",
           "id": "b-m1",
           "parentid": "f-work",
+          "placement": {
+            "end": true
+          },
           "from": "mobile"
         }
       },
@@ -2423,6 +2466,9 @@
           "type": "move",
           "id": "b-m2",
           "parentid": "f-work",
+          "placement": {
+            "end": true
+          },
           "from": "mobile"
         },
         "previous": {
@@ -2532,6 +2578,9 @@
           "type": "move",
           "id": "f-remote",
           "parentid": "f-beta",
+          "placement": {
+            "end": true
+          },
           "from": "menu"
         }
       },
@@ -2641,7 +2690,9 @@
           "type": "move",
           "id": "b-x",
           "parentid": "f-list",
-          "index": 2,
+          "placement": {
+            "end": true
+          },
           "from": "f-list"
         }
       },
@@ -2765,7 +2816,9 @@
           "type": "move",
           "id": "b-z",
           "parentid": "f-list",
-          "index": 1,
+          "placement": {
+            "before": "b-y"
+          },
           "from": "f-list"
         }
       },
@@ -2781,6 +2834,285 @@
               "b-x",
               "b-z",
               "b-y"
+            ],
+            "dateAdded": 15
+          }
+        ],
+        "outcome": "moved"
+      }
+    },
+    {
+      "id": "anchor-order-changed",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-list"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-list",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "List",
+            "children": [
+              "b-d",
+              "b-a",
+              "b-b",
+              "b-c"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-list",
+            "parentName": "List",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "b-b",
+            "type": "bookmark",
+            "parentid": "f-list",
+            "parentName": "List",
+            "title": "B",
+            "bmkUri": "https://b.example/",
+            "dateAdded": 21,
+            "tags": []
+          },
+          {
+            "id": "b-c",
+            "type": "bookmark",
+            "parentid": "f-list",
+            "parentName": "List",
+            "title": "C",
+            "bmkUri": "https://c.example/",
+            "dateAdded": 22,
+            "tags": []
+          },
+          {
+            "id": "b-d",
+            "type": "bookmark",
+            "parentid": "f-list",
+            "parentName": "List",
+            "title": "D",
+            "bmkUri": "https://d.example/",
+            "dateAdded": 23,
+            "tags": []
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [],
+            "dateAdded": 30
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "move",
+          "id": "b-a",
+          "parentid": "f-list",
+          "placement": {
+            "after": "b-c"
+          },
+          "from": "f-list"
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "f-list",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "List",
+            "children": [
+              "b-d",
+              "b-b",
+              "b-c",
+              "b-a"
+            ],
+            "dateAdded": 15
+          }
+        ],
+        "outcome": "moved"
+      }
+    },
+    {
+      "id": "anchor-missing-falls-back-to-end",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-list",
+              "b-elsewhere"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-list",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "List",
+            "children": [
+              "b-a",
+              "b-b",
+              "b-c"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-list",
+            "parentName": "List",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "b-b",
+            "type": "bookmark",
+            "parentid": "f-list",
+            "parentName": "List",
+            "title": "B",
+            "bmkUri": "https://b.example/",
+            "dateAdded": 21,
+            "tags": []
+          },
+          {
+            "id": "b-c",
+            "type": "bookmark",
+            "parentid": "f-list",
+            "parentName": "List",
+            "title": "C",
+            "bmkUri": "https://c.example/",
+            "dateAdded": 22,
+            "tags": []
+          },
+          {
+            "id": "b-elsewhere",
+            "type": "bookmark",
+            "parentid": "menu",
+            "parentName": "List",
+            "title": "Elsewhere",
+            "bmkUri": "https://elsewhere.example/",
+            "dateAdded": 25,
+            "tags": []
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [],
+            "dateAdded": 30
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "move",
+          "id": "b-a",
+          "parentid": "f-list",
+          "placement": {
+            "after": "b-elsewhere"
+          },
+          "from": "f-list"
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "f-list",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "List",
+            "children": [
+              "b-b",
+              "b-c",
+              "b-a"
             ],
             "dateAdded": 15
           }
@@ -2914,6 +3246,9 @@
           "type": "move",
           "id": "b-m2",
           "parentid": "mobile",
+          "placement": {
+            "end": true
+          },
           "from": "toolbar"
         },
         "previous": {

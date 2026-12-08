@@ -167,7 +167,7 @@ final class ZenBookmarksContractTests: XCTestCase {
                 metaGlobal: metaGlobal,
                 id: action["id"] as? String ?? "",
                 parentid: action["parentid"] as? String ?? "",
-                index: (action["index"] as? NSNumber)?.intValue,
+                placement: movePlacement(action["placement"]),
                 from: action["from"] as? String
             )
         default:
@@ -193,6 +193,14 @@ final class ZenBookmarksContractTests: XCTestCase {
             XCTAssertNil(expectedPost, "\(name): nothing may be posted")
         }
         XCTAssertEqual(outcomeLabel(for: plan, action: type), expectedOutcome, name)
+    }
+
+    /// A fixture's `placement`: `{end: true}`, `{before: id}` or `{after: id}`.
+    private func movePlacement(_ raw: Any?) -> BookmarkMovePlacement {
+        guard let object = raw as? [String: Any] else { return .end }
+        if let sibling = object["before"] as? String { return .before(sibling) }
+        if let sibling = object["after"] as? String { return .after(sibling) }
+        return .end
     }
 
     /// The per-record body of this client's previous POST, when the fixture

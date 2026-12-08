@@ -9,6 +9,7 @@ import de.kjell.zencompanion.data.BookmarksSaving
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.LocalBookmarks
 import de.kjell.zencompanion.data.localBookmarkTree
+import de.kjell.zencompanion.sync.BookmarkMovePlacement
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.BookmarksSyncService
@@ -233,8 +234,9 @@ internal class BookmarksState(
             }
             BookmarksSource.ZEN -> {
                 val target = parentId ?: return
+                val placement = movePlacement(tree, row.id, target, index)
                 zenWrite(restoreOnFailure = true) {
-                    BookmarksSyncService.move(context, row.id, target, index, from = from)
+                    BookmarksSyncService.move(context, row.id, target, placement, from = from)
                 }
             }
         }
@@ -243,6 +245,28 @@ internal class BookmarksState(
     /** Move destinations for [row] from its menu. */
     fun moveDestinations(row: BookmarkRow, topLevelName: String, folderFallback: String): List<BookmarkFolderEntry> =
         BookmarksModel.moveDestinations(_state.value.tree, source, row.id, topLevelName, folderFallback)
+
+    /**
+     * The sibling relation [index] means among [parentId]'s displayed children,
+     * with [id] out of them: the row it lands before, or the end. The page
+     * sends the relation rather than the position, so the user's choice
+     * survives an order change on the server (SPEC §7.6 rule 10).
+     */
+    private fun movePlacement(
+        tree: List<BookmarkNode>,
+        id: String,
+        parentId: String,
+        index: Int?,
+    ): BookmarkMovePlacement {
+        val siblings = BookmarksModel.node(tree, parentId)?.children.orEmpty()
+            .map { it.id }
+            .filter { it != id }
+        return if (index != null && index in siblings.indices) {
+            BookmarkMovePlacement.Before(siblings[index])
+        } else {
+            BookmarkMovePlacement.End
+        }
+    }
 
     /** Where [draggedKey] dropped on [target] in [zone] lands, or null when it may not. */
     fun dropPlacement(draggedKey: BookmarkRowKey, target: BookmarkRow, zone: BookmarkDropZone): BookmarkDropPlacement? =

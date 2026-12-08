@@ -137,32 +137,55 @@ object BookmarksSyncService {
     )
 
     /**
-     * Moves [id] into [parentId] at [index] in the destination's visible
-     * children (null: the end), SPEC §7.6 rule 10. [from] is the parent the
-     * caller saw, so a retry still clears it.
+     * Moves [id] into [parentId] at [placement] among the destination's
+     * visible children (the end by default), SPEC §7.6 rule 10. [from] is the
+     * parent the caller saw, so a retry still clears it.
      */
-    suspend fun move(context: Context, id: String, parentId: String, index: Int? = null, from: String? = null) {
+    suspend fun move(
+        context: Context,
+        id: String,
+        parentId: String,
+        placement: BookmarkMovePlacement = BookmarkMovePlacement.End,
+        from: String? = null,
+    ) {
         if (AccountStore.isDemo(context)) {
-            if (!DemoCatalog.bookmarks.move(id, parentId, index)) throw SyncError.TargetMissing
+            val siblings = demoDestinationChildren(id, parentId)
+            if (!DemoCatalog.bookmarks.move(id, parentId, placement.indexIn(siblings))) {
+                throw SyncError.TargetMissing
+            }
             return
         }
         AccountStore.withRenewingClient(context) { client, renew ->
-            move(client, id, parentId, index, from, renew)
+            move(client, id, parentId, placement, from, renew)
         }
+    }
+
+    /** [id]'s future siblings in the demo tree: [parentId]'s children without it. */
+    private fun demoDestinationChildren(id: String, parentId: String): List<String> {
+        fun find(nodes: List<BookmarkNode>, target: String): BookmarkNode? {
+            for (node in nodes) {
+                if (node.id == target) return node
+                find(node.children, target)?.let { return it }
+            }
+            return null
+        }
+        return find(DemoCatalog.bookmarks.tree(), parentId)?.children.orEmpty()
+            .map { it.id }
+            .filter { it != id }
     }
 
     suspend fun move(
         client: SyncClient,
         id: String,
         parentId: String,
-        index: Int? = null,
+        placement: BookmarkMovePlacement = BookmarkMovePlacement.End,
         from: String? = null,
         renew: (suspend () -> SyncClient)? = null,
     ) {
         write(
             session = EditSession(client, renew),
             detail = "move bookmark '$id'",
-            plan = { records, meta, _ -> ZenBookmarksWriter.planMove(records, meta, id, parentId, index, from) },
+            plan = { records, meta, _ -> ZenBookmarksWriter.planMove(records, meta, id, parentId, placement, from) },
             onSaved = { Unit },
             onAlreadySaved = { Unit },
         )

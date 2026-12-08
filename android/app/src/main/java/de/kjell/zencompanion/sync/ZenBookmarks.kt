@@ -328,6 +328,28 @@ data class BookmarkPostResult(
     }
 }
 
+/**
+ * Where a move lands among the destination's visible children: the end, or
+ * next to a sibling the page showed (rule 10). The sibling is a recorded
+ * relation, not a position, so the move keeps the user's choice when the fresh
+ * read's order differs; one that is no longer a displayed child of the
+ * destination falls back to the end.
+ */
+sealed interface BookmarkMovePlacement {
+    data object End : BookmarkMovePlacement
+
+    data class Before(val siblingId: String) : BookmarkMovePlacement
+
+    data class After(val siblingId: String) : BookmarkMovePlacement
+
+    /** The index this placement means among [siblings] (the moved id already out). */
+    fun indexIn(siblings: List<String>): Int = when (this) {
+        End -> siblings.size
+        is Before -> siblings.indexOf(siblingId).takeIf { it >= 0 } ?: siblings.size
+        is After -> siblings.indexOf(siblingId).let { if (it >= 0) it + 1 else siblings.size }
+    }
+}
+
 /** The single POST a bookmark edit sends, or why nothing is sent (SPEC §7.6). */
 sealed interface BookmarkWritePlan {
     data class Post(val records: List<JSONObject>) : BookmarkWritePlan
@@ -524,20 +546,22 @@ object ZenBookmarksWriter {
 
     /**
      * Rule 10: moves a kept bookmark, separator or folder into a kept folder
-     * at [index] (null is the end). [index] is a position in the
-     * destination's **visible** children — the ids its `children` lists, then
-     * the kept children that only name it through `parentid` — so a reorder of
-     * a folder whose stored `children` is partial still lands where the page
-     * shows it. [from] is the parent the caller saw when it planned the move,
-     * so a retry still clears it. A move that changes nothing is
-     * [BookmarkWritePlan.Saved].
+     * at [placement] (the end by default). [placement] names the sibling
+     * relation the user chose, resolved against the destination's **visible**
+     * children — the ids its `children` lists, then the kept children that
+     * only name it through `parentid` — so a reorder of a folder whose stored
+     * `children` is partial, or whose order changed on the server before this
+     * write, still keeps the relation the page showed; a sibling that is no
+     * longer a visible child of the destination falls back to the end. [from]
+     * is the parent the caller saw when it planned the move, so a retry still
+     * clears it. A move that changes nothing is [BookmarkWritePlan.Saved].
      */
     fun planMove(
         collection: List<JSONObject>,
         metaGlobal: String?,
         id: String,
         parentId: String,
-        index: Int? = null,
+        placement: BookmarkMovePlacement = BookmarkMovePlacement.End,
         from: String? = null,
     ): BookmarkWritePlan {
         if (!isWritable(metaGlobal)) return BookmarkWritePlan.ReadOnly
@@ -567,7 +591,7 @@ object ZenBookmarksWriter {
         }
 
         val current = destination.children
-        val children = movedChildren(id, destination, index, byId)
+        val children = movedChildren(id, destination, placement, byId)
         if (children != current) {
             writes += JSONObject(destination.cleartext.toString()).put("children", stringArray(children))
         }
@@ -607,24 +631,24 @@ object ZenBookmarksWriter {
     }
 
     /**
-     * [destination]'s `children` with [id] at visible position [index]: the
-     * visible order is the kept ids the array lists, then the kept children
-     * that only name the folder through `parentid` (by `dateAdded` then id —
-     * the tree's own order). Writing that order is what pins the position for
-     * the unlisted children too; a folder whose array already lists them
-     * yields exactly the old insert-at-[index] result. Ids the array holds that
-     * are not visible (no kept record, or a reserved root) keep their entry
-     * after the visible ones, so a move never drops an edge it cannot place.
+     * [destination]'s `children` with [id] at [placement] among its visible
+     * children: the visible order is the kept ids the array lists, then the
+     * kept children that only name the folder through `parentid` (by
+     * `dateAdded` then id — the tree's own order). Writing that order is what
+     * pins the position for the unlisted children too; a sibling that is not
+     * among them (deleted or moved away since the page was drawn) falls back
+     * to the end. Ids the array holds that are not visible (no kept record, or
+     * a reserved root) keep their entry after the visible ones, so a move never
+     * drops an edge it cannot place.
      */
     private fun movedChildren(
         id: String,
         destination: ZenBookmarkRecord,
-        index: Int?,
+        placement: BookmarkMovePlacement,
         byId: Map<String, ZenBookmarkRecord>,
     ): List<String> {
         val children = visibleChildIds(destination, byId).filter { it != id }.toMutableList()
-        val position = (index ?: children.size).coerceIn(0, children.size)
-        children.add(position, id)
+        children.add(placement.indexIn(children), id)
         val placed = children.toSet()
         return children + destination.children.filter { it !in placed && it != id }
     }

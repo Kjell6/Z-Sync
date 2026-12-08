@@ -176,7 +176,10 @@ internal fun SettingsEssentialsBody(
                         )
                     }
                 }
-                Footnote(stringResource(R.string.zen_disclaimer))
+                // Only while the essentials come from Zen.
+                if (signedIn && source == SearchEssentialsSource.ZEN) {
+                    Footnote(stringResource(R.string.zen_disclaimer))
+                }
             }
         }
     }

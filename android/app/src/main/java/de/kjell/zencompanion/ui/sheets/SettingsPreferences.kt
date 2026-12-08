@@ -773,7 +773,10 @@ internal fun SettingsBookmarksBody(
                 onCheckedChange = { onSetEnabled(BookmarksSource.ZEN, it) },
             )
         }
-        SettingsFootnote(stringResource(R.string.zen_disclaimer))
+        // Only while Zen's bookmarks are actually in use.
+        if (signedIn && preferences.bookmarksZenEnabled) {
+            SettingsFootnote(stringResource(R.string.zen_disclaimer))
+        }
     }
 }
 

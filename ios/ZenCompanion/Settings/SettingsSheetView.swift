@@ -780,7 +780,10 @@ private struct EssentialsSettingsPage: View {
                 SettingsSection(title: "essentials.source", scheme: scheme) {
                     VStack(alignment: .leading, spacing: 8) {
                         sourceCard
-                        footnote("zen.disclaimer")
+                        // Only while the essentials come from Zen.
+                        if isSignedIn && source == .zen {
+                            footnote("zen.disclaimer")
+                        }
                     }
                 }
             }
@@ -1431,7 +1434,10 @@ private struct BookmarksSettingsPage: View {
                 }
                 .groupedCard(scheme)
 
-                note("zen.disclaimer")
+                // Only while Zen's bookmarks are actually in use.
+                if isSignedIn && model.bookmarksZenEnabled {
+                    note("zen.disclaimer")
+                }
             }
         }
     }

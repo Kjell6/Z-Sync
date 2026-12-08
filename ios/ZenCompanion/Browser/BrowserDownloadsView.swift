@@ -90,6 +90,9 @@ struct BrowserDownloadsView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            // The settings sheet's ground, not the system's grey.
+            .scrollContentBackground(.hidden)
+            .background(Palette.groupedBackground(scheme).ignoresSafeArea())
         }
     }
 

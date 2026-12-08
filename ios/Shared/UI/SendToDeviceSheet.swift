@@ -145,6 +145,10 @@ struct SendToDeviceSheet: View {
     var body: some View {
         NavigationStack {
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The settings sheet's ground behind every state, the empty
+                // and error ones too, not the system's white.
+                .background(Palette.groupedBackground(scheme).ignoresSafeArea())
                 .navigationTitle("send_tab.title")
                 .navigationBarTitleDisplayMode(.inline)
                 .modifier(SendToDeviceSubtitle(headline: model.headline))
@@ -183,6 +187,9 @@ struct SendToDeviceSheet: View {
                         .listRowBackground(Color.clear)
                 }
                 .listStyle(.insetGrouped)
+                // The settings sheet's ground, not the system's grey.
+                .scrollContentBackground(.hidden)
+                .background(Palette.groupedBackground(scheme).ignoresSafeArea())
             case .empty:
                 ContentUnavailableView {
                     Label {
@@ -236,6 +243,9 @@ struct SendToDeviceSheet: View {
             }
         }
         .listStyle(.insetGrouped)
+        // The settings sheet's ground, not the system's grey.
+        .scrollContentBackground(.hidden)
+        .background(Palette.groupedBackground(scheme).ignoresSafeArea())
     }
 
     private func row(_ device: SendTabDevice) -> some View {

@@ -56,8 +56,10 @@ internal fun Modifier.settingsSheetPage(): Modifier = fillMaxWidth().fillMaxHeig
  * Material drag handle and the standard sheet top corners, so all of them
  * look and drag the same; callers can still override either.
  *
- * The sheet itself is opaque, never glass: the plain sheet fill unless the
- * caller asks for the grouped page the settings sheet sits on.
+ * The sheet itself is opaque, never glass, and sits on the grouped ground the
+ * settings sheet uses: the light green-grey, not plain white. A sheet whose
+ * content is a web page of its own (Mozilla sign-in) passes that page's
+ * colour instead.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,7 +68,7 @@ fun ZenSheet(
     skipPartiallyExpanded: Boolean = false,
     dragHandle: @Composable (() -> Unit)? = { BottomSheetDefaults.DragHandle() },
     shape: Shape = BottomSheetDefaults.ExpandedShape,
-    containerColor: Color = LocalZenColors.current.sheet,
+    containerColor: Color = LocalZenColors.current.grouped,
     /**
      * Whether the system Back gesture dismisses the sheet. A sheet that holds
      * pages of its own turns this off and handles Back itself, so Back goes

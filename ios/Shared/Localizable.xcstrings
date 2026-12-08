@@ -3901,12 +3901,12 @@
         }
       }
     },
-    "browser.open_in_new_page": {
+    "browser.open_in_new_tab": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open in New Page"
+            "value": "Open in New Tab"
           }
         }
       }

@@ -234,12 +234,20 @@ struct MiniBrowserChrome<NavBar: View>: View {
     var expandsFromTap = false
     /// Starts editing the address, from the menu's navigation row.
     var onBeginAddressEdit: () -> Void = {}
+    /// Gives the address field the keyboard if editing is on but the field
+    /// is not focused: a field cannot take it while a sheet is still up.
+    var onFocusAddress: () -> Void = {}
     /// Back with nothing left to go back to, on a page a link opened.
     var onReturnToOpener: () -> Void = {}
     /// A sideways swipe on the dock: the page follows, the dock stays still.
     var onSwipeStart: () -> Void = {}
     var onSwipeMove: (CGFloat) -> Void = { _ in }
     var onSwipeEnd: (PageSwipeEnd) -> Void = { _ in }
+    /// A pull up on the menu sheet's address bar: the page follows the finger
+    /// as from the top bar, with the sheet out of sight but still up.
+    var onSheetPullStart: () -> Void = {}
+    var onSheetPullChange: (CGSize) -> Void = { _ in }
+    var onSheetPullEnd: (PagePullEnd) -> Void = { _ in }
     /// The navigation bar. It stays in place while the menu grows above it.
     @ViewBuilder var navBar: () -> NavBar
     /// The address sheet's width: the window's, so it reaches both edges even
@@ -288,6 +296,19 @@ struct MiniBrowserChrome<NavBar: View>: View {
     @State private var dockSwipeLetGo = false
     /// The dock's width: the threshold for a committed swipe.
     @State private var dockWidth: CGFloat = 0
+    /// The finger is dragging on the menu sheet's row, any way: the address
+    /// under it must not open when it lifts.
+    @State private var sheetBarDragging = false
+    /// The row is pulling the page up to the pages. The sheet is out of
+    /// sight meanwhile, so the page under it is what the finger moves.
+    @State private var sheetBarPulling = false
+    /// Where the pull took over, so the page does not jump by the distance
+    /// the gesture needed to recognise itself.
+    @State private var sheetBarPullOrigin: CGSize = .zero
+    /// Resets however the drag ends: a system gesture or a call ends it
+    /// without `onEnded`, and the page must not stay where it was left.
+    @GestureState private var sheetBarFingerDown = false
+    @State private var sheetBarLetGo = false
 
     private var controlSide: CGFloat {
         overviewShown ? MiniBrowserChromeMetrics.overviewDockHeight : MiniBrowserChromeMetrics.dockHeight
@@ -923,6 +944,22 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: MiniBrowserChromeMetrics.menuSheetNavSpacing) {
             menuNavigationRow
+                // The row stands in for the top bar: pulled up, it takes
+                // the page along to the pages.
+                .contentShape(Rectangle())
+                .simultaneousGesture(sheetBarGesture)
+                .onChange(of: sheetBarFingerDown) { _, down in
+                    guard !down else {
+                        sheetBarLetGo = false
+                        return
+                    }
+                    // A system gesture took the finger: no `onEnded` comes,
+                    // so the address takes taps again and the page goes back.
+                    guard !sheetBarLetGo else { return }
+                    sheetBarDragging = false
+                    guard sheetBarPulling else { return }
+                    endSheetBarPull(PagePullEnd(translation: .zero, velocity: 0, cancelled: true))
+                }
                 .padding(.horizontal, MiniBrowserChromeMetrics.menuSheetSideInset)
         }
         .environment(\.menuCardRadius, MiniBrowserChromeMetrics.menuSheetCardRadius)
@@ -931,6 +968,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
         // same appearance; otherwise a dark page's white ink and switches sat
         // on light glass.
         .preferredColorScheme(scheme)
+        // While the row pulls the page, the sheet and its dimming are out of
+        // sight but still up, so the finger keeps its hold on the row.
+        .background(SheetContainerFader(hidden: sheetBarPulling))
         .onChange(of: menuSheetHeight, initial: true) { old, new in
             resizeMenuSheet(from: old, to: new)
         }
@@ -997,9 +1037,65 @@ struct MiniBrowserChrome<NavBar: View>: View {
     }
 
     private func runAfterMenuSheet() {
+        // The sheet can go while a finger is still on its row, and then the
+        // row's gesture never ends: nothing of it may outlive the sheet.
+        if sheetBarPulling, !sheetBarLetGo {
+            onSheetPullEnd(PagePullEnd(translation: .zero, velocity: 0, cancelled: true))
+        }
+        sheetBarDragging = false
+        sheetBarPulling = false
         let action = afterMenuSheet
         afterMenuSheet = nil
         action?()
+    }
+
+    /// A pull up on the sheet's navigation row, the top bar's own gesture:
+    /// the sheet goes out of sight and the page follows the finger from the
+    /// first point on, shrinking towards its card. Let go far enough up, the
+    /// page lands on its card and the sheet is gone; pulled back, the page
+    /// returns and the sheet with it. Sideways means nothing here: the page
+    /// switch stays with the bar and the dock.
+    private var sheetBarGesture: some Gesture {
+        DragGesture(minimumDistance: BrowserChromeGestures.minimumDistance, coordinateSpace: .global)
+            .updating($sheetBarFingerDown) { _, down, _ in down = true }
+            .onChanged { value in
+                sheetBarDragging = true
+                if !sheetBarPulling {
+                    guard BrowserChromeGestures.classify(value.translation, allowsUp: true) == .up else { return }
+                    sheetBarPulling = true
+                    sheetBarPullOrigin = value.translation
+                    onSheetPullStart()
+                }
+                onSheetPullChange(CGSize(
+                    width: value.translation.width - sheetBarPullOrigin.width,
+                    height: value.translation.height - sheetBarPullOrigin.height
+                ))
+            }
+            .onEnded { value in
+                defer {
+                    // A beat later: the address button may still take the
+                    // lifted finger as a tap on itself.
+                    DispatchQueue.main.async { sheetBarDragging = false }
+                }
+                sheetBarLetGo = true
+                guard sheetBarPulling else { return }
+                endSheetBarPull(PagePullEnd(
+                    translation: CGSize(
+                        width: value.translation.width - sheetBarPullOrigin.width,
+                        height: value.translation.height - sheetBarPullOrigin.height
+                    ),
+                    velocity: value.velocity.height,
+                    cancelled: false
+                ))
+            }
+    }
+
+    /// Hands the end of the pull to the page. If the page went to the pages
+    /// the menu is closed by now and its sheet goes unseen; if the page came
+    /// back, so does the sheet.
+    private func endSheetBarPull(_ end: PagePullEnd) {
+        onSheetPullEnd(end)
+        if model.menuExpanded { sheetBarPulling = false }
     }
 
     /// The page menu's last row in minimal mode: the same navigation row the
@@ -1033,7 +1129,16 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 withAnimation(motion) { model.collapseMenu() }
             },
             onAddress: {
-                closeMenu(then: onBeginAddressEdit)
+                guard !sheetBarDragging else { return }
+                guard MiniBrowserChromeMetrics.menuInSheet, model.menuExpanded else {
+                    closeMenu(then: onBeginAddressEdit)
+                    return
+                }
+                // The editor and its suggestions come up while the sheet goes
+                // down, not after it: one move instead of two in a row. The
+                // keyboard follows as soon as the field can take it.
+                afterMenuSheet = onFocusAddress
+                onBeginAddressEdit()
             },
             onReload: {
                 if model.isLoading { model.stopLoading() } else { model.reload() }
@@ -1680,20 +1785,17 @@ struct MiniBrowserChrome<NavBar: View>: View {
     }
 }
 
-/// Press feedback for the address area. It is not a pill of its own: a very
-/// light fill behind the title, no scale, so the row does not jump.
+/// Press feedback for the address area: no fill of its own, which read as a
+/// second shape inside the pill. It reports the press instead, and the whole
+/// bar answers it the way a glass button does (see `BrowserNavigationBar`).
 private struct AddressPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var onPressChange: (Bool) -> Void
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.07 : 0))
-                    .padding(.vertical, 3)
-            )
-            .opacity(configuration.isPressed ? 0.9 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { _, pressed in
+                onPressChange(pressed)
+            }
     }
 }
 
@@ -1862,6 +1964,8 @@ struct BrowserNavigationControls: View {
     var onBack: () -> Void
     var onForward: () -> Void
     var onAddress: () -> Void
+    /// A finger went down on the address, or let go.
+    var onAddressPressChange: (Bool) -> Void = { _ in }
     var onReload: () -> Void
     /// A long press on the reload opens the two reloads a tap does not offer:
     /// past the cache, and past this site's blocking.
@@ -1915,7 +2019,7 @@ struct BrowserNavigationControls: View {
             // An open padlock is the only sign of an unencrypted page, so
             // VoiceOver hears the connection too.
             .accessibilityValue(Text(connectionLabel ?? ""))
-            .buttonStyle(AddressPressStyle())
+            .buttonStyle(AddressPressStyle(onPressChange: onAddressPressChange))
             // The page's own title for VoiceOver, so the bar does not hide
             // where the reader is, while the eye gets the domain.
             .accessibilityLabel(Text(addressTitle))
@@ -2039,6 +2143,25 @@ struct BrowserNavigationBar: View {
     /// A finger is on the minimized pill: it swells a little under it, the
     /// way the system's glass buttons do.
     @State private var pillPressed = false
+    /// A finger is on the address: the full bar is one glass button then and
+    /// swells under it as a whole. Back, forward and reload keep their own
+    /// feedback; only the address between them presses the bar.
+    @State private var addressPressed = false
+
+    /// How far the full bar swells under the finger: a few points, like a
+    /// glass button, not the pill's share, which would be far too much on
+    /// a bar this wide.
+    private var barPressScale: CGFloat {
+        guard fullWidth > 0 else { return 1.03 }
+        return 1 + 10 / fullWidth
+    }
+
+    private var pressScale: CGFloat {
+        if minimized { return pillPressed ? 1.12 : 1 }
+        return addressPressed ? barPressScale : 1
+    }
+
+    private var pressed: Bool { minimized ? pillPressed : addressPressed }
 
     private var barHeight: CGFloat { minimized ? MiniBrowserChromeMetrics.minimizedBarHeight : height }
 
@@ -2087,14 +2210,15 @@ struct BrowserNavigationBar: View {
         // Minimized, the pill is a glass button: it swells under the finger
         // and a short tap brings the full bar back. A long press does
         // nothing, and never reaches the page behind.
-        .scaleEffect(minimized && pillPressed ? 1.12 : 1)
+        // Full size, a press on the address swells the whole bar the same way.
+        .scaleEffect(pressScale)
         // Springy going in; calm coming out, since letting go of a tap is
         // when the bar opens, and a rebound there reads as a wobble.
         .animation(
-            reduceMotion ? nil : pillPressed
+            reduceMotion ? nil : pressed
                 ? .spring(response: 0.28, dampingFraction: 0.6)
                 : .spring(response: 0.3, dampingFraction: 1),
-            value: pillPressed
+            value: pressed
         )
         .overlay {
             if minimized {
@@ -2109,8 +2233,15 @@ struct BrowserNavigationBar: View {
                 .accessibilityHidden(true)
             }
         }
-        .onChange(of: minimized) { _, _ in pillPressed = false }
-        .frame(maxWidth: .infinity)
+        .onChange(of: minimized) { _, _ in
+            pillPressed = false
+            addressPressed = false
+        }
+        // `minWidth: 0` makes the measured width the room the bar is given,
+        // never the full bar's last width: without it, a bar laid out wide
+        // (an iPhone held sideways) keeps that width when the room shrinks
+        // (turned upright) and runs off both edges, the dock beside it too.
+        .frame(minWidth: 0, maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
             fullWidth = $0
             width = $0
@@ -2148,6 +2279,7 @@ struct BrowserNavigationBar: View {
             onBack: onBack,
             onForward: onForward,
             onAddress: onAddress,
+            onAddressPressChange: { addressPressed = $0 },
             onReload: onReload,
             onHardReload: onHardReload,
             onReloadWithoutBlocking: onReloadWithoutBlocking,
@@ -2181,6 +2313,9 @@ struct BrowserNavigationBar: View {
                 trailingInset: minimized ? 0 : BrowserNavigationControls.trailingInset,
                 dimmed: addressDimmed
             )
+            // The text answers the finger too, a touch paler while pressed.
+            .opacity(addressPressed && !minimized ? 0.7 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: addressPressed)
             .scaleEffect(minimized ? Self.minimizedTextScale : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoBack)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canGoForward)
@@ -2755,5 +2890,73 @@ private struct MenuCard: ViewModifier {
                 in: shape
             )
             .clipShape(shape)
+    }
+}
+
+/// Hides a sheet, its dimming included, without dismissing it: the sheet's
+/// container fades out and back in, and so does the dimming the system lays
+/// over the screen under it. A finger already on the sheet keeps its hold,
+/// which a dismissal would take away.
+private struct SheetContainerFader: UIViewRepresentable {
+    var hidden: Bool
+
+    final class Coordinator {
+        /// What was faded out, to fade back in.
+        var faded: [UIView] = []
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        let coordinator = context.coordinator
+        if hidden {
+            guard coordinator.faded.isEmpty, let container = Self.container(of: view) else { return }
+            var views = [container]
+            if let window = container.window { views += Self.dimmingViews(in: window, depth: 3) }
+            coordinator.faded = views
+            UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                views.forEach { $0.alpha = 0 }
+            }
+        } else {
+            guard !coordinator.faded.isEmpty else { return }
+            let views = coordinator.faded
+            coordinator.faded = []
+            UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                views.forEach { $0.alpha = 1 }
+            }
+        }
+    }
+
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        // The sheet went while hidden. Its container goes with it, but the
+        // dimming under it belongs to the screen below and must come back.
+        coordinator.faded.forEach { $0.alpha = 1 }
+        coordinator.faded = []
+    }
+
+    /// The presentation's container: from the view, up to its view
+    /// controller, up to the one that was presented.
+    private static func container(of view: UIView) -> UIView? {
+        var responder: UIResponder? = view
+        while let next = responder?.next, !(next is UIViewController) { responder = next }
+        guard var controller = responder?.next as? UIViewController else { return nil }
+        while let parent = controller.parent { controller = parent }
+        return controller.presentationController?.containerView
+    }
+
+    /// The system's dimming layers near the top of the window: the sheet's
+    /// own and the one it lays over the screen it was presented from.
+    private static func dimmingViews(in view: UIView, depth: Int) -> [UIView] {
+        guard depth > 0 else { return [] }
+        return view.subviews.flatMap { sub -> [UIView] in
+            let dims = String(describing: type(of: sub)).hasSuffix("DimmingView")
+            return (dims ? [sub] : []) + dimmingViews(in: sub, depth: depth - 1)
+        }
     }
 }

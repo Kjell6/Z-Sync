@@ -70,7 +70,7 @@ enum PrivateBrowsing {
 /// image ("Save to Photos", "Copy Subject", "Show Text", "Look Up Image").
 /// The previews-off link menu takes the place of that menu, so it keeps these
 /// alongside its own, and nothing else: the link actions would only repeat
-/// "Open in New Page", "Copy Link" and "Share". Matched by identifier, never
+/// "Open in New Tab", "Copy Link" and "Share". Matched by identifier, never
 /// by title, so the menu reads the same whatever the phone's language; the
 /// raw values are WebKit's (`_WKElementAction.mm`).
 enum BrowserImageMenuActions {
@@ -326,7 +326,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             completionHandler(
                 UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { suggested in
                     let open = UIAction(
-                        title: String(localized: "browser.open_in_new_page"),
+                        title: String(localized: "browser.open_in_new_tab"),
                         image: UIImage(systemName: "plus.square.on.square")
                     ) { _ in
                         MainActor.assumeIsolated {
@@ -1036,6 +1036,11 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         // offset against the chrome's clearance; put the reader back after it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             self?.model?.restoreScrollAfterReload()
+            // A link opened from its preview: settle the reader at the spot
+            // they had read to, now that late content has laid out too.
+            Task { @MainActor [weak self] in
+                await self?.model?.applyPendingScrollAnchor(final: true)
+            }
         }
         // The document the reader sees is settled: read its colour once more,
         // since a page can set its theme after its first paint.

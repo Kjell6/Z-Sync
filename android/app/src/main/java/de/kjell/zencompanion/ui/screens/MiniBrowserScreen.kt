@@ -1985,6 +1985,32 @@ private fun BrowserPageScreen(
         },
     )
 
+    // A link's preview opened in a new tab: the page slides off to the left
+    // and the tab comes in from the right, the same as swiping the bar to it,
+    // so it is plain that the link is in a tab of its own.
+    val slideTarget = pages.slideTarget
+    LaunchedEffect(slideTarget) {
+        val id = slideTarget ?: return@LaunchedEffect
+        if (pages.store.neighbours().second?.id == id && paneWidth > 0) {
+            pages.prepareNeighbours()
+            Haptics.perform(context, Haptics.Kind.SELECTION)
+            pageSwipe.animateTo(-(paneWidth + pageGapPx), PageSpring)
+            colorJumps = true
+            // No frame between these, as with a swipe to a neighbour: the tab
+            // is already composed where it belongs.
+            pages.activate(id)
+            pageSwipe.snap(0f)
+            withFrameNanos { }
+            withFrameNanos { }
+            colorJumps = false
+        } else {
+            pages.activate(id)
+        }
+        pages.finishSwitching()
+        // Cleared last: the effect is keyed on it and would stop mid-slide.
+        pages.slideTarget = null
+    }
+
     // The dock's plus: the page slides off to the left and a blank one takes
     // its place, the same as swiping the bar past the last page. An empty page
     // needs no new one: its search opens instead.

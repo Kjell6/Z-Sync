@@ -22,6 +22,12 @@ struct SettingsSheet: View {
     /// The About row asked for the onboarding. The caller brings it up once
     /// this sheet is gone; it leaves every stored setting and flag alone.
     var onReplayOnboarding: () -> Void = {}
+    /// The sign-out was confirmed. The caller gets the sign-out itself and
+    /// runs it once this sheet is gone: signing out rebuilds the home screen
+    /// that presents this sheet, and rebuilding it mid-dismissal froze a real
+    /// iPhone on a bare background that took no touches. Without a caller it
+    /// runs at once.
+    var onSignOutConfirmed: (@escaping @MainActor () -> Void) -> Void = { $0() }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -314,8 +320,9 @@ struct SettingsSheet: View {
             isPresented: $isShowingSignOutConfirm
         ) {
             Button(LocalizedStringKey(account?.isDemo == true ? "demo.exit" : "home.sign_out"), role: .destructive) {
+                let model = model
+                onSignOutConfirmed { model.signOut() }
                 dismiss()
-                model.signOut()
             }
             Button("common.cancel", role: .cancel) {}
         } message: {

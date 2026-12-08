@@ -58,6 +58,11 @@ struct SpacesBrowserView: View {
     /// Settings › About asked for the onboarding: it is shown once the sheet
     /// has finished dismissing.
     @State private var replayOnboardingAfterSettings = false
+    /// Settings confirmed a sign-out: it runs once the sheet has finished
+    /// dismissing. Signing out rebuilds this screen, the sheet's presenter,
+    /// and doing that while the sheet slides away could leave its dimming
+    /// over a home that no longer answers touches.
+    @State private var signOutAfterSettings: (@MainActor () -> Void)?
     /// Once-per-app-version release notes. Marked as presented as soon as the
     /// sheet opens, so a relaunch does not show it again.
     @State private var whatsNew: WhatsNewStore
@@ -561,6 +566,11 @@ struct SpacesBrowserView: View {
         // Keyboard from the mini-browser sheet must not lift the space switcher.
         .ignoresSafeArea(.keyboard)
         .sheet(item: $activeSheet, onDismiss: {
+            if let signOut = signOutAfterSettings {
+                signOutAfterSettings = nil
+                signOut()
+                return
+            }
             // About › Onboarding waits for the sheet to be gone, so it is not
             // shown under one still sliding away.
             guard replayOnboardingAfterSettings else { return }
@@ -576,7 +586,8 @@ struct SpacesBrowserView: View {
                     snapshot: model.snapshot,
                     onEssentialsColumnsChange: { model.setEssentialsColumns($0) },
                     onSignIn: { onPresentSignIn() },
-                    onReplayOnboarding: { replayOnboardingAfterSettings = true }
+                    onReplayOnboarding: { replayOnboardingAfterSettings = true },
+                    onSignOutConfirmed: { signOutAfterSettings = $0 }
                 )
                 // Single detent on purpose: with `[.fraction(0.85), .large]`
                 // the sheet dropped back to the small detent when a page with

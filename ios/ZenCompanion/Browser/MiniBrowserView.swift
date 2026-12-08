@@ -407,10 +407,16 @@ struct MiniBrowserView: View {
                 minimized: barMinimized,
                 expandsFromTap: expandingFromTap || expandingAfterPeek,
                 onBeginAddressEdit: beginAddressEditing,
+                onFocusAddress: {
+                    if addressEditing, !isAddressFocused { isAddressFocused = true }
+                },
                 onReturnToOpener: returnToOpener,
                 onSwipeStart: beginSwipe,
                 onSwipeMove: { pageSwipe = $0 },
                 onSwipeEnd: finishSwipe,
+                onSheetPullStart: { beginPagePull(keepsMenu: true) },
+                onSheetPullChange: updatePagePull,
+                onSheetPullEnd: { endPagePull($0, closesMenu: true) },
                 navBar: {
                     MiniBrowserTopBar(
                         model: model,
@@ -432,9 +438,9 @@ struct MiniBrowserView: View {
                         onReturnToOpener: returnToOpener,
                         onSwipeStart: beginSwipe,
                         onSwipeEnd: finishSwipe,
-                        onPullStart: beginPagePull,
+                        onPullStart: { beginPagePull() },
                         onPullChange: updatePagePull,
-                        onPullEnd: endPagePull
+                        onPullEnd: { endPagePull($0) }
                     )
                 },
                 screenWidth: windowWidth > 0 ? windowWidth : paneWidth,
@@ -757,6 +763,10 @@ struct MiniBrowserView: View {
             }
             .onChange(of: pageSwipe) { _, offset in
                 if offset < 0, pages.neighbours.next == nil, !revealingNewPage { revealingNewPage = true }
+            }
+            .onChange(of: pages.slideTarget) { _, id in
+                guard let id else { return }
+                slideToNewTab(id)
             }
             .onChange(of: pages.activeID) { _, id in
                 guard id != nil else {
@@ -1168,7 +1178,10 @@ private extension MiniBrowserView {
 
     /// The finger took hold of the page: the deck goes in behind it right
     /// away, and the page's picture is taken while it is still the whole page.
-    private func beginPagePull() {
+    /// The menu sheet's address bar starts it with the menu still up: the
+    /// sheet only goes once the pull is let go on its way to the pages, and
+    /// stays if the page comes back.
+    private func beginPagePull(keepsMenu: Bool = false) {
         guard let page = pages.active, !committingPull else { return }
         transitionEpoch += 1
         // A flight cut short must not hold back the search of later new pages.
@@ -1182,7 +1195,9 @@ private extension MiniBrowserView {
         cardExpansion = 0
         openingCardID = nil
         overviewHoldsCards = false
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { model.collapseMenu() }
+        if !keepsMenu {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { model.collapseMenu() }
+        }
         hiddenCardID = page.id
         // Round from the first point on: the display's own curve, so nothing
         // changes where the page meets the screen's edge.
@@ -1227,12 +1242,14 @@ private extension MiniBrowserView {
 
     /// A pull past the point, or a throw upwards, goes on to the deck. A pull
     /// back down, or too short a one, gives the page back.
-    private func endPagePull(_ end: PagePullEnd) {
+    private func endPagePull(_ end: PagePullEnd, closesMenu: Bool = false) {
         guard pageFloats, !committingPull else { return }
         let progress = -end.translation.height / pullTravel
         let opens = !end.cancelled && end.velocity < 250
             && (progress > Self.pullCommitPoint || end.velocity < -350)
         if opens {
+            // The menu's sheet is already out of sight; it goes without a move.
+            if closesMenu { model.collapseMenu() }
             landOnCard(velocity: end.velocity)
         } else {
             returnPage()
@@ -1692,6 +1709,38 @@ private extension MiniBrowserView {
                 revealingNewPage = false
                 pageSwipe = 0
             }
+        }
+        AppServices.haptics.selectionChanged()
+    }
+
+    /// A link's preview opened in a new tab: the page slides off to the left
+    /// and the tab comes in from the right, the same as swiping the bar to
+    /// it, so it is plain that the link is in a tab of its own.
+    private func slideToNewTab(_ id: String) {
+        pages.slideTarget = nil
+        guard !reduceMotion, pages.neighbours.next?.id == id else {
+            pages.activate(id)
+            pages.finishSwitching()
+            return
+        }
+        transitionEpoch += 1
+        let epoch = transitionEpoch
+        pages.prepareNeighbours()
+        peeking = true
+        let span = paneWidth + PageHostView.pageGap
+        withAnimation(.spring(duration: 0.38, bounce: 0), completionCriteria: .logicallyComplete) {
+            pageSwipe = -span
+        } completion: {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                // Another transition took over meanwhile: the tab stays open
+                // where it is, and the page on screen keeps its place.
+                if epoch == transitionEpoch { pages.activate(id) }
+                peeking = false
+                pageSwipe = 0
+            }
+            pages.finishSwitching()
         }
         AppServices.haptics.selectionChanged()
     }

@@ -58,6 +58,7 @@ import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
 import de.kjell.zencompanion.ui.browser.PeekOrigin
 import de.kjell.zencompanion.ui.browser.PictureInPicture
+import de.kjell.zencompanion.ui.browser.ScrollHandover
 import de.kjell.zencompanion.ui.browser.SpacePeekOverlay
 import de.kjell.zencompanion.ui.browser.SpacePeekScrim
 import de.kjell.zencompanion.ui.components.DefaultBrowser
@@ -96,6 +97,7 @@ import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.ZenLayout
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -719,6 +721,47 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 onShown = { peekShown = true },
                 onDismissing = { peekShown = false },
                 onClose = { pages.endPeek() },
+                signedIn = signedIn,
+                sendTabProvider = viewModel.sendTabProvider,
+                onOpenInNewPage = if (peekFromSpace) null else {
+                    {
+                        // The preview becomes a page of its own beside this
+                        // one. The page loads the link again, so it takes the
+                        // preview's spot along, as Open here does.
+                        val previewView = peek.webView
+                        peekScope.launch {
+                            val handover = previewView?.let { ScrollHandover.anchor(it) }
+                            // Another preview may have come up meanwhile: this
+                            // action belongs to the one it was chosen in.
+                            if (pages.peek !== peek) return@launch
+                            val page = pages.openPeekAsPage(inNewTab = true) ?: return@launch
+                            if (handover == null) return@launch
+                            val start = android.os.SystemClock.elapsedRealtime()
+                            var ready = false
+                            while (android.os.SystemClock.elapsedRealtime() - start < 8000) {
+                                val state = page.viewModel.state.value
+                                if (state.pageError != null) return@launch
+                                if (page.webView != null && !state.isLoading && state.progress > 0.7f) {
+                                    ready = true
+                                    break
+                                }
+                                delay(50)
+                            }
+                            // A page that never settled gets no late jump.
+                            if (!ready) return@launch
+                            delay(150)
+                            // Only on the tab still in front, and only while
+                            // the reader has not scrolled it on their own.
+                            val view = page.webView ?: return@launch
+                            val state = page.viewModel.state.value
+                            if (pages.active?.id == page.id && view.scrollY == 0 &&
+                                state.pageError == null && !state.isLoading
+                            ) {
+                                ScrollHandover.apply(view, handover)
+                            }
+                        }
+                    }
+                },
                 onOpen = {
                     if (peekFromSpace) {
                         // The card's tab becomes an open page: the drawer gets
@@ -731,10 +774,18 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                         // The card, grown over the screen, covers the page
                         // while it loads the link, and lets go once it shows,
                         // so nothing seems to reload.
+                        // Where the reader is in the preview, asked before
+                        // anything moves: the page opens there, not at the top.
+                        val previewView = peek.webView
+                        val anchor = previewView?.let { view ->
+                            peekScope.async { ScrollHandover.anchor(view) }
+                        }
                         val opener = pages.beginOpeningPeekInPlace()
+                        if (opener == null) anchor?.cancel()
                         if (opener != null) {
                             val cover = peek
                             peekScope.launch {
+                                val handover = anchor?.await()
                                 // The card's growth first, then the page, for a while.
                                 delay(380)
                                 val start = android.os.SystemClock.elapsedRealtime()
@@ -744,9 +795,32 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                                     delay(16)
                                 }
                                 if (pages.peek !== cover) return@launch
+                                // The page takes the preview's spot before the
+                                // card lets go, so the dissolve shows no jump.
+                                val view = opener.webView
+                                val handOver = handover != null && view != null &&
+                                    opener.viewModel.state.value.pageError == null
+                                if (handOver) ScrollHandover.apply(view!!, handover!!)
                                 peekCoverFading = true
                                 delay(220)
                                 if (pages.peek === cover) pages.endPeek()
+                                if (!handOver) return@launch
+                                // Once the page has finished and late content
+                                // laid out, settle once more, unless the reader
+                                // has scrolled on since.
+                                val setY = view!!.scrollY
+                                val waitStart = android.os.SystemClock.elapsedRealtime()
+                                while (opener.viewModel.state.value.isLoading &&
+                                    android.os.SystemClock.elapsedRealtime() - waitStart < 8000
+                                ) {
+                                    delay(50)
+                                }
+                                delay(150)
+                                if (opener.webView === view && view.scrollY == setY &&
+                                    opener.viewModel.state.value.pageError == null
+                                ) {
+                                    ScrollHandover.apply(view, handover!!)
+                                }
                             }
                         }
                     }

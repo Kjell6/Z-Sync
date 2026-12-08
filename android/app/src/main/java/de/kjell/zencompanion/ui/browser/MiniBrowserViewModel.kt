@@ -129,10 +129,26 @@ interface BookmarkStore {
     /** Each effective source's tree as last read, for the save sheet's places. */
     fun trees(): Map<BookmarksSource, List<BookmarkNode>> = emptyMap()
 
+    /**
+     * [trees], reading Zen's folders over the network when nothing is cached
+     * yet: after sign-in the sheet can open before the bookmarks page ever
+     * did, and the cache-only read would offer just the root. A failed read
+     * keeps the root fallback.
+     */
+    suspend fun treesFetched(): Map<BookmarksSource, List<BookmarkNode>> = trees()
+
     suspend fun save(url: String, title: String, destination: BookmarkDestination): BookmarkSaveResult
 
     /** Moves the saved page to another place, across sources too. */
     suspend fun move(url: String, title: String, from: BookmarkDestination, to: BookmarkDestination) {}
+
+    /**
+     * Confirms that a page [destination] already holds really sits in its
+     * folder, moving it there when it does not, and throws when the copy is
+     * missing: a matching destination can come from the last read, not from
+     * the server (SPEC §7.6 rule 10).
+     */
+    suspend fun confirmPlacement(url: String, title: String, destination: BookmarkDestination) {}
 
     /** Re-reads the sources after a write; false when that read failed. */
     suspend fun refresh(): Boolean
@@ -400,7 +416,7 @@ class MiniBrowserViewModel(
             val start = existing
                 ?: store.defaultDestination()?.takeIf { it.source in sources }
                 ?: BookmarkDestination(sources.first())
-            val trees = runCatching { store.trees() }.getOrDefault(emptyMap())
+            val trees = runCatching { store.treesFetched() }.getOrDefault(emptyMap())
             BookmarkDraft(
                 title = existingTitle ?: PageTitle.headline(_state.value.currentTitle, url),
                 url = url,
@@ -430,6 +446,14 @@ class MiniBrowserViewModel(
                 if (draft.existing != draft.destination) {
                     withContext(bookmarkDispatcher) {
                         store.move(draft.url, draft.title.trim(), draft.existing, draft.destination)
+                    }
+                } else {
+                    // A matching destination can come from the last read, not
+                    // from the server (a folder's `children` can list a record
+                    // whose parentid is elsewhere). Confirm the placement
+                    // before reporting the sheet's place as done.
+                    withContext(bookmarkDispatcher) {
+                        store.confirmPlacement(draft.url, draft.title.trim(), draft.destination)
                     }
                 }
             } else {

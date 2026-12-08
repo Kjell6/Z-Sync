@@ -1493,6 +1493,19 @@ final class MiniBrowserModel {
     }
 
     /// The sheet's starting point, or nil when the page cannot be saved.
+    /// Reads Zen's folders first when the browser has no cached tree: Save
+    /// can open before the bookmarks page ever did, and a cache-only read
+    /// would offer just the root. A failed read keeps the root fallback.
+    func prepareBookmarkDraft() async -> BookmarkDraft? {
+        refreshBookmarkState()
+        if bookmarkSources.contains(.zen), bookmarks.tree(for: .zen).isEmpty {
+            await bookmarks.refreshZenTree()
+            refreshBookmarkState()
+        }
+        return makeBookmarkDraft()
+    }
+
+    /// The sheet's starting point, or nil when the page cannot be saved.
     func makeBookmarkDraft() -> BookmarkDraft? {
         refreshBookmarkState()
         guard canBookmarkPage, let url = effectiveURL,
@@ -1547,17 +1560,23 @@ final class MiniBrowserModel {
             if let existing = draft.existing {
                 if existing != draft.destination {
                     try await bookmarks.move(url: draft.url, title: title, from: existing, to: draft.destination)
+                } else {
+                    // A matching destination can come from the last read (or
+                    // from the pending-save fallback), not from the server: a
+                    // folder's children can list a record whose parentid is
+                    // elsewhere. Confirm the placement before reporting the
+                    // sheet's place as done; a failed read keeps the sheet open.
+                    try await bookmarks.confirmPlacement(url: draft.url, to: draft.destination)
                 }
             } else {
                 let result = try await bookmarks.save(url: draft.url, title: title, to: draft.destination)
                 if result == .alreadySaved {
                     // The page was already in that source, somewhere the
                     // draft did not know (no cached tree). Put it where the
-                    // sheet says instead of confirming the wrong place.
-                    if let actual = resolvedDestination(of: draft.url, in: draft.destination.source),
-                       actual != draft.destination {
-                        try await bookmarks.move(url: draft.url, title: title, from: actual, to: draft.destination)
-                    }
+                    // sheet says instead of confirming the wrong place; the
+                    // confirmation reads the fresh location and throws when
+                    // the copy is gone.
+                    try await bookmarks.confirmPlacement(url: draft.url, to: draft.destination)
                 }
             }
             isBookmarked = true
@@ -1567,11 +1586,6 @@ final class MiniBrowserModel {
         } catch {
             return BookmarksSaving.errorText(error)
         }
-    }
-
-    /// Where a page is saved right now, in `source`; nil when not there.
-    private func resolvedDestination(of url: String, in source: BookmarksSource) -> BookmarkDestination? {
-        bookmarks.destination(of: url, in: source)
     }
 
     private func reloadBookmarkTrees() {

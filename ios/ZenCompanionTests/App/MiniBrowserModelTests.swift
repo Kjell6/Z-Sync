@@ -1509,10 +1509,64 @@ final class MiniBrowserModelTests: XCTestCase {
         let error = await model.commitBookmark(draft)
 
         XCTAssertNil(error)
-        XCTAssertEqual(bookmarks.moves.count, 1)
-        XCTAssertEqual(bookmarks.moves.first?.from, ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-other"))
-        XCTAssertEqual(bookmarks.moves.first?.to, ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+        // The placement is resolved from the source (and moved when needed),
+        // never reported from the cached place.
+        XCTAssertEqual(bookmarks.confirmations, [ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work")])
+        XCTAssertTrue(bookmarks.moves.isEmpty)
         XCTAssertEqual(model.bookmarkDestination, ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
+    }
+
+    /// A matching place is confirmed against the source, never assumed: the
+    /// cached tree can show a folder the record is not stored in.
+    func testAMatchingPlaceIsConfirmedNotSkipped() async {
+        let bookmarks = FakeBookmarks()
+        let url = "https://example.com/page"
+        bookmarks.places[url] = ZenCompanion.BookmarkDestination(source: .local, folderId: "f-1")
+        bookmarks.trees[.local] = [
+            ZenCompanion.BookmarkNode(id: "f-1", kind: .folder, title: "Reading")
+        ]
+        let (model, _) = makeModel(initialURL: URL(string: url)!, bookmarks: bookmarks)
+
+        let draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        XCTAssertEqual(draft.existing, draft.destination)
+        let error = await model.commitBookmark(draft)
+
+        XCTAssertNil(error)
+        XCTAssertEqual(bookmarks.confirmations, [draft.destination])
+        XCTAssertTrue(bookmarks.moves.isEmpty, "a matching place is not moved")
+    }
+
+    /// The confirmation fails (the copy is gone): the sheet stays open.
+    func testAFailedConfirmationKeepsTheSheetOpen() async {
+        let bookmarks = FakeBookmarks()
+        let url = "https://example.com/page"
+        bookmarks.places[url] = ZenCompanion.BookmarkDestination(source: .local)
+        bookmarks.failConfirmation = true
+        let (model, _) = makeModel(initialURL: URL(string: url)!, bookmarks: bookmarks)
+
+        let draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        let error = await model.commitBookmark(draft)
+
+        XCTAssertNotNil(error)
+    }
+
+    /// Save can open before the bookmarks page ever cached Zen: the draft reads
+    /// the folders once instead of offering only the root.
+    func testTheDraftLoadsZenFoldersWhenNothingIsCached() async {
+        let bookmarks = FakeBookmarks()
+        bookmarks.sources = [.zen]
+        bookmarks.fetchedTrees[.zen] = [
+            ZenCompanion.BookmarkNode(id: "f-work", kind: .folder, title: "Work")
+        ]
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/page")!,
+            bookmarks: bookmarks
+        )
+
+        let draft = await model.prepareBookmarkDraft()
+
+        XCTAssertEqual(bookmarks.zenTreeRefreshes, 1)
+        XCTAssertEqual(draft?.trees[.zen]?.map(\.id), ["f-work"])
     }
 
     func testNoSourceOnMeansNoBookmarkSheet() {
@@ -1595,6 +1649,26 @@ private final class FakeBookmarks: ZenCompanion.BrowserBookmarksProviding {
     }
 
     func tree(for source: ZenCompanion.BookmarksSource) -> [ZenCompanion.BookmarkNode] { trees[source] ?? [] }
+
+    /// Trees the network read fills in when the cache had none.
+    var fetchedTrees: [ZenCompanion.BookmarksSource: [ZenCompanion.BookmarkNode]] = [:]
+    private(set) var zenTreeRefreshes = 0
+    /// Places whose placement the sheet confirmed rather than moved to.
+    private(set) var confirmations: [ZenCompanion.BookmarkDestination] = []
+    var failConfirmation = false
+
+    @discardableResult
+    func refreshZenTree() async -> Bool {
+        zenTreeRefreshes += 1
+        for (source, tree) in fetchedTrees { trees[source] = tree }
+        return !fetchedTrees.isEmpty
+    }
+
+    func confirmPlacement(url: String, to destination: ZenCompanion.BookmarkDestination) async throws {
+        if failConfirmation { throw ZenCompanion.BookmarksSyncError.notFound }
+        confirmations.append(destination)
+        places[url] = destination
+    }
 }
 
 @MainActor

@@ -66,6 +66,12 @@ interface ShareRepository {
         bookmarkSources().firstOrNull()?.let { BookmarkDestination(it, null) }
     /** Each source's folder tree, for the destination menu. */
     suspend fun bookmarkTrees(sources: List<BookmarksSource>): Map<BookmarksSource, List<BookmarkNode>> = emptyMap()
+    /**
+     * Each source's folder tree from the cache only (no network), so the form
+     * is usable before a Zen read. A source with nothing cached is absent.
+     */
+    suspend fun cachedBookmarkTrees(sources: List<BookmarksSource>): Map<BookmarksSource, List<BookmarkNode>> =
+        bookmarkTrees(sources)
     /** Saves [url] as a bookmark at [destination]. */
     suspend fun saveBookmark(url: String, title: String, destination: BookmarkDestination): BookmarkSaveResult
     /** A bookmark write's failure, as the sheet shows it. */
@@ -113,6 +119,13 @@ internal class AndroidShareRepository(context: Context) : ShareRepository {
                 null
             }
             tree?.let { source to it }
+        }.toMap()
+    }
+    override suspend fun cachedBookmarkTrees(
+        sources: List<BookmarksSource>,
+    ): Map<BookmarksSource, List<BookmarkNode>> = withContext(Dispatchers.IO) {
+        sources.mapNotNull { source ->
+            BookmarksSaving.tree(appContext, source)?.let { source to it }
         }.toMap()
     }
     override suspend fun saveBookmark(
@@ -347,16 +360,23 @@ class ShareViewModel(
             )
         }
         viewModelScope.launch {
-            val trees = repository.bookmarkTrees(sources)
-            // Publish the folders on their own: a destination the user picks
-            // while the remembered one is being looked up must survive it.
-            if (trees.isNotEmpty()) {
-                _state.update { it.copy(bookmarkTrees = trees) }
+            // What the cache already knows goes up first: with both sources on
+            // and no Zen cache, waiting for the Zen read would leave Custom's
+            // root unusable (Save stays disabled until a destination is set).
+            val cached = repository.cachedBookmarkTrees(sources)
+            if (cached.isNotEmpty()) {
+                _state.update { it.copy(bookmarkTrees = cached) }
             }
             val remembered = repository.defaultBookmarkDestination()
             _state.update { current ->
                 val picked = current.bookmarkDestination?.takeIf { it.source in sources }
                 if (picked != null) current else current.copy(bookmarkDestination = remembered)
+            }
+            // Only a source with no cached tree costs a network read (Zen
+            // before the first fetch). A destination picked meanwhile stays.
+            val trees = repository.bookmarkTrees(sources)
+            if (trees.isNotEmpty()) {
+                _state.update { it.copy(bookmarkTrees = trees) }
             }
         }
     }

@@ -160,6 +160,8 @@ import androidx.webkit.WebViewFeature
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.util.FriendlyError
 import de.kjell.zencompanion.sync.BookmarksReadOnlyException
+import de.kjell.zencompanion.sync.BookmarksSyncService
+import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.BrowserRepository
@@ -229,6 +231,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
@@ -1240,6 +1243,22 @@ internal fun liveBookmarkStore(appContext: Context): BookmarkStore = object : Bo
             BookmarksSaving.savedTitle(appContext, url, source)
         override fun trees() = BookmarksSaving.effectiveSources(appContext)
             .associateWith { BookmarksSaving.tree(appContext, it).orEmpty() }
+        override suspend fun treesFetched(): Map<BookmarksSource, List<BookmarkNode>> =
+            withContext(Dispatchers.IO) {
+                val cached = BookmarksSaving.effectiveSources(appContext)
+                    .associateWith { BookmarksSaving.tree(appContext, it) }
+                    .mapValues { it.value.orEmpty() }
+                // No cached Zen tree yet (Save before the bookmarks page was
+                // ever opened): read the folders now, so the sheet offers the
+                // account's places. A failed read keeps the root fallback.
+                if (cached[BookmarksSource.ZEN]?.isEmpty() == true) {
+                    runCatching { BookmarksSyncService.fetchTree(appContext) }.getOrNull()
+                        ?.let { cached + (BookmarksSource.ZEN to it) }
+                        ?: cached
+                } else {
+                    cached
+                }
+            }
         override suspend fun save(url: String, title: String, destination: BookmarkDestination) =
             BookmarksSaving.save(appContext, url, title, destination)
         override suspend fun move(
@@ -1248,6 +1267,11 @@ internal fun liveBookmarkStore(appContext: Context): BookmarkStore = object : Bo
             from: BookmarkDestination,
             to: BookmarkDestination,
         ) = BookmarksSaving.move(appContext, url, title, from, to)
+        override suspend fun confirmPlacement(
+            url: String,
+            title: String,
+            destination: BookmarkDestination,
+        ) = BookmarksSaving.confirmPlacement(appContext, url, destination)
         override suspend fun refresh() = BookmarksSaving.refresh(appContext)
         override fun errorText(error: Exception) =
             if (error is BookmarksReadOnlyException) {

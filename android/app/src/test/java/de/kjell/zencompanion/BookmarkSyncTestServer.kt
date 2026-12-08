@@ -35,6 +35,25 @@ internal class BookmarkSyncTestServer(
     @Volatile
     var metaGlobal: String? = null
 
+    /**
+     * When true, a bookmark POST is applied: every record's payload is
+     * decrypted into [records] and the ids are reported as stored. When
+     * false a POST is a test bug and answers 500.
+     */
+    @Volatile
+    var acceptsWrites = false
+
+    /**
+     * When true, every `bookmarks` read answers 500: a write and its recovery
+     * read both fail offline.
+     */
+    @Volatile
+    var failBookmarkReads = false
+
+    /** Runs before each `bookmarks` read; a test parks one here. */
+    @Volatile
+    var beforeBookmarkRead: (() -> Unit)? = null
+
     @Volatile
     var bookmarkReads = 0
         private set
@@ -43,8 +62,16 @@ internal class BookmarkSyncTestServer(
     var bookmarkPosts = 0
         private set
 
-    @Synchronized
     override fun execute(request: SyncHttpRequest): SyncHttpResponse {
+        // A read hook runs outside the server lock: a test parks a read here,
+        // and the requests it needs meanwhile must not block behind it.
+        if (request.method != "POST" && request.url.path.endsWith("/storage/bookmarks")) {
+            beforeBookmarkRead?.invoke()
+        }
+        return synchronized(this) { respond(request) }
+    }
+
+    private fun respond(request: SyncHttpRequest): SyncHttpResponse {
         val host = request.url.host
         val path = request.url.path
         fun json(body: Any, status: Int = 200) = SyncHttpResponse(
@@ -79,11 +106,15 @@ internal class BookmarkSyncTestServer(
             path.endsWith("/storage/bookmarks") -> when (request.method) {
                 "POST" -> {
                     bookmarkPosts++
-                    SyncHttpResponse(500, emptyMap(), ByteArray(0))
+                    if (!acceptsWrites) SyncHttpResponse(500, emptyMap(), ByteArray(0)) else applyPost(request)
                 }
                 else -> {
                     bookmarkReads++
-                    json(page())
+                    if (failBookmarkReads) {
+                        SyncHttpResponse(500, emptyMap(), ByteArray(0))
+                    } else {
+                        json(page())
+                    }
                 }
             }
             else -> json(JSONArray())
@@ -104,6 +135,32 @@ internal class BookmarkSyncTestServer(
                 )
             }
         }
+    }
+
+    /** One accepted POST: decrypt every payload into [records] and report the ids. */
+    private fun applyPost(request: SyncHttpRequest): SyncHttpResponse {
+        val body = request.body?.let { String(it, Charsets.UTF_8) }
+        val array = body?.let { JSONArray(it) } ?: JSONArray()
+        val stored = mutableListOf<String>()
+        val current = records.toMutableList()
+        for (index in 0 until array.length()) {
+            val record = array.optJSONObject(index) ?: continue
+            val id = record.optString("id")
+            val payload = record.optString("payload")
+            if (id.isEmpty() || payload.isEmpty()) continue
+            val cleartext = JSONObject(
+                SyncCrypto.decryptBSO(payload, keys).toString(Charsets.UTF_8),
+            )
+            current.removeAll { it.optString("id") == id }
+            current += cleartext
+            stored += id
+        }
+        records = current
+        return SyncHttpResponse(
+            200,
+            mapOf("x-last-modified" to "2.00"),
+            JSONObject().put("success", JSONArray(stored)).toString().toByteArray(Charsets.UTF_8),
+        )
     }
 
     private fun keysRecord(): JSONObject {

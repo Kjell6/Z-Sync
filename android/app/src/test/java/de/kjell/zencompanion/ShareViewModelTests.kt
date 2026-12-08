@@ -7,6 +7,7 @@ import de.kjell.zencompanion.share.SharePhase
 import de.kjell.zencompanion.share.ShareRepository
 import de.kjell.zencompanion.share.ShareViewModel
 import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.sync.BookmarkNodeKind
 import de.kjell.zencompanion.sync.BookmarkSaveResult
 import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.SpacesSyncService
@@ -628,6 +629,54 @@ class ShareViewModelTests {
         advanceUntilIdle()
     }
 
+    /** No cached Zen tree must not hold back Custom's folders and the remembered place. */
+    @Test
+    fun cachedBookmarkPlacesAreReadyBeforeTheZenRead() = runTest(mainDispatcherRule.testDispatcher) {
+        val space = testSpace("s1")
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(space)),
+            fresh = ZenSpaces.ZenSnapshot(listOf(space)),
+        )
+        repository.sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN)
+        repository.cachedTrees = mapOf(
+            BookmarksSource.LOCAL to listOf(
+                BookmarkNode(id = "custom-folder", kind = BookmarkNodeKind.FOLDER, title = "Recipes"),
+            ),
+        )
+        repository.lastBookmarkDestination = BookmarkDestination(BookmarksSource.LOCAL, "custom-folder")
+        repository.trees = mapOf(
+            BookmarksSource.ZEN to listOf(
+                BookmarkNode(id = "zen-folder", kind = BookmarkNodeKind.FOLDER, title = "Work"),
+            ),
+        )
+        // The Zen read (bookmarkTrees) is held; the cached form must still open.
+        repository.treesGate = CompletableDeferred()
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        vm.enterBookmarkMode()
+        runCurrent()
+
+        assertTrue(vm.state.value.bookmarkMode)
+        assertEquals(BookmarkDestination(BookmarksSource.LOCAL, "custom-folder"), vm.state.value.bookmarkDestination)
+        assertEquals(listOf("custom-folder"), vm.state.value.bookmarkTrees[BookmarksSource.LOCAL]?.map { it.id })
+
+        // A place picked while the read is in flight survives it.
+        val picked = BookmarkDestination(BookmarksSource.LOCAL)
+        vm.selectBookmarkDestination(picked)
+        repository.treesGate?.complete(Unit)
+        runCurrent()
+
+        assertEquals(picked, vm.state.value.bookmarkDestination)
+        assertEquals(listOf("zen-folder"), vm.state.value.bookmarkTrees[BookmarksSource.ZEN]?.map { it.id })
+        advanceUntilIdle()
+    }
+
     @Test
     fun backLeavesTheBookmarkFormForThePinForm() = runTest(mainDispatcherRule.testDispatcher) {
         val space = testSpace("s1")
@@ -1117,6 +1166,13 @@ private class FakeShareRepository(
         treesGate?.await()
         return trees.filterKeys { it in sources }
     }
+
+    /** The cache-only answer; defaults to empty, so [trees] is the network. */
+    var cachedTrees: Map<BookmarksSource, List<BookmarkNode>> = emptyMap()
+
+    override suspend fun cachedBookmarkTrees(
+        sources: List<BookmarksSource>,
+    ): Map<BookmarksSource, List<BookmarkNode>> = cachedTrees.filterKeys { it in sources }
 
     override suspend fun saveBookmark(
         url: String,

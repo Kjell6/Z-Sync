@@ -79,6 +79,11 @@ object BookmarksSyncService {
             // with the file replacement.
             val generation = capturedGeneration ?: cacheGeneration.get()
             val account = capturedAccount ?: context?.let(::accountUid)
+            // Orders the cache commits of overlapping reads: a read that began
+            // earlier holds older data, so it must not overwrite what a later
+            // read already stored (a failed move's recovery read racing a
+            // newer refresh).
+            val readId = readSequence.incrementAndGet()
             val read = client.getCollectionWithMetadata(COLLECTION)
             val cleartexts = read.records.mapNotNull { record ->
                 runCatching { client.decryptRecord(COLLECTION, record) }.getOrNull()
@@ -86,7 +91,7 @@ object BookmarksSyncService {
             val tree = ZenBookmarksTree.build(cleartexts)
             if (context != null) {
                 beforeCachePublish?.invoke()
-                cache(context, tree, generation, account)
+                cache(context, tree, generation, account, readId)
             }
             tree
         }
@@ -424,6 +429,12 @@ object BookmarksSyncService {
      */
     private val cacheGeneration = java.util.concurrent.atomic.AtomicLong(0)
 
+    /** Numbers reads so an older one cannot overwrite a newer read's cache. */
+    private val readSequence = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** The [readSequence] value of the newest tree in the cache. */
+    private val cachedReadId = java.util.concurrent.atomic.AtomicLong(0)
+
     /** Serializes cache clearing with cache publication. */
     private val cacheLock = Any()
 
@@ -445,15 +456,21 @@ object BookmarksSyncService {
      * Publishes [tree] only while [generation] is still current, and only
      * inside the lock a sign-out clears the cache under. A fetch that resumes
      * after sign-out therefore leaves no file for the next account.
+     *
+     * [readId] orders overlapping reads: a read that started before the tree
+     * already stored holds older data, so it is dropped instead of replacing
+     * it.
      */
     private fun cache(
         context: Context,
         tree: List<BookmarkNode>,
         generation: Long,
         account: String?,
+        readId: Long,
     ) {
         synchronized(cacheLock) {
             if (generation != cacheGeneration.get()) return
+            if (readId < cachedReadId.get()) return
             runCatching {
                 val directory = context.filesDir
                 directory.mkdirs()
@@ -463,6 +480,7 @@ object BookmarksSyncService {
                 try {
                     temp.writeText(ZenBookmarksCache.encode(tree, account))
                     temp.moveOver(cacheFile(context))
+                    cachedReadId.set(readId)
                 } finally {
                     temp.delete()
                 }

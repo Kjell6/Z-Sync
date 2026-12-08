@@ -942,6 +942,63 @@ final class BookmarkCachePublicationTests: XCTestCase {
         XCTAssertEqual(BookmarksSyncService.cachedTree()?.first?.id, "mobile")
     }
 
+    /// An older read that finishes after a newer one must not put its stale
+    /// tree back: the cache keeps the newest read's answer (SPEC §7.6 "Local
+    /// snapshot cache").
+    func testAnOlderReadDoesNotOverwriteANewerReadsCache() async throws {
+        let server = MutableSyncServer()
+        try seedTree(on: server)
+        let olderClient = makeClient(transport: server)
+        let newerClient = makeClient(transport: server)
+        let generation = AccountStore.currentGeneration
+
+        final class Gate: @unchecked Sendable {
+            let release = DispatchSemaphore(value: 0)
+            var parked = false
+        }
+        let gate = Gate()
+        BookmarksSyncService.beforePublishHook = {
+            // Only the first publication parks: it is the older read.
+            if !gate.parked {
+                gate.parked = true
+                gate.release.wait()
+            }
+        }
+        let older = Task {
+            try await BookmarksSyncService.fetchTree(client: olderClient, generation: generation)
+        }
+        while !gate.parked {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        // Another device renamed the bookmark; a newer read caches that.
+        try server.seedRawCleartext(
+            collection: "bookmarks",
+            id: "b-1",
+            cleartext: [
+                "id": "b-1",
+                "type": "bookmark",
+                "parentid": "mobile",
+                "parentName": "mobile",
+                "title": "Two",
+                "bmkUri": "https://one.example/",
+                "dateAdded": 40,
+            ],
+            keys: keys
+        )
+        _ = try await BookmarksSyncService.fetchTree(client: newerClient, generation: generation)
+        XCTAssertEqual(BookmarksSyncService.cachedTree()?.first?.children.first?.title, "Two")
+
+        gate.release.signal()
+        _ = try await older.value
+
+        XCTAssertEqual(
+            BookmarksSyncService.cachedTree()?.first?.children.first?.title,
+            "Two",
+            "the older read's tree must not replace the newer one"
+        )
+    }
+
     /// A save's refresh that fails after a sign-out must not record the
     /// address: the next sign-in would otherwise see it as bookmarked.
     func testASaveRefreshThatFailsAfterSignOutRecordsNothing() async throws {

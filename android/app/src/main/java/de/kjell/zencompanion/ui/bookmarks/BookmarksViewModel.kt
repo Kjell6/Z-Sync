@@ -93,6 +93,22 @@ internal class BookmarksState(
     /** Bumped by every load: a read that resumes after a newer one must not publish. */
     private var loadGeneration = 0
 
+    /**
+     * Bumped by every confirmed Zen write. A fetch that began before it can
+     * hold a tree that predates the write, so it reads again instead of
+     * clearing [zenCacheBehind] over the write's placement.
+     */
+    @Volatile
+    private var writeGeneration = 0
+
+    /**
+     * Failed Zen moves whose undo a fresh tree has not confirmed yet. Their
+     * origin placement is kept per row, so the last failing recovery read can
+     * put every one of them back without touching another row's move.
+     */
+    private data class FailedMove(val id: String, val parentId: String?, val index: Int)
+    private val failedMoves = mutableListOf<FailedMove>()
+
     /** The page is the one on screen; only then does a change read the network. */
     private var active = false
 
@@ -101,6 +117,7 @@ internal class BookmarksState(
      * rewrites the cache). Until a fresh read lands, the page keeps what the
      * write put on screen instead of republishing the older cache.
      */
+    @Volatile
     private var zenCacheBehind = false
 
     /** One local edit at a time: every edit is read-modify-write on one file. */
@@ -211,10 +228,18 @@ internal class BookmarksState(
 
     /**
      * Moves [row] into [parentId] (null: the Custom top level) at [index]
-     * (null: the end). The list shows the move at once; a failed Zen write
-     * puts the server's tree back.
+     * (null: the end), or next to [anchor] when the caller has one — the drag
+     * flow sends the sibling relation it dropped on, so the Zen planner keeps
+     * the user's choice when the fresh read's order differs (SPEC §7.6 rule
+     * 10). The list shows the move at once; a failed Zen write puts the
+     * server's tree back.
      */
-    fun move(row: BookmarkRow, parentId: String?, index: Int? = null) {
+    fun move(
+        row: BookmarkRow,
+        parentId: String?,
+        index: Int? = null,
+        anchor: BookmarkMovePlacement? = null,
+    ) {
         if (!_state.value.canMove(row)) return
         val tree = _state.value.tree
         val from = BookmarksModel.parentOf(tree, row.id)
@@ -234,8 +259,11 @@ internal class BookmarksState(
             }
             BookmarksSource.ZEN -> {
                 val target = parentId ?: return
-                val placement = movePlacement(tree, row.id, target, index)
-                zenWrite(restoreOnFailure = true) {
+                val placement = anchor ?: movePlacement(tree, row.id, target, index)
+                zenWrite(
+                    restoreOnFailure = true,
+                    origin = FailedMove(row.id, row.parentId, row.indexInParent),
+                ) {
                     BookmarksSyncService.move(context, row.id, target, placement, from = from)
                 }
             }
@@ -280,14 +308,34 @@ internal class BookmarksState(
         _state.value = _state.value.copy(loading = true, errorRes = null)
         fetchJob = scope.launch {
             try {
-                val tree = BookmarksSyncService.fetchTree(context)
-                if (generation != fetchGeneration) return@launch
-                // A cache read still in flight is older than this tree: its
-                // publication must not replace what the network just returned.
-                loadGeneration++
-                zenCacheBehind = false
-                publish(tree)
-                _state.value = _state.value.copy(loading = false, errorRes = null)
+                // A read that began before a confirmed write can hold a tree
+                // that predates it. Read again in that case: the retry starts
+                // after the write, so its tree covers it and the write's own
+                // change load (which this completion would supersede) is never
+                // needed.
+                var attempts = 0
+                while (true) {
+                    val writes = writeGeneration
+                    val tree = BookmarksSyncService.fetchTree(context)
+                    if (generation != fetchGeneration) return@launch
+                    if (writes != writeGeneration) {
+                        attempts++
+                        if (attempts < 3) continue
+                        // Still racing after three tries: keep the placement
+                        // on screen rather than a tree that may predate it.
+                        zenCacheBehind = true
+                        _state.value = _state.value.copy(loading = false, errorRes = null)
+                        return@launch
+                    }
+                    // A cache read still in flight is older than this tree: its
+                    // publication must not replace what the network just returned.
+                    loadGeneration++
+                    zenCacheBehind = false
+                    failedMoves.clear()
+                    publish(tree)
+                    _state.value = _state.value.copy(loading = false, errorRes = null)
+                    return@launch
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -298,7 +346,11 @@ internal class BookmarksState(
         }
     }
 
-    private fun zenWrite(restoreOnFailure: Boolean = false, block: suspend () -> Unit) {
+    private fun zenWrite(
+        restoreOnFailure: Boolean = false,
+        origin: FailedMove? = null,
+        block: suspend () -> Unit,
+    ) {
         scope.launch {
             try {
                 block()
@@ -306,6 +358,7 @@ internal class BookmarksState(
                 // from it would undo the confirmed placement on a page that
                 // went inactive. Keep what is on screen until a fresh read.
                 zenCacheBehind = true
+                writeGeneration++
                 BookmarksSaving.notifyChanged()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -316,6 +369,7 @@ internal class BookmarksState(
                     // The write may have applied some records before it failed:
                     // a fresh read is the only honest tree. Keep the cached one
                     // only if that read fails too.
+                    if (origin != null) failedMoves += origin
                     //
                     // The read is slower than the page: a newer fetch or a
                     // confirmed write that lands meanwhile must win, so this
@@ -328,20 +382,49 @@ internal class BookmarksState(
                         // Only a tree that really came from the server proves
                         // the cache is current.
                         zenCacheBehind = false
+                        failedMoves.clear()
                         publish(fresh)
-                    } else if (!zenCacheBehind) {
+                    } else if (zenCacheBehind) {
+                        // The reread failed too and the cache predates a
+                        // confirmed move: publishing it would undo that move,
+                        // so only the failed moves are put back.
+                        revertFailedMoves()
+                    } else {
                         // The reread failed too: the cache is the last known
                         // tree. One the write service has fallen behind still
                         // loses to what is on screen.
-                        publish(
-                            withContext(ioDispatcher) {
-                                BookmarksSyncService.cachedTree(context).orEmpty()
-                            },
-                        )
+                        val cached = withContext(ioDispatcher) {
+                            BookmarksSyncService.cachedTree(context).orEmpty()
+                        }
+                        // The IO hop may have let a newer read or write land:
+                        // recheck before publishing the older tree.
+                        if (generation != loadGeneration) return@launch
+                        if (zenCacheBehind) {
+                            revertFailedMoves()
+                        } else {
+                            failedMoves.clear()
+                            publish(cached)
+                        }
                     }
                 }
             }
         }
+    }
+
+    /**
+     * Undoes every failed move a fresh tree has not confirmed yet, one row at
+     * a time against the tree on screen: a newer move of another row, or a
+     * confirmed move already there, keeps its place.
+     */
+    private fun revertFailedMoves() {
+        if (failedMoves.isEmpty()) return
+        var tree = _state.value.tree
+        for (move in failedMoves.asReversed()) {
+            if (BookmarksModel.node(tree, move.id) == null) continue
+            tree = BookmarksModel.moved(tree, move.id, move.parentId, move.index)
+        }
+        failedMoves.clear()
+        publish(tree)
     }
 
     /** A fresh Zen read, or null when it failed (cancellation still propagates). */

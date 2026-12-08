@@ -181,5 +181,65 @@ class BookmarksSavingTests {
         assertEquals(1, server.bookmarkPosts)
     }
 
+    /** A2: the copy's placement is confirmed from the server, never the cache. */
+    @Test
+    fun confirmingAZenPlacementReadsTheServerAndFailsWhenTheCopyIsGone() = runBlocking {
+        val url = "https://one.example/"
+        val server = BookmarkSyncTestServer(testAccountKb, testStorageKeys())
+        server.metaGlobal = """{"storageVersion":5,"engines":{"bookmarks":{"version":2}}}"""
+        val records = listOf(
+            JSONObject()
+                .put("id", "toolbar")
+                .put("type", "folder")
+                .put("parentid", "places")
+                .put("title", "Bookmarks Toolbar")
+                .put("children", JSONArray().put("folder-a")),
+            JSONObject()
+                .put("id", "folder-a")
+                .put("type", "folder")
+                .put("parentid", "toolbar")
+                .put("title", "Reading")
+                .put("children", JSONArray().put("b-1")),
+            JSONObject()
+                .put("id", "b-1")
+                .put("type", "bookmark")
+                .put("parentid", "folder-a")
+                .put("title", "One")
+                .put("bmkUri", url),
+        )
+        server.records = records
+        previousAuth = AccountStore.authTransport
+        previousSync = AccountStore.syncTransport
+        signInForTests(context, server)
+
+        // The cache misses the page; the server holds it in the chosen folder,
+        // so the confirmation succeeds without a write.
+        cacheFile().writeText(ZenBookmarksCache.encode(emptyList(), "uid-1"))
+        BookmarksSaving.confirmPlacement(context, url, BookmarkDestination(BookmarksSource.ZEN, "folder-a"))
+        assertEquals(0, server.bookmarkPosts)
+
+        // Gone from the server: the confirmation throws instead of letting the
+        // caller drop the only other copy.
+        server.records = records.filter { it.optString("id") != "b-1" }
+        val failed = runCatching {
+            BookmarksSaving.confirmPlacement(context, url, BookmarkDestination(BookmarksSource.ZEN, "folder-a"))
+        }
+        assertTrue("a copy that is gone must not confirm a placement", failed.isFailure)
+    }
+
+    /** A2: a Custom copy that vanished must not confirm a placement either. */
+    @Test
+    fun confirmingALocalPlacementThrowsWhenTheCopyIsGone() = runBlocking {
+        LocalBookmarks.start(context)
+        val failed = runCatching {
+            BookmarksSaving.confirmPlacement(
+                context,
+                "https://gone.example/",
+                BookmarkDestination(BookmarksSource.LOCAL),
+            )
+        }
+        assertTrue(failed.isFailure)
+    }
+
     private fun cacheFile() = File(context.filesDir, "bookmarks-sync-cache.json")
 }

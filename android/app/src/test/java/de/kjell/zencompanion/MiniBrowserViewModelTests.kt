@@ -8,6 +8,8 @@ import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngines
 import de.kjell.zencompanion.data.BookmarkDestination
 import de.kjell.zencompanion.data.BookmarksSource
+import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.sync.BookmarkNodeKind
 import de.kjell.zencompanion.sync.BookmarkSaveResult
 import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.ZEN_BOOKMARKS_READ_ONLY_MESSAGE
@@ -117,6 +119,44 @@ class MiniBrowserViewModelTests {
         assertEquals(savedAt, draft?.destination)
         assertEquals(savedAt, draft?.existing)
         assertEquals(listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN), draft?.sources)
+    }
+
+    /** After sign-in, Save can open before the bookmarks page ever cached Zen. */
+    @Test
+    fun aDraftLoadsZenFoldersWhenNothingIsCached() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore(sources = listOf(BookmarksSource.ZEN))
+        store.treesBySource = mapOf(BookmarksSource.ZEN to emptyList())
+        store.fetchedTrees = mapOf(
+            BookmarksSource.ZEN to listOf(
+                BookmarkNode(id = "folder-1", kind = BookmarkNodeKind.FOLDER, title = "Work"),
+            ),
+        )
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+        runCurrent()
+
+        val draft = vm.makeBookmarkDraft()
+
+        assertEquals("the cache miss costs one read", 1, store.treeFetches)
+        assertEquals(listOf("folder-1"), draft?.trees?.get(BookmarksSource.ZEN)?.map { it.id })
+    }
+
+    /** A matching saved place is confirmed against the source, never assumed. */
+    @Test
+    fun aDraftWhosePlaceMatchesIsConfirmed() = runTest(mainDispatcherRule.testDispatcher) {
+        val savedAt = BookmarkDestination(BookmarksSource.ZEN, "folder-1")
+        val store = FakeBookmarkStore(sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN))
+        store.marked = true
+        store.destinationBySource = mapOf(BookmarksSource.ZEN to savedAt)
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+        runCurrent()
+        val draft = vm.makeBookmarkDraft() ?: error("a draft is expected")
+
+        assertNull(vm.commitBookmark(draft.copy(destination = savedAt)))
+
+        assertEquals(listOf(savedAt), store.confirmations)
+        assertTrue("a matching place is not moved", store.moves.isEmpty())
     }
 
     @Test
@@ -1021,6 +1061,13 @@ private class FakeBookmarkStore(
     val saved = mutableListOf<Pair<String, String>>()
     val destinations = mutableListOf<BookmarkDestination>()
     val moves = mutableListOf<Triple<String, BookmarkDestination, BookmarkDestination>>()
+    /** Destinations whose placement the sheet confirmed rather than moved to. */
+    val confirmations = mutableListOf<BookmarkDestination>()
+    /** The cache-only trees: an empty Zen list models "nothing cached yet". */
+    var treesBySource: Map<BookmarksSource, List<BookmarkNode>> = emptyMap()
+    /** What the network read hands back when the cache had no Zen tree. */
+    var fetchedTrees: Map<BookmarksSource, List<BookmarkNode>> = emptyMap()
+    var treeFetches = 0
 
     override fun effectiveSources(): List<BookmarksSource> = sources
 
@@ -1048,6 +1095,22 @@ private class FakeBookmarkStore(
         failure?.let { throw it }
         moves += Triple(url, from, to)
         if (!staleAfterWrite) destinationBySource = destinationBySource + (to.source to to)
+    }
+
+    override fun trees(): Map<BookmarksSource, List<BookmarkNode>> = treesBySource
+
+    override suspend fun treesFetched(): Map<BookmarksSource, List<BookmarkNode>> {
+        treeFetches++
+        return fetchedTrees.ifEmpty { trees() }
+    }
+
+    override suspend fun confirmPlacement(
+        url: String,
+        title: String,
+        destination: BookmarkDestination,
+    ) {
+        failure?.let { throw it }
+        confirmations += destination
     }
 
     override suspend fun refresh(): Boolean {

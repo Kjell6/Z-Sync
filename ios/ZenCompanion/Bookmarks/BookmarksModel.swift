@@ -46,6 +46,8 @@ struct BookmarkRow: Identifiable, Equatable {
     let isRoot: Bool
     /// The folder holding the row; nil is the page's top level.
     var parentId: String? = nil
+    /// The tree appends it under `unfiled` as an orphan: no writable sibling slot.
+    var isAppended = false
     /// The row's position among its parent's children.
     var index: Int = 0
     /// The open folders the row sits in, outermost first. Empty at the top.
@@ -94,6 +96,11 @@ final class BookmarksModel {
     /// Bumped when the account ends. A write that was in flight for the
     /// departing account must not touch the page when it comes back.
     private var sessionToken = 0
+
+    /// Failed Zen moves whose undo no fresh tree has confirmed yet, oldest
+    /// first: two moves can fail and their rereads overlap, and the last
+    /// failing read is what puts every one of them back.
+    private var pendingReverts: [(id: String, origin: (parent: String?, index: Int))] = []
 
     private(set) var tree: [BookmarkNode] = []
     /// Open folders. Kept while the app runs; a folder that disappears just
@@ -155,6 +162,7 @@ final class BookmarksModel {
                     url: node.url,
                     isRoot: node.isRoot,
                     parentId: parent,
+                    isAppended: node.isAppended,
                     index: index,
                     groups: groups,
                     isExpanded: open,
@@ -251,6 +259,7 @@ final class BookmarksModel {
         guard source == .zen else { return }
         sessionToken += 1
         refreshGeneration += 1
+        pendingReverts.removeAll()
         tree = []
         error = nil
         loading = false
@@ -273,6 +282,7 @@ final class BookmarksModel {
             let fresh = try await zen.fetchTree()
             guard generation == refreshGeneration else { return }
             tree = fresh
+            pendingReverts.removeAll()
         } catch {
             guard generation == refreshGeneration else { return }
             self.error = error.zenUserMessage
@@ -339,15 +349,19 @@ final class BookmarksModel {
     }
 
     /// Moves an entry into `parent` at `index` (its position among the
-    /// parent's children once it is out of them; nil is the end). The page
-    /// shows the move at once; a Zen write that fails puts the tree back.
-    func move(id: String, toParent parent: String?, index: Int? = nil) async {
+    /// parent's children once it is out of them; nil is the end), or next to
+    /// `anchor` when the drag flow sends the sibling relation it dropped on —
+    /// an index read off the page does not survive a fresh read whose order
+    /// changed, while "after this row" does (§7.6 rule 10). The page shows the
+    /// move at once; a Zen write that fails puts the tree back.
+    func move(id: String, toParent parent: String?, index: Int? = nil, anchor: BookmarkMovePlacement? = nil) async {
         guard canDrop(id, into: parent) else { return }
         let before = tree
         let from = tree.location(of: id)?.parent
+        let origin = before.location(of: id)
         // The relation is read from the page as drawn: the optimistic move
         // below already puts the entry where it will be.
-        let placement = parent.map { movePlacement(of: id, in: $0, at: index, tree: before) } ?? .end
+        let placement = anchor ?? parent.map { movePlacement(of: id, in: $0, at: index, tree: before) } ?? .end
         if let parent {
             guard let moved = tree.moving(id, into: parent, at: index) else { return }
             tree = moved
@@ -372,7 +386,6 @@ final class BookmarksModel {
         case .zen:
             guard let parent else { return }
             let session = sessionToken
-            let origin = before.location(of: id)
             do {
                 try await zen.move(id: id, parentid: parent, placement: placement, from: from)
                 // Signing out meanwhile: the page is gone and the departed
@@ -385,8 +398,10 @@ final class BookmarksModel {
                 // A failed write may still have landed in part on the other
                 // devices, and another move may have run meanwhile: a whole
                 // tree snapshot is never put back. The server is read again;
-                // when that read fails too, only this entry is undone.
-                await reconcileFailedMove(id: id, origin: origin)
+                // when that read fails too, every failed move still pending is
+                // undone, one entry at a time.
+                if let origin { pendingReverts.append((id: id, origin: origin)) }
+                await reconcileFailedMove()
                 self.error = BookmarksSaving.errorText(error)
             }
         }
@@ -410,21 +425,32 @@ final class BookmarksModel {
     }
 
     /// A failed Zen move's tree: the server's answer when it can be read
-    /// (authoritative), otherwise the one moved entry put back where it was
-    /// against the tree on screen, so another move's placement survives.
-    private func reconcileFailedMove(id: String, origin: (parent: String?, index: Int)?) async {
+    /// (authoritative), otherwise every failed move still pending is put back
+    /// where it was, against the tree on screen, so another move's placement
+    /// survives.
+    private func reconcileFailedMove() async {
         refreshGeneration += 1
         let generation = refreshGeneration
         do {
             let fresh = try await zen.fetchTree()
             guard generation == refreshGeneration else { return }
             tree = fresh
+            pendingReverts.removeAll()
             return
         } catch {
+            // An earlier, now-superseded reconciliation left its move in
+            // `pendingReverts`: no fresh tree was published, so this one
+            // undoes them all instead of dropping an undo on the floor.
             guard generation == refreshGeneration else { return }
         }
-        guard let origin, let parent = origin.parent,
-              let reverted = tree.moving(id, into: parent, at: origin.index) else { return }
+        var reverted = tree
+        for pending in pendingReverts {
+            guard let parent = pending.origin.parent,
+                  let moved = reverted.moving(pending.id, into: parent, at: pending.origin.index)
+            else { continue }
+            reverted = moved
+        }
+        pendingReverts.removeAll()
         tree = reverted
     }
 

@@ -1,6 +1,7 @@
 package de.kjell.zencompanion.ui.bookmarks
 
 import de.kjell.zencompanion.data.BookmarksSource
+import de.kjell.zencompanion.sync.BookmarkMovePlacement
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkNodeKind
 
@@ -29,6 +30,20 @@ internal data class BookmarkGroupEdge(val top: Boolean, val bottom: Boolean)
 internal sealed interface BookmarkRowKey {
     data class Node(val id: String) : BookmarkRowKey
     data class Empty(val folderId: String) : BookmarkRowKey
+
+    /**
+     * The key handed to `LazyColumn`: a plain [String], because the lazy list
+     * stores each item's key in saveable state and a Bundle cannot carry the
+     * typed value (it would throw on the first row). The typed key above stays
+     * the drag identity and the bounds-map key. The prefixes keep the two
+     * kinds apart even when an id is spelled like the other kind's payload:
+     * bookmark `empty:f` reads "n:empty:f", folder `f`'s empty line "e:f".
+     */
+    val listKey: String
+        get() = when (this) {
+            is Node -> "n:$id"
+            is Empty -> "e:$folderId"
+        }
 }
 
 /**
@@ -46,6 +61,8 @@ internal data class BookmarkRow(
     val url: String? = null,
     /** The folder holding it; null at the top level. */
     val parentId: String? = null,
+    /** The tree appends it under `unfiled` as an orphan: no writable sibling slot. */
+    val isAppended: Boolean = false,
     /** How many expanded folders it sits in. */
     val depth: Int = 0,
     /** Its position among its parent's children. */
@@ -66,7 +83,17 @@ internal data class BookmarkFolderEntry(val id: String?, val name: String, val d
 internal enum class BookmarkDropZone { BEFORE, INTO, AFTER }
 
 /** A drop's result: the new parent (null: top level) and the index in it (null: the end). */
-internal data class BookmarkDropPlacement(val parentId: String?, val index: Int?)
+internal data class BookmarkDropPlacement(
+    val parentId: String?,
+    val index: Int?,
+    /**
+     * The sibling relation the same drop means. The Zen planner gets this
+     * instead of [index]: a position read off the page does not survive a
+     * fresh read whose order changed, while "after this row" does (SPEC §7.6
+     * rule 10). The move-to dialog's moves stay [BookmarkMovePlacement.End].
+     */
+    val anchor: BookmarkMovePlacement = BookmarkMovePlacement.End,
+)
 
 /**
  * The bookmarks list as plain functions: the visible rows, the edit rules
@@ -94,6 +121,7 @@ internal object BookmarksModel {
                     title = node.title,
                     url = node.url,
                     parentId = parentId,
+                    isAppended = node.isAppended,
                     depth = depth,
                     indexInParent = index,
                     expanded = open,
@@ -266,18 +294,34 @@ internal object BookmarksModel {
         if (target.id in excluded) return null
 
         val placement = when {
-            target.kind == BookmarkRowKind.EMPTY -> BookmarkDropPlacement(target.parentId, null)
+            target.kind == BookmarkRowKind.EMPTY ->
+                BookmarkDropPlacement(target.parentId, null, BookmarkMovePlacement.End)
             target.kind == BookmarkRowKind.FOLDER && zone == BookmarkDropZone.INTO ->
-                BookmarkDropPlacement(target.id, null)
+                BookmarkDropPlacement(target.id, null, BookmarkMovePlacement.End)
             // Below an open folder is its first child's slot.
-            target.kind == BookmarkRowKind.FOLDER && target.expanded && zone == BookmarkDropZone.AFTER ->
-                BookmarkDropPlacement(target.id, 0)
+            target.kind == BookmarkRowKind.FOLDER && target.expanded && zone == BookmarkDropZone.AFTER -> {
+                val first = siblingIds(tree, target.id).firstOrNull { it != dragged.id }
+                BookmarkDropPlacement(
+                    target.id,
+                    0,
+                    if (first != null) BookmarkMovePlacement.Before(first) else BookmarkMovePlacement.End,
+                )
+            }
             else -> {
+                // A row the tree only appends under `unfiled` has no child
+                // edge (SPEC §7.6 tree rule 2): a sibling slot next to it
+                // would rewrite a record the move does not own.
+                if (target.isAppended) return null
                 val siblings = siblingIds(tree, target.parentId).filter { it != dragged.id }
                 val position = siblings.indexOf(target.id).takeIf { it >= 0 } ?: return null
                 BookmarkDropPlacement(
                     target.parentId,
                     if (zone == BookmarkDropZone.AFTER) position + 1 else position,
+                    if (zone == BookmarkDropZone.AFTER) {
+                        BookmarkMovePlacement.After(target.id)
+                    } else {
+                        BookmarkMovePlacement.Before(target.id)
+                    },
                 )
             }
         }

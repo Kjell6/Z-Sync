@@ -114,6 +114,11 @@ enum BookmarksSyncService {
         let tree: [BookmarkNode]
     }
 
+    /// Numbers reads so an older one cannot overwrite a newer read's cache.
+    /// Guarded by `cacheLock`.
+    private static var readSequence = 0
+    private static var cachedReadID = 0
+
     /// The tree from the last successful read or write, or nil when none is
     /// cached yet (or the cache is from another schema).
     static func cachedTree() -> [BookmarkNode]? {
@@ -141,12 +146,34 @@ enum BookmarksSyncService {
     /// lock `clearCache()` takes. Checking before the lock leaves the gap the
     /// review found — sign-out clearing between the check and the write — and
     /// a second writer outside this path could bypass the check entirely.
-    static func publish(_ tree: [BookmarkNode], generation: Int) {
+    ///
+    /// `readID` orders overlapping reads: a read that started earlier holds
+    /// older data, so it never overwrites what a later read already stored
+    /// (a stale refresh finishing after a newer one). A caller with no read of
+    /// its own (a demo edit) passes `nil` and counts as the newest.
+    static func publish(_ tree: [BookmarkNode], generation: Int, readID: Int? = nil) {
         beforePublishHook?()
         cacheLock.lock()
         defer { cacheLock.unlock() }
         guard AccountStore.isCurrent(generation) else { return }
+        let read: Int
+        if let readID {
+            read = readID
+        } else {
+            readSequence += 1
+            read = readSequence
+        }
+        guard read > cachedReadID else { return }
         writeCacheFile(tree)
+        cachedReadID = read
+    }
+
+    /// Issues the id for a read that starts now (higher than any earlier one).
+    static func nextReadID() -> Int {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        readSequence += 1
+        return readSequence
     }
 
     /// Publishes a tree that belongs to the current sign-in (demo edits, or a
@@ -193,6 +220,9 @@ enum BookmarksSyncService {
     }
 
     static func fetchTree(client: SyncClient, generation: Int) async throws -> [BookmarkNode] {
+        // The id is taken before the network: an older read that finishes
+        // later must not overwrite the cache a newer read already wrote.
+        let readID = nextReadID()
         // The conflict-safe collection read, like every write path and like
         // Android's `fetchTree`: one consistent server state, never two
         // spliced together by a writer active during pagination.
@@ -201,7 +231,7 @@ enum BookmarksSyncService {
         guard AccountStore.isCurrent(generation) else { throw BookmarksSyncError.sessionEnded }
         let tree = ZenBookmarksTree.build(cleartexts)
         // The one publication path: no caller writes the tree again.
-        publish(tree, generation: generation)
+        publish(tree, generation: generation, readID: readID)
         return tree
     }
 

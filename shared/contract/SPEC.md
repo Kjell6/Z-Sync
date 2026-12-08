@@ -737,7 +737,9 @@ a reserved id never renders inside another folder even when its `parentid` names
    on these unlisted edges too.
 2. A kept record whose `parentid` does not resolve to a kept folder is an **orphan**.
    Orphans are appended to the end of `unfiled`, after all its other children, in the
-   same `dateAdded`/`id` order.
+   same `dateAdded`/`id` order. An appended orphan is display-only: it has no child
+   edge a move may rewrite, so a move that names it as its `placement` sibling is
+   refused (rule 10).
 3. When the collection holds no kept `unfiled` folder but has orphans, the tree gets a
    synthetic `unfiled` root: id `unfiled`, display title "Other Bookmarks", holding the
    orphans in rule 2's order (`bookmarks-tree`: `orphan-synthetic-unfiled`). It is
@@ -906,9 +908,15 @@ this client's own POST already carried.
     `invalidTarget`; neither sends a request. Otherwise the POST carries, in this
     order and only when the record changes:
     - the target rewritten with `parentid` set to the destination and `parentName` set
-      to the destination's parent name (rule 9), when its `parentid` differs;
+      to the destination's parent name (rule 9), when its `parentid` differs. When
+      the target is a folder whose own `children` lists its own id, that self-edge is
+      removed in the **same** record as the parent change — never a second record
+      under the same id, which would overwrite the first one by id — and a target
+      whose `parentid` already matches but whose `children` lists itself is sent
+      alone with the self-edge removed (`bookmarks-write-move/self-listed-folder`);
     - each **source folder**, rewritten with the id removed from `children`. The
-      source folders are, in this order and each at most once, excluding the
+      target is never rewritten again among the source folders (its own rewrite is
+      the record above). The source folders are, in this order and each at most once, excluding the
       destination: the kept folder named by the target's current `parentid`; the kept
       folder named by the action's `from` (the parent the client saw when it planned
       the move); and every other kept folder whose `children` still lists the id, in
@@ -921,7 +929,14 @@ this client's own POST already carried.
       (§7.6 tree rule 1). They are resolved with the moved id out of them: `before`
       inserts at that sibling's position and `after` one past it. A sibling that is
       not among them — deleted, or moved out of the folder, since the page was drawn —
-      falls back to the end. The rewritten `children` is that visible order with the
+      falls back to the end. The one exception is an anchor the tree only appends
+      under `unfiled` as an orphan (tree rule 2): it owns no child edge a move may
+      rewrite, so placing next to it is `invalidTarget` rather than a silent move to
+      the end, and the page refuses that drop
+      (`bookmarks-write-move/anchor-appended-orphan-refused`), while ordinary
+      parentid-only sibling reorders keep working
+      (`bookmarks-write-move/visible-order-unlisted-middle`). The rewritten `children`
+      is that visible order with the
       id inserted, so a reorder of a folder whose stored `children` is partial (some
       displayed children only have `parentid`) still lands where the page shows it
       (`bookmarks-write-move/visible-order-unlisted-end`,

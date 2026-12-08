@@ -248,6 +248,54 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertEqual(zen.moves.first?.from, "mobile")
     }
 
+    /// A1: a drop carries the sibling relation, not a position read off the
+    /// page, so a fresh read whose order changed keeps the user's choice.
+    func testAZenMoveSendsTheDroppedRelationInsteadOfAnIndex() async throws {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen)
+        await model.load()
+
+        await model.move(id: "b-m1", toParent: "mobile", index: nil, anchor: .after("b-m2"))
+
+        XCTAssertEqual(zen.moves.first?.placement, .after("b-m2"))
+    }
+
+    /// A4: two failed moves whose reconciliation reads overlap are both undone
+    /// when every read fails. The older read is superseded, but its undo must
+    /// not be dropped: the last failing read reverts every pending move.
+    func testOverlappingFailedMovesAreBothUndoneWhenTheirRereadsFail() async {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen)
+        await model.load()
+
+        zen.moveError = URLError(.notConnectedToInternet)
+        zen.fetchError = URLError(.notConnectedToInternet)
+        zen.blocksMoves = true
+        zen.blocksFetches = true
+        let base = zen.fetches
+
+        let first = Task { await model.move(id: "b-m1", toParent: "f-work") }
+        await zen.waitUntilMoveStarted("b-m1")
+        let second = Task { await model.move(id: "b-m2", toParent: "f-work") }
+        await zen.waitUntilMoveStarted("b-m2")
+
+        zen.releaseMove("b-m1")
+        await zen.waitUntilFetchStarted(base + 1)
+        zen.releaseMove("b-m2")
+        await zen.waitUntilFetchStarted(base + 2)
+        XCTAssertEqual(model.tree.location(of: "b-m1")?.parent, "f-work")
+        XCTAssertEqual(model.tree.location(of: "b-m2")?.parent, "f-work")
+
+        zen.releaseFetch()
+        zen.releaseFetch()
+        await first.value
+        await second.value
+
+        XCTAssertEqual(model.tree.location(of: "b-m1")?.parent, "mobile")
+        XCTAssertEqual(model.tree.location(of: "b-m2")?.parent, "mobile")
+        XCTAssertNotNil(model.error)
+    }
+
     func testAFailedZenMovePutsTheTreeBack() async {
         let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
         zen.moveError = URLError(.notConnectedToInternet)
@@ -336,6 +384,28 @@ final class BookmarksModelTests: XCTestCase {
 
     /// A folder title that is only spaces (the decoder keeps it) still gets
     /// a readable name, and the stored title is left as it is.
+    func testAnOrphanAppendedUnderUnfiledIsMarked() {
+        let tree = ZenBookmarksTree.build([
+            [
+                "id": "unfiled", "type": "folder", "parentid": "places",
+                "title": "unfiled", "children": ["b-a"] as [String],
+            ],
+            [
+                "id": "b-a", "type": "bookmark", "parentid": "unfiled",
+                "title": "A", "bmkUri": "https://a.example/",
+            ],
+            [
+                "id": "b-o", "type": "bookmark", "parentid": "gone",
+                "title": "O", "bmkUri": "https://o.example/",
+            ],
+        ])
+
+        XCTAssertEqual(tree.first?.children.map(\.id), ["b-a", "b-o"])
+        XCTAssertEqual(tree.first?.children.map(\.isAppended), [false, true])
+    }
+
+    /// A folder title that is only spaces (the decoder keeps it) still gets
+    /// a readable name, and the stored title is left as it is.
     func testAWhitespaceOnlyFolderTitleUsesTheFallbackName() {
         let blank = BookmarkNode(id: "f-blank", kind: .folder, title: "  \n ")
         XCTAssertEqual(
@@ -368,13 +438,29 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
     private var moveWaiters: [(id: String, continuation: CheckedContinuation<Void, Never>)] = []
     private var startWaiters: [(id: String, continuation: CheckedContinuation<Void, Never>)] = []
 
+    /// The reconciliation read's own failure, and a gate so two of them can
+    /// overlap: every fetch parks at the gate until `releaseFetch()`.
+    var fetchError: Error?
+    var blocksFetches = false
+    private(set) var fetches = 0
+    private var fetchWaiters: [CheckedContinuation<Void, Never>] = []
+
     init(cached: [ZenCompanion.BookmarkNode]? = nil, result: Result<[ZenCompanion.BookmarkNode], Error> = .success([])) {
         self.cached = cached
         self.result = result
     }
 
     func cachedTree() -> [ZenCompanion.BookmarkNode]? { cached }
-    func fetchTree() async throws -> [ZenCompanion.BookmarkNode] { try result.get() }
+    func fetchTree() async throws -> [ZenCompanion.BookmarkNode] {
+        fetches += 1
+        if blocksFetches {
+            await withCheckedContinuation { continuation in
+                fetchWaiters.append(continuation)
+            }
+        }
+        if let fetchError { throw fetchError }
+        return try result.get()
+    }
     func rename(id: String, title: String) async throws {}
     func delete(id: String) async throws {}
     func move(id: String, parentid: String, placement: ZenCompanion.BookmarkMovePlacement, from: String?) async throws {
@@ -403,6 +489,20 @@ private final class StubZenBookmarks: ZenCompanion.ZenBookmarksProviding {
         guard let index = moveWaiters.firstIndex(where: { $0.id == id }) else { return }
         let waiter = moveWaiters.remove(at: index)
         waiter.continuation.resume()
+    }
+
+    /// Waits until the `count`-th fetch has started and is parked at the gate.
+    func waitUntilFetchStarted(_ count: Int) async {
+        while fetches < count {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// Lets the oldest parked fetch answer (with its error, if any).
+    func releaseFetch() {
+        guard !fetchWaiters.isEmpty else { return }
+        let waiter = fetchWaiters.removeFirst()
+        waiter.resume()
     }
 }
 

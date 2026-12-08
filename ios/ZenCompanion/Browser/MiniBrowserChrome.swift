@@ -1353,8 +1353,10 @@ struct MiniBrowserChrome<NavBar: View>: View {
 
     /// Closes the menu, then opens the bookmark sheet over the page.
     private func beginBookmark() {
-        guard let draft = model.makeBookmarkDraft() else { return }
-        closeMenu { bookmarkDraft = draft }
+        Task { @MainActor in
+            guard let draft = await model.prepareBookmarkDraft() else { return }
+            closeMenu { bookmarkDraft = draft }
+        }
     }
 
     private var essentialsFull: Bool {

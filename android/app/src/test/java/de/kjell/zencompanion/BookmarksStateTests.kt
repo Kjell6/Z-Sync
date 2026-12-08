@@ -9,6 +9,10 @@ import de.kjell.zencompanion.data.LocalBookmarks
 import de.kjell.zencompanion.data.LocalBookmarksFile
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkNodeKind
+import de.kjell.zencompanion.sync.BookmarkMovePlacement
+import de.kjell.zencompanion.sync.BookmarkWritePlan
+import de.kjell.zencompanion.sync.ZenBookmarksTree
+import de.kjell.zencompanion.sync.ZenBookmarksWriter
 import de.kjell.zencompanion.data.localBookmarkTree
 import de.kjell.zencompanion.sync.BookmarksSyncService
 import de.kjell.zencompanion.sync.SyncHttpTransport
@@ -24,6 +28,7 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -213,12 +218,13 @@ class BookmarksStateTests {
 
         // On a folder: the end of that folder.
         assertEquals(
-            BookmarkDropPlacement("folder-1", null),
+            BookmarkDropPlacement("folder-1", null, BookmarkMovePlacement.End),
             BookmarksModel.dropPlacement(rows, tree, BookmarksSource.ZEN, "bm-2", row("folder-1"), BookmarkDropZone.INTO),
         )
-        // Before a sibling: its index, counted without the dragged row.
+        // Before a sibling: its index, counted without the dragged row, and the
+        // relation the planner gets instead of that index.
         assertEquals(
-            BookmarkDropPlacement("toolbar", 0),
+            BookmarkDropPlacement("toolbar", 0, BookmarkMovePlacement.Before("folder-1")),
             BookmarksModel.dropPlacement(rows, tree, BookmarksSource.ZEN, "bm-2", row("folder-1"), BookmarkDropZone.BEFORE),
         )
         // A folder never goes into itself or its own child.
@@ -406,16 +412,248 @@ class BookmarksStateTests {
             resume.countDown()
 
             // The parked snapshot must not replace the newer one, not even a
-            // moment later.
+            // moment later, and the older read's cache write must not land.
             repeat(10) {
                 delay(30)
                 assertEquals("folder-b", BookmarksModel.parentOf(state.state.value.tree, "b-1"))
                 assertEquals("Two", BookmarksModel.node(state.state.value.tree, "b-1")?.title)
+                assertEquals(
+                    "the older read must not overwrite the cache",
+                    "Two",
+                    BookmarksSyncService.cachedTree(context)
+                        ?.let { BookmarksModel.node(it, "b-1") }?.title,
+                )
             }
         } finally {
             resume.countDown()
             scope.cancel()
             BookmarksSyncService.beforeCachePublish = null
+        }
+    }
+
+    /**
+     * The drag flow sends the relation the drop named, not a position read off
+     * the page: an element dropped after B stays after B even when the fresh
+     * read's order changed (SPEC §7.6 rule 10).
+     */
+    @Test
+    fun aDropAfterASiblingKeepsItsRelationWhenTheFreshOrderChanged() {
+        val page = listOf(
+            BookmarkNode(
+                id = "toolbar",
+                kind = BookmarkNodeKind.FOLDER,
+                title = "Bookmarks Toolbar",
+                isRoot = true,
+                children = listOf(
+                    BookmarkNode(id = "b-a", kind = BookmarkNodeKind.BOOKMARK, title = "A", url = "https://a.example/"),
+                    BookmarkNode(id = "b-b", kind = BookmarkNodeKind.BOOKMARK, title = "B", url = "https://b.example/"),
+                    BookmarkNode(id = "b-c", kind = BookmarkNodeKind.BOOKMARK, title = "C", url = "https://c.example/"),
+                ),
+            ),
+        )
+        val rows = BookmarksModel.rows(page, setOf("toolbar"))
+        val drop = BookmarksModel.dropPlacement(
+            rows,
+            page,
+            BookmarksSource.ZEN,
+            "b-a",
+            rows.first { it.id == "b-b" },
+            BookmarkDropZone.AFTER,
+        )
+        assertEquals(BookmarkMovePlacement.After("b-b"), drop?.anchor)
+
+        // Another device made the fresh read [A, C, B]; the relation must win.
+        val collection = listOf(
+            zenFolder("toolbar", "places", "Bookmarks Toolbar", listOf("b-a", "b-c", "b-b")),
+            zenBookmark("b-a", "toolbar", "A", "https://a.example/"),
+            zenBookmark("b-c", "toolbar", "C", "https://c.example/"),
+            zenBookmark("b-b", "toolbar", "B", "https://b.example/"),
+        )
+        val plan = ZenBookmarksWriter.planMove(
+            collection = collection,
+            metaGlobal = writableMeta(),
+            id = "b-a",
+            parentId = "toolbar",
+            placement = drop!!.anchor,
+            from = "toolbar",
+        )
+        val record = (plan as BookmarkWritePlan.Post).records.first()
+        assertEquals(listOf("b-c", "b-b", "b-a"), (record.get("children") as JSONArray).toStringList())
+    }
+
+    /** A5: the lazy list's keys are plain strings, and no two rows share one. */
+    @Test
+    fun everyRowKeyIsABundleSaveableStringAndUnique() {
+        val tree = listOf(
+            BookmarkNode(
+                id = "toolbar",
+                kind = BookmarkNodeKind.FOLDER,
+                title = "Bookmarks Toolbar",
+                isRoot = true,
+                children = listOf(
+                    BookmarkNode(
+                        id = "empty:f",
+                        kind = BookmarkNodeKind.BOOKMARK,
+                        title = "Trick",
+                        url = "https://trick.example/",
+                    ),
+                    BookmarkNode(id = "f", kind = BookmarkNodeKind.FOLDER, title = "Empty"),
+                ),
+            ),
+        )
+        val rows = BookmarksModel.rows(tree, setOf("toolbar", "f"))
+        val keys: List<Any> = rows.map { it.key.listKey }
+        assertEquals(rows.size, keys.toSet().size)
+        assertEquals(rows.size, keys.count { it is String })
+        // The prefixes keep the kinds apart even when an id is spelled like the
+        // other kind's payload.
+        assertEquals("n:empty:f", BookmarkRowKey.Node("empty:f").listKey)
+        assertEquals("e:f", BookmarkRowKey.Empty("f").listKey)
+    }
+
+    /** The tree marks the records it only appends under `unfiled` (rule 2). */
+    @Test
+    fun anOrphanAppendedUnderUnfiledIsMarked() {
+        val tree = ZenBookmarksTree.build(
+            listOf(
+                JSONObject()
+                    .put("id", "unfiled")
+                    .put("type", "folder")
+                    .put("parentid", "places")
+                    .put("title", "unfiled")
+                    .put("children", JSONArray().put("b-a")),
+                zenBookmark("b-a", "unfiled", "A", "https://a.example/"),
+                zenBookmark("b-o", "gone", "O", "https://o.example/"),
+            ),
+        )
+        assertEquals(listOf("b-a", "b-o"), tree.single().children.map { it.id })
+        assertEquals(listOf(false, true), tree.single().children.map { it.isAppended })
+    }
+
+    /** A drop next to an appended orphan would rewrite a record the move does not own. */
+    @Test
+    fun aDropBesideAnAppendedOrphanIsRefused() {
+        val tree = listOf(
+            BookmarkNode(
+                id = "unfiled",
+                kind = BookmarkNodeKind.FOLDER,
+                title = "Other Bookmarks",
+                isRoot = true,
+                children = listOf(
+                    BookmarkNode(id = "b-a", kind = BookmarkNodeKind.BOOKMARK, title = "A", url = "https://a.example/"),
+                    BookmarkNode(
+                        id = "b-orphan",
+                        kind = BookmarkNodeKind.BOOKMARK,
+                        title = "O",
+                        url = "https://o.example/",
+                        isAppended = true,
+                    ),
+                ),
+            ),
+        )
+        val rows = BookmarksModel.rows(tree, setOf("unfiled"))
+        val orphan = rows.first { it.id == "b-orphan" }
+        assertNull(BookmarksModel.dropPlacement(rows, tree, BookmarksSource.ZEN, "b-a", orphan, BookmarkDropZone.BEFORE))
+        assertNull(BookmarksModel.dropPlacement(rows, tree, BookmarksSource.ZEN, "b-a", orphan, BookmarkDropZone.AFTER))
+    }
+
+    /**
+     * A4: two failed moves whose reconciliation reads overlap are both undone
+     * when both reads fail. The older read's generation check must not drop
+     * its undo: the last failing read applies every pending one.
+     */
+    @Test
+    fun overlappingFailedMovesAreBothUndoneWhenTheirRereadsFail() = runBlocking {
+        val server = BookmarkSyncTestServer(testAccountKb, testStorageKeys())
+        server.records = zenTwoBookmarkRecords()
+        previousAuth = AccountStore.authTransport
+        previousSync = AccountStore.syncTransport
+        signInForTests(context, server)
+
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val state = BookmarksState(context, scope, BookmarksSource.ZEN, Dispatchers.IO)
+        val parked = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val reads = AtomicInteger(0)
+        try {
+            state.start()
+            state.refresh()
+            awaitUntil("the tree") { state.state.value.tree.isNotEmpty() }
+            state.toggleExpanded("toolbar")
+            state.toggleExpanded("folder-a")
+            val first = state.state.value.rows.first { it.id == "b-1" }
+            val second = state.state.value.rows.first { it.id == "b-2" }
+
+            // Every read fails from now on (the write planning read included);
+            // the first recovery read parks so the second one can supersede it.
+            server.failBookmarkReads = true
+            server.beforeBookmarkRead = {
+                if (reads.incrementAndGet() == 2) {
+                    parked.countDown()
+                    resume.await(5, TimeUnit.SECONDS)
+                }
+            }
+
+            state.move(first, "folder-b")
+            assertTrue("the first reread never started", parked.await(5, TimeUnit.SECONDS))
+            state.move(second, "folder-b")
+
+            awaitUntil("both failed moves are undone") {
+                BookmarksModel.parentOf(state.state.value.tree, "b-1") == "folder-a" &&
+                    BookmarksModel.parentOf(state.state.value.tree, "b-2") == "folder-a"
+            }
+        } finally {
+            resume.countDown()
+            server.beforeBookmarkRead = null
+            scope.cancel()
+            BookmarksSyncService.beforeCachePublish = null
+        }
+    }
+
+    /**
+     * A failed move must not undo a confirmed one when the cache predates it:
+     * the recovery read fails offline, so only the failed move is put back.
+     */
+    @Test
+    fun aFailedMoveDoesNotUndoAConfirmedOneWhenTheCacheIsBehind() = runBlocking {
+        val server = BookmarkSyncTestServer(testAccountKb, testStorageKeys())
+        server.metaGlobal = writableMeta()
+        server.acceptsWrites = true
+        server.records = zenTwoBookmarkRecords()
+        previousAuth = AccountStore.authTransport
+        previousSync = AccountStore.syncTransport
+        signInForTests(context, server)
+
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val state = BookmarksState(context, scope, BookmarksSource.ZEN, Dispatchers.IO)
+        try {
+            state.start()
+            state.refresh()
+            awaitUntil("the tree") { state.state.value.tree.isNotEmpty() }
+            state.toggleExpanded("toolbar")
+            state.toggleExpanded("folder-a")
+            val confirmed = state.state.value.rows.first { it.id == "b-1" }
+            val failed = state.state.value.rows.first { it.id == "b-2" }
+
+            // The page is not active, so the confirmed move is never re-read:
+            // the cache still holds the pre-move tree (zenCacheBehind).
+            state.move(confirmed, "folder-b")
+            awaitUntil("the confirmed move stored") {
+                server.records.any { it.optString("id") == "b-1" && it.optString("parentid") == "folder-b" }
+            }
+            // The holder records the confirmed write on its own dispatcher.
+            delay(200)
+
+            server.failBookmarkReads = true
+            state.move(failed, "folder-b")
+
+            awaitUntil("the failed move is undone") {
+                BookmarksModel.parentOf(state.state.value.tree, "b-2") == "folder-a"
+            }
+            assertEquals("folder-b", BookmarksModel.parentOf(state.state.value.tree, "b-1"))
+        } finally {
+            server.beforeBookmarkRead = null
+            scope.cancel()
         }
     }
 
@@ -448,6 +686,30 @@ class BookmarksStateTests {
         .put("parentid", parent)
         .put("title", title)
         .put("children", JSONArray(children))
+
+    private fun zenBookmark(id: String, parent: String, title: String, url: String) = JSONObject()
+        .put("id", id)
+        .put("type", "bookmark")
+        .put("parentid", parent)
+        .put("title", title)
+        .put("bmkUri", url)
+
+    /** Two bookmarks in `folder-a`, so two moves can fail independently. */
+    private fun zenTwoBookmarkRecords(): List<JSONObject> = listOf(
+        zenFolder("toolbar", "places", "Bookmarks Toolbar", listOf("folder-a", "folder-b")),
+        zenFolder("folder-a", "toolbar", "Reading", listOf("b-1", "b-2")),
+        zenFolder("folder-b", "toolbar", "Later", emptyList()),
+        zenBookmark("b-1", "folder-a", "One", "https://one.example/"),
+        zenBookmark("b-2", "folder-a", "Two", "https://two.example/"),
+    )
+
+    /** The `meta/global` payload a writable bookmark collection carries. */
+    private fun writableMeta(): String = JSONObject()
+        .put("storageVersion", 5)
+        .put("engines", JSONObject().put("bookmarks", JSONObject().put("version", 2)))
+        .toString()
+
+    private fun JSONArray.toStringList(): List<String> = (0 until length()).map { optString(it) }
 
     private fun zenTree() = listOf(
         BookmarkNode(

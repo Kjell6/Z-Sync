@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -969,16 +970,21 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                         }
                     }
                 }
-                BookmarksPage(
-                    source = sheetSource,
-                    showsSourceInTitle = false,
-                    onOpenUrl = { url, title ->
-                        showBookmarksSheet = false
-                        openBrowser(url, title)
-                    },
-                    onClose = { showBookmarksSheet = false },
-                    modifier = Modifier.weight(1f),
-                )
+                // Keyed by the source: the page's holder and its coroutine
+                // scope must not survive a source switch, or the old holder's
+                // collectors stay alive and multiply the page's reads.
+                key(sheetSource) {
+                    BookmarksPage(
+                        source = sheetSource,
+                        showsSourceInTitle = false,
+                        onOpenUrl = { url, title ->
+                            showBookmarksSheet = false
+                            openBrowser(url, title)
+                        },
+                        onClose = { showBookmarksSheet = false },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }

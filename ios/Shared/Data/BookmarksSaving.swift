@@ -24,6 +24,11 @@ protocol BrowserBookmarksProviding {
     func move(url: String, title: String, from: BookmarkDestination, to: BookmarkDestination) async throws
     /// A source's tree without the network, for the destination menu.
     func tree(for source: BookmarksSource) -> [BookmarkNode]
+    /// Reads Zen's folders and caches them; false when the read failed.
+    @discardableResult func refreshZenTree() async -> Bool
+    /// Confirms a page `destination` already holds really sits in its folder,
+    /// moving it there when it does not; throws when the copy is missing.
+    func confirmPlacement(url: String, to destination: BookmarkDestination) async throws
 }
 
 extension BrowserBookmarksProviding {
@@ -31,6 +36,11 @@ extension BrowserBookmarksProviding {
     func sources(holding url: String) -> [BookmarksSource] {
         effectiveSources().filter { destination(of: url, in: $0) != nil }
     }
+
+    @discardableResult
+    func refreshZenTree() async -> Bool { false }
+
+    func confirmPlacement(url: String, to destination: BookmarkDestination) async throws {}
 }
 
 /// The real sources behind `BrowserBookmarksProviding`.
@@ -60,6 +70,16 @@ struct LiveBrowserBookmarks: BrowserBookmarksProviding {
 
     func tree(for source: BookmarksSource) -> [BookmarkNode] {
         BookmarksSaving.tree(for: source) ?? []
+    }
+
+    @discardableResult
+    func refreshZenTree() async -> Bool {
+        await BookmarksSaving.refresh()
+        return BookmarksSaving.tree(for: .zen) != nil
+    }
+
+    func confirmPlacement(url: String, to destination: BookmarkDestination) async throws {
+        try await BookmarksSaving.confirmPlacement(url: url, to: destination)
     }
 }
 
@@ -222,23 +242,37 @@ enum BookmarksSaving {
             // The destination already held the page, so `save` wrote nothing.
             // Move that copy into the chosen folder first: removing the
             // origin would otherwise leave the page somewhere else entirely.
-            try await moveExistingCopy(trimmed, to: to)
+            try await confirmPlacement(url: trimmed, to: to)
         }
         _ = try await remove(url: url, from: from.source)
     }
 
-    /// A move whose destination already had the page: puts that existing
-    /// record in the destination folder. A no-op when it is already there.
-    private static func moveExistingCopy(_ url: String, to destination: BookmarkDestination) async throws {
+    /// Confirms that the copy `destination`'s source holds really sits in its
+    /// folder, moving it there when it does not, and throws when the copy
+    /// cannot be found: a caller must never drop one copy for a placement it
+    /// did not verify. The Zen planner decides whether a write is needed — a
+    /// displayed parent that already matches is not proof that the record is
+    /// stored there, and it repairs stale source listings too (§7.6 rule 10).
+    static func confirmPlacement(url: String, to destination: BookmarkDestination) async throws {
         switch destination.source {
         case .local:
-            guard let item = LocalBookmarksStore.shared.bookmark(forURL: url),
-                  item.parentId != destination.folderId else { return }
+            guard let item = LocalBookmarksStore.shared.bookmark(forURL: url) else {
+                // The save just reported the page as present: a copy that
+                // vanished means the origin must stay.
+                throw BookmarksSyncError.notFound
+            }
+            guard item.parentId != destination.folderId else { return }
             try LocalBookmarksStore.shared.move(id: item.id, toParent: destination.folderId)
             notifyChanged()
         case .zen:
-            let tree = try await zenTree()
-            guard let node = bookmarkNode(in: tree, url: url) else { return }
+            // The save reported the copy from a fresh read, so it may be newer
+            // than the cached tree: resolve it from the server, never from the
+            // cache, or a stale cache would report it missing (or move the
+            // wrong folder) and the origin would still be deleted.
+            let tree = try await BookmarksSyncService.fetchTree()
+            guard let node = bookmarkNode(in: tree, url: url) else {
+                throw BookmarksSyncError.notFound
+            }
             let parent = tree.location(of: node.id)?.parent
             try await BookmarksSyncService.move(id: node.id, parentid: destination.zenParentID, from: parent)
             if !runsInShareExtension { await refreshZenCache(pending: nil) }

@@ -437,25 +437,34 @@ struct BookmarksPageView: View {
         return fraction < 0.5 ? .before : .after
     }
 
-    /// Where `zone` of `row` puts the dragged entry: its parent and index,
-    /// or nil when nothing can land there. `dragged` overrides the page's
-    /// state so a drop can be resolved after the drag was cleared.
+    /// Where `zone` of `row` puts the dragged entry: its parent, index, and
+    /// the sibling relation the planner gets (an index read off the page does
+    /// not survive a fresh read whose order changed, §7.6 rule 10), or nil
+    /// when nothing can land there. `dragged` overrides the page's state so a
+    /// drop can be resolved after the drag was cleared.
     fileprivate func placement(
         for row: BookmarkRow,
         zone: DropTarget.Zone,
         dragged draggedOverride: String? = nil
-    ) -> (parent: String?, index: Int?)? {
+    ) -> (parent: String?, index: Int?, anchor: BookmarkMovePlacement)? {
         guard let dragged = draggedOverride ?? draggedID, dragged != row.id else { return nil }
         switch zone {
         case .into:
             guard row.isFolder, model.canDrop(dragged, into: row.id) else { return nil }
-            return (row.id, nil)
+            return (row.id, nil, .end)
         case .before, .after:
             // Dropping right under an open folder's row lands at its top.
             if zone == .after, row.isExpanded {
                 guard model.canDrop(dragged, into: row.id) else { return nil }
-                return (row.id, 0)
+                let folder = model.tree.compactMap { $0.node(withID: row.id) }.first
+                let first = folder?.children.first(where: { $0.id != dragged })?.id
+                let anchor: BookmarkMovePlacement = first.map { BookmarkMovePlacement.before($0) } ?? .end
+                return (row.id, 0, anchor)
             }
+            // A row the tree only appends under `unfiled` has no child edge
+            // (rule 2): a sibling slot next to it would rewrite a record the
+            // move does not own.
+            guard !row.isAppended else { return nil }
             guard model.canDrop(dragged, into: row.parentId) else { return nil }
             var index = row.index + (zone == .after ? 1 : 0)
             // The index counts the parent's children once the dragged entry
@@ -463,7 +472,8 @@ struct BookmarksPageView: View {
             if let current = model.tree.location(of: dragged), current.parent == row.parentId, current.index < index {
                 index -= 1
             }
-            return (row.parentId, index)
+            let anchor: BookmarkMovePlacement = zone == .after ? .after(row.id) : .before(row.id)
+            return (row.parentId, index, anchor)
         }
     }
 
@@ -518,9 +528,18 @@ struct BookmarksPageView: View {
         provider.loadObject(ofClass: NSString.self) { object, _ in
             guard let payload = object as? NSString, payload as String == dragged else { return }
             Task { @MainActor in
-                if let row, let zone {
-                    guard let place = placement(for: row, zone: zone, dragged: dragged) else { return }
-                    await model.move(id: dragged, toParent: place.parent, index: place.index)
+                // The tree may have been refreshed while the payload loaded:
+                // resolve the target again so the relation is read from the
+                // row that is on screen now, not the one the drop started on.
+                let current = row.flatMap { visibleRow(id: $0.id) }
+                if let current, let zone {
+                    guard let place = placement(for: current, zone: zone, dragged: dragged) else { return }
+                    await model.move(
+                        id: dragged,
+                        toParent: place.parent,
+                        index: place.index,
+                        anchor: place.anchor
+                    )
                 } else {
                     guard model.canDrop(dragged, into: nil) else { return }
                     await model.move(id: dragged, toParent: nil, index: nil)

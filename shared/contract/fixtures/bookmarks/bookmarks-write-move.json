@@ -1,7 +1,7 @@
 {
   "contract": 1,
   "id": "bookmarks-write-move",
-  "purpose": "Rule 10: a move re-parents or reorders a kept bookmark, separator or folder. The POST carries the target (only when its parentid changes), the source folders that still list it (current parentid, then action.from, then any other kept folder whose children lists the id, in ascending id order), and the destination with the id placed next to the sibling the page showed. The action's placement is {end: true}, {before: id} or {after: id}; it is resolved against the destination's visible children (the ids its children lists, then the kept children that only name it through parentid, by dateAdded then id) with the moved id out, and an absent or unresolvable sibling means the end. A relation, not an index, is what keeps the move where the user put it when the fresh read's order differs, or when the folder's stored children is partial. A move whose records would all stay unchanged sends nothing and reports moved. A folder into itself or into a descendant is invalidTarget whether the descendant edge is listed in children or only named by the child's parentid; reserved targets, places or a non-folder destination are invalidTarget; missing ids notFound. A retry after a partial 200 repairs every source folder the fresh read still lists it in, even one action.from never named.",
+  "purpose": "Rule 10: a move re-parents or reorders a kept bookmark, separator or folder. The POST carries the target (only when its parentid changes), the source folders that still list it (current parentid, then action.from, then any other kept folder whose children lists the id, in ascending id order), and the destination with the id placed next to the sibling the page showed. The action's placement is {end: true}, {before: id} or {after: id}; it is resolved against the destination's visible children (the ids its children lists, then the kept children that only name it through parentid, by dateAdded then id) with the moved id out, and an absent or unresolvable sibling means the end. A relation, not an index, is what keeps the move where the user put it when the fresh read's order differs, or when the folder's stored children is partial. A move whose records would all stay unchanged sends nothing and reports moved. A folder into itself or into a descendant is invalidTarget whether the descendant edge is listed in children or only named by the child's parentid; reserved targets, places or a non-folder destination are invalidTarget; missing ids notFound. A retry after a partial 200 repairs every source folder the fresh read still lists it in, even one action.from never named. A folder that lists itself has its parent change and the self-edge removal merged into one record (two records under one id would overwrite each other by id). A placement anchored on an orphan the tree only appends under unfiled is invalidTarget: honouring it would rewrite a record the move does not own.",
   "cases": [
     {
       "id": "into-other-folder",
@@ -3277,6 +3277,232 @@
           }
         ],
         "outcome": "moved"
+      }
+    },
+    {
+      "id": "self-listed-folder",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-self"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-self",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Self",
+            "children": [
+              "f-self",
+              "b-a"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-self",
+            "parentName": "Self",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [],
+            "dateAdded": 30
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "move",
+          "id": "f-self",
+          "parentid": "mobile",
+          "placement": {
+            "end": true
+          },
+          "from": "menu"
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "f-self",
+            "type": "folder",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Self",
+            "children": [
+              "b-a"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [],
+            "dateAdded": 10
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "f-self"
+            ],
+            "dateAdded": 30
+          }
+        ],
+        "outcome": "moved"
+      }
+    },
+    {
+      "id": "anchor-appended-orphan-refused",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile",
+              "unfiled"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [],
+            "dateAdded": 10
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [],
+            "dateAdded": 30
+          },
+          {
+            "id": "unfiled",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "unfiled",
+            "children": [
+              "b-a"
+            ],
+            "dateAdded": 35
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "unfiled",
+            "parentName": "unfiled",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-orphan",
+            "type": "bookmark",
+            "parentid": "gone",
+            "parentName": "Gone",
+            "title": "O",
+            "bmkUri": "https://o.example/",
+            "dateAdded": 50,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "move",
+          "id": "b-a",
+          "parentid": "unfiled",
+          "placement": {
+            "after": "b-orphan"
+          },
+          "from": "unfiled"
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "invalidTarget"
       }
     }
   ]

@@ -227,40 +227,45 @@ object BookmarksSaving {
             // The destination source already held the page, perhaps in another
             // folder: put that copy where the user asked before dropping the
             // origin, or the move would report success and place nothing.
-            moveExistingToFolder(context, url, to)
+            confirmPlacement(context, url, to)
         }
         remove(context, url, from.source)
     }
 
     /**
-     * Moves the copy [to]'s source already holds into [to]'s folder. A copy
-     * that is not there is left alone; a copy already in the folder needs no
-     * write. Throws like [move] when the write is refused, and when the copy
-     * the save just saw cannot be found or placed: the caller must not drop
-     * the origin for a move that placed nothing.
+     * Confirms that the copy [to]'s source holds really sits in [to]'s folder,
+     * moving it there when it does not, and throws when the copy cannot be
+     * found: a caller must never drop one copy for a placement it did not
+     * verify. The Zen planner decides whether a write is needed — a displayed
+     * parent that already matches is not proof that the record is stored
+     * there, and it repairs stale source listings too (SPEC §7.6 rule 10).
      */
-    private suspend fun moveExistingToFolder(context: Context, url: String, to: BookmarkDestination) {
+    suspend fun confirmPlacement(context: Context, url: String, to: BookmarkDestination) {
         val key = url.trim()
         val moved = withContext(Dispatchers.IO) {
             when (to.source) {
                 BookmarksSource.LOCAL -> {
                     LocalBookmarks.start(context)
-                    val item = LocalBookmarks.bookmarkForUrl(key) ?: return@withContext false
+                    val item = LocalBookmarks.bookmarkForUrl(key) ?: throw SyncError.TargetMissing
                     if (item.parentId == to.folderId) return@withContext false
                     if (!LocalBookmarks.move(item.id, to.folderId)) throw SyncError.TargetMissing
                     true
                 }
                 BookmarksSource.ZEN -> {
-                    // The save reported ALREADY_SAVED from a fresh read, so the
-                    // copy may be newer than the cached tree: resolve it from
-                    // the server, never from the cache, or a stale cache would
-                    // no-op (or move the wrong folder) and the origin would
-                    // still be deleted.
+                    // The save reported ALREADY_SAVED from a fresh read (or the
+                    // sheet trusts an unconfirmed one), so the copy may be
+                    // newer than the cached tree: resolve it from the server,
+                    // never from the cache, or a stale cache would no-op (or
+                    // move the wrong folder) and the origin would still be
+                    // deleted.
                     val tree = BookmarksSyncService.fetchTree(context)
                     val node = findBookmarkNode(tree, key) ?: throw SyncError.TargetMissing
-                    val from = zenParentOf(tree, node.id)
-                    if (from == to.zenParentId) return@withContext false
-                    BookmarksSyncService.move(context, node.id, to.zenParentId, from = from)
+                    BookmarksSyncService.move(
+                        context,
+                        node.id,
+                        to.zenParentId,
+                        from = zenParentOf(tree, node.id),
+                    )
                     true
                 }
             }

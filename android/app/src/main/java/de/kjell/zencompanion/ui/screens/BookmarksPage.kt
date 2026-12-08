@@ -90,6 +90,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -303,6 +304,18 @@ internal fun BookmarksPage(
         }
     }
 
+    // A row can leave the tree while it is in hand (a refresh, or a write
+    // from another page): its pointer gesture is cancelled without the end or
+    // cancel callback, so the drag is cleared here. Otherwise the list would
+    // stay locked and the floating row on screen with the edge scroll running.
+    LaunchedEffect(draggedKey, state.rows) {
+        val key = draggedKey ?: return@LaunchedEffect
+        if (state.rows.none { it.key == key }) {
+            draggedKey = null
+            dropTarget = null
+        }
+    }
+
     Column(modifier.fillMaxSize()) {
         BookmarksHeader(
             title = title,
@@ -372,7 +385,7 @@ internal fun BookmarksPage(
                         ),
                         userScrollEnabled = draggedKey == null,
                     ) {
-                        items(items = state.rows, key = { it.key }) { row ->
+                        items(items = state.rows, key = { it.key.listKey }) { row ->
                             BookmarkListRow(
                                 row = row,
                                 state = state,
@@ -429,7 +442,12 @@ internal fun BookmarksPage(
                                     if (dragged != null && drop != null && targetRow != null) {
                                         holder.dropPlacement(dragged.key, targetRow, drop.second)?.let { placement ->
                                             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                            holder.move(dragged, placement.parentId, placement.index)
+                                            holder.move(
+                                                dragged,
+                                                placement.parentId,
+                                                placement.index,
+                                                placement.anchor,
+                                            )
                                         }
                                     }
                                     draggedKey = null
@@ -466,6 +484,7 @@ internal fun BookmarksPage(
             confirmLabel = stringResource(R.string.bookmarks_new_folder_create),
             initial = "",
             placeholder = stringResource(R.string.bookmarks_new_folder_placeholder),
+            focusOnOpen = true,
             onDismiss = {
                 showNewFolder = false
                 newFolderParentId = null
@@ -812,6 +831,13 @@ private fun BookmarkListRow(
                     Modifier
                         .onKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            // The Menu key and Shift+F10 open the row's menu,
+                            // the keyboard's long press.
+                            if ((event.key == Key.Menu || (event.key == Key.F10 && event.isShiftPressed))) {
+                                if (currentMenuCount == 0) return@onKeyEvent false
+                                menuOpen = true
+                                return@onKeyEvent true
+                            }
                             when (event.key) {
                                 Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
                                     // A separator has no tap of its own: its

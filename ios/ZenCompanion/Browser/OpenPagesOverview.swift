@@ -273,11 +273,9 @@ struct OpenPagesOverview: View {
     /// The card growing back into its page, and how far it has got.
     var expandingCardID: String?
     var expansion: CGFloat
-    /// The grid card whose page is opening. The grid never grows a card, so
-    /// the page underneath has nothing to take over from: the tapped card
-    /// stays whole in its place while the other cards and the fog go, and the
-    /// whole grid is removed once the page has painted.
-    var openingCardID: String?
+    /// Where each grid card's picture is, in the overview's own space. The
+    /// browser reads it to fly the page into its cell and back out of it.
+    let gridFrames: GridCardFrames
     /// A page that is not part of the deck yet.
     var excludedCardID: String?
     /// 0 with only the page on screen, 1 with the deck fully there.
@@ -335,7 +333,7 @@ struct OpenPagesOverview: View {
         hiddenCardID: String?,
         expandingCardID: String?,
         expansion: CGFloat,
-        openingCardID: String?,
+        gridFrames: GridCardFrames,
         excludedCardID: String?,
         reveal: CGFloat,
         aheadReveal: CGFloat,
@@ -350,7 +348,7 @@ struct OpenPagesOverview: View {
         self.hiddenCardID = hiddenCardID
         self.expandingCardID = expandingCardID
         self.expansion = expansion
-        self.openingCardID = openingCardID
+        self.gridFrames = gridFrames
         self.excludedCardID = excludedCardID
         self.reveal = reveal
         self.aheadReveal = aheadReveal
@@ -475,6 +473,24 @@ struct OpenPagesOverview: View {
                     .opacity(Double(reveal))
             } else if layout == .grid {
                 grid
+                if let id = expandingCardID,
+                   let page = visiblePages.first(where: { $0.id == id }),
+                   let cell = gridFrames.frames[id] {
+                    GridCardFlight(
+                        page: page,
+                        store: pages,
+                        cell: cell,
+                        target: CGRect(
+                            x: 0,
+                            y: deck.topInset,
+                            width: deck.screen.width,
+                            height: deck.pageHeight
+                        ),
+                        expansion: expansion
+                    )
+                    .transition(.identity)
+                    .allowsHitTesting(false)
+                }
             } else {
                 cards(deck)
             }
@@ -552,12 +568,7 @@ struct OpenPagesOverview: View {
                 ) {
                     ForEach(visiblePages) { page in
                         gridCard(page)
-                            // The card being opened keeps its place and its
-                            // whole picture while the rest of the grid goes:
-                            // there is no growth into the page to carry the
-                            // eye, so the card must not dissolve into the fog
-                            // before the page under it is there.
-                            .opacity(page.id == openingCardID ? 1 : Double(reveal))
+                            .opacity(Double(reveal))
                             .id(page.id)
                     }
                 }
@@ -590,11 +601,18 @@ struct OpenPagesOverview: View {
                 }
             }
             .aspectRatio(Self.gridCardAspect, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Self.gridCorner, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: Self.gridCorner, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
             }
+            // The page flies into this picture and grows back out of it, so
+            // the browser has to know where it is; the page itself stands
+            // in for it while it is on its way.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.deckSpace)) } action: {
+                gridFrames.frames[page.id] = $0
+            }
+            .opacity(page.id == hiddenCardID || page.id == expandingCardID ? 0 : 1)
 
             HStack(spacing: 6) {
                 if page.model.isPrivate {
@@ -635,6 +653,7 @@ struct OpenPagesOverview: View {
         // deck takes every cell with it, and there the deck wants the pictures
         // its cards need: only a cell the grid itself leaves behind lets go.
         .onDisappear {
+            gridFrames.frames[page.id] = nil
             guard TabLayout.stored(in: AppServices.preferences) == .grid else { return }
             pages.dropShot(of: page)
         }
@@ -666,6 +685,8 @@ struct OpenPagesOverview: View {
     private static let deckSpace = "OpenPagesOverview.deck"
     /// A grid card's shape: about a phone page's width for its height.
     private static let gridCardAspect: CGFloat = 0.66
+    /// A grid card's corner on screen.
+    static let gridCorner: CGFloat = 16
 
     /// One finger, one decision: sideways moves the deck, up lifts the card
     /// under the finger. Both follow the finger exactly and hand its speed on.
@@ -893,18 +914,13 @@ struct OpenPagesOverview: View {
         // One fog, whole, behind both parts: the status bar's strip and the
         // deck are windows onto it, so the artwork never squeezes into a
         // strip and never restarts halfway down the screen.
-        //
-        // While a grid card's page waits for its first paint the fog stays
-        // whole: the tapped card still stands in its place, and a page still
-        // blank would otherwise show around it. The card and the fog then go
-        // together, once the page is there.
-        let holds = expandingCardID != nil || openingCardID != nil
+        let holds = expandingCardID != nil
         return NebelwaldBackground()
             .mask {
                 VStack(spacing: 0) {
                     Color.black
                         .frame(height: topInset)
-                        .opacity(openingCardID != nil ? 1 : Double(reveal))
+                        .opacity(Double(reveal))
                     Color.black
                         .opacity(holds ? 1 : Double(reveal))
                 }
@@ -1215,6 +1231,64 @@ private struct OpenPageCard<Menu: View>: View {
                         .foregroundStyle(Color.secondary)
                 }
         }
+    }
+}
+
+/// Where the grid's cards are, in the overview's space, for the browser to
+/// fly its page into and out of. A plain reference, not observed: the cells
+/// write it on every scroll, and only a flight's start reads it.
+@MainActor
+final class GridCardFrames {
+    var frames: [String: CGRect] = [:]
+}
+
+/// A tapped grid card growing out of its cell into the whole page. The
+/// picture keeps the page's width-to-height and its top edge, so the cell's
+/// crop opens up into the full page as the card grows; the live page takes
+/// over under it once it is there.
+private struct GridCardFlight: View, Animatable {
+    let page: OpenPage
+    let store: OpenPagesStore
+    let cell: CGRect
+    let target: CGRect
+    var expansion: CGFloat
+
+    var animatableData: CGFloat {
+        get { expansion }
+        set { expansion = newValue }
+    }
+
+    var body: some View {
+        let t = expansion
+        let rect = CGRect(
+            x: cell.minX + (target.minX - cell.minX) * t,
+            y: cell.minY + (target.minY - cell.minY) * t,
+            width: cell.width + (target.width - cell.width) * t,
+            height: cell.height + (target.height - cell.height) * t
+        )
+        // The page's own shape at this width: never shorter than the cell.
+        let pictureHeight = max(rect.height, rect.width * target.height / max(target.width, 1))
+        let late = min(1, max(0, (t - 0.7) / 0.3))
+        let top = OpenPagesOverview.gridCorner * (1 - late * late * (3 - 2 * late))
+        let bottom = OpenPagesOverview.gridCorner
+            + (max(OpenPagesOverview.gridCorner, DisplayCorners.radius) - OpenPagesOverview.gridCorner) * t
+        Group {
+            if page.model.isPrivate {
+                PrivatePageCover()
+            } else {
+                OpenPageShot(page: page, store: store)
+            }
+        }
+        .frame(width: rect.width, height: pictureHeight)
+        .frame(width: rect.width, height: rect.height, alignment: .top)
+        .clipShape(UnevenRoundedRectangle(
+            topLeadingRadius: top,
+            bottomLeadingRadius: bottom,
+            bottomTrailingRadius: bottom,
+            topTrailingRadius: top,
+            style: .continuous
+        ))
+        .position(x: rect.midX, y: rect.midY)
     }
 }
 

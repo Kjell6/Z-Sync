@@ -744,7 +744,10 @@ a reserved id never renders inside another folder even when its `parentid` names
    synthetic `unfiled` root: id `unfiled`, display title "Other Bookmarks", holding the
    orphans in rule 2's order (`bookmarks-tree`: `orphan-synthetic-unfiled`). It is
    display-only and is never written; an add or delete plans against the records that
-   were read, so it never appears as a POST target.
+   were read, so it never appears as a POST target. The node carries a **synthetic
+   marker** in both platforms' tree models (`isSynthetic`), survives the local snapshot
+   cache, and MUST NOT be offered as a destination for an add or a move: no kept record
+   backs it, so the planner can only report `notFound`.
 4. Traverse depth-first from each visible root with a visited set: an id is placed at
    most once, and an id that was already visited is skipped even when a folder lists
    it again. This terminates folder cycles; the first encounter wins and the back
@@ -914,13 +917,19 @@ this client's own POST already carried.
     A missing target or destination is `notFound`; every other refusal is
     `invalidTarget`; neither sends a request. Otherwise the POST carries, in this
     order and only when the record changes:
-    - the target rewritten with `parentid` set to the destination and `parentName` set
-      to the destination's parent name (rule 9), when its `parentid` differs. When
-      the target is a folder whose own `children` lists its own id, that self-edge is
-      removed in the **same** record as the parent change — never a second record
-      under the same id, which would overwrite the first one by id — and a target
-      whose `parentid` already matches but whose `children` lists itself is sent
-      alone with the self-edge removed (`bookmarks-write-move/self-listed-folder`);
+    - the target, rewritten **exactly once**, with `parentid` set to the destination and
+      `parentName` set to the destination's parent name (rule 9) when its `parentid`
+      differs. When the target is a folder whose own `children` lists its own id, that
+      self-edge is removed in the **same** record as the parent change — never a second
+      record under the same id, which would overwrite the first one by id. A target
+      whose `parentid` already matches but whose `children` lists itself is still
+      rewritten: that one record removes the self-edge, whether the parent changes
+      (`bookmarks-write-move/self-listed-folder`) or already names the destination
+      (`bookmarks-write-move/self-listed-in-destination`). "Sent alone" here describes
+      the target's own record, never the POST: the destination is still rewritten by
+      the placement bullet below when the move reorders it, so the same POST may carry
+      the target and the destination. Whatever its `parentid` does, the target is never
+      rewritten a second time;
     - each **source folder**, rewritten with the id removed from `children`. The
       target is never rewritten again among the source folders (its own rewrite is
       the record above). The source folders are, in this order and each at most once, excluding the
@@ -991,7 +1000,9 @@ vectors; they are not platform models.
   empty root hidden); `reserved-child-ids` pins that listed and unlisted reserved ids
   are skipped on child edges while the roots stay top level; and
   `orphan-synthetic-unfiled` pins the display-only `unfiled` root created when the
-  collection has orphans but no kept `unfiled` record.
+  collection has orphans but no kept `unfiled` record, with `expect.synthetic` listing
+  the top-level ids that must carry the synthetic marker (every other top-level node
+  must not).
 - `bookmarks-write-*` are `input.collection` (the records as read),
   `input.metaGlobal` (the parsed meta/global payload, or `null`) and `input.action`
   (`{type: "add", id, bmkUri, title, dateAdded, parentid?}` for add, `{type: "rename",
@@ -1119,6 +1130,17 @@ fixtures, but fixtures do not pin them and future work SHOULD remove them:
 ---
 
 ## 11. Changelog
+
+- **2026-12-08 — A synthetic `unfiled` root is never a destination; "alone" is the
+  target record.** §7.6 tree rule 3 now requires the display-only `unfiled` root to
+  carry a synthetic marker in the tree model and to be hidden from destination
+  pickers; the `bookmarks-tree` case `orphan-synthetic-unfiled` pins it with
+  `expect.synthetic`. Rule 10's target bullet says the target is rewritten exactly
+  once, and that "sent alone" describes that record and never the whole POST (a
+  reorder still carries the destination). Added fixture case
+  `bookmarks-write-move/self-listed-in-destination` for a self-listed folder whose
+  `parentid` already names the destination. Contract-Version stays 1: the wire format
+  is unchanged.
 
 - **2026-12-08 — Bookmark moves can pin the URL.** §7.6 rule 10's move action takes
   an optional `expectedBmkUri`; a target whose fresh `bmkUri` differs is `changed`

@@ -35,7 +35,10 @@ internal object BookmarkDestinationNames {
     /**
      * Every folder of a source, outer folders first. Zen's Mobile Bookmarks
      * is the source itself (its root destination), so its subfolders come
-     * first at the top depth and the other roots follow.
+     * first at the top depth and the other roots follow. The display-only
+     * synthetic `unfiled` root (SPEC §7.6 tree rule 3) is never offered: no
+     * kept record can be its destination, so the planner would refuse the
+     * write. Its children are still walked: they are real records.
      */
     fun folders(tree: List<BookmarkNode>, source: BookmarksSource, folderFallback: String): List<FolderEntry> {
         val out = mutableListOf<FolderEntry>()
@@ -43,6 +46,10 @@ internal object BookmarkDestinationNames {
         fun walk(nodes: List<BookmarkNode>, depth: Int) {
             for (node in nodes) {
                 if (node.kind != BookmarkNodeKind.FOLDER || !visited.add(node.id)) continue
+                if (node.isSynthetic) {
+                    walk(node.children, depth)
+                    continue
+                }
                 out += FolderEntry(node.id, node.title.trim().ifEmpty { folderFallback }, depth)
                 walk(node.children, depth + 1)
             }

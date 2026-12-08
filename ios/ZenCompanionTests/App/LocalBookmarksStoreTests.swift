@@ -146,6 +146,23 @@ final class LocalBookmarksStoreTests: XCTestCase {
         XCTAssertTrue(store.children(of: folder.id).isEmpty)
     }
 
+    /// F41: a caller that was promised a folder gets an error instead of a
+    /// silent move to the top level.
+    func testAMoveValidatingAMissingFolderThrowsAndKeepsTheEntry() throws {
+        let store = makeStore()
+        let folder = try store.addFolder(title: "Reading")
+        let item = try store.addBookmark(url: "https://a.example", title: "A")
+        try store.delete(id: folder.id)
+
+        XCTAssertThrowsError(try store.move(id: item.id, toParent: folder.id, validatingParent: true))
+        XCTAssertNil(store.children(of: nil).first?.parentId)
+        XCTAssertEqual(store.children(of: nil).map(\.id), [item.id])
+
+        // A nil parent is an explicit top-level destination and stays valid.
+        try store.move(id: item.id, toParent: nil, validatingParent: true)
+        XCTAssertNil(store.children(of: nil).first?.parentId)
+    }
+
     /// A moved entry lands at the end of its destination, not in the array
     /// slot it held before (A precedes B in the file, so it follows B).
     func testAMoveAppendsTheEntryToTheDestination() throws {

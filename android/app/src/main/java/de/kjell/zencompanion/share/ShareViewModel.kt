@@ -246,6 +246,12 @@ class ShareViewModel(
     /** The title the bookmark form's field started from; edited means saved as typed. */
     private var bookmarkTitleSeed = ""
     /**
+     * True once the reader picks a bookmark place for this share: the
+     * automatic destination resolved before or after a Zen read must never
+     * replace that choice.
+     */
+    private var hasChosenBookmarkDestination = false
+    /**
      * A spaces read that failed while the bookmark form owned the screen: its
      * error and phase are shown when the user goes back to Pin, never applied
      * over the bookmark form's own progress.
@@ -378,6 +384,15 @@ class ShareViewModel(
             if (trees.isNotEmpty()) {
                 _state.update { it.copy(bookmarkTrees = trees) }
             }
+            // The remembered place may only be known now (a Zen folder and no
+            // cache before the read): resolve the automatic destination once
+            // more, never a place picked while the read ran.
+            if (!hasChosenBookmarkDestination) {
+                val resolved = repository.defaultBookmarkDestination() ?: remembered
+                _state.update { current ->
+                    if (hasChosenBookmarkDestination) current else current.copy(bookmarkDestination = resolved)
+                }
+            }
         }
     }
 
@@ -397,6 +412,7 @@ class ShareViewModel(
     }
 
     fun selectBookmarkDestination(destination: BookmarkDestination) {
+        hasChosenBookmarkDestination = true
         _state.update { it.copy(bookmarkDestination = destination) }
     }
 

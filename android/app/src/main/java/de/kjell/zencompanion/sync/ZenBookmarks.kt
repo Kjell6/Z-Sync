@@ -36,6 +36,12 @@ data class BookmarkNode(
      * edge of its own, so a drop that names it as a sibling is refused.
      */
     val isAppended: Boolean = false,
+    /**
+     * This folder exists only in the tree, not in the collection: the
+     * synthetic `unfiled` root of SPEC §7.6 tree rule 3. No write can name it
+     * as its destination, so the pickers never offer it.
+     */
+    val isSynthetic: Boolean = false,
 )
 
 // Root ids, display titles and positions are contract, not data (SPEC §7.6).
@@ -248,6 +254,7 @@ object ZenBookmarksTree {
                     title = ZEN_BOOKMARK_ROOT_TITLES.getValue(ZEN_BOOKMARKS_UNFILED),
                     children = children,
                     isRoot = true,
+                    isSynthetic = true,
                 )
             }
         }
@@ -263,13 +270,22 @@ object ZenBookmarksTree {
  */
 object ZenBookmarksCache {
     /**
-     * Bumped when the cached tree's shape changes: version 3 added the
-     * `appended` marker, and a version-2 tree cannot tell which `unfiled`
-     * children are appended orphans, so a drop could be offered that the
-     * planner refuses. An older cache is never decoded; the first fetch
-     * replaces it.
+     * Bumped when the cached tree's shape changes. Version 3 added the
+     * `appended` marker; version 4 added `synthetic`: the display-only
+     * `unfiled` root of SPEC §7.6 tree rule 3 is never a write destination,
+     * and a version-3 tree cannot say which `unfiled` folder it is. An older
+     * cache is migrated on read ([migrate]), never discarded: SPEC §8 allows a
+     * cache shape change "provided each platform still migrates its own old
+     * caches", and discarding would empty the bookmarks list of an upgrade
+     * until a fetch succeeds.
      */
-    private const val VERSION = 3
+    private const val VERSION = 4
+
+    /** The version that added `appended`: older snapshots cannot tell an appended orphan from a listed child of `unfiled`. */
+    private const val APPENDED_VERSION = 3
+
+    /** The oldest cache shape this build can migrate. */
+    private const val OLDEST_VERSION = 2
 
     fun encode(nodes: List<BookmarkNode>, account: String?): String =
         JSONObject()
@@ -281,12 +297,51 @@ object ZenBookmarksCache {
     /** The cached tree for [account], or null when the cache is absent, unreadable or another account's. */
     fun decode(text: String, account: String?): List<BookmarkNode>? = runCatching {
         val root = JSONObject(text)
-        if (root.optInt("version", -1) != VERSION) return null
+        val version = root.optInt("version", -1)
+        if (version < OLDEST_VERSION || version > VERSION) return null
         val cachedAccount = if (root.isNull("account")) null else root.optString("account")
         if (cachedAccount != account) return null
         val array = root.optJSONArray("nodes") ?: return null
-        decodeNodes(array)
+        val nodes = decodeNodes(array)
+        if (version == VERSION) nodes else migrate(nodes, version)
     }.getOrNull()
+
+    /**
+     * Converts a cache an older build wrote. A migrated snapshot cannot say
+     * which `unfiled` children are appended orphans, and it cannot say whether
+     * its `unfiled` root exists in the collection at all, so it must not offer
+     * a write the planner would refuse:
+     *
+     * - a shape without `appended` marks every child of the `unfiled` root
+     *   appended, so a drop that names one as its sibling is refused;
+     * - a shape without `synthetic` marks the `unfiled` root synthetic when all
+     *   of its children are appended, so it is never offered as a destination
+     *   (after the step above that holds for every migrated root).
+     *
+     * The first successful fetch restores the exact markers.
+     */
+    private fun migrate(nodes: List<BookmarkNode>, fromVersion: Int): List<BookmarkNode> {
+        var migrated = nodes
+        if (fromVersion < APPENDED_VERSION) {
+            migrated = migrated.map { node ->
+                if (node.id == ZEN_BOOKMARKS_UNFILED) {
+                    node.copy(children = node.children.map { it.copy(isAppended = true) })
+                } else {
+                    node
+                }
+            }
+        }
+        return migrated.map { node ->
+            if (node.id == ZEN_BOOKMARKS_UNFILED &&
+                node.children.isNotEmpty() &&
+                node.children.all { it.isAppended }
+            ) {
+                node.copy(isSynthetic = true)
+            } else {
+                node
+            }
+        }
+    }
 
     private fun encodeNodes(nodes: List<BookmarkNode>): JSONArray =
         JSONArray().apply {
@@ -299,6 +354,7 @@ object ZenBookmarksCache {
                         .put("url", node.url ?: JSONObject.NULL)
                         .put("isRoot", node.isRoot)
                         .put("appended", node.isAppended)
+                        .put("synthetic", node.isSynthetic)
                         .put("children", encodeNodes(node.children)),
                 )
             }
@@ -318,6 +374,7 @@ object ZenBookmarksCache {
                 children = obj.optJSONArray("children")?.let(::decodeNodes) ?: emptyList(),
                 isRoot = obj.optBoolean("isRoot", false),
                 isAppended = obj.optBoolean("appended", false),
+                isSynthetic = obj.optBoolean("synthetic", false),
             )
         }
         return nodes

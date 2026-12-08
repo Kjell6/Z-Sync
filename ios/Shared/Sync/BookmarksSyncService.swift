@@ -89,11 +89,22 @@ enum BookmarksSyncService {
 
     // MARK: - Tree cache
 
-    /// Bumped when the cached tree's shape changes: version 2 added
-    /// `isAppended`, and a version-1 tree cannot tell which `unfiled` children
-    /// are appended orphans, so a drop could be offered that the planner
-    /// refuses. An older cache is never read; the first fetch replaces it.
-    private static let cacheVersion = 2
+    /// Bumped when the cached tree's shape changes. Version 3 added
+    /// `isSynthetic`: the display-only `unfiled` root of SPEC §7.6 tree rule 3
+    /// is never a write destination, and a version-2 tree cannot say which
+    /// `unfiled` folder it is. An older cache is migrated on read
+    /// (`migrated(_:from:)`), never discarded: SPEC §8 allows a cache shape
+    /// change "provided each platform still migrates its own old caches", and
+    /// discarding would empty the bookmarks list (and the demo edits) of an
+    /// upgrade until a fetch succeeds.
+    private static let cacheVersion = 3
+
+    /// The version that added the `isAppended` marker: an older snapshot cannot
+    /// tell an appended orphan from a listed child of `unfiled`.
+    private static let appendedMarkerVersion = 2
+
+    /// The oldest cache shape this build can migrate.
+    private static let oldestCacheVersion = 1
 
     /// Test seam: a cache file of the test's own instead of the App Group's,
     /// so a suite never reads or deletes the installed app's tree.
@@ -123,8 +134,12 @@ enum BookmarksSyncService {
     private static var readSequence = 0
     private static var cachedReadID = 0
 
+    /// The remote collection version (`X-Last-Modified`) the cached tree was
+    /// read at, when its publisher knew it. Guarded by `cacheLock`.
+    private static var cachedVersion: Double?
+
     /// The tree from the last successful read or write, or nil when none is
-    /// cached yet (or the cache is from another schema).
+    /// cached yet (or the cache is from a schema this build cannot migrate).
     static func cachedTree() -> [BookmarkNode]? {
         // Demo mode never fetches, so its tree is the cache: the Save tile and
         // the destination menus see the demo folders from the first launch.
@@ -139,9 +154,61 @@ enum BookmarksSyncService {
         defer { cacheLock.unlock() }
         guard let data = try? Data(contentsOf: cacheURL),
               let file = try? JSONDecoder().decode(CachedTree.self, from: data),
-              file.version == cacheVersion
+              file.version >= oldestCacheVersion,
+              file.version <= cacheVersion
         else { return nil }
-        return file.tree
+        guard file.version < cacheVersion else { return file.tree }
+        return migrated(file.tree, from: file.version)
+    }
+
+    /// Converts a cache an older build wrote (SPEC §8: the platforms must
+    /// migrate their own old caches). A migrated snapshot cannot say which
+    /// `unfiled` children are appended orphans, and it cannot say whether its
+    /// `unfiled` root exists in the collection at all, so it MUST NOT offer a
+    /// write the planner would refuse:
+    ///
+    /// - a shape without `isAppended` marks every child of the `unfiled` root
+    ///   appended: a drop that names one as its sibling is refused;
+    /// - a shape without `isSynthetic` marks the `unfiled` root synthetic when
+    ///   all of its children are appended, so it is never offered as a
+    ///   destination (after the step above that holds for every migrated root).
+    ///
+    /// The first successful fetch restores the exact markers.
+    private static func migrated(_ tree: [BookmarkNode], from version: Int) -> [BookmarkNode] {
+        var tree = tree
+        if version < appendedMarkerVersion {
+            tree = tree.map { node in
+                node.id == "unfiled"
+                    ? node.replacingChildren(node.children.map { $0.markingAppended() })
+                    : node
+            }
+        }
+        return tree.map { node in
+            guard node.id == "unfiled", !node.children.isEmpty,
+                  node.children.allSatisfy(\.isAppended)
+            else { return node }
+            return node.markingSynthetic()
+        }
+    }
+
+    /// True when a read that observed `version` supersedes the cached tree.
+    ///
+    /// The observed collection version decides first: a read that restarted
+    /// its pagination after a 412 may keep its original read id while holding
+    /// a newer state, and it must still publish. A genuinely older snapshot
+    /// that finishes late loses on its version. `readID` only breaks ties —
+    /// the same version, or a publisher that knows no version (a demo edit).
+    static func supersedesCache(
+        version: Double?,
+        readID: Int,
+        cachedVersion: Double?,
+        cachedReadID: Int
+    ) -> Bool {
+        if let version, let cachedVersion {
+            if version < cachedVersion { return false }
+            if version > cachedVersion { return true }
+        }
+        return readID > cachedReadID
     }
 
     /// The single publication path for a fetched tree: a tree read under
@@ -151,11 +218,21 @@ enum BookmarksSyncService {
     /// review found — sign-out clearing between the check and the write — and
     /// a second writer outside this path could bypass the check entirely.
     ///
-    /// `readID` orders overlapping reads: a read that started earlier holds
-    /// older data, so it never overwrites what a later read already stored
-    /// (a stale refresh finishing after a newer one). A caller with no read of
-    /// its own (a demo edit) passes `nil` and counts as the newest.
-    static func publish(_ tree: [BookmarkNode], generation: Int, readID: Int? = nil) {
+    /// `readID` orders overlapping reads whose collection version it does not
+    /// know: a read that started earlier holds older data, so it never
+    /// overwrites what a later read already stored (a stale refresh finishing
+    /// after a newer one). A caller with no read of its own (a demo edit)
+    /// passes `nil` and counts as the newest. `version` is the collection
+    /// version the read observed (`X-Last-Modified`); when both it and the
+    /// cached tree's version are known it decides, so a read that restarted
+    /// its pagination after a 412 publishes its newer state even though it
+    /// kept its original read id.
+    static func publish(
+        _ tree: [BookmarkNode],
+        generation: Int,
+        readID: Int? = nil,
+        version: String? = nil
+    ) {
         beforePublishHook?()
         cacheLock.lock()
         defer { cacheLock.unlock() }
@@ -167,9 +244,19 @@ enum BookmarksSyncService {
             readSequence += 1
             read = readSequence
         }
-        guard read > cachedReadID else { return }
-        writeCacheFile(tree)
+        let observed = version.flatMap { Double($0) }
+        guard supersedesCache(
+            version: observed,
+            readID: read,
+            cachedVersion: cachedVersion,
+            cachedReadID: cachedReadID
+        ) else { return }
+        // The watermark advances only once the snapshot is really on disk: a
+        // failed write (no space, protection) must not make a later, older
+        // read look superseded, or the cache stays stale or absent.
+        guard writeCacheFile(tree) else { return }
         cachedReadID = read
+        cachedVersion = observed
     }
 
     /// Issues the id for a read that starts now (higher than any earlier one).
@@ -186,9 +273,12 @@ enum BookmarksSyncService {
         publish(tree, generation: AccountStore.currentGeneration)
     }
 
-    private static func writeCacheFile(_ tree: [BookmarkNode]) {
+    /// Writes [tree] as the cached snapshot. Returns false (and leaves the
+    /// published file untouched) when encoding or the rename fails.
+    @discardableResult
+    private static func writeCacheFile(_ tree: [BookmarkNode]) -> Bool {
         let file = CachedTree(version: cacheVersion, tree: tree)
-        guard let data = try? JSONEncoder().encode(file) else { return }
+        guard let data = try? JSONEncoder().encode(file) else { return false }
         try? FileManager.default.createDirectory(
             at: cacheURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -196,7 +286,13 @@ enum BookmarksSyncService {
         // `options: .atomic` writes to a unique temporary file next to the
         // cache and renames it into place, so two concurrent refreshes never
         // share one inode: the later rename publishes a whole snapshot.
-        try? data.write(to: cacheURL, options: [.atomic, .completeFileProtection])
+        do {
+            try data.write(to: cacheURL, options: [.atomic, .completeFileProtection])
+            return true
+        } catch {
+            log.error("bookmarks sync: cache write failed")
+            return false
+        }
     }
 
     /// Test seam and sign-out hook: forgets the cached tree. Takes the same
@@ -205,6 +301,10 @@ enum BookmarksSyncService {
         cacheLock.lock()
         defer { cacheLock.unlock() }
         try? FileManager.default.removeItem(at: cacheURL)
+        // The ordering state goes with the tree: the next account's collection
+        // versions are its own, so a stale watermark must not reject them.
+        cachedReadID = 0
+        cachedVersion = nil
     }
 
     // MARK: - Reading
@@ -229,13 +329,14 @@ enum BookmarksSyncService {
         let readID = nextReadID()
         // The conflict-safe collection read, like every write path and like
         // Android's `fetchTree`: one consistent server state, never two
-        // spliced together by a writer active during pagination.
-        let (records, _) = try await client.getCollectionWithMetadata(collection: collection)
+        // spliced together by a writer active during pagination. Its version
+        // is the state this read observed, and publication is ordered by it.
+        let (records, lastModified) = try await client.getCollectionWithMetadata(collection: collection)
         let cleartexts = try await decrypt(records, client: client, strict: false)
         guard AccountStore.isCurrent(generation) else { throw BookmarksSyncError.sessionEnded }
         let tree = ZenBookmarksTree.build(cleartexts)
         // The one publication path: no caller writes the tree again.
-        publish(tree, generation: generation, readID: readID)
+        publish(tree, generation: generation, readID: readID, version: lastModified)
         return tree
     }
 
@@ -708,7 +809,9 @@ enum BookmarksSyncService {
                     title: title,
                     url: node.url,
                     children: node.children,
-                    isRoot: node.isRoot
+                    isRoot: node.isRoot,
+                    isAppended: node.isAppended,
+                    isSynthetic: node.isSynthetic
                 )
             }
             guard !node.children.isEmpty else { return node }
@@ -721,7 +824,9 @@ enum BookmarksSyncService {
                 title: node.title,
                 url: node.url,
                 children: nested.nodes,
-                isRoot: node.isRoot
+                isRoot: node.isRoot,
+                isAppended: node.isAppended,
+                isSynthetic: node.isSynthetic
             )
         }
         return (result, changed)

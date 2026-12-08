@@ -26,6 +26,10 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
     /// tree rule 2) rather than placing it by a child edge. It has no writable
     /// edge of its own, so a drop that names it as a sibling is refused.
     let isAppended: Bool
+    /// This folder exists only in the tree, not in the collection: the
+    /// synthetic `unfiled` root of SPEC §7.6 tree rule 3. No write can name it
+    /// as its destination, so the pickers never offer it.
+    let isSynthetic: Bool
 
     init(
         id: String,
@@ -34,7 +38,8 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
         url: String? = nil,
         children: [BookmarkNode] = [],
         isRoot: Bool = false,
-        isAppended: Bool = false
+        isAppended: Bool = false,
+        isSynthetic: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -43,14 +48,16 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
         self.children = children
         self.isRoot = isRoot
         self.isAppended = isAppended
+        self.isSynthetic = isSynthetic
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, title, url, children, isRoot, isAppended
+        case id, kind, title, url, children, isRoot, isAppended, isSynthetic
     }
 
-    /// A cache written before `isAppended` existed decodes with `false`; the
-    /// cache version was bumped so such a tree is never read at all.
+    /// A cache written before these markers existed decodes them as `false`;
+    /// `BookmarksSyncService.readCacheFile` migrates such a tree instead of
+    /// trusting the absent markers (see `migrated(from:)`).
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -60,6 +67,7 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
         children = try container.decode([BookmarkNode].self, forKey: .children)
         isRoot = try container.decodeIfPresent(Bool.self, forKey: .isRoot) ?? false
         isAppended = try container.decodeIfPresent(Bool.self, forKey: .isAppended) ?? false
+        isSynthetic = try container.decodeIfPresent(Bool.self, forKey: .isSynthetic) ?? false
     }
 
     /// True when this node or any descendant is a bookmark for `target`
@@ -77,7 +85,8 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
             title: title,
             url: url,
             children: children + [child],
-            isRoot: isRoot
+            isRoot: isRoot,
+            isSynthetic: isSynthetic
         )
     }
 
@@ -90,7 +99,22 @@ struct BookmarkNode: Identifiable, Hashable, Codable {
             url: url,
             children: children,
             isRoot: isRoot,
-            isAppended: true
+            isAppended: true,
+            isSynthetic: isSynthetic
+        )
+    }
+
+    /// The same node marked as the display-only synthetic root (rule 3).
+    func markingSynthetic() -> BookmarkNode {
+        BookmarkNode(
+            id: id,
+            kind: kind,
+            title: title,
+            url: url,
+            children: children,
+            isRoot: isRoot,
+            isAppended: isAppended,
+            isSynthetic: true
         )
     }
 
@@ -180,7 +204,8 @@ extension BookmarkNode {
             url: url,
             children: children,
             isRoot: isRoot,
-            isAppended: isAppended
+            isAppended: isAppended,
+            isSynthetic: isSynthetic
         )
     }
 }
@@ -452,7 +477,8 @@ enum ZenBookmarksTree {
                 kind: .folder,
                 title: rootTitles["unfiled"] ?? "Other Bookmarks",
                 children: children,
-                isRoot: true
+                isRoot: true,
+                isSynthetic: true
             ))
         }
         return top

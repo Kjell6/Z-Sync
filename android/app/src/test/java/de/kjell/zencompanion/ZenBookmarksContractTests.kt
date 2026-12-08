@@ -129,6 +129,14 @@ class ZenBookmarksContractTests {
             val tree = ZenBookmarksTree.build(records)
             val expected = case.getJSONObject("expect").getJSONArray("top")
             assertEquals(label, normalize(expected), normalize(JSONArray(tree.map(::nodeJson))))
+            // The synthetic marker is part of the tree model, not of the wire:
+            // `expect.synthetic` lists the top-level ids that carry it.
+            val synthetic = case.getJSONObject("expect").optJSONArray("synthetic")
+                ?.let { array -> (0 until array.length()).mapNotNull { array.optString(it) }.toSet() }
+                .orEmpty()
+            for (node in tree) {
+                assertEquals("$label[${node.id}]: synthetic marker", node.id in synthetic, node.isSynthetic)
+            }
         }
     }
 

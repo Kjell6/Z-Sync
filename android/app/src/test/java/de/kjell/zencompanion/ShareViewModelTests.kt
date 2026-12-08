@@ -677,6 +677,44 @@ class ShareViewModelTests {
         advanceUntilIdle()
     }
 
+    /** F33: the remembered Zen folder only the fetch knows is restored after it. */
+    @Test
+    fun theRememberedZenFolderIsRestoredAfterTheFetch() = runTest(mainDispatcherRule.testDispatcher) {
+        val space = testSpace("s1")
+        val repository = FakeShareRepository(
+            signedIn = true,
+            cached = ZenSpaces.ZenSnapshot(listOf(space)),
+            fresh = ZenSpaces.ZenSnapshot(listOf(space)),
+        )
+        repository.sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN)
+        // Before the read nothing is cached, so the remembered `Work` reads as
+        // the Zen root; the read is what makes it visible.
+        repository.defaultAnswers.addLast(BookmarkDestination(BookmarksSource.ZEN))
+        repository.defaultAnswers.addLast(BookmarkDestination(BookmarksSource.ZEN, "f-work"))
+        repository.trees = mapOf(
+            BookmarksSource.ZEN to listOf(
+                BookmarkNode(id = "f-work", kind = BookmarkNodeKind.FOLDER, title = "Work"),
+            ),
+        )
+        val vm = ShareViewModel(
+            repository = repository,
+            initialUrl = "https://example.com/page",
+            initialPageTitle = "Page",
+        )
+        runCurrent()
+
+        vm.enterBookmarkMode()
+        runCurrent()
+
+        val work = BookmarkDestination(BookmarksSource.ZEN, "f-work")
+        assertEquals(work, vm.state.value.bookmarkDestination)
+
+        vm.saveBookmark()
+        runCurrent()
+        assertEquals("the restored place is the one saved to", listOf(work), repository.bookmarkDestinations)
+        advanceUntilIdle()
+    }
+
     @Test
     fun backLeavesTheBookmarkFormForThePinForm() = runTest(mainDispatcherRule.testDispatcher) {
         val space = testSpace("s1")
@@ -1155,12 +1193,16 @@ private class FakeShareRepository(
     val bookmarkDestinations = mutableListOf<BookmarkDestination>()
     var sources: List<BookmarksSource> = listOf(BookmarksSource.LOCAL)
     var lastBookmarkDestination: BookmarkDestination? = null
+    /** Scripted answers for [defaultBookmarkDestination]: one per call. */
+    var defaultAnswers: ArrayDeque<BookmarkDestination?> = ArrayDeque()
 
     override fun bookmarkSources(): List<BookmarksSource> = sources
 
-    override suspend fun defaultBookmarkDestination(): BookmarkDestination? =
-        lastBookmarkDestination?.takeIf { it.source in sources }
+    override suspend fun defaultBookmarkDestination(): BookmarkDestination? {
+        if (defaultAnswers.isNotEmpty()) return defaultAnswers.removeFirst()
+        return lastBookmarkDestination?.takeIf { it.source in sources }
             ?: sources.firstOrNull()?.let { BookmarkDestination(it) }
+    }
 
     override suspend fun bookmarkTrees(sources: List<BookmarksSource>): Map<BookmarksSource, List<BookmarkNode>> {
         treesGate?.await()

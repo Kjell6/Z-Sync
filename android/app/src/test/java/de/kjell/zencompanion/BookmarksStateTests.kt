@@ -34,7 +34,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -708,12 +707,15 @@ class BookmarksStateTests {
 
             // The page is not active, so the confirmed move is never re-read:
             // the cache still holds the pre-move tree (zenCacheBehind).
+            val confirmedWrite = CountDownLatch(1)
+            state.onZenWriteConfirmed = { confirmedWrite.countDown() }
             state.move(confirmed, "folder-b")
-            awaitUntil("the confirmed move stored") {
-                server.records.any { it.optString("id") == "b-1" && it.optString("parentid") == "folder-b" }
-            }
-            // The holder records the confirmed write on its own dispatcher.
-            delay(200)
+            // The holder records the confirmed write on its own dispatcher:
+            // wait for that, not for the server, which answers first.
+            assertTrue(
+                "the confirmed move was never recorded",
+                confirmedWrite.await(5, TimeUnit.SECONDS),
+            )
 
             server.failBookmarkReads = true
             state.move(failed, "folder-b")
@@ -724,6 +726,162 @@ class BookmarksStateTests {
             assertEquals("folder-b", BookmarksModel.parentOf(state.state.value.tree, "b-1"))
         } finally {
             server.beforeBookmarkRead = null
+            scope.cancel()
+        }
+    }
+
+    /**
+     * F37/X3: the undo follows the order the moves were applied, not the order
+     * their failed writes and reads come back. The second move's failure lands
+     * first here, and both rows started from index 0.
+     */
+    @Test
+    fun failedMovesUndoInReverseMoveOrderWhateverOrderTheirFailuresComeBack() = runBlocking {
+        val server = BookmarkSyncTestServer(testAccountKb, testStorageKeys())
+        server.metaGlobal = writableMeta()
+        server.acceptsWrites = true
+        server.records = zenThreeBookmarkRecords()
+        previousAuth = AccountStore.authTransport
+        previousSync = AccountStore.syncTransport
+        signInForTests(context, server)
+
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val state = BookmarksState(context, scope, BookmarksSource.ZEN, Dispatchers.IO)
+        val firstPlanning = CountDownLatch(1)
+        val releaseFirstPlanning = CountDownLatch(1)
+        val secondRecovery = CountDownLatch(1)
+        val releaseSecondRecovery = CountDownLatch(1)
+        val reads = AtomicInteger(0)
+        try {
+            state.start()
+            state.refresh()
+            awaitUntil("the tree") { state.state.value.tree.isNotEmpty() }
+            state.toggleExpanded("toolbar")
+            state.toggleExpanded("folder-a")
+
+            // A confirmed move first: the page is not active, so the cache stays
+            // behind it and only the failed moves' undos can put rows back.
+            val confirmed = CountDownLatch(1)
+            state.onZenWriteConfirmed = { confirmed.countDown() }
+            state.move(state.state.value.rows.first { it.id == "b-3" }, "folder-b")
+            assertTrue(
+                "the confirmed move was never recorded",
+                confirmed.await(5, TimeUnit.SECONDS),
+            )
+
+            server.failBookmarkReads = true
+            server.beforeBookmarkRead = {
+                when (reads.incrementAndGet()) {
+                    // The first move's own read waits for the second move to
+                    // fail: the failures come back in reverse move order.
+                    1 -> {
+                        firstPlanning.countDown()
+                        releaseFirstPlanning.await(5, TimeUnit.SECONDS)
+                    }
+                    // The second move's recovery read waits for the first one's,
+                    // which is the read that applies both undos.
+                    3 -> {
+                        secondRecovery.countDown()
+                        releaseSecondRecovery.await(5, TimeUnit.SECONDS)
+                    }
+                }
+            }
+
+            state.move(state.state.value.rows.first { it.id == "b-1" }, "folder-b")
+            assertTrue("the first write's read never started", firstPlanning.await(5, TimeUnit.SECONDS))
+            // Re-read the second row: the first move is already out, so it is
+            // the folder's first child and records index 0 too.
+            val secondRow = state.state.value.rows.first { it.id == "b-2" }
+            assertEquals(0, secondRow.indexInParent)
+            state.move(secondRow, "folder-b")
+            assertTrue("the second recovery read never started", secondRecovery.await(5, TimeUnit.SECONDS))
+
+            // Now let the first move fail: its recovery read undoes both.
+            releaseFirstPlanning.countDown()
+            awaitUntil("both failed moves are undone") {
+                BookmarksModel.parentOf(state.state.value.tree, "b-1") == "folder-a" &&
+                    BookmarksModel.parentOf(state.state.value.tree, "b-2") == "folder-a"
+            }
+            assertEquals(
+                listOf("b-1", "b-2"),
+                BookmarksModel.node(state.state.value.tree, "folder-a")?.children?.map { it.id },
+            )
+            assertEquals(
+                "the confirmed move keeps its place",
+                "folder-b",
+                BookmarksModel.parentOf(state.state.value.tree, "b-3"),
+            )
+        } finally {
+            releaseFirstPlanning.countDown()
+            releaseSecondRecovery.countDown()
+            server.beforeBookmarkRead = null
+            scope.cancel()
+        }
+    }
+
+    /**
+     * F52: a recovery read that began before a confirmed move must not publish
+     * its older tree over that placement. The cache counts as caught up only
+     * for a read that saw the write.
+     */
+    @Test
+    fun aFailedMovesRereadDoesNotPublishOverAConfirmedMove() = runBlocking {
+        val server = BookmarkSyncTestServer(testAccountKb, testStorageKeys())
+        server.metaGlobal = writableMeta()
+        server.records = zenTwoBookmarkRecords()
+        previousAuth = AccountStore.authTransport
+        previousSync = AccountStore.syncTransport
+        signInForTests(context, server)
+
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val state = BookmarksState(context, scope, BookmarksSource.ZEN, Dispatchers.IO)
+        val parked = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val held = AtomicBoolean(false)
+        val released = AtomicBoolean(false)
+        val completed = CountDownLatch(1)
+        try {
+            state.start()
+            state.refresh()
+            awaitUntil("the tree") { state.state.value.tree.isNotEmpty() }
+            state.toggleExpanded("toolbar")
+            state.toggleExpanded("folder-a")
+
+            // The failed write's reread parks after it has read the collection,
+            // holding the tree from before the confirmed move below.
+            BookmarksSyncService.beforeCachePublish = {
+                if (held.compareAndSet(false, true)) {
+                    parked.countDown()
+                    resume.await(5, TimeUnit.SECONDS)
+                    released.set(true)
+                }
+            }
+            BookmarksSyncService.afterCachePublish = {
+                if (released.compareAndSet(true, false)) completed.countDown()
+            }
+
+            // The write is refused, so the page rereads the server to undo it.
+            server.acceptsWrites = false
+            state.move(state.state.value.rows.first { it.id == "b-1" }, "folder-b")
+            assertTrue("the recovery read never started", parked.await(5, TimeUnit.SECONDS))
+
+            // A confirmed move lands while that read waits to publish.
+            server.acceptsWrites = true
+            val confirmed = CountDownLatch(1)
+            state.onZenWriteConfirmed = { confirmed.countDown() }
+            state.move(state.state.value.rows.first { it.id == "b-2" }, "folder-b")
+            assertTrue("the confirmed move never landed", confirmed.await(5, TimeUnit.SECONDS))
+
+            resume.countDown()
+            assertTrue("the parked reread never finished", completed.await(5, TimeUnit.SECONDS))
+            awaitUntil("the failed move is undone without touching the confirmed one") {
+                BookmarksModel.parentOf(state.state.value.tree, "b-1") == "folder-a" &&
+                    BookmarksModel.parentOf(state.state.value.tree, "b-2") == "folder-b"
+            }
+        } finally {
+            resume.countDown()
+            BookmarksSyncService.beforeCachePublish = null
+            BookmarksSyncService.afterCachePublish = null
             scope.cancel()
         }
     }
@@ -772,6 +930,16 @@ class BookmarksStateTests {
         zenFolder("folder-b", "toolbar", "Later", emptyList()),
         zenBookmark("b-1", "folder-a", "One", "https://one.example/"),
         zenBookmark("b-2", "folder-a", "Two", "https://two.example/"),
+    )
+
+    /** The same fixture with a third bookmark, for a confirmed move plus two failed ones. */
+    private fun zenThreeBookmarkRecords(): List<JSONObject> = listOf(
+        zenFolder("toolbar", "places", "Bookmarks Toolbar", listOf("folder-a", "folder-b")),
+        zenFolder("folder-a", "toolbar", "Reading", listOf("b-1", "b-2", "b-3")),
+        zenFolder("folder-b", "toolbar", "Later", emptyList()),
+        zenBookmark("b-1", "folder-a", "One", "https://one.example/"),
+        zenBookmark("b-2", "folder-a", "Two", "https://two.example/"),
+        zenBookmark("b-3", "folder-a", "Three", "https://three.example/"),
     )
 
     /** The `meta/global` payload a writable bookmark collection carries. */

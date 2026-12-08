@@ -8,6 +8,7 @@ import de.kjell.zencompanion.data.LocalBookmarks
 import de.kjell.zencompanion.data.findBookmarkNode
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkNodeKind
+import de.kjell.zencompanion.sync.SyncError
 import de.kjell.zencompanion.sync.SyncHttpTransport
 import de.kjell.zencompanion.sync.ZenBookmarksCache
 import java.io.File
@@ -239,6 +240,62 @@ class BookmarksSavingTests {
             )
         }
         assertTrue(failed.isFailure)
+    }
+
+    /**
+     * F31: a Custom move whose folder disappeared after the sheet opened, or
+     * whose page is gone, is refused — the caller must not report the sheet's
+     * place as done. A move that really happens still succeeds.
+     */
+    @Test
+    fun aRefusedCustomMoveIsReportedAsAFailure() = runBlocking {
+        LocalBookmarks.start(context)
+        val url = "https://kept.example/"
+        val folder = LocalBookmarks.addFolder("Gone")!!
+        LocalBookmarks.addBookmark(url, "Kept")
+
+        // The folder is deleted while the sheet still names it.
+        LocalBookmarks.delete(folder.id)
+        val refused = runCatching {
+            BookmarksSaving.move(
+                context,
+                url,
+                "Kept",
+                from = BookmarkDestination(BookmarksSource.LOCAL),
+                to = BookmarkDestination(BookmarksSource.LOCAL, folder.id),
+            )
+        }
+        assertTrue(
+            "a folder that is gone must refuse the move",
+            refused.exceptionOrNull() is SyncError.TargetMissing,
+        )
+        assertNull("the bookmark stays where it was", LocalBookmarks.bookmarkForUrl(url)?.parentId)
+
+        val elsewhere = LocalBookmarks.addFolder("Elsewhere")!!
+        val missing = runCatching {
+            BookmarksSaving.move(
+                context,
+                "https://never-saved.example/",
+                "Never",
+                from = BookmarkDestination(BookmarksSource.LOCAL),
+                to = BookmarkDestination(BookmarksSource.LOCAL, elsewhere.id),
+            )
+        }
+        assertTrue(
+            "a page that is gone must refuse the move",
+            missing.exceptionOrNull() is SyncError.TargetMissing,
+        )
+
+        // A move that really happens still succeeds.
+        val kept = LocalBookmarks.addFolder("Kept")!!
+        BookmarksSaving.move(
+            context,
+            url,
+            "Kept",
+            from = BookmarkDestination(BookmarksSource.LOCAL),
+            to = BookmarkDestination(BookmarksSource.LOCAL, kept.id),
+        )
+        assertEquals(kept.id, LocalBookmarks.bookmarkForUrl(url)?.parentId)
     }
 
     private fun cacheFile() = File(context.filesDir, "bookmarks-sync-cache.json")

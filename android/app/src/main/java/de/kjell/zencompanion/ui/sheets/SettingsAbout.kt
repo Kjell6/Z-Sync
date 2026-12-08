@@ -209,7 +209,7 @@ private fun LicenseCard(label: String, detail: String, onClick: () -> Unit) {
     }
 }
 
-/** The quiet credit under the sheet: version and author, nothing else. */
+/** The quiet credit under the sheet: version, author and the not-affiliated line. */
 @Composable
 internal fun SettingsFooter() {
     Column(
@@ -231,6 +231,12 @@ internal fun SettingsFooter() {
         )
         Text(
             text = stringResource(R.string.settings_made_by),
+            style = MaterialTheme.typography.labelSmall,
+            color = LocalZenColors.current.ink.copy(alpha = 0.4f),
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = stringResource(R.string.home_disclaimer),
             style = MaterialTheme.typography.labelSmall,
             color = LocalZenColors.current.ink.copy(alpha = 0.4f),
             textAlign = TextAlign.Center,

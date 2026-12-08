@@ -7,6 +7,7 @@
     <string name="signed_out_sign_in">Sign in with Mozilla</string>
     <string name="home_sign_out">Sign out</string>
     <string name="home_disclaimer">Not affiliated with Mozilla or Zen Browser.</string>
+    <string name="zen_disclaimer">Z-Sync is an independent app and is not affiliated with Zen Browser.</string>
 
     <string name="demo_banner">Sample data — not connected to a Mozilla account</string>
     <string name="demo_account_name">Sample data</string>
@@ -215,7 +216,7 @@
     <string name="settings_made_by">Made by Kjell Behrens</string>
     <string name="licenses_intro">Open-source components this app is built with.</string>
     <string name="licenses_zen_icons">Zen Browser icons</string>
-    <string name="licenses_zen_icons_detail">MPL 2.0 · Toolbar and interface icons.</string>
+    <string name="licenses_zen_icons_detail">MPL 2.0 · Toolbar and interface icons from the Zen Browser project. Z-Sync is not affiliated with Zen Browser.</string>
     <string name="licenses_filter_lists">EasyList and EasyPrivacy</string>
     <string name="licenses_filter_lists_detail">CC BY-SA 3.0 · Ad and tracker filter lists.</string>
     <string name="licenses_autoconsent">DuckDuckGo autoconsent</string>

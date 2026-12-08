@@ -183,6 +183,7 @@ internal fun SettingsEssentialsBody(
                         else -> stringResource(R.string.essentials_source_footer_zen, stringResource(R.string.app_name))
                     },
                 )
+                Footnote(stringResource(R.string.zen_disclaimer))
             }
         }
     }

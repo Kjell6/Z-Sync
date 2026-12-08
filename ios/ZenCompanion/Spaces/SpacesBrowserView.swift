@@ -1126,6 +1126,14 @@ struct SpacesBrowserView: View {
             }
             .buttonStyle(PressedButtonStyle())
             .padding(.top, 4)
+
+            // The first screen names Zen, so it says up front that the app
+            // is not Zen's own.
+            Text("home.disclaimer")
+                .zenFont(12, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.4))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 20)

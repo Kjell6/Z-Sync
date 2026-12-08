@@ -773,6 +773,7 @@ internal fun SettingsBookmarksBody(
             SettingsFootnote(stringResource(R.string.settings_bookmarks_zen_signed_out))
         }
         SettingsFootnote(stringResource(R.string.settings_bookmarks_footer))
+        SettingsFootnote(stringResource(R.string.zen_disclaimer))
     }
 }
 

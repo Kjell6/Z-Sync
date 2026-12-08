@@ -2400,7 +2400,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Toolbar and interface icons."
+            "value": "Toolbar and interface icons from the Zen Browser project. Z-Sync is not affiliated with Zen Browser."
           }
         }
       }
@@ -4571,6 +4571,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bookmark"
+          }
+        }
+      }
+    },
+    "zen.disclaimer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Z-Sync is an independent app and is not affiliated with Zen Browser."
           }
         }
       }

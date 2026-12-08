@@ -17,6 +17,7 @@ import de.kjell.zencompanion.sync.ZenBookmarksCache
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -58,6 +59,9 @@ class BookmarksSyncCacheTests {
         AccountStore.resetForTests()
         AccountStore.secureStoreFactory = { null }
         context = CacheContext(temporary.newFolder("files"))
+        // The service is a singleton: the ordering state of a previous test
+        // (a cached version and read id) must not decide this one.
+        BookmarksSyncService.clearCache(context)
     }
 
     @After
@@ -121,20 +125,32 @@ class BookmarksSyncCacheTests {
     }
 
     /**
-     * A tree cached before the `appended` marker existed cannot tell an
-     * appended orphan from a listed child, so the page could offer a drop the
-     * planner refuses. The older schema is never read: the next fetch replaces
-     * it.
+     * A tree cached before the `appended`/`synthetic` markers existed is
+     * migrated, not discarded (SPEC §8: each platform migrates its own old
+     * caches), so an upgrade keeps the snapshot the list reads. A version-2
+     * snapshot cannot say which `unfiled` children are appended orphans, so
+     * they are all marked appended and the root synthetic — it is never
+     * offered as a destination. The next fetch restores the exact markers.
      */
     @Test
-    fun aCacheFromTheOlderSchemaIsNotRead() {
+    fun anOlderCacheIsMigratedInsteadOfDiscarded() {
         val nodes = JSONArray().put(
             JSONObject()
                 .put("id", "unfiled")
                 .put("kind", "folder")
                 .put("title", "Other Bookmarks")
                 .put("isRoot", true)
-                .put("children", JSONArray()),
+                .put(
+                    "children",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("id", "b-listed")
+                            .put("kind", "bookmark")
+                            .put("title", "Listed")
+                            .put("url", "https://listed.example/")
+                            .put("children", JSONArray()),
+                    ),
+                ),
         )
         cacheFile().writeText(
             JSONObject()
@@ -144,14 +160,213 @@ class BookmarksSyncCacheTests {
                 .toString(),
         )
 
-        assertNull(BookmarksSyncService.cachedTree(context))
+        val tree = BookmarksSyncService.cachedTree(context)
+        assertEquals("an old cache must still read", "unfiled", tree?.firstOrNull()?.id)
+        assertEquals("the snapshot is kept, not discarded", "Listed", tree?.firstOrNull()?.children?.firstOrNull()?.title)
+        assertTrue("a migrated child may be an orphan", tree?.firstOrNull()?.children?.firstOrNull()?.isAppended == true)
+        assertTrue("a migrated root is not a destination", tree?.firstOrNull()?.isSynthetic == true)
     }
+
+    /** A version-3 cache has the appended markers but no synthetic one: they survive, and an ordinary child keeps the root writable. */
+    @Test
+    fun aCacheWithAppendedMarkersKeepsThemWhenMigrated() {
+        val nodes = JSONArray().put(
+            JSONObject()
+                .put("id", "unfiled")
+                .put("kind", "folder")
+                .put("title", "Other Bookmarks")
+                .put("isRoot", true)
+                .put(
+                    "children",
+                    JSONArray()
+                        .put(
+                            JSONObject()
+                                .put("id", "b-listed")
+                                .put("kind", "bookmark")
+                                .put("title", "Listed")
+                                .put("url", "https://listed.example/")
+                                .put("appended", false)
+                                .put("children", JSONArray()),
+                        )
+                        .put(
+                            JSONObject()
+                                .put("id", "b-orphan")
+                                .put("kind", "bookmark")
+                                .put("title", "Orphan")
+                                .put("url", "https://orphan.example/")
+                                .put("appended", true)
+                                .put("children", JSONArray()),
+                        ),
+                ),
+        )
+        cacheFile().writeText(
+            JSONObject()
+                .put("version", 3)
+                .put("account", JSONObject.NULL)
+                .put("nodes", nodes)
+                .toString(),
+        )
+
+        val root = BookmarksSyncService.cachedTree(context)?.firstOrNull()
+        assertEquals(listOf(false, true), root?.children?.map { it.isAppended })
+        assertEquals("a root with an ordinary child exists in the collection", false, root?.isSynthetic)
+    }
+
+    /** The current shape round-trips both markers. */
+    @Test
+    fun theCurrentCacheRoundTripsTheSyntheticMarker() {
+        val tree = listOf(
+            BookmarkNode(
+                id = "unfiled",
+                kind = BookmarkNodeKind.FOLDER,
+                title = "Other Bookmarks",
+                children = listOf(
+                    BookmarkNode("b-orphan", BookmarkNodeKind.BOOKMARK, "Orphan", url = "https://o.example/", isAppended = true),
+                ),
+                isRoot = true,
+                isSynthetic = true,
+            ),
+        )
+        cacheFile().writeText(ZenBookmarksCache.encode(tree, null))
+
+        assertEquals(tree, BookmarksSyncService.cachedTree(context))
+    }
+
+    /**
+     * Publication is ordered by the collection version each read observed, not
+     * by request start. A read that restarted its pagination after a 412 keeps
+     * its read id but returns a newer state, so a read that merely started
+     * later must not discard it. A genuinely older snapshot that finishes late
+     * still loses.
+     */
+    @Test
+    fun aNewerCollectionVersionPublishesDespiteAnEarlierReadID() = runBlocking {
+        val parked = AtomicBoolean(false)
+        val reached = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        BookmarksSyncService.beforeCachePublish = {
+            // Only the first publication parks: it is the read that started
+            // first and will finish last.
+            if (parked.compareAndSet(false, true)) {
+                reached.countDown()
+                assertTrue("the first read was never resumed", resume.await(5, TimeUnit.SECONDS))
+            }
+        }
+        // Read 1 (parks, then returns the newer state 200), read 2 (state 100),
+        // and every later read state 100 again: one transport, so the page
+        // order follows the request order.
+        val pages = listOf(
+            BookmarkPageTransport.Page("Restarted", "200.00"),
+            BookmarkPageTransport.Page("Second", "100.00"),
+        )
+        val transport = BookmarkPageTransport(keys, pages)
+
+        val older = async(Dispatchers.IO) {
+            BookmarksSyncService.fetchTree(SyncClient(creds, keys, emptyMap(), transport), context)
+        }
+        assertTrue("the first read never reached its publication point", reached.await(5, TimeUnit.SECONDS))
+
+        BookmarksSyncService.fetchTree(SyncClient(creds, keys, emptyMap(), transport), context)
+        assertEquals("the later read publishes while the first waits", "Second", cachedTitle())
+
+        resume.countDown()
+        older.await()
+        assertEquals(
+            "a newer observed version must publish despite its earlier read id",
+            "Restarted",
+            cachedTitle(),
+        )
+
+        // A third read observes an older state than the cache: it must not win.
+        BookmarksSyncService.fetchTree(SyncClient(creds, keys, emptyMap(), transport), context)
+        assertEquals("a genuinely older snapshot must not replace a newer one", "Restarted", cachedTitle())
+    }
+
+    /**
+     * An absent collection (HTTP 404) reports the timestamp sentinel "0". It is
+     * no version: a later read that finds every bookmark deleted must still
+     * replace a cache stored at a real version.
+     */
+    @Test
+    fun theMissingTimestampSentinelDoesNotRankAsVersionZero() {
+        assertEquals(null, BookmarksSyncService.cacheVersion("0"))
+        assertEquals(null, BookmarksSyncService.cacheVersion(null))
+        assertEquals(100.5, BookmarksSyncService.cacheVersion("100.50")!!, 0.0)
+        assertTrue(
+            "an unknown version falls back to the later read id",
+            BookmarksSyncService.supersedesCache(
+                BookmarksSyncService.cacheVersion("0"), readId = 2, cachedVersion = 100.0, cachedReadId = 1,
+            ),
+        )
+    }
+
+    /**
+     * The watermark advances only after the snapshot is really stored: a read
+     * whose cache write fails must not block an older read that succeeds
+     * afterwards, or a recovered disk leaves the cache stale or absent.
+     */
+    @Test
+    fun aFailedCacheWriteDoesNotBlockAnOlderRead() = runBlocking {
+        // A cache path that cannot be replaced: a non-empty directory.
+        val blocked = cacheFile()
+        assertTrue(blocked.mkdirs())
+        File(blocked, "keep").writeText("x")
+
+        val parked = AtomicBoolean(false)
+        val reached = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        BookmarksSyncService.beforeCachePublish = {
+            if (parked.compareAndSet(false, true)) {
+                reached.countDown()
+                assertTrue("the older read was never resumed", resume.await(5, TimeUnit.SECONDS))
+            }
+        }
+
+        val older = async(Dispatchers.IO) {
+            BookmarksSyncService.fetchTree(SyncClient(creds, keys, emptyMap(), BookmarkPageTransport(keys)), context)
+        }
+        assertTrue(reached.await(5, TimeUnit.SECONDS))
+
+        // Read 2 cannot write its cache: its watermark must not stick.
+        BookmarksSyncService.fetchTree(SyncClient(creds, keys, emptyMap(), BookmarkPageTransport(keys)), context)
+        assertNull("a failed write stores nothing", BookmarksSyncService.cachedTree(context))
+
+        File(blocked, "keep").delete()
+        assertTrue(blocked.delete())
+        resume.countDown()
+        val tree = older.await()
+
+        assertEquals("the older read's tree is still returned", "One", tree.firstOrNull()?.children?.firstOrNull()?.title)
+        assertEquals("a failed write must not watermark an older read out", tree, BookmarksSyncService.cachedTree(context))
+    }
+
+    /** The one bookmark's title in the cached tree, or null. */
+    private fun cachedTitle(): String? =
+        BookmarksSyncService.cachedTree(context)
+            ?.firstOrNull { it.id == "menu" }
+            ?.children?.firstOrNull()?.title
 
     private fun cacheFile() = File(context.filesDir, "bookmarks-sync-cache.json")
 
     /** One page holding a `menu` folder and its bookmark, encrypted with [keys]. */
-    private class BookmarkPageTransport(private val keys: SyncCrypto.KeyBundle) : SyncHttpTransport {
+    private class BookmarkPageTransport(
+        private val keys: SyncCrypto.KeyBundle,
+        private val pages: List<Page> = listOf(Page("One", "100.00")),
+    ) : SyncHttpTransport {        /** The bookmark's title and the collection version this page reports. */
+        data class Page(val title: String, val version: String)
+
+        private val lock = Any()
+        private var index = 0
+
+        /** The page for this request; later requests repeat the last one. */
+        private fun next(): Page = synchronized(lock) {
+            val page = pages[minOf(index, pages.size - 1)]
+            index++
+            page
+        }
+
         override fun execute(request: SyncHttpRequest): SyncHttpResponse {
+            val page = next()
             val folder = JSONObject()
                 .put("id", "menu")
                 .put("type", "folder")
@@ -163,10 +378,10 @@ class BookmarksSyncCacheTests {
                 .put("id", "b-1")
                 .put("type", "bookmark")
                 .put("parentid", "menu")
-                .put("title", "One")
+                .put("title", page.title)
                 .put("bmkUri", "https://one.example/")
                 .toString()
-            val page = JSONArray()
+            val body = JSONArray()
                 .put(
                     JSONObject()
                         .put("id", "menu")
@@ -179,8 +394,8 @@ class BookmarksSyncCacheTests {
                 )
             return SyncHttpResponse(
                 200,
-                mapOf("x-last-modified" to "100.00"),
-                page.toString().toByteArray(Charsets.UTF_8),
+                mapOf("x-last-modified" to page.version),
+                body.toString().toByteArray(Charsets.UTF_8),
             )
         }
     }

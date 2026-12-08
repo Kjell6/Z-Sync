@@ -21,6 +21,7 @@ import de.kjell.zencompanion.ui.browser.BookmarkStore
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.SearchSuggestionClient
+import de.kjell.zencompanion.ui.components.BookmarkDraft
 import de.kjell.zencompanion.ui.components.PinDestination
 import de.kjell.zencompanion.ui.screens.BrowserPageError
 import kotlinx.coroutines.CompletableDeferred
@@ -141,8 +142,99 @@ class MiniBrowserViewModelTests {
         assertEquals(listOf("folder-1"), draft?.trees?.get(BookmarksSource.ZEN)?.map { it.id })
     }
 
-    /** A matching saved place is confirmed against the source, never assumed. */
+    /**
+     * F38: the fetch can bring a bookmark the cache missed. The draft must see
+     * it as saved, or Save would make a second copy instead of moving it.
+     */
     @Test
+    fun aDraftFindsASavedPageTheFetchBrought() = runTest(mainDispatcherRule.testDispatcher) {
+        val savedAt = BookmarkDestination(BookmarksSource.ZEN, "folder-1")
+        val store = FakeBookmarkStore(sources = listOf(BookmarksSource.ZEN))
+        store.treesBySource = mapOf(BookmarksSource.ZEN to emptyList())
+        store.fetchedTrees = mapOf(
+            BookmarksSource.ZEN to listOf(
+                BookmarkNode(id = "folder-1", kind = BookmarkNodeKind.FOLDER, title = "Work"),
+            ),
+        )
+        store.destinationBySource = mapOf(BookmarksSource.ZEN to savedAt)
+        store.destinationNeededFetch = true
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+        runCurrent()
+
+        val draft = vm.makeBookmarkDraft() ?: error("a draft is expected")
+
+        assertEquals("the page the fetch brought is saved already", savedAt, draft.existing)
+        assertEquals(savedAt, draft.destination)
+        assertNull(vm.commitBookmark(draft.copy(destination = BookmarkDestination(BookmarksSource.ZEN, "folder-1"))))
+        assertTrue("a saved page is moved, never saved again", store.saved.isEmpty())
+        assertTrue(store.moves.isEmpty())
+        assertEquals("the matching place is confirmed", listOf(savedAt), store.confirmations)
+    }
+
+    /**
+     * F39: the fallback title belongs to the URL captured beside it. A page
+     * that navigates while the trees read waits must not name the draft with
+     * the new page's title.
+     */
+    @Test
+    fun aDraftKeepsTheTitleOfTheUrlItCaptured() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore()
+        store.treesGate = CompletableDeferred()
+        val vm = newViewModel(initialUrl = "https://a.example/")
+        vm.installBookmarks(store)
+        runCurrent()
+
+        var draft: BookmarkDraft? = null
+        val job = launch { draft = vm.makeBookmarkDraft() }
+        runCurrent()
+        assertEquals("the draft waits for the trees read", 1, store.treeFetches)
+
+        // The page moves on while the draft is still waiting.
+        vm.onCurrentUrlChange("https://b.example/")
+        vm.onCurrentTitleChange("Page B")
+        store.treesGate?.complete(Unit)
+        runCurrent()
+        job.join()
+
+        assertEquals("https://a.example/", draft?.url)
+        assertEquals("Start", draft?.title)
+    }
+
+    /** F40: an ALREADY_SAVED answer still lands the copy in the chosen place. */
+    @Test
+    fun aSaveThatWasAlreadySavedConfirmsThePlacement() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore(result = BookmarkSaveResult.ALREADY_SAVED)
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+        runCurrent()
+        val draft = vm.makeBookmarkDraft() ?: error("a draft is expected")
+        val chosen = BookmarkDestination(BookmarksSource.LOCAL, "folder-1")
+
+        assertNull(vm.commitBookmark(draft.copy(destination = chosen)))
+
+        assertEquals(listOf(chosen), store.confirmations)
+        assertEquals("the save itself still ran once", 1, store.saved.size)
+        assertTrue("a write to the chosen place is not a move", store.moves.isEmpty())
+    }
+
+    /** F40: a placement that cannot be confirmed keeps the sheet's error. */
+    @Test
+    fun aFailedPlacementConfirmationReturnsTheError() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore(result = BookmarkSaveResult.ALREADY_SAVED)
+        store.confirmFailure = IllegalStateException("copy is gone")
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+        runCurrent()
+        val draft = vm.makeBookmarkDraft() ?: error("a draft is expected")
+
+        val failure = vm.commitBookmark(draft)
+
+        assertEquals("copy is gone", failure)
+        assertFalse(vm.state.value.bookmarkBusy)
+    }
+
+    /** A matching saved place is confirmed against the source, never assumed. */    @Test
     fun aDraftWhosePlaceMatchesIsConfirmed() = runTest(mainDispatcherRule.testDispatcher) {
         val savedAt = BookmarkDestination(BookmarksSource.ZEN, "folder-1")
         val store = FakeBookmarkStore(sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN))
@@ -1068,6 +1160,12 @@ private class FakeBookmarkStore(
     /** What the network read hands back when the cache had no Zen tree. */
     var fetchedTrees: Map<BookmarksSource, List<BookmarkNode>> = emptyMap()
     var treeFetches = 0
+    /** Holds [treesFetched] until a test releases it, to move the page meanwhile. */
+    var treesGate: CompletableDeferred<Unit>? = null
+    /** True models a page the cache misses: only a fetch makes it visible. */
+    var destinationNeededFetch = false
+    /** Thrown by [confirmPlacement] instead of confirming, when set. */
+    var confirmFailure: Exception? = null
 
     override fun effectiveSources(): List<BookmarksSource> = sources
 
@@ -1077,7 +1175,7 @@ private class FakeBookmarkStore(
         lastDestination ?: sources.firstOrNull()?.let { BookmarkDestination(it) }
 
     override fun destination(url: String, source: BookmarksSource): BookmarkDestination? =
-        destinationBySource[source]
+        destinationBySource[source]?.takeIf { !destinationNeededFetch || treeFetches > 0 }
 
     override fun storedTitle(url: String, source: BookmarksSource): String? =
         titlesBySource[source]
@@ -1101,6 +1199,7 @@ private class FakeBookmarkStore(
 
     override suspend fun treesFetched(): Map<BookmarksSource, List<BookmarkNode>> {
         treeFetches++
+        treesGate?.await()
         return fetchedTrees.ifEmpty { trees() }
     }
 
@@ -1109,6 +1208,7 @@ private class FakeBookmarkStore(
         title: String,
         destination: BookmarkDestination,
     ) {
+        confirmFailure?.let { throw it }
         failure?.let { throw it }
         confirmations += destination
     }

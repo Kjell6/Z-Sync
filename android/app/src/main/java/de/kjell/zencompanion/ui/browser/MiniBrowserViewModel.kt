@@ -400,11 +400,19 @@ class MiniBrowserViewModel(
         val store = bookmarks ?: return null
         val url = effectiveUrl()
         if (!isBookmarkablePage(url)) return null
+        // The fallback title belongs to the URL captured above: the trees read
+        // below can wait, and the page may move on meanwhile.
+        val pageTitle = _state.value.currentTitle
         // The trees and the destination cache are file/preference reads: never
         // on the main thread, or opening the sheet can freeze a busy page.
         return withContext(bookmarkDispatcher) {
             val sources = runCatching { store.effectiveSources() }.getOrDefault(emptyList())
             if (sources.isEmpty()) return@withContext null
+            // Read the folders first: the Zen read can bring a bookmark the
+            // cache did not hold yet, and the draft must treat that page as
+            // saved (a new draft would save a second copy). A failed read
+            // keeps the cache's answer.
+            val trees = runCatching { store.treesFetched() }.getOrDefault(emptyMap())
             val existing = sources.firstNotNullOfOrNull { source -> store.destination(url, source) }
             // A saved page keeps the name it was saved under: the sheet has no
             // title field for one, and a cross-source move would otherwise
@@ -416,9 +424,8 @@ class MiniBrowserViewModel(
             val start = existing
                 ?: store.defaultDestination()?.takeIf { it.source in sources }
                 ?: BookmarkDestination(sources.first())
-            val trees = runCatching { store.treesFetched() }.getOrDefault(emptyMap())
             BookmarkDraft(
-                title = existingTitle ?: PageTitle.headline(_state.value.currentTitle, url),
+                title = existingTitle ?: PageTitle.headline(pageTitle, url),
                 url = url,
                 destination = start,
                 existing = existing,
@@ -457,8 +464,18 @@ class MiniBrowserViewModel(
                     }
                 }
             } else {
-                withContext(bookmarkDispatcher) {
+                val result = withContext(bookmarkDispatcher) {
                     store.save(draft.url, draft.title.trim(), draft.destination)
+                }
+                if (result == BookmarkSaveResult.ALREADY_SAVED) {
+                    // The page was already in that source, somewhere this draft
+                    // did not know (a populated cache can miss it): put that
+                    // copy where the sheet says instead of reporting a place
+                    // the save never wrote. A missing copy or folder keeps the
+                    // sheet open with its error.
+                    withContext(bookmarkDispatcher) {
+                        store.confirmPlacement(draft.url, draft.title.trim(), draft.destination)
+                    }
                 }
             }
             saved = true

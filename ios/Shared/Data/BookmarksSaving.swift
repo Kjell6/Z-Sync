@@ -216,8 +216,13 @@ enum BookmarksSaving {
         if from.source == to.source {
             switch to.source {
             case .local:
-                guard let item = LocalBookmarksStore.shared.bookmark(forURL: trimmed) else { return }
-                try LocalBookmarksStore.shared.move(id: item.id, toParent: to.folderId)
+                // A page that is gone, or a folder deleted after the sheet
+                // opened, is a refused move: the caller must not report it as
+                // done.
+                guard let item = LocalBookmarksStore.shared.bookmark(forURL: trimmed) else {
+                    throw BookmarksSyncError.notFound
+                }
+                try LocalBookmarksStore.shared.move(id: item.id, toParent: to.folderId, validatingParent: true)
             case .zen:
                 var tree = try await zenTree()
                 var node = bookmarkNode(in: tree, url: trimmed)
@@ -231,7 +236,14 @@ enum BookmarksSaving {
                 }
                 guard let node else { throw BookmarksSyncError.notFound }
                 let parent = tree.location(of: node.id)?.parent
-                try await BookmarksSyncService.move(id: node.id, parentid: to.zenParentID, from: parent)
+                // The URL the record was matched by: a record another client
+                // repointed meanwhile is refused instead of moved.
+                try await BookmarksSyncService.move(
+                    id: node.id,
+                    parentid: to.zenParentID,
+                    from: parent,
+                    expectedBmkUri: node.url ?? trimmed
+                )
                 if !runsInShareExtension { await refreshZenCache(pending: nil) }
             }
             notifyChanged()
@@ -262,7 +274,13 @@ enum BookmarksSaving {
                 throw BookmarksSyncError.notFound
             }
             guard item.parentId != destination.folderId else { return }
-            try LocalBookmarksStore.shared.move(id: item.id, toParent: destination.folderId)
+            // Strict: a folder that disappeared after the sheet opened must keep
+            // the origin, not put the copy at the top level.
+            try LocalBookmarksStore.shared.move(
+                id: item.id,
+                toParent: destination.folderId,
+                validatingParent: true
+            )
             notifyChanged()
         case .zen:
             // The save reported the copy from a fresh read, so it may be newer
@@ -274,7 +292,15 @@ enum BookmarksSaving {
                 throw BookmarksSyncError.notFound
             }
             let parent = tree.location(of: node.id)?.parent
-            try await BookmarksSyncService.move(id: node.id, parentid: destination.zenParentID, from: parent)
+            // The planner rechecks the matched URL on its own read: a record
+            // another client repointed meanwhile throws `changed`, so the
+            // caller keeps the origin.
+            try await BookmarksSyncService.move(
+                id: node.id,
+                parentid: destination.zenParentID,
+                from: parent,
+                expectedBmkUri: node.url ?? url
+            )
             if !runsInShareExtension { await refreshZenCache(pending: nil) }
             notifyChanged()
         }

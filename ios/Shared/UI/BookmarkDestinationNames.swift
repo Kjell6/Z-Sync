@@ -23,12 +23,19 @@ enum BookmarkDestinationNames {
 
     /// Every folder of a source, outer folders first. Zen's Mobile Bookmarks
     /// is the source itself (its root destination), so its subfolders come
-    /// first at the top depth and the other roots follow.
+    /// first at the top depth and the other roots follow. The display-only
+    /// synthetic `unfiled` root (SPEC §7.6 tree rule 3) is never offered: no
+    /// kept record can be its destination, so the planner would refuse the
+    /// write. Its children are still walked: they are real records.
     static func folders(in tree: [BookmarkNode], source: BookmarksSource, excluding excluded: String? = nil) -> [FolderEntry] {
         var out: [FolderEntry] = []
         var visited = Set<String>()
         func walk(_ nodes: [BookmarkNode], depth: Int) {
             for node in nodes where node.kind == .folder && node.id != excluded && visited.insert(node.id).inserted {
+                if node.isSynthetic {
+                    walk(node.children, depth: depth)
+                    continue
+                }
                 out.append(FolderEntry(id: node.id, name: folderName(node), depth: depth))
                 walk(node.children, depth: depth + 1)
             }

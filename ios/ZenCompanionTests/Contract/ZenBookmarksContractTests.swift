@@ -75,6 +75,18 @@ final class ZenBookmarksContractTests: XCTestCase {
 
             let tree = ZenBookmarksTree.build(records)
             assertNodes(tree, top, path: "bookmarks-tree/\(name)")
+            // The synthetic marker is part of the tree model, not of the wire:
+            // `expect.synthetic` lists the top-level ids that carry it. A case
+            // published without it says nothing about the marker.
+            guard let listed = expect["synthetic"] as? [String] else { continue }
+            let synthetic = Set(listed)
+            for node in tree {
+                XCTAssertEqual(
+                    node.isSynthetic,
+                    synthetic.contains(node.id),
+                    "bookmarks-tree/\(name)[\(node.id)]: synthetic marker"
+                )
+            }
         }
     }
 
@@ -168,7 +180,8 @@ final class ZenBookmarksContractTests: XCTestCase {
                 id: action["id"] as? String ?? "",
                 parentid: action["parentid"] as? String ?? "",
                 placement: movePlacement(action["placement"]),
-                from: action["from"] as? String
+                from: action["from"] as? String,
+                expectedBmkUri: action["expectedBmkUri"] as? String
             )
         default:
             XCTFail("\(name): unknown action \(type)")
@@ -955,21 +968,37 @@ final class BookmarkCachePublicationTests: XCTestCase {
         let generation = AccountStore.currentGeneration
 
         final class Gate: @unchecked Sendable {
-            let release = DispatchSemaphore(value: 0)
-            var parked = false
+            private let lock = NSLock()
+            private let release = DispatchSemaphore(value: 0)
+            private var parked = false
+
+            /// Parks the first caller, and only the first, until `open()`.
+            func parkIfFirst() {
+                lock.lock()
+                let first = !parked
+                parked = first
+                lock.unlock()
+                if first { release.wait() }
+            }
+
+            /// Lock-protected: the hook writes it, the test task reads it.
+            var hasParked: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return parked
+            }
+
+            func open() { release.signal() }
         }
         let gate = Gate()
         BookmarksSyncService.beforePublishHook = {
             // Only the first publication parks: it is the older read.
-            if !gate.parked {
-                gate.parked = true
-                gate.release.wait()
-            }
+            gate.parkIfFirst()
         }
         let older = Task {
             try await BookmarksSyncService.fetchTree(client: olderClient, generation: generation)
         }
-        while !gate.parked {
+        while !gate.hasParked {
             try await Task.sleep(for: .milliseconds(10))
         }
 
@@ -991,9 +1020,8 @@ final class BookmarkCachePublicationTests: XCTestCase {
         _ = try await BookmarksSyncService.fetchTree(client: newerClient, generation: generation)
         XCTAssertEqual(BookmarksSyncService.cachedTree()?.first?.children.first?.title, "Two")
 
-        gate.release.signal()
+        gate.open()
         _ = try await older.value
-
         XCTAssertEqual(
             BookmarksSyncService.cachedTree()?.first?.children.first?.title,
             "Two",
@@ -1001,11 +1029,89 @@ final class BookmarkCachePublicationTests: XCTestCase {
         )
     }
 
-    /// A tree cached before the `isAppended` marker existed cannot tell an
-    /// appended orphan from a listed child, so the page could offer a drop the
-    /// planner refuses. The older schema is never read: the next fetch replaces
-    /// it.
-    func testACacheFromTheOlderSchemaIsNotRead() throws {
+    /// Publication is ordered by the collection version the read observed, not
+    /// by which request started first. A read that restarted its pagination
+    /// after a 412 keeps its read id but returns a newer state, so a read that
+    /// merely started later must not discard it. A genuinely older snapshot
+    /// that finishes late still loses (SPEC §7.6 "Local snapshot cache").
+    func testANewerCollectionVersionOutranksAnEarlierReadID() {
+        let generation = AccountStore.currentGeneration
+
+        BookmarksSyncService.publish(
+            cachedTree(title: "Second"), generation: generation, readID: 2, version: "100.00"
+        )
+        // The read that started first (id 1) restarted and now holds state 200.
+        BookmarksSyncService.publish(
+            cachedTree(title: "Restarted"), generation: generation, readID: 1, version: "200.00"
+        )
+        XCTAssertEqual(
+            BookmarksSyncService.cachedTree()?.first?.children.first?.title,
+            "Restarted",
+            "a newer observed version must publish despite its earlier read id"
+        )
+
+        BookmarksSyncService.publish(
+            cachedTree(title: "Stale"), generation: generation, readID: 3, version: "150.00"
+        )
+        XCTAssertEqual(
+            BookmarksSyncService.cachedTree()?.first?.children.first?.title,
+            "Restarted",
+            "a genuinely older snapshot must not replace a newer one"
+        )
+    }
+
+    /// An absent collection (HTTP 404) reports the timestamp sentinel "0". It
+    /// is no version: a later read that finds every bookmark deleted must still
+    /// replace a cache stored at a real version.
+    func testTheMissingTimestampSentinelDoesNotRankAsVersionZero() {
+        let generation = AccountStore.currentGeneration
+        BookmarksSyncService.publish(
+            cachedTree(title: "Before"), generation: generation, readID: 1, version: "100.00"
+        )
+        BookmarksSyncService.publish([], generation: generation, readID: 2, version: "0")
+        XCTAssertEqual(BookmarksSyncService.cachedTree(), [], "the empty collection must replace the cache")
+        XCTAssertNil(BookmarksSyncService.cacheVersion("0"))
+        XCTAssertNil(BookmarksSyncService.cacheVersion(nil))
+        XCTAssertEqual(BookmarksSyncService.cacheVersion("100.50"), 100.5)
+    }
+
+    /// The watermark advances only after the snapshot is really stored: a read
+    /// whose cache write fails must not block an older read that succeeds
+    /// afterwards, or a recovered disk leaves the cache stale or absent.
+    func testAFailedCacheWriteDoesNotBlockAnOlderRead() throws {
+        let generation = AccountStore.currentGeneration
+        // A cache path that cannot be replaced: a non-empty directory.
+        let blocked = cacheDirectory.appendingPathComponent("blocked.json")
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: blocked.appendingPathComponent("keep"))
+        BookmarksSyncService.cacheURLOverride = blocked
+
+        BookmarksSyncService.publish(
+            cachedTree(title: "Lost"), generation: generation, readID: 10, version: "100.00"
+        )
+        XCTAssertNil(BookmarksSyncService.cachedTree(), "a failed write stores nothing")
+
+        // The same publication path, now writable, from an older read.
+        BookmarksSyncService.cacheURLOverride = cacheDirectory.appendingPathComponent("cache.json")
+        BookmarksSyncService.publish(
+            cachedTree(title: "Recovered"), generation: generation, readID: 9, version: "100.00"
+        )
+
+        XCTAssertEqual(
+            BookmarksSyncService.cachedTree()?.first?.children.first?.title,
+            "Recovered",
+            "a failed write must not watermark an older read out"
+        )
+    }
+
+    /// A tree cached before the `isAppended`/`isSynthetic` markers existed is
+    /// migrated, not discarded (SPEC §8: each platform still migrates its own
+    /// old caches), so an upgrade keeps the snapshot the list and the demo
+    /// edits read. A migrated snapshot cannot say which `unfiled` children are
+    /// appended orphans, so they are all marked appended and the root synthetic
+    /// — it is never offered as a destination. The first fetch restores the
+    /// exact markers.
+    func testAnOlderCacheIsMigratedInsteadOfDiscarded() throws {
         let oldTree: [String: Any] = [
             "version": 1,
             "tree": [
@@ -1013,7 +1119,15 @@ final class BookmarkCachePublicationTests: XCTestCase {
                     "id": "unfiled",
                     "kind": "folder",
                     "title": "Other Bookmarks",
-                    "children": [],
+                    "children": [
+                        [
+                            "id": "b-listed",
+                            "kind": "bookmark",
+                            "title": "Listed",
+                            "url": "https://listed.example/",
+                            "children": [],
+                        ],
+                    ],
                     "isRoot": true,
                 ],
             ],
@@ -1025,7 +1139,59 @@ final class BookmarkCachePublicationTests: XCTestCase {
         )
         try data.write(to: BookmarksSyncService.cacheURL)
 
-        XCTAssertNil(BookmarksSyncService.cachedTree())
+        let tree = try XCTUnwrap(BookmarksSyncService.cachedTree(), "an old cache must still read")
+        XCTAssertEqual(tree.first?.id, "unfiled")
+        XCTAssertEqual(tree.first?.children.first?.title, "Listed", "the snapshot is kept, not discarded")
+        XCTAssertEqual(tree.first?.children.first?.isAppended, true, "a migrated child may be an orphan")
+        XCTAssertEqual(tree.first?.isSynthetic, true, "a migrated root is not a destination")
+    }
+
+    /// A version-2 cache has the appended markers but no synthetic one: the
+    /// markers survive and a root with an ordinary child stays writable.
+    func testACacheWithAppendedMarkersKeepsThemWhenMigrated() throws {
+        let oldTree: [String: Any] = [
+            "version": 2,
+            "tree": [
+                [
+                    "id": "unfiled",
+                    "kind": "folder",
+                    "title": "Other Bookmarks",
+                    "isRoot": true,
+                    "children": [
+                        [
+                            "id": "b-listed",
+                            "kind": "bookmark",
+                            "title": "Listed",
+                            "url": "https://listed.example/",
+                            "children": [],
+                            "isAppended": false,
+                        ],
+                        [
+                            "id": "b-orphan",
+                            "kind": "bookmark",
+                            "title": "Orphan",
+                            "url": "https://orphan.example/",
+                            "children": [],
+                            "isAppended": true,
+                        ],
+                    ],
+                ],
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: oldTree)
+        try FileManager.default.createDirectory(
+            at: BookmarksSyncService.cacheURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try data.write(to: BookmarksSyncService.cacheURL)
+
+        let tree = try XCTUnwrap(BookmarksSyncService.cachedTree())
+        XCTAssertEqual(tree.first?.children.map(\.isAppended), [false, true])
+        XCTAssertEqual(
+            tree.first?.isSynthetic,
+            false,
+            "a root that has an ordinary child exists in the collection"
+        )
     }
 
     /// A save's refresh that fails after a sign-out must not record the
@@ -1123,6 +1289,18 @@ final class BookmarkCachePublicationTests: XCTestCase {
         )]
     }
 
+    /// One mobile root whose only bookmark carries [title]: a tree a test can
+    /// tell apart from another publication's.
+    private func cachedTree(title: String) -> [BookmarkNode] {
+        [BookmarkNode(
+            id: "mobile",
+            kind: .folder,
+            title: "Mobile Bookmarks",
+            children: [BookmarkNode(id: "b-1", kind: .bookmark, title: title, url: "https://one.example/")],
+            isRoot: true
+        )]
+    }
+
     private func seedTree(on server: MutableSyncServer) throws {
         try server.seedRawCleartext(
             collection: "bookmarks",
@@ -1190,4 +1368,57 @@ private final class ZenBookmarkTestFileStore: AccountFileStore {
     func write(_ data: Data, to url: URL) throws { files[url] = data }
     func remove(_ url: URL) { files[url] = nil }
     func exists(_ url: URL) -> Bool { files[url] != nil }
+}
+
+/// Destination pickers never offer the display-only synthetic `unfiled` root
+/// (SPEC §7.6 tree rule 3): no kept record backs it, so the planner could only
+/// refuse the write. Its children are real records and stay offered.
+final class BookmarkDestinationFolderTests: XCTestCase {
+    func testASyntheticUnfiledRootIsNotADestination() {
+        let tree = [
+            BookmarkNode(id: "mobile", kind: .folder, title: "Mobile Bookmarks", isRoot: true),
+            BookmarkNode(
+                id: "menu",
+                kind: .folder,
+                title: "Menu",
+                children: [BookmarkNode(id: "f-work", kind: .folder, title: "Work")],
+                isRoot: true
+            ),
+            BookmarkNode(
+                id: "unfiled",
+                kind: .folder,
+                title: "Other Bookmarks",
+                children: [BookmarkNode(
+                    id: "f-orphan",
+                    kind: .folder,
+                    title: "Orphan Folder",
+                    isAppended: true
+                )],
+                isRoot: true,
+                isSynthetic: true
+            ),
+        ]
+
+        let ids = BookmarkDestinationNames.folders(in: tree, source: .zen).map(\.id)
+
+        XCTAssertEqual(ids, ["menu", "f-work", "f-orphan"])
+        XCTAssertFalse(ids.contains("unfiled"), "the synthetic root is never a destination")
+    }
+
+    func testAKeptUnfiledRootIsADestination() {
+        let tree = [
+            BookmarkNode(id: "mobile", kind: .folder, title: "Mobile Bookmarks", isRoot: true),
+            BookmarkNode(
+                id: "unfiled",
+                kind: .folder,
+                title: "Other Bookmarks",
+                children: [BookmarkNode(id: "b-1", kind: .bookmark, title: "One", url: "https://one.example/")],
+                isRoot: true
+            ),
+        ]
+
+        let ids = BookmarkDestinationNames.folders(in: tree, source: .zen).map(\.id)
+
+        XCTAssertEqual(ids, ["unfiled"])
+    }
 }

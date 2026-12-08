@@ -254,6 +254,10 @@ final class ShareModel {
     /// the page title resolved at save time instead.
     var bookmarkTitle = ""
     private var bookmarkTitleSeed = ""
+    /// True once the reader picks a bookmark place in this share: the
+    /// automatic destination resolved before or after a Zen read must never
+    /// replace that choice.
+    @ObservationIgnored private var hasChosenBookmarkDestination = false
     private(set) var bookmarkSources: [BookmarksSource] = []
     private(set) var bookmarkTrees: [BookmarksSource: [BookmarkNode]] = [:]
     /// The synced browser's normal-tabs capability. Normal is impossible
@@ -536,11 +540,24 @@ final class ShareModel {
                 // older refresh must not bring back a deleted folder.
                 guard generation == self.bookmarkPickingGeneration else { return }
                 self.bookmarkTrees[.zen] = fresh
-                // A selected Zen folder that the refresh no longer has needs
-                // a new choice; a still-valid one stays.
-                if let selected = self.bookmarkDestination, selected.source == .zen,
-                   !Self.isAvailable(selected, in: [.zen: fresh]) {
-                    self.bookmarkDestination = nil
+                if self.hasChosenBookmarkDestination {
+                    // A selected Zen folder that the refresh no longer has needs
+                    // a new choice; a still-valid one stays.
+                    if let selected = self.bookmarkDestination, selected.source == .zen,
+                       !Self.isAvailable(selected, in: [.zen: fresh]) {
+                        self.bookmarkDestination = nil
+                    }
+                } else if ![.bookmarkSaving, .saved, .failed].contains(self.phase) {
+                    // The remembered place may only be known now (a Zen folder
+                    // with no cache before the read): resolve the automatic
+                    // destination again, never a place picked meanwhile, and
+                    // never once Save started (the place shown is the one
+                    // written). The default comes from the cache, whose write
+                    // may have failed: it must exist in the fresh tree too.
+                    let resolved = self.session.defaultBookmarkDestination() ?? self.bookmarkDestination
+                    self.bookmarkDestination = resolved.flatMap {
+                        $0.source != .zen || Self.isAvailable($0, in: [.zen: fresh]) ? $0 : nil
+                    }
                 }
             }
         }
@@ -587,6 +604,7 @@ final class ShareModel {
 
     func selectBookmarkDestination(_ destination: BookmarkDestination) {
         guard phase != .bookmarkSaving else { return }
+        hasChosenBookmarkDestination = true
         bookmarkDestination = destination
     }
 

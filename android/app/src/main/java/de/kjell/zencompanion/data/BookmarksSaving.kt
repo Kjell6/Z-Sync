@@ -203,8 +203,11 @@ object BookmarksSaving {
                 when (to.source) {
                     BookmarksSource.LOCAL -> {
                         LocalBookmarks.start(context)
-                        val item = LocalBookmarks.bookmarkForUrl(key) ?: return@withContext
-                        LocalBookmarks.move(item.id, to.folderId)
+                        // A page that is gone, or a folder deleted after the
+                        // sheet opened, is a refused move: the caller must not
+                        // report it as done.
+                        val item = LocalBookmarks.bookmarkForUrl(key) ?: throw SyncError.TargetMissing
+                        if (!LocalBookmarks.move(item.id, to.folderId)) throw SyncError.TargetMissing
                     }
                     BookmarksSource.ZEN -> {
                         val tree = BookmarksSyncService.cachedTree(context)
@@ -215,6 +218,9 @@ object BookmarksSaving {
                             node.id,
                             to.zenParentId,
                             from = zenParentOf(tree, node.id),
+                            // The planner rechecks the matched URL on its own read, so a
+                            // record another client repointed is refused, not moved.
+                            expectedBmkUri = node.url ?: key,
                         )
                     }
                 }
@@ -265,6 +271,9 @@ object BookmarksSaving {
                         node.id,
                         to.zenParentId,
                         from = zenParentOf(tree, node.id),
+                        // The planner rechecks the matched URL on its own read, so a
+                        // record another client repointed is refused, not moved.
+                        expectedBmkUri = node.url ?: key,
                     )
                     true
                 }

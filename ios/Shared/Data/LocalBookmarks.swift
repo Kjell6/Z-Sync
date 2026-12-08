@@ -173,12 +173,14 @@ final class LocalBookmarksStore {
     /// Moves an entry into `parentId` at `index`: its position among that
     /// folder's entries once it is out of them (nil, or past the end, is the
     /// end). A folder cannot go into itself or one of its own descendants. An
-    /// unknown target means the top level.
-    func move(id: String, toParent parentId: String?, index: Int? = nil) throws {
+    /// unknown target means the top level, unless `validatingParent` is set: a
+    /// caller that promised a folder then gets `notFound` instead of a move
+    /// into the top level.
+    func move(id: String, toParent parentId: String?, index: Int? = nil, validatingParent: Bool = false) throws {
         try coordinateWrite { fileURL in
             var items = load(from: fileURL)
             guard let current = items.firstIndex(where: { $0.id == id }) else { return }
-            let target = resolvedParent(parentId, in: items)
+            let target = try validatedParent(parentId, in: items, validating: validatingParent)
             if let target {
                 guard target != id else { return }
                 guard !Self.descendantIDs(of: id, in: items).contains(target) else { return }
@@ -316,6 +318,19 @@ final class LocalBookmarksStore {
             return nil
         }
         return parentId
+    }
+
+    /// `resolvedParent`, but a caller that was promised a folder gets an error
+    /// instead of a silent move into the top level.
+    private func validatedParent(
+        _ parentId: String?,
+        in items: [BookmarkItem],
+        validating: Bool
+    ) throws -> String? {
+        guard let parentId else { return nil }
+        if items.contains(where: { $0.id == parentId && $0.kind == .folder }) { return parentId }
+        if validating { throw BookmarksSyncError.notFound }
+        return nil
     }
 
     private static func descendantIDs(of id: String, in items: [BookmarkItem]) -> Set<String> {

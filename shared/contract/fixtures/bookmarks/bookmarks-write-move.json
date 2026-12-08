@@ -3775,6 +3775,430 @@
         ],
         "outcome": "moved"
       }
+    },
+    {
+      "id": "url-matches",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-work"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-work",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Work",
+            "children": [
+              "b-a",
+              "f-sub"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "f-sub",
+            "type": "folder",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "Sub",
+            "children": [],
+            "dateAdded": 25
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-m1",
+              "b-m2",
+              "b-m3"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-m1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M1",
+            "bmkUri": "https://m1.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-m2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M2",
+            "bmkUri": "https://m2.example/",
+            "dateAdded": 41,
+            "tags": []
+          },
+          {
+            "id": "b-m3",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M3",
+            "bmkUri": "https://m3.example/",
+            "dateAdded": 42,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "move",
+          "id": "b-m2",
+          "parentid": "f-work",
+          "placement": {
+            "end": true
+          },
+          "from": "mobile",
+          "expectedBmkUri": "https://m2.example/"
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "b-m2",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "M2",
+            "bmkUri": "https://m2.example/",
+            "dateAdded": 41,
+            "tags": []
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-m1",
+              "b-m3"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "f-work",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Work",
+            "children": [
+              "b-a",
+              "f-sub",
+              "b-m2"
+            ],
+            "dateAdded": 15
+          }
+        ],
+        "outcome": "moved"
+      }
+    },
+    {
+      "id": "url-changed",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [
+              "f-work"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "f-work",
+            "type": "folder",
+            "parentid": "menu",
+            "parentName": "menu",
+            "title": "Work",
+            "children": [
+              "b-a",
+              "f-sub"
+            ],
+            "dateAdded": 15
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 20,
+            "tags": []
+          },
+          {
+            "id": "f-sub",
+            "type": "folder",
+            "parentid": "f-work",
+            "parentName": "Work",
+            "title": "Sub",
+            "children": [],
+            "dateAdded": 25
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": [
+              "b-m1",
+              "b-m2",
+              "b-m3"
+            ],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-m1",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M1",
+            "bmkUri": "https://m1.example/",
+            "dateAdded": 40,
+            "tags": []
+          },
+          {
+            "id": "b-m2",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M2",
+            "bmkUri": "https://m2.example/",
+            "dateAdded": 41,
+            "tags": []
+          },
+          {
+            "id": "b-m3",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "M3",
+            "bmkUri": "https://m3.example/",
+            "dateAdded": 42,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "move",
+          "id": "b-m2",
+          "parentid": "f-work",
+          "placement": {
+            "end": true
+          },
+          "from": "mobile",
+          "expectedBmkUri": "https://before-repoint.example/"
+        }
+      },
+      "expect": {
+        "post": null,
+        "outcome": "changed"
+      }
+    },
+    {
+      "id": "self-listed-in-destination",
+      "purpose": "A self-listed folder whose parentid already names the destination is still rewritten: its one record removes the self-edge, and the destination follows to pin the reorder. 'Sent alone' is the target record, not the POST.",
+      "input": {
+        "collection": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "root",
+            "children": ["toolbar", "menu", "mobile"],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "toolbar",
+            "children": [],
+            "dateAdded": 5
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "menu",
+            "children": [],
+            "dateAdded": 10
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": ["b-m"],
+            "dateAdded": 30
+          },
+          {
+            "id": "b-m",
+            "type": "bookmark",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "On Mobile",
+            "bmkUri": "https://on-mobile.example/",
+            "dateAdded": 31,
+            "tags": []
+          },
+          {
+            "id": "f-self",
+            "type": "folder",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Self",
+            "children": ["f-self", "b-a"],
+            "dateAdded": 40
+          },
+          {
+            "id": "b-a",
+            "type": "bookmark",
+            "parentid": "f-self",
+            "parentName": "Self",
+            "title": "A",
+            "bmkUri": "https://a.example/",
+            "dateAdded": 41,
+            "tags": []
+          }
+        ],
+        "metaGlobal": {
+          "storageVersion": 5,
+          "engines": {
+            "spaces": {
+              "version": 3
+            },
+            "bookmarks": {
+              "version": 2
+            }
+          }
+        },
+        "action": {
+          "type": "move",
+          "id": "f-self",
+          "parentid": "mobile",
+          "placement": {
+            "end": true
+          },
+          "from": "mobile"
+        }
+      },
+      "expect": {
+        "post": [
+          {
+            "id": "f-self",
+            "type": "folder",
+            "parentid": "mobile",
+            "parentName": "mobile",
+            "title": "Self",
+            "children": ["b-a"],
+            "dateAdded": 40
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "mobile",
+            "children": ["b-m", "f-self"],
+            "dateAdded": 30
+          }
+        ],
+        "outcome": "moved"
+      }
     }
   ]
 }

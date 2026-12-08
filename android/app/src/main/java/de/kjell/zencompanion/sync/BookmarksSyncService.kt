@@ -98,7 +98,9 @@ object BookmarksSyncService {
             val tree = ZenBookmarksTree.build(cleartexts)
             if (context != null) {
                 beforeCachePublish?.invoke()
-                cache(context, tree, generation, account, readId)
+                // The version the read observed decides which overlapping read
+                // owns the cache (see `supersedesCache`).
+                cache(context, tree, generation, account, readId, cacheVersion(read.lastModified))
                 afterCachePublish?.invoke()
             }
             tree
@@ -160,6 +162,7 @@ object BookmarksSyncService {
         parentId: String,
         placement: BookmarkMovePlacement = BookmarkMovePlacement.End,
         from: String? = null,
+        expectedBmkUri: String? = null,
     ) {
         if (AccountStore.isDemo(context)) {
             val siblings = demoDestinationChildren(id, parentId)
@@ -169,7 +172,7 @@ object BookmarksSyncService {
             return
         }
         AccountStore.withRenewingClient(context) { client, renew ->
-            move(client, id, parentId, placement, from, renew)
+            move(client, id, parentId, placement, from, renew, expectedBmkUri)
         }
     }
 
@@ -194,11 +197,16 @@ object BookmarksSyncService {
         placement: BookmarkMovePlacement = BookmarkMovePlacement.End,
         from: String? = null,
         renew: (suspend () -> SyncClient)? = null,
+        expectedBmkUri: String? = null,
     ) {
         write(
             session = EditSession(client, renew),
             detail = "move bookmark '$id'",
-            plan = { records, meta, _ -> ZenBookmarksWriter.planMove(records, meta, id, parentId, placement, from) },
+            // A record repointed to another URL plans `Changed`, which throws
+            // before the caller can drop the other source's copy.
+            plan = { records, meta, _ ->
+                ZenBookmarksWriter.planMove(records, meta, id, parentId, placement, from, expectedBmkUri)
+            },
             onSaved = { Unit },
             onAlreadySaved = { Unit },
         )
@@ -443,8 +451,42 @@ object BookmarksSyncService {
     /** The [readSequence] value of the newest tree in the cache. */
     private val cachedReadId = java.util.concurrent.atomic.AtomicLong(0)
 
+    /** The collection version (`X-Last-Modified`) of the newest tree in the cache, when known. Guarded by [cacheLock]. */
+    private var cachedVersion: Double? = null
+
     /** Serializes cache clearing with cache publication. */
     private val cacheLock = Any()
+
+    /**
+     * True when a read that observed [version] supersedes the cached tree.
+     *
+     * The observed collection version decides first: a read that restarted its
+     * pagination after a 412 keeps its original read id while holding a newer
+     * state, so ordering by request-start alone would discard it. A genuinely
+     * older snapshot that finishes late loses on its version. [readId] only
+     * breaks ties — the same version, or a publisher that knows no version.
+     */
+    /**
+     * The collection version a read observed, for cache ordering only. The
+     * missing-timestamp sentinel `"0"` (an absent collection, HTTP 404) is no
+     * version: ordering it as 0 would keep a tree whose bookmarks were all
+     * deleted. Conditional writes keep sending the raw sentinel.
+     */
+    internal fun cacheVersion(lastModified: String?): Double? =
+        lastModified?.toDoubleOrNull()?.takeIf { it > 0 }
+
+    internal fun supersedesCache(
+        version: Double?,
+        readId: Long,
+        cachedVersion: Double?,
+        cachedReadId: Long,
+    ): Boolean {
+        if (version != null && cachedVersion != null) {
+            if (version < cachedVersion) return false
+            if (version > cachedVersion) return true
+        }
+        return readId > cachedReadId
+    }
 
     /** The signed-in account the cached tree belongs to, or null when signed out. */
     private fun accountUid(context: Context): String? =
@@ -455,6 +497,11 @@ object BookmarksSyncService {
         synchronized(cacheLock) {
             cacheGeneration.incrementAndGet()
             runCatching { cacheFile(context).delete() }
+            // The ordering state goes with the tree: the next account's
+            // collection versions are its own, so a stale watermark must not
+            // reject them.
+            cachedReadId.set(0)
+            cachedVersion = null
         }
     }
 
@@ -465,9 +512,12 @@ object BookmarksSyncService {
      * inside the lock a sign-out clears the cache under. A fetch that resumes
      * after sign-out therefore leaves no file for the next account.
      *
-     * [readId] orders overlapping reads: a read that started before the tree
-     * already stored holds older data, so it is dropped instead of replacing
-     * it.
+     * [readId] and [version] order overlapping reads: a read that observed an
+     * older collection version holds older data and is dropped, while a read
+     * that restarted after a 412 publishes its newer state even though it kept
+     * its original read id (see [supersedesCache]). The watermark advances only
+     * after the file replacement succeeded, so a failed write cannot make a
+     * later read look superseded.
      */
     private fun cache(
         context: Context,
@@ -475,11 +525,12 @@ object BookmarksSyncService {
         generation: Long,
         account: String?,
         readId: Long,
+        version: Double?,
     ) {
         synchronized(cacheLock) {
             if (generation != cacheGeneration.get()) return
-            if (readId < cachedReadId.get()) return
-            runCatching {
+            if (!supersedesCache(version, readId, cachedVersion, cachedReadId.get())) return
+            val written = runCatching {
                 val directory = context.filesDir
                 directory.mkdirs()
                 // A temp file per write: two overlapping refreshes must never share
@@ -488,11 +539,13 @@ object BookmarksSyncService {
                 try {
                     temp.writeText(ZenBookmarksCache.encode(tree, account))
                     temp.moveOver(cacheFile(context))
-                    cachedReadId.set(readId)
                 } finally {
                     temp.delete()
                 }
-            }
+            }.getOrDefault(false)
+            if (!written) return
+            cachedReadId.set(readId)
+            cachedVersion = version
         }
     }
 }

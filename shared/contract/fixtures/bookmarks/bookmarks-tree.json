@@ -539,6 +539,117 @@
       }
     },
     {
+      "id": "orphan-synthetic-unfiled-marked",
+      "input": {
+        "records": [
+          {
+            "id": "places",
+            "type": "folder",
+            "title": "server root title",
+            "children": [
+              "toolbar",
+              "menu",
+              "mobile"
+            ],
+            "dateAdded": 0
+          },
+          {
+            "id": "toolbar",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Toolbar",
+            "children": [
+              "bm-1"
+            ],
+            "dateAdded": 10
+          },
+          {
+            "id": "bm-1",
+            "type": "bookmark",
+            "parentid": "toolbar",
+            "parentName": "toolbar",
+            "title": "Toolbar Bookmark",
+            "bmkUri": "https://tb.example/",
+            "dateAdded": 100
+          },
+          {
+            "id": "menu",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Menu",
+            "children": [],
+            "dateAdded": 20
+          },
+          {
+            "id": "mobile",
+            "type": "folder",
+            "parentid": "places",
+            "parentName": "",
+            "title": "Server Mobile",
+            "children": [],
+            "dateAdded": 30
+          },
+          {
+            "id": "orphan-folder",
+            "type": "folder",
+            "parentid": "gone-folder",
+            "parentName": "gone-folder",
+            "title": "Orphan Folder",
+            "children": [],
+            "dateAdded": 400
+          },
+          {
+            "id": "orphan-bm",
+            "type": "bookmark",
+            "parentid": "gone-folder",
+            "parentName": "gone-folder",
+            "title": "Orphan Bookmark",
+            "bmkUri": "https://orphan.example/",
+            "dateAdded": 500
+          }
+        ]
+      },
+      "expect": {
+        "top": [
+          {
+            "id": "toolbar",
+            "title": "Bookmarks Toolbar",
+            "kind": "folder",
+            "children": [
+              {
+                "id": "bm-1",
+                "title": "Toolbar Bookmark",
+                "kind": "bookmark",
+                "children": []
+              }
+            ]
+          },
+          {
+            "id": "unfiled",
+            "title": "Other Bookmarks",
+            "kind": "folder",
+            "children": [
+              {
+                "id": "orphan-folder",
+                "title": "Orphan Folder",
+                "kind": "folder",
+                "children": []
+              },
+              {
+                "id": "orphan-bm",
+                "title": "Orphan Bookmark",
+                "kind": "bookmark",
+                "children": []
+              }
+            ]
+          }
+        ],
+        "synthetic": ["unfiled"]
+      }
+    },
+    {
       "id": "date-added-ordering",
       "input": {
         "records": [

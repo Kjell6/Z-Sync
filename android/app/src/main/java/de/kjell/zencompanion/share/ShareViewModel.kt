@@ -70,6 +70,9 @@ interface ShareRepository {
     /** A bookmark write's failure, as the sheet shows it. */
     fun bookmarkErrorText(error: Exception): String =
         if (error is BookmarksReadOnlyException) ZEN_BOOKMARKS_READ_ONLY_MESSAGE else errorText(error)
+    /** The last share was saved as a bookmark: the next one opens there. */
+    fun lastShareWasBookmark(): Boolean = false
+    fun setLastShareWasBookmark(value: Boolean) {}
 }
 
 internal class AndroidShareRepository(context: Context) : ShareRepository {
@@ -111,6 +114,9 @@ internal class AndroidShareRepository(context: Context) : ShareRepository {
         } else {
             errorText(error)
         }
+    override fun lastShareWasBookmark(): Boolean = BrowserSettings.getShareLastWasBookmark(appContext)
+    override fun setLastShareWasBookmark(value: Boolean) =
+        BrowserSettings.setShareLastWasBookmark(appContext, value)
 }
 
 /**
@@ -156,15 +162,13 @@ class ShareViewModel(
         val bookmarkSources: List<BookmarksSource> = emptyList(),
         /** Where "Save Bookmark" writes. */
         val bookmarkDestination: BookmarkDestination? = null,
-        /** Folder trees for the destination menu. */
+        /** Each source's folders, for the save sheet's places. */
         val bookmarkTrees: Map<BookmarksSource, List<BookmarkNode>> = emptyMap(),
+        /** The bookmark form's title field; seeded from the page's name. */
+        val bookmarkTitle: String = "",
     ) {
         /** Whether "Add to Bookmarks" is offered at all. */
         val canBookmark: Boolean get() = bookmarkSources.isNotEmpty()
-
-        /** Bookmark mode's second button: back to the pin form when there is one, else close. */
-        val bookmarkModeCanGoBack: Boolean
-            get() = spaces.isNotEmpty() && phase != SharePhase.signedOut && phase != SharePhase.failed
 
         /** Normal saves always target the space root, so folders are hidden. */
         val hideFolders: Boolean get() = saveKind == SaveKind.NORMAL
@@ -172,6 +176,19 @@ class ShareViewModel(
         /** Whether the sheet may offer the per-share normal option. */
         val allowsNormalTabs: Boolean
             get() = normalTabsCapability == ZenSpaces.NormalTabsCapability.ENABLED
+
+        /** The bookmark form's Save is ready. */
+        val canSaveBookmark: Boolean
+            get() = url != null &&
+                bookmarkDestination != null &&
+                phase != SharePhase.bookmarkSaving &&
+                phase != SharePhase.saved
+
+        /**
+         * Back from the bookmark form leads to the space picker only when
+         * there is one: spaces exist only while signed in.
+         */
+        val canReturnToPin: Boolean get() = spaces.isNotEmpty()
     }
 
     /** One cached read for both initial fields, so they cannot disagree. */
@@ -201,10 +218,13 @@ class ShareViewModel(
     private var resolveJob: Job? = null
     /** True once the user picks a kind for this share; never persisted. */
     private var hasChosenSaveKind = false
+    /** The title the bookmark form's field started from; edited means saved as typed. */
+    private var bookmarkTitleSeed = ""
 
     init {
         viewModelScope.launch { bootstrap() }
         ensureTitleResolution()
+        restoreLastMode()
     }
 
     /**
@@ -223,7 +243,15 @@ class ShareViewModel(
                 if (currentUrl != null && PageTitle.usable(current.pageTitle, currentUrl) != null) {
                     current
                 } else {
-                    current.copy(pageTitle = resolved)
+                    val next = current.copy(pageTitle = resolved)
+                    // Opened on the bookmarks before the title came in: the
+                    // untouched field follows it; an edited one keeps the edit.
+                    if (next.bookmarkMode && bookmarkTitleSeed == next.bookmarkTitle) {
+                        bookmarkTitleSeed = headlineTitle(next.pageTitle, currentUrl)
+                        next.copy(bookmarkTitle = bookmarkTitleSeed)
+                    } else {
+                        next
+                    }
                 }
             }
         }
@@ -284,13 +312,22 @@ class ShareViewModel(
 
     /**
      * The sheet's "Add to Bookmarks": switches the sheet into its bookmark
-     * form (favicon, title, destination pill, "Save Bookmark"). Works signed
-     * out too, as long as a bookmark source is on.
+     * form (page header with an editable title, the source's places, "Save
+     * Bookmark"). Works signed out too, as long as a source is on.
      */
     fun enterBookmarkMode() {
         val sources = repository.bookmarkSources()
         if (sources.isEmpty()) return
-        _state.update { it.copy(bookmarkMode = true, bookmarkSources = sources) }
+        val title = headlineTitle(_state.value.pageTitle, _state.value.url)
+        bookmarkTitleSeed = title
+        _state.update {
+            it.copy(
+                bookmarkMode = true,
+                bookmarkSources = sources,
+                bookmarkTitle = title,
+                errorText = null,
+            )
+        }
         viewModelScope.launch {
             val trees = repository.bookmarkTrees(sources)
             val destination = _state.value.bookmarkDestination
@@ -298,6 +335,21 @@ class ShareViewModel(
                 ?: repository.defaultBookmarkDestination()
             _state.update { it.copy(bookmarkTrees = trees, bookmarkDestination = destination) }
         }
+    }
+
+    /**
+     * The last share went to the bookmarks: this one opens there too, once
+     * the link is known. Pinning stays one tap away in the corner menu.
+     */
+    private fun restoreLastMode() {
+        if (_state.value.bookmarkMode || _state.value.url == null) return
+        if (!repository.lastShareWasBookmark()) return
+        enterBookmarkMode()
+    }
+
+    /** The bookmark form's title field. */
+    fun updateBookmarkTitle(title: String) {
+        _state.update { it.copy(bookmarkTitle = title) }
     }
 
     fun selectBookmarkDestination(destination: BookmarkDestination) {
@@ -310,7 +362,10 @@ class ShareViewModel(
         _state.update { it.copy(bookmarkMode = false) }
     }
 
-    /** "Save Bookmark": writes to the chosen destination, then closes on the confirmation. */
+    /**
+     * "Save Bookmark": writes to the chosen destination under the form's
+     * (possibly edited) title, then closes on the confirmation.
+     */
     fun saveBookmark() {
         viewModelScope.launch { performBookmarkSave() }
     }
@@ -460,6 +515,7 @@ class ShareViewModel(
                 )
             }
             repository.setLastSpaceId(targetSpace.id)
+            repository.setLastShareWasBookmark(false)
             _state.update {
                 it.copy(
                     phase = SharePhase.saved,
@@ -503,14 +559,22 @@ class ShareViewModel(
                 bookmarkAlreadySaved = false,
             )
         }
-        ensureTitleResolution()
-        resolveJob?.join()
-        val title = headlineTitle(_state.value.pageTitle, currentUrl)
+        // The field's own title wins once it was edited; left as it started,
+        // the page title resolved at save time is the name.
+        val edited = current.bookmarkTitle.trim()
+        val title = if (current.bookmarkTitle != bookmarkTitleSeed && edited.isNotEmpty()) {
+            edited
+        } else {
+            ensureTitleResolution()
+            resolveJob?.join()
+            headlineTitle(_state.value.pageTitle, currentUrl)
+        }
         try {
             // Leaving the sheet mid-write must not abort it halfway.
             val result = withContext(NonCancellable) {
                 repository.saveBookmark(currentUrl, title, destination)
             }
+            repository.setLastShareWasBookmark(true)
             _state.update {
                 it.copy(
                     phase = SharePhase.saved,
@@ -529,7 +593,6 @@ class ShareViewModel(
                 it.copy(
                     errorText = repository.bookmarkErrorText(e),
                     phase = SharePhase.failed,
-                    bookmarkMode = false,
                 )
             }
         }

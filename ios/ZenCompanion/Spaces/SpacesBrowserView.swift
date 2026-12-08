@@ -520,7 +520,9 @@ struct SpacesBrowserView: View {
                 // banner is a strip of its own and may touch it.
                 .padding(.top, verticalSizeClass == .compact && !isDemo ? 8 : 0)
                 .padding(.bottom, BottomDock.padding)
-                .ignoresSafeArea(.container, edges: .bottom)
+                // The keyboard too: a field in an alert (New Folder, Rename)
+                // must not lift the switcher off the bottom.
+                .ignoresSafeArea([.container, .keyboard], edges: .bottom)
                 // The browser card covers the leading strip.
                 .padding(.leading, inset)
 

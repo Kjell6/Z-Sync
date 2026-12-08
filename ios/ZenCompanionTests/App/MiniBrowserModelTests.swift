@@ -1396,9 +1396,9 @@ final class MiniBrowserModelTests: XCTestCase {
 
     // MARK: - Bookmarks
 
-    /// The Save tile's state: off for a blank page, on after a save, and back
-    /// off once the bookmark is removed again.
-    func testSaveTileTogglesTheBookmarkInTheActiveSource() async {
+    /// The sheet starts from the page's title and the last place a bookmark
+    /// went; its ✓ saves there and marks the page as saved.
+    func testTheSheetSavesTheBookmarkWhereTheLastOneWent() async {
         let bookmarks = FakeBookmarks()
         let (model, _) = makeModel(
             initialURL: URL(string: "https://example.com/page")!,
@@ -1409,37 +1409,19 @@ final class MiniBrowserModelTests: XCTestCase {
         XCTAssertTrue(model.offersBookmarks)
         XCTAssertFalse(model.isBookmarked)
 
-        model.toggleBookmark()
-        await waitUntil("the bookmark save") { !model.bookmarkBusy }
+        let draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        XCTAssertNil(draft.existing)
+        XCTAssertEqual(draft.url, "https://example.com/page")
+        XCTAssertEqual(draft.destination, ZenCompanion.BookmarkDestination(source: .local))
+
+        let error = await model.commitBookmark(draft)
+        XCTAssertNil(error)
         XCTAssertTrue(model.isBookmarked)
         XCTAssertEqual(bookmarks.saved, ["https://example.com/page"])
-        XCTAssertTrue(model.showBookmarkBanner, "the saved-to row shows where it went")
-        XCTAssertEqual(model.bookmarkDestination, ZenCompanion.BookmarkDestination(source: .local))
-
-        model.toggleBookmark()
-        await waitUntil("the bookmark removal") { !model.bookmarkBusy }
-        XCTAssertFalse(model.isBookmarked)
-        XCTAssertFalse(model.showBookmarkBanner)
-        XCTAssertEqual(bookmarks.removed, ["https://example.com/page"])
-        XCTAssertEqual(model.pinNotice, String(localized: "bookmark.removed"))
+        XCTAssertTrue(bookmarks.removed.isEmpty, "Save never removes")
     }
 
-    func testAnAlreadySavedPageSaysSo() async {
-        let bookmarks = FakeBookmarks()
-        bookmarks.saveResult = .alreadySaved
-        let (model, _) = makeModel(
-            initialURL: URL(string: "https://example.com/page")!,
-            bookmarks: bookmarks
-        )
-
-        model.addBookmark()
-        await waitUntil("the bookmark save") { !model.bookmarkBusy }
-
-        XCTAssertTrue(model.isBookmarked)
-        XCTAssertTrue(model.bookmarkBannerAlreadySaved)
-    }
-
-    func testABookmarkFailureShowsTheErrorAndLeavesTheTileOff() async {
+    func testABookmarkFailureReturnsTheErrorAndLeavesThePageUnsaved() async {
         let bookmarks = FakeBookmarks()
         bookmarks.failSave = true
         let (model, _) = makeModel(
@@ -1447,33 +1429,51 @@ final class MiniBrowserModelTests: XCTestCase {
             bookmarks: bookmarks
         )
 
-        model.addBookmark()
-        await waitUntil("the failed bookmark save") { !model.bookmarkBusy }
+        let draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        let error = await model.commitBookmark(draft)
 
+        XCTAssertEqual(error, String(localized: "bookmark.zen_read_only"))
         XCTAssertFalse(model.isBookmarked)
-        XCTAssertFalse(model.showBookmarkBanner)
-        XCTAssertEqual(model.pinNotice, String(localized: "bookmark.zen_read_only"))
+        XCTAssertFalse(model.bookmarkBusy)
     }
 
-    func testPickingAnotherDestinationMovesTheBookmark() async {
+    /// A saved page opens the sheet at its place; picking another one moves
+    /// the bookmark there instead of saving it twice.
+    func testPickingAnotherPlaceForASavedPageMovesIt() async {
         let bookmarks = FakeBookmarks()
         bookmarks.sources = [.local, .zen]
         let (model, _) = makeModel(
             initialURL: URL(string: "https://example.com/page")!,
             bookmarks: bookmarks
         )
-        model.addBookmark()
-        await waitUntil("the bookmark save") { !model.bookmarkBusy }
+        let first = try! XCTUnwrap(model.makeBookmarkDraft())
+        _ = await model.commitBookmark(first)
 
-        model.selectBookmarkDestination(ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
-        await waitUntil("the move") { !model.bookmarkBusy }
+        var draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        XCTAssertEqual(draft.existing, ZenCompanion.BookmarkDestination(source: .local))
+        draft.destination = ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work")
+        let error = await model.commitBookmark(draft)
 
+        XCTAssertNil(error)
+        XCTAssertEqual(bookmarks.saved.count, 1)
         XCTAssertEqual(bookmarks.moves.count, 1)
         XCTAssertEqual(bookmarks.moves.first?.to, ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
         XCTAssertEqual(model.bookmarkDestination, ZenCompanion.BookmarkDestination(source: .zen, folderId: "f-work"))
     }
 
-    func testNoSourceOnMeansNoBookmarkSave() {
+    func testAnEditedTitleIsWhatGetsSaved() async {
+        let bookmarks = FakeBookmarks()
+        let (model, _) = makeModel(
+            initialURL: URL(string: "https://example.com/page")!,
+            bookmarks: bookmarks
+        )
+        var draft = try! XCTUnwrap(model.makeBookmarkDraft())
+        draft.title = "  My page  "
+        _ = await model.commitBookmark(draft)
+        XCTAssertEqual(bookmarks.savedTitles, ["My page"])
+    }
+
+    func testNoSourceOnMeansNoBookmarkSheet() {
         let bookmarks = FakeBookmarks()
         bookmarks.sources = []
         let (model, _) = makeModel(
@@ -1483,8 +1483,7 @@ final class MiniBrowserModelTests: XCTestCase {
         model.refreshBookmarkState()
 
         XCTAssertFalse(model.offersBookmarks)
-        model.addBookmark()
-        XCTAssertFalse(model.bookmarkBusy)
+        XCTAssertNil(model.makeBookmarkDraft())
         XCTAssertTrue(bookmarks.saved.isEmpty)
     }
 
@@ -1508,6 +1507,7 @@ private final class FakeBookmarks: ZenCompanion.BrowserBookmarksProviding {
     var failRemove = false
     private var places: [String: ZenCompanion.BookmarkDestination] = [:]
     private(set) var saved: [String] = []
+    private(set) var savedTitles: [String] = []
     private(set) var removed: [String] = []
     private(set) var moves: [(from: ZenCompanion.BookmarkDestination, to: ZenCompanion.BookmarkDestination)] = []
 
@@ -1523,6 +1523,7 @@ private final class FakeBookmarks: ZenCompanion.BrowserBookmarksProviding {
     func save(url: String, title: String, to destination: ZenCompanion.BookmarkDestination) async throws -> ZenCompanion.BookmarkSaveResult {
         if failSave { throw ZenCompanion.BookmarksSyncError.readOnly }
         saved.append(url)
+        savedTitles.append(title)
         places[url] = destination
         return saveResult
     }

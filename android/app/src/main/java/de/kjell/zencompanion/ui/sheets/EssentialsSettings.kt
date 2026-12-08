@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +65,8 @@ internal fun SettingsEssentialsBody(
     signedIn: Boolean,
 ) {
     val context = LocalContext.current
-    remember { SearchEssentialsStore.load(context) }
+    // Read the stored set once when the page opens.
+    LaunchedEffect(Unit) { SearchEssentialsStore.load(context) }
     val state by SearchEssentialsStore.state.collectAsState()
     val source = state.source(signedIn)
     val containers = remember(snapshot) { SearchEssentialsStore.containers(snapshot) }

@@ -584,6 +584,60 @@ final class ShareModelTests: XCTestCase {
         XCTAssertTrue(model.didFinish)
     }
 
+    /// A bookmark save is remembered: the next share opens on the bookmarks.
+    func testTheNextShareOpensWhereTheLastOneWent() async {
+        let space = space("s1")
+        let session = FakeShareSession(signedIn: true, cached: snapshot([space]), fresh: snapshot([space]))
+        let first = makeModel(session: session, url: URL(string: "https://example.com/a"))
+        await first.bootstrap()
+        first.restoreLastMode()
+        XCTAssertFalse(first.isPickingBookmark, "a first share opens on Pin")
+
+        first.startBookmark()
+        await first.saveBookmark()
+        XCTAssertTrue(session.lastWasBookmark)
+
+        let second = makeModel(session: session, url: URL(string: "https://example.com/b"))
+        await second.bootstrap()
+        second.restoreLastMode()
+        XCTAssertTrue(second.isPickingBookmark)
+    }
+
+    /// Opened on the bookmarks before the page title came in, the untouched
+    /// field takes the title once it arrives; an edited one keeps the edit.
+    func testTheTitleFieldFollowsALateTitleUntilEdited() {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        let model = makeModel(session: session, url: URL(string: "https://example.com/page"), pageTitle: "")
+        model.startBookmark()
+        let early = model.bookmarkTitle
+
+        model.pageTitle = "Late Title"
+        model.followResolvedTitle()
+        XCTAssertNotEqual(early, "Late Title")
+        XCTAssertEqual(model.bookmarkTitle, "Late Title")
+
+        model.bookmarkTitle = "Mine"
+        model.pageTitle = "Other"
+        model.followResolvedTitle()
+        XCTAssertEqual(model.bookmarkTitle, "Mine")
+    }
+
+    /// Switching back to Pin and pinning makes Pin the start again.
+    func testPinningAfterABookmarkMakesPinTheStartAgain() async {
+        let space = space("s1")
+        let session = FakeShareSession(signedIn: true, cached: snapshot([space]), fresh: snapshot([space]))
+        session.lastWasBookmark = true
+        let model = makeModel(session: session)
+        await model.bootstrap()
+        model.restoreLastMode()
+        XCTAssertTrue(model.isPickingBookmark)
+
+        model.cancelBookmark()
+        await model.save()
+
+        XCTAssertFalse(session.lastWasBookmark)
+    }
+
     func testThePickedFolderIsWhereTheBookmarkGoes() async {
         let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
         session.sources = [.local, .zen]
@@ -631,6 +685,8 @@ final class ShareModelTests: XCTestCase {
 
         XCTAssertEqual(model.phase, .failed)
         XCTAssertEqual(model.error, "no bookmark")
+        XCTAssertTrue(model.isPickingBookmark, "the form stays to try again")
+        XCTAssertTrue(model.canSaveBookmark)
         XCTAssertFalse(model.bookmarkSaved)
         XCTAssertFalse(model.didFinish)
     }
@@ -731,4 +787,7 @@ private final class FakeShareSession: ZenCompanion.ShareSessioning {
     }
 
     func bookmarkErrorText(_ error: Error) -> String { "no bookmark" }
+    var lastWasBookmark = false
+    func lastShareWasBookmark() -> Bool { lastWasBookmark }
+    func setLastShareWasBookmark(_ value: Bool) { lastWasBookmark = value }
 }

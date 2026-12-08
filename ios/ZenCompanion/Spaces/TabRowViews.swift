@@ -24,6 +24,7 @@ struct TabRow: View {
     @State private var deleting = false
     @State private var showingRename = false
     @State private var renameDraft = ""
+    @State private var rowWidth: CGFloat = 0
 
     var body: some View {
         Button(action: onOpen) {
@@ -44,34 +45,19 @@ struct TabRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressedButtonStyle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+        .tabRowPressShape()
+        // The same held card as a bookmark row: opaque, a little narrower
+        // than the row. The system's own snapshot of the row is transparent.
         .contextMenu {
-            if TabPin.offersPin(isNormalTab: isNormalTab) {
-                Button {
-                    Task { await onPin() }
-                } label: {
-                    Label(String(localized: "tabs.pin"), systemImage: "pin")
-                }
-            }
-            Button {
-                renameDraft = renameSeed
-                showingRename = true
-            } label: {
-                Label(String(localized: "tabs.rename"), systemImage: "pencil")
-            }
-            if let moveSpace, offersMove(in: moveSpace) {
-                Menu {
-                    moveDestinations(in: moveSpace)
-                } label: {
-                    Label(String(localized: "tabs.move"), systemImage: "folder")
-                }
-            }
-            if deletable {
-                Button(role: .destructive) {
-                    Task { await remove() }
-                } label: {
-                    Label(String(localized: "tabs.delete"), systemImage: "trash")
-                }
-                .disabled(deleting)
+            menuItems
+        } preview: {
+            TabMenuPreview(width: rowWidth) { card in
+                ZenTabIcon(tab: tab, size: 28, scheme: card)
+                Text(tab.displayTitle)
+                    .zenFont(17, weight: .medium)
+                    .foregroundStyle(Palette.ink(card))
+                    .lineLimit(1)
             }
         }
         .alert(String(localized: "tabs.rename_title"), isPresented: $showingRename) {
@@ -84,6 +70,38 @@ struct TabRow: View {
         }
         .accessibilityLabel(Text(tab.displayTitle))
         .accessibilityHint(Text(tab.url))
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        if TabPin.offersPin(isNormalTab: isNormalTab) {
+            Button {
+                Task { await onPin() }
+            } label: {
+                Label(String(localized: "tabs.pin"), systemImage: "pin")
+            }
+        }
+        Button {
+            renameDraft = renameSeed
+            showingRename = true
+        } label: {
+            Label(String(localized: "tabs.rename"), systemImage: "pencil")
+        }
+        if let moveSpace, offersMove(in: moveSpace) {
+            Menu {
+                moveDestinations(in: moveSpace)
+            } label: {
+                Label(String(localized: "tabs.move"), systemImage: "folder")
+            }
+        }
+        if deletable {
+            Button(role: .destructive) {
+                Task { await remove() }
+            } label: {
+                Label(String(localized: "tabs.delete"), systemImage: "trash")
+            }
+            .disabled(deleting)
+        }
     }
 
     /// Space name first, then folders in sidebar order. A folder that contains
@@ -197,6 +215,7 @@ struct SplitRow: View {
     var onDelete: () async -> Void = {}
 
     @State private var deleting = false
+    @State private var rowWidth: CGFloat = 0
 
     private var displayTitle: String {
         split.tabs.isEmpty ? "" : split.tabs[0].displayTitle
@@ -216,6 +235,8 @@ struct SplitRow: View {
                     .frame(maxWidth: .infinity)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+        .tabRowPressShape()
         .contextMenu {
             if deleting {
                 Button(role: .destructive) {} label: {
@@ -227,6 +248,22 @@ struct SplitRow: View {
                     Task { await remove() }
                 } label: {
                     Label(String(localized: "tabs.unsplit"), systemImage: "rectangle.split.2x1")
+                }
+            }
+        } preview: {
+            TabMenuPreview(width: rowWidth) { card in
+                ForEach(Array(split.tabs.enumerated()), id: \.element.id) { index, tab in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(Palette.ink(card).opacity(0.28))
+                            .frame(width: 1, height: 24)
+                    }
+                    ZenTabIcon(tab: tab, size: 28, scheme: card)
+                    Text(tab.displayTitle)
+                        .zenFont(17, weight: .medium)
+                        .foregroundStyle(Palette.ink(card))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -295,6 +332,36 @@ private struct FadeOutTitle: View {
     }
 }
 
+/// The held row of a long press: the row's content, a little narrower than
+/// the row, on the system's own preview platter. The platter is the card:
+/// a fill of our own left its light rim showing at the rounded ends. The
+/// platter follows the system appearance, so the content does too (`card`),
+/// whatever the space's theme.
+struct TabMenuPreview<Content: View>: View {
+    let width: CGFloat
+    @ViewBuilder let content: (ColorScheme) -> Content
 
+    @Environment(\.colorScheme) private var card
 
+    var body: some View {
+        HStack(spacing: 12) {
+            content(card)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .frame(width: max(200, width - 8), height: 46)
+    }
+}
 
+extension View {
+    /// The shape a long press draws: a rounded rectangle a little wider than
+    /// the row, so the system's press and menu preview stay a card inside the
+    /// page instead of a full-bleed strip that spills over the edge.
+    func tabRowPressShape() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return padding(.horizontal, 10)
+            .contentShape(.contextMenuPreview, shape)
+            .contentShape(.dragPreview, shape)
+            .padding(.horizontal, -10)
+    }
+}

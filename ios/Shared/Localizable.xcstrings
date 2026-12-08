@@ -337,26 +337,6 @@
         }
       }
     },
-    "bookmark.remove": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove Bookmark"
-          }
-        }
-      }
-    },
-    "bookmark.removed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Removed from Bookmarks"
-          }
-        }
-      }
-    },
     "bookmark.saved": {
       "localizations": {
         "en": {
@@ -4571,6 +4551,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Saved"
+          }
+        }
+      }
+    },
+    "bookmarks.folder_empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empty"
+          }
+        }
+      }
+    },
+    "bookmark.sheet_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bookmark"
           }
         }
       }

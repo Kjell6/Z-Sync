@@ -319,23 +319,17 @@
     <string name="browser_save_short">Save</string>
 
     <!-- Bookmarks: the browser's Save tile and the share sheet's menu. -->
-    <string name="bookmark_add">Add Bookmark</string>
-    <string name="bookmark_remove">Remove Bookmark</string>
     <string name="bookmark_add_to">Add to Bookmarks</string>
-    <string name="bookmark_saved_notice">Saved to Bookmarks</string>
-    <string name="bookmark_removed_notice">Removed from Bookmarks</string>
+    <string name="bookmark_sheet_title">Bookmark</string>
+    <string name="bookmark_save_button">Save</string>
     <string name="bookmark_saved_title">Saved to Bookmarks</string>
     <string name="bookmark_already_title">Already in Bookmarks</string>
-    <string name="bookmark_save_failed">Couldn\'t bookmark this page.</string>
-    <string name="bookmark_remove_failed">Couldn\'t remove this bookmark.</string>
     <string name="bookmark_zen_read_only">Zen bookmarks are read-only for this account.</string>
 
     <!-- Bookmarks page: the list before the first space. -->
     <string name="bookmarks_title">Bookmarks</string>
     <string name="bookmarks_empty_title">No Bookmarks Yet</string>
     <string name="bookmarks_empty_detail">Save a page from the browser menu or the share sheet.</string>
-    <string name="bookmarks_folder_empty_title">This Folder Is Empty</string>
-    <string name="bookmarks_folder_empty_detail">Bookmarks you save into this folder show up here.</string>
     <string name="bookmarks_open">Open</string>
     <string name="bookmarks_copy_link">Copy Link</string>
     <string name="bookmarks_rename">Rename</string>
@@ -353,6 +347,7 @@
     <string name="bookmarks_new_folder_placeholder">Folder name</string>
     <string name="bookmarks_new_folder_create">Create</string>
     <string name="bookmarks_folder_fallback">Folder</string>
+    <string name="bookmarks_folder_empty">Empty</string>
 
     <!-- Settings: the two bookmark sources. -->
     <string name="settings_saved_section">Saved</string>
@@ -369,8 +364,6 @@
     <string name="bookmarks_zen_title">Zen Bookmarks</string>
     <string name="bookmarks_zen_short">Zen</string>
     <string name="bookmarks_destination_in_folder">%1$s · %2$s</string>
-    <string name="bookmark_saved_banner">Saved to Bookmarks</string>
-    <string name="share_save_bookmark">Save Bookmark</string>
 
     <string name="onboarding_skip">Skip</string>
     <string name="onboarding_continue">Continue</string>

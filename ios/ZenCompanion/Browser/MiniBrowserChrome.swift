@@ -259,6 +259,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// What the menu leaves to do once its sheet is gone: a sheet or the
     /// find bar cannot come up while the menu's sheet still is.
     @State private var afterMenuSheet: (() -> Void)?
+    /// The bookmark sheet, open over the page.
+    @State private var bookmarkDraft: MiniBrowserModel.BookmarkDraft?
     /// The sheet's two pages, measured, so the sheet is exactly the height
     /// of the one on screen. Keyed by whether it is Site Settings.
     @State private var menuSheetPageHeights: [Bool: CGFloat] = [:]
@@ -453,6 +455,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
         }
         .sheet(isPresented: menuSheetShown, onDismiss: runAfterMenuSheet) {
             menuSheet
+        }
+        .sheet(item: $bookmarkDraft) { draft in
+            BrowserBookmarkSheet(draft: draft, model: model, scheme: scheme)
         }
         .animation(motion, value: overviewShown)
         .animation(motion, value: model.menuExpanded)
@@ -1157,9 +1162,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 // No opacity transition. The sheet just grows by this card.
                 pinSavedSection
                     .transition(.identity)
-            } else if model.showBookmarkBanner, model.offersBookmarks {
-                bookmarkSavedSection
-                    .transition(.identity)
             }
         }
     }
@@ -1203,15 +1205,15 @@ struct MiniBrowserChrome<NavBar: View>: View {
     private var isEssential: Bool { essentialsStore.containsCustom(url: model.pageURL) }
 
     /// The Save tile: bookmarks and essentials only. It only saves: its icon
-    /// never shows whether the page is saved already, and a second tap on a
-    /// saved page shows where it is instead of removing it. With both on it
-    /// opens a menu; with one, a tap saves.
+    /// never shows whether the page is saved already. A bookmark opens the
+    /// bookmark sheet (a saved page opens on its current place). With both on
+    /// it opens a menu; with one, a tap saves.
     @ViewBuilder
     private var saveTile: some View {
         if model.offersBookmarks && offersAddToEssentials {
             Menu {
                 Button {
-                    model.addBookmark()
+                    beginBookmark()
                 } label: {
                     Label("bookmark.add", systemImage: "bookmark")
                 }
@@ -1225,7 +1227,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
             .accessibilityLabel(Text("browser.save_short"))
         } else if model.offersBookmarks {
             Button {
-                model.addBookmark()
+                beginBookmark()
             } label: {
                 saveTileLabel
             }
@@ -1242,6 +1244,12 @@ struct MiniBrowserChrome<NavBar: View>: View {
             .disabled(!model.canBookmarkPage || (!isEssential && essentialsFull))
             .accessibilityLabel(Text(isEssential ? "essentials.remove" : "essentials.add_page"))
         }
+    }
+
+    /// Closes the menu, then opens the bookmark sheet over the page.
+    private func beginBookmark() {
+        guard let draft = model.makeBookmarkDraft() else { return }
+        closeMenu { bookmarkDraft = draft }
     }
 
     private var essentialsFull: Bool {
@@ -1280,42 +1288,6 @@ struct MiniBrowserChrome<NavBar: View>: View {
         )
         // A page with nothing to save reads dimmed, like Share without a link.
         .opacity(model.canBookmarkPage ? 1 : 0.4)
-    }
-
-    /// Where the bookmark went, and the menu that moves it: the pin row's
-    /// shape, with the bookmark destination in place of the space.
-    private var bookmarkSavedSection: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "bookmark.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 24)
-                .foregroundStyle(Color.primary)
-            Text("bookmark.saved")
-                .zenFont(16, weight: .medium, design: .rounded)
-                .foregroundStyle(Color.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            Spacer(minLength: 8)
-            BookmarkDestinationMenuButton(
-                destination: model.bookmarkDestination,
-                sources: model.bookmarkSources,
-                trees: model.bookmarkTrees,
-                scheme: scheme,
-                titleSize: 15,
-                compact: true,
-                isEnabled: !model.bookmarkBusy,
-                onSelect: { model.selectBookmarkDestination($0) },
-                onMenuWillOpen: { model.bookmarkMenuWillOpen() },
-                onMenuDidDismiss: { model.bookmarkMenuDidDismiss() }
-            )
-            // The place wins the width: the label shrinks first.
-            .layoutPriority(1)
-        }
-        .frame(minHeight: 44)
-        // Room above and below: the row reads as its own card, not a strip.
-        .padding(.vertical, 6)
-        .padding(.horizontal, 14)
-        .menuCard(scheme)
     }
 
     /// Where the page was saved, and the control that changes that place.

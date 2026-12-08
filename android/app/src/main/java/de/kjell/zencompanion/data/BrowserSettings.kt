@@ -141,6 +141,8 @@ object BrowserSettings {
     const val KEY_BOOKMARKS_CUSTOM_ENABLED = "bookmarksCustomEnabled"
     const val KEY_BOOKMARKS_ZEN_ENABLED = "bookmarksZenEnabled"
     const val KEY_BOOKMARKS_LAST_DESTINATION = "bookmarksLastDestination"
+    /** The share sheet's last save: a bookmark opened the next share there. */
+    const val KEY_SHARE_LAST_WAS_BOOKMARK = "share_last_was_bookmark"
     const val KEY_LAUNCH_DESTINATION = "launch_destination"
     const val KEY_SPACES_FULL_SCREEN = "spaces_full_screen"
 
@@ -350,6 +352,18 @@ object BrowserSettings {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_BOOKMARKS_LAST_DESTINATION, null),
         )
+
+    /** Whether the last share was saved as a bookmark; false when never chosen. */
+    fun getShareLastWasBookmark(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SHARE_LAST_WAS_BOOKMARK, false)
+
+    fun setShareLastWasBookmark(context: Context, value: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SHARE_LAST_WAS_BOOKMARK, value)
+            .apply()
+    }
 
     fun setBookmarksLastDestination(context: Context, destination: BookmarkDestination) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

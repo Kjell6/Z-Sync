@@ -10,6 +10,7 @@ import de.kjell.zencompanion.data.BookmarkDestination
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.sync.BookmarkSaveResult
 import de.kjell.zencompanion.sync.BookmarksReadOnlyException
+import de.kjell.zencompanion.sync.ZEN_BOOKMARKS_READ_ONLY_MESSAGE
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.SyncError
 import de.kjell.zencompanion.sync.ZenSpaces
@@ -81,164 +82,155 @@ class MiniBrowserViewModelTests {
     )
 
     @Test
-    fun theSaveTileReadsTheBookmarksAndTogglesThem() = runTest(mainDispatcherRule.testDispatcher) {
+    fun theSaveTileReadsWhetherThePageIsSaved() = runTest(mainDispatcherRule.testDispatcher) {
         val store = FakeBookmarkStore()
         val vm = newViewModel()
         vm.installBookmarks(store)
+        runCurrent()
 
         assertFalse(vm.state.value.bookmarked)
 
-        vm.addBookmark()
+        store.marked = true
+        vm.refreshBookmarkState()
         runCurrent()
 
-        assertEquals(listOf("https://start.example/" to "Start"), store.saved)
-        assertEquals(listOf(BookmarkDestination(BookmarksSource.LOCAL)), store.destinations)
         assertTrue(vm.state.value.bookmarked)
-        // A save shows the row in the menu with its destination, not a notice.
-        assertTrue(vm.state.value.showBookmarkBanner)
-        assertFalse(vm.state.value.bookmarkAlreadySaved)
-        assertEquals(BookmarkDestination(BookmarksSource.LOCAL), vm.state.value.bookmarkDestination)
-
-        vm.removeBookmark()
-        runCurrent()
-
-        assertEquals(listOf("https://start.example/"), store.removed)
-        assertFalse(vm.state.value.bookmarked)
-        // The row spoke for a saved page: removing it takes the row away too.
-        assertFalse(vm.state.value.showBookmarkBanner)
-        assertEquals(MiniBrowserViewModel.Notice(R.string.bookmark_removed_notice), vm.state.value.notice)
     }
 
     @Test
-    fun savingABookmarkKeepsThePageMenuOpenWithItsRow() = runTest(mainDispatcherRule.testDispatcher) {
-        val store = FakeBookmarkStore()
+    fun aDraftStartsAtThePlaceThePageIsSaved() = runTest(mainDispatcherRule.testDispatcher) {
+        val savedAt = BookmarkDestination(BookmarksSource.ZEN, "folder-1")
+        val store = FakeBookmarkStore(
+            sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN),
+        )
+        store.marked = true
+        store.destinationBySource = mapOf(BookmarksSource.ZEN to savedAt)
         val vm = newViewModel()
         vm.installBookmarks(store)
-        vm.toggleMenu()
-        assertTrue(vm.state.value.menuExpanded)
-
-        vm.addBookmark()
         runCurrent()
 
-        // The row grows the sheet; it never closes it.
-        assertTrue("the menu stays open for the row to show in", vm.state.value.menuExpanded)
-        assertTrue(vm.state.value.showBookmarkBanner)
+        val draft = vm.makeBookmarkDraft()
 
-        // The row goes on its own after five seconds, the menu stays.
-        advanceTimeBy(5_000)
-        runCurrent()
-        assertFalse(vm.state.value.showBookmarkBanner)
-        assertTrue(vm.state.value.menuExpanded)
+        assertEquals("Start", draft?.title)
+        assertEquals("https://start.example/", draft?.url)
+        assertEquals(savedAt, draft?.destination)
+        assertEquals(savedAt, draft?.existing)
+        assertEquals(listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN), draft?.sources)
     }
 
     @Test
-    fun theBookmarkRowStaysWhileItsPillMenuIsOpenThenGoesAfter1500ms() =
+    fun aDraftFallsBackToTheLastUsedPlace() = runTest(mainDispatcherRule.testDispatcher) {
+        val last = BookmarkDestination(BookmarksSource.ZEN, "folder-2")
+        val store = FakeBookmarkStore(
+            sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN),
+        )
+        store.lastDestination = last
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+        runCurrent()
+
+        val draft = vm.makeBookmarkDraft()
+
+        assertEquals(last, draft?.destination)
+        assertNull("a new bookmark has no existing place", draft?.existing)
+    }
+
+    @Test
+    fun aDraftNeedsAPageAndASource() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore(sources = emptyList())
+        val vm = newViewModel()
+        vm.installBookmarks(store)
+        runCurrent()
+
+        assertNull(vm.makeBookmarkDraft())
+
+        val blank = newViewModel(initialUrl = "about:blank")
+        blank.installBookmarks(FakeBookmarkStore())
+        runCurrent()
+
+        assertNull("only http(s) pages can be bookmarked", blank.makeBookmarkDraft())
+    }
+
+    @Test
+    fun committingANewBookmarkSavesTheEditedTitleTrimmed() =
         runTest(mainDispatcherRule.testDispatcher) {
             val store = FakeBookmarkStore()
             val vm = newViewModel()
             vm.installBookmarks(store)
-
-            vm.addBookmark()
             runCurrent()
+            val draft = vm.makeBookmarkDraft() ?: error("a draft is expected")
 
-            // Choosing a place pauses the timer, however long the menu is up.
-            vm.onBookmarkMenuWillOpen()
-            advanceTimeBy(10_000)
-            runCurrent()
-            assertTrue(vm.state.value.showBookmarkBanner)
+            val failure = vm.commitBookmark(
+                draft.copy(title = "  Edited Title  ", destination = BookmarkDestination(BookmarksSource.LOCAL)),
+            )
 
-            vm.onBookmarkMenuDidDismiss()
-            advanceTimeBy(1_499)
-            runCurrent()
-            assertTrue(vm.state.value.showBookmarkBanner)
-
-            advanceTimeBy(1)
-            runCurrent()
-            assertFalse(vm.state.value.showBookmarkBanner)
+            assertNull(failure)
+            assertEquals(listOf("https://start.example/" to "Edited Title"), store.saved)
+            assertEquals(listOf(BookmarkDestination(BookmarksSource.LOCAL)), store.destinations)
+            assertTrue(vm.state.value.bookmarked)
+            assertFalse(vm.state.value.bookmarkBusy)
+            assertTrue("a save never moves", store.moves.isEmpty())
         }
 
     @Test
-    fun choosingAnotherDestinationRestartsTheRowFor1200ms() = runTest(mainDispatcherRule.testDispatcher) {
-        val store = FakeBookmarkStore(
-            sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN),
-        )
-        val vm = newViewModel()
-        vm.installBookmarks(store)
+    fun committingASavedPageMovesItInsteadOfSavingAgain() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val local = BookmarkDestination(BookmarksSource.LOCAL)
+            val zenFolder = BookmarkDestination(BookmarksSource.ZEN, "folder-1")
+            val store = FakeBookmarkStore(
+                sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN),
+            )
+            store.marked = true
+            store.destinationBySource = mapOf(BookmarksSource.LOCAL to local)
+            val vm = newViewModel()
+            vm.installBookmarks(store)
+            runCurrent()
 
-        vm.addBookmark()
-        runCurrent()
-        vm.changeBookmarkDestination(BookmarkDestination(BookmarksSource.ZEN, "folder-1"))
-        runCurrent()
+            val draft = vm.makeBookmarkDraft() ?: error("a draft is expected")
+            assertEquals(local, draft.existing)
 
-        // The row confirms the new place once the move is done, then goes.
-        assertTrue(vm.state.value.showBookmarkBanner)
-        advanceTimeBy(1_199)
-        runCurrent()
-        assertTrue(vm.state.value.showBookmarkBanner)
-        advanceTimeBy(1)
-        runCurrent()
-        assertFalse(vm.state.value.showBookmarkBanner)
-    }
+            val failure = vm.commitBookmark(draft.copy(destination = zenFolder))
 
-    @Test
-    fun aBookmarkAlreadySavedSaysSoAndStaysMarked() = runTest(mainDispatcherRule.testDispatcher) {
-        val store = FakeBookmarkStore(result = BookmarkSaveResult.ALREADY_SAVED)
-        val vm = newViewModel()
-        vm.installBookmarks(store)
-
-        vm.addBookmark()
-        runCurrent()
-
-        assertTrue(vm.state.value.bookmarked)
-        assertTrue(vm.state.value.showBookmarkBanner)
-        assertTrue(vm.state.value.bookmarkAlreadySaved)
-    }
+            assertNull(failure)
+            assertEquals(listOf(Triple("https://start.example/", local, zenFolder)), store.moves)
+            assertTrue("a moved bookmark is never saved again", store.saved.isEmpty())
+            assertTrue(vm.state.value.bookmarked)
+            assertFalse(vm.state.value.bookmarkBusy)
+        }
 
     @Test
-    fun choosingAnotherDestinationInTheRowMovesTheBookmark() = runTest(mainDispatcherRule.testDispatcher) {
-        val store = FakeBookmarkStore(
-            sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN),
-        )
+    fun committingASavedPageInTheSamePlaceWritesNothing() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val local = BookmarkDestination(BookmarksSource.LOCAL)
+            val store = FakeBookmarkStore()
+            store.marked = true
+            store.destinationBySource = mapOf(BookmarksSource.LOCAL to local)
+            val vm = newViewModel()
+            vm.installBookmarks(store)
+            runCurrent()
+
+            val draft = vm.makeBookmarkDraft() ?: error("a draft is expected")
+            val failure = vm.commitBookmark(draft)
+
+            assertNull(failure)
+            assertTrue(store.saved.isEmpty())
+            assertTrue(store.moves.isEmpty())
+            assertTrue(vm.state.value.bookmarked)
+        }
+
+    @Test
+    fun aFailedSaveReturnsTheErrorText() = runTest(mainDispatcherRule.testDispatcher) {
+        val store = FakeBookmarkStore(failure = BookmarksReadOnlyException())
         val vm = newViewModel()
         vm.installBookmarks(store)
-
-        vm.addBookmark()
         runCurrent()
-        val zenFolder = BookmarkDestination(BookmarksSource.ZEN, "folder-1")
-        vm.changeBookmarkDestination(zenFolder)
-        runCurrent()
+        val draft = vm.makeBookmarkDraft() ?: error("a draft is expected")
 
-        assertEquals(
-            listOf(Triple("https://start.example/", BookmarkDestination(BookmarksSource.LOCAL), zenFolder)),
-            store.moves,
-        )
-        assertEquals(zenFolder, vm.state.value.bookmarkDestination)
+        val failure = vm.commitBookmark(draft)
+
+        assertEquals(ZEN_BOOKMARKS_READ_ONLY_MESSAGE, failure)
+        assertFalse(vm.state.value.bookmarked)
         assertFalse(vm.state.value.bookmarkBusy)
-    }
-
-    @Test
-    fun theBookmarkRowAndThePinBannerNeverShowTogether() = runTest(mainDispatcherRule.testDispatcher) {
-        val repository = FakeMiniBrowserRepository()
-        val store = FakeBookmarkStore()
-        val vm = newViewModel(repository)
-        vm.installBookmarks(store)
-
-        // A pin still waiting commits as the bookmark row takes over.
-        vm.triggerPinBanner()
-        assertTrue(vm.state.value.showPinBanner)
-        vm.addBookmark()
-        runCurrent()
-        assertTrue(vm.state.value.showBookmarkBanner)
-        assertFalse(vm.state.value.showPinBanner)
-        assertEquals(1, repository.added.size)
-
-        // A pin hides the row, as the two never share the spot.
-        vm.triggerPinBanner()
-        assertFalse(vm.state.value.showBookmarkBanner)
-        assertTrue(vm.state.value.showPinBanner)
-        vm.commitPendingPinSave()
-        advanceTimeBy(5_000)
-        runCurrent()
     }
 
     @Test
@@ -249,6 +241,7 @@ class MiniBrowserViewModelTests {
         runCurrent()
 
         assertFalse(vm.canBookmark)
+        assertNull(vm.makeBookmarkDraft())
     }
 
     /** A save whose post-write Zen refresh fails keeps the saved flag set. */
@@ -257,35 +250,14 @@ class MiniBrowserViewModelTests {
         val store = FakeBookmarkStore(refreshSucceeds = false, staleAfterWrite = true)
         val vm = newViewModel()
         vm.installBookmarks(store)
-
-        vm.addBookmark()
         runCurrent()
+        val draft = vm.makeBookmarkDraft() ?: error("a draft is expected")
 
+        val failure = vm.commitBookmark(draft)
+
+        assertNull(failure)
         assertEquals(listOf("https://start.example/" to "Start"), store.saved)
         assertTrue("a failed refresh must not flip the Save tile back", vm.state.value.bookmarked)
-        assertFalse(vm.state.value.bookmarkBusy)
-
-        // The removed state survives a failed refresh for the same reason: the
-        // cache this write did not update still names the page.
-        store.marked = true
-        vm.removeBookmark()
-        runCurrent()
-
-        assertFalse("a failed refresh must not restore the saved flag", vm.state.value.bookmarked)
-        assertEquals(MiniBrowserViewModel.Notice(R.string.bookmark_removed_notice), vm.state.value.notice)
-    }
-
-    @Test
-    fun aFailedBookmarkWriteShowsTheMessage() = runTest(mainDispatcherRule.testDispatcher) {
-        val store = FakeBookmarkStore(failure = BookmarksReadOnlyException())
-        val vm = newViewModel()
-        vm.installBookmarks(store)
-
-        vm.addBookmark()
-        runCurrent()
-
-        assertFalse(vm.state.value.bookmarked)
-        assertEquals(MiniBrowserViewModel.Notice(R.string.bookmark_zen_read_only), vm.state.value.notice)
         assertFalse(vm.state.value.bookmarkBusy)
     }
 
@@ -300,21 +272,6 @@ class MiniBrowserViewModelTests {
         runCurrent()
 
         assertTrue(vm.state.value.bookmarked)
-    }
-
-    @Test
-    fun leavingThePageHidesTheBookmarkRow() = runTest(mainDispatcherRule.testDispatcher) {
-        val store = FakeBookmarkStore()
-        val vm = newViewModel()
-        vm.installBookmarks(store)
-
-        vm.addBookmark()
-        runCurrent()
-        assertTrue(vm.state.value.showBookmarkBanner)
-
-        // The row named the page that was just left.
-        vm.onCurrentUrlChange("https://other.example/page")
-        assertFalse(vm.state.value.showBookmarkBanner)
     }
 
     @Test
@@ -1014,14 +971,23 @@ private class FakeBookmarkStore(
     var sources: List<BookmarksSource> = listOf(BookmarksSource.LOCAL),
 ) : BookmarkStore {
     var marked = false
+    /** Where each source holds the page, as a real store's cache would say. */
+    var destinationBySource: Map<BookmarksSource, BookmarkDestination> = emptyMap()
+    /** The place the last save used, handed back as the default. */
+    var lastDestination: BookmarkDestination? = null
     val saved = mutableListOf<Pair<String, String>>()
     val destinations = mutableListOf<BookmarkDestination>()
-    val removed = mutableListOf<String>()
     val moves = mutableListOf<Triple<String, BookmarkDestination, BookmarkDestination>>()
 
     override fun effectiveSources(): List<BookmarksSource> = sources
 
     override fun isBookmarked(url: String): Boolean = marked
+
+    override fun defaultDestination(): BookmarkDestination? =
+        lastDestination ?: sources.firstOrNull()?.let { BookmarkDestination(it) }
+
+    override fun destination(url: String, source: BookmarksSource): BookmarkDestination? =
+        destinationBySource[source]
 
     override suspend fun save(url: String, title: String, destination: BookmarkDestination): BookmarkSaveResult {
         failure?.let { throw it }
@@ -1031,16 +997,10 @@ private class FakeBookmarkStore(
         return result
     }
 
-    override suspend fun remove(url: String): Boolean {
-        failure?.let { throw it }
-        removed += url
-        if (!staleAfterWrite) marked = false
-        return true
-    }
-
     override suspend fun move(url: String, title: String, from: BookmarkDestination, to: BookmarkDestination) {
         failure?.let { throw it }
         moves += Triple(url, from, to)
+        if (!staleAfterWrite) destinationBySource = destinationBySource + (to.source to to)
     }
 
     override suspend fun refresh(): Boolean {

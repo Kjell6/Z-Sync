@@ -12,7 +12,7 @@ import de.kjell.zencompanion.sync.BookmarkNodeKind
  * Names and folder lists for bookmark destinations, shared by the browser's
  * saved-to banner, the share sheet and the bookmarks page.
  *
- * iOS: `BookmarkDestinationNames` in `Shared/UI/BookmarkDestinationMenu.swift`.
+ * iOS: `BookmarkDestinationNames` in `Shared/UI/BookmarkDestinationNames.swift`.
  */
 internal object BookmarkDestinationNames {
     /** One folder a bookmark can go into, with its nesting depth. */

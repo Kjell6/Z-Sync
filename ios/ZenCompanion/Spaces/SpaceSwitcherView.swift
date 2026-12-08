@@ -58,28 +58,20 @@ struct SpaceSwitcher: View {
     /// as `itemSize`.
     private var rowHeight: CGFloat { 38 }
 
-    /// The bookmark glyph, and Zen's own bookmark mark for the Zen page.
-    @ViewBuilder
+    /// The bookmark glyph for the app's own page, a plain ring for Zen's.
     private func bookmarkGlyph(for source: BookmarksSource) -> some View {
-        switch source {
-        case .local:
-            Image(systemName: "bookmark")
-                .font(.system(size: iconSize * 0.82, weight: .semibold))
-        case .zen:
-            Image("zen-bookmark")
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: iconSize * 0.82, height: iconSize * 0.82)
-        }
+        Image(systemName: BookmarkSourceIcon.symbol(source))
+            .font(.system(size: iconSize * 0.82, weight: .semibold))
     }
 
     var body: some View {
         GeometryReader { geo in
             let available = geo.size.width
             // Content width including the side padding used inside the scroll view.
+            let hasDivider = !bookmarkSources.isEmpty && !spaces.isEmpty
             let contentWidth = CGFloat(itemCount) * itemSize
                 + CGFloat(max(0, itemCount - 1)) * itemSpacing
+                + (hasDivider ? 1.5 + itemSpacing : 0) // the rule and its gap
                 + 40 // leading + trailing padding
             let needsScroll = contentWidth > available
 
@@ -102,6 +94,15 @@ struct SpaceSwitcher: View {
                                 ? BookmarkDestinationNames.sourceTitle(source)
                                 : String(localized: "bookmarks.title")))
                             .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                        }
+
+                        if !bookmarkSources.isEmpty, !spaces.isEmpty {
+                            // Bookmarks are pages of their own, not spaces: a
+                            // thin rule keeps the two groups apart.
+                            Capsule()
+                                .fill(Palette.ink(scheme).opacity(0.18))
+                                .frame(width: 1.5, height: iconSize * 0.9)
+                                .accessibilityHidden(true)
                         }
 
                         ForEach(Array(spaces.enumerated()), id: \.element.id) { index, space in

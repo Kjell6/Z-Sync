@@ -31,6 +31,9 @@ protocol ShareSessioning {
     func saveBookmark(url: URL, title: String, to destination: BookmarkDestination) async throws -> BookmarkSaveResult
     /// A bookmark write's failure, as the sheet shows it.
     func bookmarkErrorText(_ error: Error) -> String
+    /// The last share was saved as a bookmark: the next one opens there.
+    func lastShareWasBookmark() -> Bool
+    func setLastShareWasBookmark(_ value: Bool)
 }
 
 extension ShareSessioning {
@@ -117,6 +120,16 @@ struct LiveShareSession: ShareSessioning {
 
     func saveBookmark(url: URL, title: String, to destination: BookmarkDestination) async throws -> BookmarkSaveResult {
         try await BookmarksSaving.save(url: url.absoluteString, title: title, to: destination)
+    }
+
+    static let lastShareModeKey = "shareLastWasBookmark"
+
+    func lastShareWasBookmark() -> Bool {
+        AppGroup.defaults.bool(forKey: Self.lastShareModeKey)
+    }
+
+    func setLastShareWasBookmark(_ value: Bool) {
+        AppGroup.defaults.set(value, forKey: Self.lastShareModeKey)
     }
 }
 
@@ -237,6 +250,10 @@ final class ShareModel {
     /// same layout, with a bookmark destination in place of the space.
     var isPickingBookmark = false
     var bookmarkDestination: BookmarkDestination?
+    /// The bookmark sheet's title field. Left as it started, the save uses
+    /// the page title resolved at save time instead.
+    var bookmarkTitle = ""
+    private var bookmarkTitleSeed = ""
     private(set) var bookmarkSources: [BookmarksSource] = []
     private(set) var bookmarkTrees: [BookmarksSource: [BookmarkNode]] = [:]
     /// The synced browser's normal-tabs capability. Normal is impossible
@@ -460,6 +477,7 @@ final class ShareModel {
             )
             savedAsPinnedFallback = outcome.fellBackToPinned
             session.setLastSpaceId(selected.id)
+            session.setLastShareWasBookmark(false)
             phase = .saved
             await sleep(.milliseconds(outcome.fellBackToPinned ? 2400 : 480))
             didFinish = true
@@ -480,6 +498,8 @@ final class ShareModel {
         for source in bookmarkSources { trees[source] = session.bookmarkTree(for: source) }
         bookmarkTrees = trees
         bookmarkDestination = session.defaultBookmarkDestination()
+        bookmarkTitle = headlineTitle
+        bookmarkTitleSeed = bookmarkTitle
         isPickingBookmark = true
         if bookmarkSources.contains(.zen) {
             Task { [weak self] in
@@ -487,6 +507,21 @@ final class ShareModel {
                 self.bookmarkTrees[.zen] = fresh
             }
         }
+    }
+
+    /// The last share went to the bookmarks: this one opens there too, once
+    /// the link is known. Pinning stays one tap away in the corner menu.
+    func restoreLastMode() {
+        guard !isPickingBookmark, session.lastShareWasBookmark() else { return }
+        startBookmark()
+    }
+
+    /// The page title arrived after the bookmark mode opened: an untouched
+    /// title field follows it.
+    func followResolvedTitle() {
+        guard isPickingBookmark, bookmarkTitle == bookmarkTitleSeed else { return }
+        bookmarkTitle = headlineTitle
+        bookmarkTitleSeed = bookmarkTitle
     }
 
     /// Back to the space picker.
@@ -511,10 +546,17 @@ final class ShareModel {
         error = nil
         bookmarkSaved = false
         bookmarkAlreadySaved = false
-        await resolveSharedTitle()
-        let title = headlineTitle
+        let edited = bookmarkTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title: String
+        if bookmarkTitle != bookmarkTitleSeed, !edited.isEmpty {
+            title = edited
+        } else {
+            await resolveSharedTitle()
+            title = headlineTitle
+        }
         do {
             let result = try await session.saveBookmark(url: url, title: title, to: destination)
+            session.setLastShareWasBookmark(true)
             savedAsPinnedFallback = false
             bookmarkSaved = true
             bookmarkAlreadySaved = result == .alreadySaved
@@ -523,8 +565,9 @@ final class ShareModel {
             didFinish = true
             onFinished?()
         } catch {
+            // The form stays, with the error under the places: the reader
+            // can pick another place or try again.
             self.error = session.bookmarkErrorText(error)
-            isPickingBookmark = false
             phase = .failed
         }
     }

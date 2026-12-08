@@ -17,13 +17,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.IndeterminateCheckBox
@@ -71,13 +68,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import de.kjell.zencompanion.ui.components.BookmarkDestinationPicker
 import de.kjell.zencompanion.ui.theme.LocalZenColors
-import de.kjell.zencompanion.util.Haptics
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
@@ -106,7 +99,6 @@ import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
-import de.kjell.zencompanion.ui.theme.ZenMenuGroupGap
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
 import de.kjell.zencompanion.ui.theme.ZenLayout
@@ -413,12 +405,6 @@ private fun MenuPage(
                     onClick = onPin,
                 )
             }
-        }
-
-        // Where the bookmark went: the pin row's twin, under the tiles. The
-        // sheet just grows by it; the menu stays open and the row goes alone.
-        if (state.showBookmarkBanner) {
-            BookmarkSavedRow(state = state, viewModel = viewModel)
         }
 
         minimalNav?.invoke()
@@ -767,9 +753,9 @@ private fun RowScope.MenuTile(
 
 /**
  * The Save tile: bookmarks and the custom essentials. It only saves: its icon
- * never shows whether the page is saved already, and a second tap on a saved
- * page shows where it is instead of removing it. With one thing to save to, a
- * tap saves; with both, a menu offers each.
+ * never shows whether the page is saved already, and tapping it on a saved
+ * page opens the sheet at the place the page is already in instead of
+ * removing it. With both things to save to, a menu offers each.
  * Hidden when there is neither.
  */
 @Composable
@@ -786,6 +772,8 @@ private fun RowScope.SaveTile(
     val hasPage = state.pageError == null &&
         (state.currentUrl.startsWith("http://") || state.currentUrl.startsWith("https://"))
     var menuOpen by remember { mutableStateOf(false) }
+    // The save sheet replaces the menu; the browser screen hosts it.
+    val openSheet = { viewModel.beginBookmark() }
     // Inside the Box the Row's own scope is no longer the receiver.
     val row = this
     Box(Modifier.weight(1f)) {
@@ -796,7 +784,7 @@ private fun RowScope.SaveTile(
             onClick = {
                 when {
                     canBookmark && canAddEssential -> menuOpen = true
-                    canBookmark -> viewModel.addBookmark()
+                    canBookmark -> openSheet()
                     isEssential || !essentialsFull -> onToggleEssential()
                 }
             },
@@ -814,7 +802,7 @@ private fun RowScope.SaveTile(
                     },
                     onClick = {
                         menuOpen = false
-                        viewModel.addBookmark()
+                        openSheet()
                     },
                     index = 0,
                     count = 2,
@@ -844,69 +832,6 @@ private fun RowScope.SaveTile(
                     enabled = isEssential || !essentialsFull,
                 )
             }
-        }
-    }
-}
-
-/**
- * The pin banner's twin for a bookmark: the filled bookmark, "Saved to
- * Bookmarks", and on the trailing side where it went, as a menu that moves it.
- * A row of the sheet, not a floating card: it sits under the tiles and the
- * sheet grows by it, as on iOS (`bookmarkSavedSection`).
- */
-@Composable
-private fun BookmarkSavedRow(
-    state: MiniBrowserViewModel.State,
-    viewModel: MiniBrowserViewModel,
-) {
-    val context = LocalContext.current
-    // A full menu already runs off the screen: reveal the row it just grew by.
-    val bringIntoView = remember { BringIntoViewRequester() }
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        bringIntoView.bringIntoView()
-    }
-    SheetGroup(modifier = Modifier.bringIntoViewRequester(bringIntoView)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                // The pin row's own height, so the two rows read alike.
-                .heightIn(min = 44.dp)
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Bookmark,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp),
-            )
-            Text(
-                text = stringResource(
-                    R.string.bookmark_saved_banner,
-                ),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                // The place wins the width: the label shrinks first.
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            BookmarkDestinationPicker(
-                destination = state.bookmarkDestination,
-                sources = state.bookmarkSources,
-                trees = state.bookmarkTrees,
-                onSelect = { destination ->
-                    Haptics.perform(context, Haptics.Kind.SELECTION)
-                    viewModel.changeBookmarkDestination(destination)
-                },
-                compact = true,
-                enabled = !state.bookmarkBusy,
-                onMenuWillOpen = viewModel::onBookmarkMenuWillOpen,
-                onMenuDidDismiss = viewModel::onBookmarkMenuDidDismiss,
-            )
         }
     }
 }

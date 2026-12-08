@@ -41,6 +41,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -57,6 +61,7 @@ import de.kjell.zencompanion.R
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
 import de.kjell.zencompanion.ui.theme.ZenMenu
+import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.rowPressFeedback
@@ -97,6 +102,7 @@ fun SplitRow(
         modifier = modifier
             .rowPressFeedback(source)
             .fillMaxWidth()
+            .heldRowMark(menuOpen)
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
                 interactionSource = source,
@@ -143,6 +149,7 @@ fun SplitRow(
         ZenMenu(
             expanded = menuOpen,
             onDismissRequest = { menuOpen = false },
+            positionProvider = rememberAnchoredMenuPositionProvider(),
         ) {
             ZenMenuGroup(index = 0, count = 1) {
                 ZenMenuItem(
@@ -301,6 +308,7 @@ fun TabRow(
         modifier = modifier
             .rowPressFeedback(source)
             .fillMaxWidth()
+            .heldRowMark(menuOpen)
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
                 interactionSource = source,
@@ -353,6 +361,7 @@ fun TabRow(
         ZenMenu(
             expanded = menuOpen,
             onDismissRequest = { menuOpen = false },
+            positionProvider = rememberAnchoredMenuPositionProvider(),
         ) {
             val offersPin = TabPin.offersPin(isNormalTab)
             val itemCount = (if (offersPin) 1 else 0) + 1 +
@@ -588,4 +597,25 @@ private fun MoveTabDialog(
             }
         },
     )
+}
+
+/**
+ * The row whose menu is open stays marked: a rounded card 10dp wider than the
+ * row on each side, the same mark a held bookmark row gets.
+ */
+@Composable
+private fun Modifier.heldRowMark(shown: Boolean): Modifier {
+    val ink = MaterialTheme.colorScheme.onSurface
+    return drawBehind {
+        if (shown) {
+            val inset = 10.dp.toPx()
+            val radius = 14.dp.toPx()
+            drawRoundRect(
+                color = ink.copy(alpha = 0.08f),
+                topLeft = Offset(-inset, 0f),
+                size = Size(size.width + 2 * inset, size.height),
+                cornerRadius = CornerRadius(radius, radius),
+            )
+        }
+    }
 }

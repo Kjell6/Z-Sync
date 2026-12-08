@@ -141,9 +141,15 @@ private class AnchoredMenuPositionProvider(
         val furthestEnd = (windowSize.width - margin - popupContentSize.width)
             .coerceAtLeast(margin)
         val x = (anchorBounds.right - popupContentSize.width).coerceIn(margin, furthestEnd)
-        // Below the row when it fits, then as close to it as the window allows.
+        // Below the row when it fits, above it when that fits, and only
+        // then as close to it as the window allows.
         val lowestTop = windowSize.height - margin - popupContentSize.height
-        val y = if (anchorBounds.bottom <= lowestTop) anchorBounds.bottom else lowestTop
+        val aboveTop = anchorBounds.top - popupContentSize.height
+        val y = when {
+            anchorBounds.bottom <= lowestTop -> anchorBounds.bottom
+            aboveTop >= margin -> aboveTop
+            else -> lowestTop
+        }
         return IntOffset(x, y.coerceAtLeast(margin))
     }
 }

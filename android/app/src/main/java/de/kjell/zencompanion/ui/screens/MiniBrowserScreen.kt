@@ -159,6 +159,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewFeature
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.util.FriendlyError
+import de.kjell.zencompanion.sync.BookmarksReadOnlyException
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.BrowserRepository
@@ -209,6 +210,7 @@ import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
+import de.kjell.zencompanion.ui.components.BookmarkSaveSheet
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenMenu
@@ -1395,7 +1397,6 @@ private fun BrowserPageScreen(
                     .associateWith { BookmarksSaving.tree(appContext, it).orEmpty() }
                 override suspend fun save(url: String, title: String, destination: BookmarkDestination) =
                     BookmarksSaving.save(appContext, url, title, destination)
-                override suspend fun remove(url: String) = BookmarksSaving.removeEverywhere(appContext, url)
                 override suspend fun move(
                     url: String,
                     title: String,
@@ -1403,6 +1404,12 @@ private fun BrowserPageScreen(
                     to: BookmarkDestination,
                 ) = BookmarksSaving.move(appContext, url, title, from, to)
                 override suspend fun refresh() = BookmarksSaving.refresh(appContext)
+                override fun errorText(error: Exception) =
+                    if (error is BookmarksReadOnlyException) {
+                        appContext.getString(R.string.bookmark_zen_read_only)
+                    } else {
+                        appContext.getString(FriendlyError.messageRes(error))
+                    }
             },
         )
         BookmarksSaving.changes.collect { viewModel.refreshBookmarkState() }
@@ -2644,6 +2651,40 @@ private fun BrowserPageScreen(
                 onDismiss = { hitMenu = null },
             )
         }
+    }
+
+    // The page's title, where it goes, and one check to save or move it.
+    val bookmarkDraft by viewModel.bookmarkDraft.collectAsState()
+    var bookmarkSaving by remember { mutableStateOf(false) }
+    var bookmarkError by remember { mutableStateOf<String?>(null) }
+    val bookmarkScope = rememberCoroutineScope()
+    bookmarkDraft?.let { open ->
+        BookmarkSaveSheet(
+            draft = open,
+            isSaving = bookmarkSaving,
+            error = bookmarkError,
+            onDismiss = {
+                if (!bookmarkSaving) {
+                    bookmarkError = null
+                    viewModel.dismissBookmarkSheet()
+                }
+            },
+            onSave = { title, destination ->
+                bookmarkSaving = true
+                bookmarkError = null
+                bookmarkScope.launch {
+                    val failure = viewModel.commitBookmark(
+                        open.copy(title = title, destination = destination),
+                    )
+                    bookmarkSaving = false
+                    if (failure == null) {
+                        viewModel.dismissBookmarkSheet()
+                    } else {
+                        bookmarkError = failure
+                    }
+                }
+            },
+        )
     }
 
     sendTarget?.let { target ->

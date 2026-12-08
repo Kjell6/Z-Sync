@@ -23,7 +23,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
@@ -81,6 +80,7 @@ import de.kjell.zencompanion.ui.PreferencesState
 import de.kjell.zencompanion.ui.browser.BrowserDefaults
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageEnglishName
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
+import de.kjell.zencompanion.ui.components.BookmarkSourceIcon
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.theme.LocalZenColors
@@ -757,7 +757,9 @@ internal fun SettingsBookmarksBody(
             ZenSwitchListItem(
                 headline = stringResource(R.string.settings_bookmarks_zen),
                 supportingText = stringResource(R.string.settings_bookmarks_zen_detail),
-                icon = Icons.Outlined.CollectionsBookmark,
+                leadingContent = {
+                    BookmarkSourceIcon(source = BookmarksSource.ZEN, size = 22.dp)
+                },
                 checked = preferences.bookmarksZenEnabled && signedIn,
                 enabled = signedIn,
                 onCheckedChange = { onSetEnabled(BookmarksSource.ZEN, it) },

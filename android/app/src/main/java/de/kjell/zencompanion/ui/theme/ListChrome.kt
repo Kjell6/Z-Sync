@@ -208,6 +208,8 @@ internal fun ZenSwitchListItem(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
+    /** A drawable mark instead of an [icon]; takes its place when given. */
+    leadingContent: (@Composable () -> Unit)? = null,
     supportingText: String? = null,
 ) {
     ZenListItem(
@@ -220,7 +222,7 @@ internal fun ZenSwitchListItem(
         },
         onClick = { onCheckedChange(!checked) },
         enabled = enabled,
-        leadingContent = icon?.let { vector ->
+        leadingContent = leadingContent ?: icon?.let { vector ->
             { Icon(imageVector = vector, contentDescription = null, modifier = Modifier.size(22.dp)) }
         },
         supportingText = supportingText,

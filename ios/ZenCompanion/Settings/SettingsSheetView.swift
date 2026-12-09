@@ -1587,8 +1587,8 @@ private struct ControlsModePicker: View {
     }
 }
 
-/// A phone outline with the standard two bottom bars, or only the lower dock.
-/// Nothing at the top either way.
+/// A phone outline with the real bar's shapes: the address capsule over the
+/// dock (circle, capsule, circle), or only the dock. Nothing at the top.
 private struct PhoneControlsPreview: View {
     let isMinimal: Bool
     let isSelected: Bool
@@ -1602,16 +1602,21 @@ private struct PhoneControlsPreview: View {
 
             VStack(spacing: 3) {
                 if !isMinimal {
-                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    Capsule()
                         .fill(tint)
-                        .frame(height: 9)
+                        .frame(height: 8)
                 }
-                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                    .fill(tint)
-                    .frame(height: 10)
+                HStack(spacing: 0) {
+                    Circle().fill(tint).frame(width: 8, height: 8)
+                    Spacer(minLength: 0)
+                    Capsule().fill(tint).frame(width: 14, height: 8)
+                    Spacer(minLength: 0)
+                    Circle().fill(tint).frame(width: 8, height: 8)
+                }
+                .padding(.horizontal, 1)
             }
-            .padding(.horizontal, 6)
-            .padding(.bottom, 7)
+            .padding(.horizontal, 5)
+            .padding(.bottom, 6)
         }
         .frame(width: 46, height: 72)
         .accessibilityHidden(true)

@@ -175,6 +175,7 @@
     <string name="settings_ask_before_apps">Ask before opening apps</string>
     <string name="settings_ask_before_apps_subtitle">When off, a tapped link to an app like YouTube opens that app right away.</string>
     <string name="settings_default_browser">Default browser</string>
+    <string name="settings_set_default_browser">Set as default browser</string>
     <string name="settings_default_browser_subtitle">Open links from other apps in Z-Sync</string>
     <string name="settings_default_browser_value">Z-Sync</string>
     <string name="settings_tab_layout">Tab layout</string>

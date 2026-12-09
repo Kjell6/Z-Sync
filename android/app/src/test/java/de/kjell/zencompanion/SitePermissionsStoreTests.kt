@@ -148,6 +148,9 @@ class SitePermissionsStoreTests {
         val prefs = FakeSitePermissionStore()
         SitePermissions.start(FakePrefsContext(prefs))
         SitePermissions.trustCertificate("expired.badssl.com", accepted)
+        // The removal has something to remove: the negative below is a change,
+        // not an empty fixture.
+        assertTrue(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
         SitePermissions.forgetCertificate("expired.badssl.com")
 
         assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
@@ -160,8 +163,15 @@ class SitePermissionsStoreTests {
         val prefs = FakeSitePermissionStore()
         SitePermissions.start(FakePrefsContext(prefs))
         SitePermissions.trustCertificate("expired.badssl.com", accepted)
+        // The clear has something to clear: the negative below is a change,
+        // not an empty fixture.
+        assertTrue(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
         SitePermissions.clear()
 
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+        // The clear is written down too: the next launch reads the same prefs
+        // and still knows nothing.
+        SitePermissions.start(FakePrefsContext(prefs))
         assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
     }
 

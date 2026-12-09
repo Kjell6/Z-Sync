@@ -95,6 +95,9 @@ final class SiteCertificateExceptionTests: XCTestCase {
     func testForgettingAsksAboutTheCertificateAgain() {
         let (store, file) = makeStore()
         store.trustCertificate(host: "expired.badssl.com", fingerprint: accepted)
+        // The removal has something to remove: the negative below is a change,
+        // not an empty fixture.
+        XCTAssertTrue(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted))
         store.forgetCertificate(host: "expired.badssl.com")
 
         XCTAssertFalse(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted))
@@ -122,8 +125,14 @@ final class SiteCertificateExceptionTests: XCTestCase {
     func testClearingWebsiteDataForgetsTheException() {
         let (store, file) = makeStore()
         store.trustCertificate(host: "expired.badssl.com", fingerprint: accepted)
+        // The clear has something to clear: the negative below is a change,
+        // not an empty fixture.
+        XCTAssertTrue(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted))
         store.removeAll()
 
+        XCTAssertFalse(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted))
+        // The clear reached the disk too: a fresh store on the same file
+        // knows nothing either.
         XCTAssertFalse(
             SitePermissionStore(fileURL: file)
                 .isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted)

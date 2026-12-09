@@ -75,6 +75,27 @@ class SitePermissionsStoreTests {
     }
 
     @Test
+    fun wwwAndTheBareHostAreDecidedIndependently() {
+        val prefs = FakeSitePermissionStore()
+        SitePermissions.start(FakePrefsContext(prefs))
+        SitePermissions.trustCertificate("www.example.com", accepted)
+
+        // A certificate exception names one TLS host: only its case folds.
+        // Approving `www.example.com` says nothing about `example.com`.
+        assertTrue(SitePermissions.isCertificateTrusted("WWW.example.com", accepted))
+        assertFalse(SitePermissions.isCertificateTrusted("example.com", accepted))
+        assertFalse(SitePermissions.hasCertificateException("example.com"))
+        assertFalse(SitePermissions.isCertificateTrusted("maps.example.com", accepted))
+
+        // The other direction is the same: the bare host stays its own.
+        SitePermissions.trustCertificate("example.com", other)
+        assertTrue(SitePermissions.isCertificateTrusted("example.com", other))
+        assertTrue(SitePermissions.isCertificateTrusted("www.example.com", accepted))
+        assertEquals(accepted, prefs.values["certificate|www.example.com"])
+        assertEquals(other, prefs.values["certificate|example.com"])
+    }
+
+    @Test
     fun acceptingTheInsecurePageStoresTheCertificateItPresented() {
         val prefs = FakeSitePermissionStore()
         SitePermissions.start(FakePrefsContext(prefs))

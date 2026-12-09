@@ -39,6 +39,14 @@ internal fun foldedSiteHost(host: String): String {
 }
 
 /**
+ * The host a certificate exception names: only its case is normalized. Unlike
+ * [foldedSiteHost], a leading `www.` stays, because `www.example.com` and
+ * `example.com` are separate TLS hosts: approving one must not approve the
+ * other.
+ */
+internal fun certificateHostKey(host: String): String = host.lowercase()
+
+/**
  * Keys saved before `www.` folded into the bare host keep working: an answer
  * already stored for the bare host wins over the old `www.` one.
  */
@@ -217,13 +225,13 @@ open class SitePermissionStore {
 
     /**
      * The reader chose to visit a site whose certificate isn't valid: its
-     * server trust is answered with their own exception only while the host
-     * presents that same leaf certificate. Another one there is not trusted
-     * here and gets the insecure page again. A private page's store writes
-     * nothing down.
+     * server trust is answered with their own exception only while that exact
+     * host presents that same leaf certificate. Another host, `www.` or not,
+     * and another certificate there are not trusted here and get the insecure
+     * page again. A private page's store writes nothing down.
      */
     fun isCertificateTrusted(host: String, fingerprint: String): Boolean {
-        val site = foldedSiteHost(host)
+        val site = certificateHostKey(host)
         val presented = fingerprint.lowercase()
         if (site.isEmpty() || presented.isEmpty()) return false
         return _certificateExceptions.value[site] == presented
@@ -232,7 +240,7 @@ open class SitePermissionStore {
     /** True while the site has a certificate the reader went past, whichever
      * certificate it is: Site Settings offers the way back on this alone. */
     fun hasCertificateException(host: String): Boolean =
-        foldedSiteHost(host) in _certificateExceptions.value
+        certificateHostKey(host) in _certificateExceptions.value
 
     /**
      * The certificate this host presented: kept until the reader answers, so
@@ -240,7 +248,7 @@ open class SitePermissionStore {
      * host might serve later.
      */
     fun rememberPresentedCertificate(host: String, fingerprint: String) {
-        val site = foldedSiteHost(host)
+        val site = certificateHostKey(host)
         if (site.isEmpty() || fingerprint.isEmpty()) return
         presentedCertificates[site] = fingerprint.lowercase()
     }
@@ -248,7 +256,7 @@ open class SitePermissionStore {
     /** Remembers the certificate the reader went past on this host, replacing
      * any earlier one. */
     fun trustCertificate(host: String, fingerprint: String) {
-        val site = foldedSiteHost(host)
+        val site = certificateHostKey(host)
         val accepted = fingerprint.lowercase()
         if (site.isEmpty() || accepted.isEmpty()) return
         if (_certificateExceptions.value[site] == accepted) return
@@ -262,13 +270,13 @@ open class SitePermissionStore {
      * trusted and the next load stops at the error again.
      */
     fun trustCertificate(host: String) {
-        val fingerprint = presentedCertificates[foldedSiteHost(host)] ?: return
+        val fingerprint = presentedCertificates[certificateHostKey(host)] ?: return
         trustCertificate(host, fingerprint)
     }
 
     /** Asks about the site's certificate again: the next visit stops there. */
     fun forgetCertificate(host: String) {
-        val site = foldedSiteHost(host)
+        val site = certificateHostKey(host)
         if (site !in _certificateExceptions.value) return
         _certificateExceptions.value = _certificateExceptions.value - site
         presentedCertificates -= site
@@ -309,7 +317,7 @@ open class SitePermissionStore {
 
     private fun key(kind: SitePermission, host: String) = "${foldedSiteHost(host)}|${kind.storageValue}"
 
-    /** [site] is already folded: one leading `www.` sits on the stored keys. */
+    /** [site] is already the certificate's key: lowercased, `www.` and all. */
     private fun certificateKey(site: String) = "$CERTIFICATE_PREFIX$site"
 
     private fun askedKey(kind: SitePermission, host: String) = "$ASKED_PREFIX${key(kind, host)}"

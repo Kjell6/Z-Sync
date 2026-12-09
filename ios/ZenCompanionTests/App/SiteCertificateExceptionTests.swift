@@ -58,14 +58,22 @@ final class SiteCertificateExceptionTests: XCTestCase {
         )
     }
 
-    func testOneLevelOfWWWFoldsAsInTheSitePermissions() {
+    func testWWWAndTheBareHostAreDecidedIndependently() {
         let store = makeStore().0
         store.trustCertificate(host: "www.example.com", fingerprint: accepted)
 
-        XCTAssertTrue(store.isCertificateTrusted(host: "example.com", fingerprint: accepted))
+        // A certificate exception names one TLS host: only its case folds.
+        // Approving `www.example.com` says nothing about `example.com`.
         XCTAssertTrue(store.isCertificateTrusted(host: "WWW.example.com", fingerprint: accepted))
-        // Only that one prefix folds: a deeper host keeps its own answer.
+        XCTAssertFalse(store.isCertificateTrusted(host: "example.com", fingerprint: accepted))
+        XCTAssertFalse(store.hasCertificateException(host: "example.com"))
+        // A deeper host keeps its own answer too.
         XCTAssertFalse(store.isCertificateTrusted(host: "maps.example.com", fingerprint: accepted))
+
+        // The other direction is the same: the bare host stays its own.
+        store.trustCertificate(host: "example.com", fingerprint: other)
+        XCTAssertTrue(store.isCertificateTrusted(host: "example.com", fingerprint: other))
+        XCTAssertTrue(store.isCertificateTrusted(host: "www.example.com", fingerprint: accepted))
     }
 
     func testAnOldHostOnlyEntryGrantsNoTrust() {

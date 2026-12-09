@@ -116,7 +116,7 @@ import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.data.SiteTranslationRule
 import de.kjell.zencompanion.data.SiteTranslationRules
 import de.kjell.zencompanion.data.blockingSiteKey
-import de.kjell.zencompanion.data.foldedSiteHost
+import de.kjell.zencompanion.data.certificateHostKey
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
@@ -470,7 +470,7 @@ private fun SiteSettingsPage(
     // A certificate the reader went past, collected so taking it back hides
     // the row while the sheet is open.
     val certificates by permissions.certificateExceptions.collectAsState()
-    val certificateTrusted = foldedSiteHost(host) in certificates
+    val certificateTrusted = certificateHostKey(host) in certificates
 
     Column(verticalArrangement = Arrangement.spacedBy(MenuGroupGap)) {
         // Header: back to the menu, the page's title, the site it is for.

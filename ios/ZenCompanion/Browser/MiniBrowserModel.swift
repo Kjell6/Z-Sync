@@ -2458,7 +2458,7 @@ final class MiniBrowserModel {
         guard pageError == .insecure, let host = failedURL?.host, !host.isEmpty else { return }
         // Without a certificate to name there is nothing to trust: the load
         // below stops at the same error rather than granting the host a pass.
-        if let fingerprint = presentedCertificateFingerprints[SitePermissionStore.foldedHost(host)] {
+        if let fingerprint = presentedCertificateFingerprints[SitePermissionStore.certificateHost(host)] {
             sitePermissions.trustCertificate(host: host, fingerprint: fingerprint)
         }
         retryFailedLoad()
@@ -2467,7 +2467,7 @@ final class MiniBrowserModel {
     /// A server-trust challenge presented this leaf certificate for the host:
     /// the paper trail the reader's answer is pinned to.
     func rememberCertificateFingerprint(_ fingerprint: String, host: String) {
-        let host = SitePermissionStore.foldedHost(host)
+        let host = SitePermissionStore.certificateHost(host)
         guard !host.isEmpty, !fingerprint.isEmpty else { return }
         presentedCertificateFingerprints[host] = fingerprint.lowercased()
     }

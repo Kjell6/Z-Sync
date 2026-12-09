@@ -185,11 +185,12 @@ final class SitePermissionStore {
     }
 
     /// The reader chose to visit a site whose certificate isn't valid: its
-    /// server trust is answered with the reader's own exception only while the
-    /// host presents that same leaf certificate. Another one on the same host
-    /// is not trusted here and gets the insecure page again.
+    /// server trust is answered with the reader's own exception only while
+    /// that exact host presents that same leaf certificate. Another host,
+    /// `www.` or not, and another certificate on the same host are not
+    /// trusted here and get the insecure page again.
     func isCertificateTrusted(host: String, fingerprint: String) -> Bool {
-        let host = Self.foldedHost(host)
+        let host = Self.certificateHost(host)
         let fingerprint = fingerprint.lowercased()
         guard !host.isEmpty, !fingerprint.isEmpty, let stored = certificateFingerprints[host] else {
             return false
@@ -200,14 +201,14 @@ final class SitePermissionStore {
     /// True while the site has a certificate the reader went past, whichever
     /// certificate it is. Site Settings offers the way back on this alone.
     func hasCertificateException(host: String) -> Bool {
-        certificateFingerprints[Self.foldedHost(host)] != nil
+        certificateFingerprints[Self.certificateHost(host)] != nil
     }
 
     /// Remembers the certificate the reader went past on this host, replacing
     /// any earlier one. A private page's store writes nothing down: the next
     /// launch asks again.
     func trustCertificate(host: String, fingerprint: String) {
-        let host = Self.foldedHost(host)
+        let host = Self.certificateHost(host)
         let fingerprint = fingerprint.lowercased()
         guard !host.isEmpty, !fingerprint.isEmpty else { return }
         guard certificateFingerprints[host] != fingerprint else { return }
@@ -218,7 +219,7 @@ final class SitePermissionStore {
     /// Asks about the site's certificate again. No entry means WebKit's own
     /// handling keeps the page from loading.
     func forgetCertificate(host: String) {
-        guard certificateFingerprints.removeValue(forKey: Self.foldedHost(host)) != nil else { return }
+        guard certificateFingerprints.removeValue(forKey: Self.certificateHost(host)) != nil else { return }
         saveCertificates()
     }
 
@@ -277,6 +278,14 @@ final class SitePermissionStore {
     static func foldedHost(_ host: String) -> String {
         let lower = host.lowercased()
         return lower.hasPrefix("www.") ? String(lower.dropFirst(4)) : lower
+    }
+
+    /// The host a certificate exception names: only its case is normalized.
+    /// Unlike `foldedHost`, a leading `www.` stays, because `www.example.com`
+    /// and `example.com` are separate TLS hosts: approving one must not
+    /// approve the other.
+    static func certificateHost(_ host: String) -> String {
+        host.lowercased()
     }
 
     private static func key(_ kind: SitePermission, host: String) -> String {

@@ -250,8 +250,8 @@ struct SettingsSheet: View {
                 Text("home.disclaimer")
                     .zenFont(12, design: .rounded)
                     .foregroundStyle(Palette.ink(scheme).opacity(0.5))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
             }
 
             if access.showsSaveKind, normalTabsCapability != .absent {

@@ -928,13 +928,22 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// known, so the reset is taken even though the URL did not change. A
     /// first show is left to the load callbacks.
     func pageShownAgain(persisted: Bool) {
-        guard persisted else { return }
+        guard persisted, let webView else { return }
         currentDocumentURL = nil
-        startOver(for: webView?.url)
+        startOver(for: webView.url)
+        // The restored document's own trust names the certificate its
+        // connection used, exactly as the commit read it. The flag the page
+        // that replaced it left behind is not this document's, so it is read
+        // again on the way back in: a document held under the reader's
+        // exception comes back still saying so, a secure one comes back secure.
+        let restoredUnderCertificateException = documentCameInUnderCertificateException(webView)
+        committedDocumentUnderCertificateException = restoredUnderCertificateException
         // The document came back translated, with the script state that
         // translated it: the tab starts it over and puts its own text back, and
         // the rules decide whether to translate it again.
-        model?.pageDidRestoreFromCache()
+        model?.pageDidRestoreFromCache(
+            loadedUnderCertificateException: restoredUnderCertificateException
+        )
     }
 
     /// The page gave itself a new address without loading a new document: a

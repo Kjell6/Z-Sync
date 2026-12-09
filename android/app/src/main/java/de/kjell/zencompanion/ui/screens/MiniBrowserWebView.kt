@@ -290,6 +290,11 @@ internal fun MiniBrowserWebView(
             // Whether the main-frame load under way reported a failure. One that
             // did put no document in, so its finish is no commit either.
             var mainFrameFailed = false
+            // The certificate-exception status last reported for the document
+            // in the page. A back or forward step can restore a document with
+            // no commit callback at all; the history update reports it instead
+            // (see `doUpdateVisitedHistory`).
+            var reportedDocumentCertificateException = false
             // The destination document is in the page. Called twice for one load
             // and after a failure, it does nothing.
             val documentTookPage = { committedView: WebView?, committedUrl: String? ->
@@ -297,13 +302,13 @@ internal fun MiniBrowserWebView(
                     awaitingDocumentCommit = false
                     // The page's own certificate decides, not an SSL error that
                     // a reload (Chromium remembers the proceed) never raises.
-                    documentCommitted(
-                        documentUsesCertificateException(
-                            committedView,
-                            committedUrl,
-                            certificateExceptions,
-                        )
+                    val certificateException = documentUsesCertificateException(
+                        committedView,
+                        committedUrl,
+                        certificateExceptions,
                     )
+                    reportedDocumentCertificateException = certificateException
+                    documentCommitted(certificateException)
                 }
             }
             val page = BrowserPullRefresh(ctx)
@@ -747,7 +752,25 @@ internal fun MiniBrowserWebView(
                         onCanGoForwardChange(view?.canGoForward() == true)
                         // A new view inside the same document: the document
                         // already finished, so this is a route, not a load.
-                        if (documentFinished) routeChange(url)
+                        if (documentFinished) {
+                            // A back or forward step can put a document back on
+                            // screen with no commit callback: Chromium keeps it
+                            // in its back/forward cache and only this history
+                            // update announces it. Its own certificate decides
+                            // the bar's warning, read here as at any commit; a
+                            // route inside the same document reads the one it
+                            // already has and changes nothing.
+                            val certificateException = documentUsesCertificateException(
+                                view,
+                                url,
+                                certificateExceptions,
+                            )
+                            if (certificateException != reportedDocumentCertificateException) {
+                                reportedDocumentCertificateException = certificateException
+                                documentCommitted(certificateException)
+                            }
+                            routeChange(url)
+                        }
                     }
 
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {

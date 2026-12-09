@@ -1822,7 +1822,11 @@ final class MiniBrowserModel {
     /// asked for the page's own text, and the automatic rules then decide
     /// whether it is translated again: a site this tab translates reads its
     /// text from the cache almost at once.
-    func pageDidRestoreFromCache() {
+    /// [loadedUnderCertificateException] is read from the restored document's
+    /// own trust on the way back in: the page it replaced left its own answer,
+    /// which says nothing about this one.
+    func pageDidRestoreFromCache(loadedUnderCertificateException: Bool) {
+        self.loadedUnderCertificateException = loadedUnderCertificateException
         let host = webView?.url?.host ?? currentURL?.host
         documentGeneration &+= 1
         // The document gets its own look at the automatic rules, taken once the

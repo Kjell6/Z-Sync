@@ -220,4 +220,35 @@ final class SiteCertificateExceptionTests: XCTestCase {
         XCTAssertFalse(model.isPageCertificateTrusted(host: nil, fingerprint: accepted))
         XCTAssertFalse(model.isPageCertificateTrusted(host: "expired.badssl.com", fingerprint: nil))
     }
+
+    func testARestoredDocumentKeepsItsOwnCertificateStatus() {
+        let store = makeStore().0
+        store.trustCertificate(host: "expired.badssl.com", fingerprint: accepted)
+        let model = MiniBrowserModel(
+            initialURL: URL(string: "https://expired.badssl.com/"),
+            sitePermissions: store
+        )
+
+        // A secure page is on screen, then the reader goes back to the
+        // document the exception loaded. The restore reads that document's own
+        // trust, not the flag the page it replaced left behind: the warning
+        // comes back with it.
+        model.pageDidCommit(loadedUnderCertificateException: false)
+        XCTAssertEqual(
+            MiniBrowserTopBar.connectionLabel(for: model),
+            String(localized: "browser.connection_secure")
+        )
+        model.pageDidRestoreFromCache(loadedUnderCertificateException: true)
+        XCTAssertEqual(
+            MiniBrowserTopBar.connectionLabel(for: model),
+            String(localized: "browser.connection_insecure")
+        )
+
+        // And a secure document restored after an excepted one is secure.
+        model.pageDidRestoreFromCache(loadedUnderCertificateException: false)
+        XCTAssertEqual(
+            MiniBrowserTopBar.connectionLabel(for: model),
+            String(localized: "browser.connection_secure")
+        )
+    }
 }

@@ -278,7 +278,7 @@ final class MiniBrowserModelTests: XCTestCase {
 
         // Back from the cache: the document is the one that went away, its
         // translated text and script state still in it.
-        model.pageDidRestoreFromCache()
+        model.pageDidRestoreFromCache(loadedUnderCertificateException: false)
         guard await waitUntil("the page to go back to its own text", until: { script.restores == 1 }) else { return }
 
         // The rules apply to this address, so the same document starts again.

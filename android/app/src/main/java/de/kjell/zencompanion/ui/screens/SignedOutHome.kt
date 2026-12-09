@@ -213,7 +213,6 @@ private fun SignInPrompt(
         Text(
             text = stringResource(R.string.signed_out_title),
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
             color = zen.ink,
             textAlign = TextAlign.Center,
             modifier = Modifier
@@ -228,7 +227,7 @@ private fun SignInPrompt(
         if (sessionNotice != null) {
             Text(
                 text = stringResource(sessionNotice),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = zen.ink.copy(alpha = 0.6f),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp),
@@ -241,7 +240,7 @@ private fun SignInPrompt(
             colors = ButtonDefaults.buttonColors(containerColor = zen.ink, contentColor = zen.paper),
             contentPadding = PaddingValues(horizontal = 22.dp, vertical = 11.dp),
             modifier = Modifier
-                .padding(top = 16.dp)
+                .padding(top = 12.dp)
                 .heightIn(min = 44.dp),
         ) {
             Text(
@@ -252,11 +251,11 @@ private fun SignInPrompt(
             )
         }
 
-        TextButton(onClick = onOpenHelp, modifier = Modifier.padding(top = 2.dp)) {
+        TextButton(onClick = onOpenHelp) {
             Text(
                 text = stringResource(R.string.signin_help_link),
-                style = MaterialTheme.typography.labelMedium,
-                color = zen.ink.copy(alpha = 0.5f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = zen.ink.copy(alpha = 0.55f),
             )
         }
     }

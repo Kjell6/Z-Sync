@@ -1898,18 +1898,7 @@ private extension MiniBrowserView {
         BrowserErrorPanel(
             error: error,
             host: model.failedURL.map(BrowserInput.displayText(for:)) ?? "",
-            isLoading: model.isLoading,
-            onRetry: { model.retryFailedLoad() },
-            onSearch: { model.searchFailedHost() },
-            onOpenExternally: { model.openCurrentInExternalBrowser() },
-            onLeave: {
-                guard model.leaveErrorPage(), let page = pages.active else { return }
-                if page.openerID != nil {
-                    pages.close(page.id)
-                } else {
-                    leaveBrowser()
-                }
-            }
+            onRetry: { model.retryFailedLoad() }
         )
     }
 

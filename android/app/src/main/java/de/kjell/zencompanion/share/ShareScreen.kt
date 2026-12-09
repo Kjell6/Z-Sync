@@ -221,6 +221,7 @@ fun ShareScreen(
                     SharePhase.failed -> StatusView(
                         title = stringResource(R.string.share_failed_title),
                         detail = errorText ?: stringResource(R.string.error_generic),
+                        systemImageRes = R.drawable.ic_warning_triangle,
                         actionLabel = stringResource(R.string.common_done),
                         onAction = onCancel,
                         // The spaces failed, but a bookmark is the app's own list:

@@ -1087,8 +1087,8 @@ struct SpacesBrowserView: View {
     private func signInPrompt(scheme: ColorScheme) -> some View {
         VStack(spacing: 0) {
             Text("signedout.title")
-                .zenFont(17, weight: .semibold, design: .rounded)
-                .tracking(-0.2)
+                .zenFont(22, weight: .bold, design: .rounded)
+                .tracking(-0.3)
                 .foregroundStyle(Palette.ink(scheme))
                 .fixedSize(horizontal: false, vertical: true)
                 .contentShape(Rectangle())
@@ -1097,7 +1097,7 @@ struct SpacesBrowserView: View {
 
             if let sessionNotice {
                 Text(sessionNotice)
-                    .zenFont(13, weight: .medium, design: .rounded)
+                    .zenFont(15, design: .rounded)
                     .foregroundStyle(Palette.ink(scheme).opacity(0.6))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)
@@ -1118,8 +1118,8 @@ struct SpacesBrowserView: View {
 
             Button { onPresentSignInHelp() } label: {
                 Text("signin.help.link")
-                    .zenFont(13, weight: .medium, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.5))
+                    .zenFont(15, design: .rounded)
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.55))
                     .padding(.vertical, 10)
                     .padding(.horizontal, 12)
                     .contentShape(Rectangle())

@@ -240,15 +240,7 @@ struct BookmarksPageView: View {
         return VStack(alignment: .leading, spacing: 0) {
             rowWithGaps(row)
             if isOpen {
-                if node.children.isEmpty {
-                    Text("bookmarks.folder_empty")
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.ink(scheme).opacity(0.45))
-                        .padding(.leading, Self.rowPadding + 28 + 13 + CGFloat(level + 1) * Self.levelIndent)
-                        .frame(height: 36)
-                } else {
-                    nodes(node.children, parent: node.id, level: level + 1)
-                }
+                nodes(node.children, parent: node.id, level: level + 1)
             }
         }
         // Air under the last row inside the card, then twice the margin

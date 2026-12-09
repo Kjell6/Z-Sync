@@ -10,9 +10,6 @@ internal enum class BookmarkRowKind {
     BOOKMARK,
     FOLDER,
     SEPARATOR,
-
-    /** The line an expanded folder with nothing in it shows. */
-    EMPTY,
 }
 
 /**
@@ -21,29 +18,16 @@ internal enum class BookmarkRowKind {
  */
 internal data class BookmarkGroupEdge(val top: Boolean, val bottom: Boolean)
 
-/**
- * A row's identity in the list: a real node's id, or the empty line of a
- * folder that has nothing in it. The two are distinct types because a
- * bookmark's id is any nonempty string: one may be spelled like a placeholder
- * key, and the empty line must never resolve to it (or the reverse).
- */
-internal sealed interface BookmarkRowKey {
-    data class Node(val id: String) : BookmarkRowKey
-    data class Empty(val folderId: String) : BookmarkRowKey
-
+/** A row's identity in the list: the id of the bookmark, folder or separator. */
+internal data class BookmarkRowKey(val id: String) {
     /**
      * The key handed to `LazyColumn`: a plain [String], because the lazy list
      * stores each item's key in saveable state and a Bundle cannot carry the
      * typed value (it would throw on the first row). The typed key above stays
-     * the drag identity and the bounds-map key. The prefixes keep the two
-     * kinds apart even when an id is spelled like the other kind's payload:
-     * bookmark `empty:f` reads "n:empty:f", folder `f`'s empty line "e:f".
+     * the drag identity and the bounds-map key.
      */
     val listKey: String
-        get() = when (this) {
-            is Node -> "n:$id"
-            is Empty -> "e:$folderId"
-        }
+        get() = "n:$id"
 }
 
 /**
@@ -53,8 +37,8 @@ internal sealed interface BookmarkRowKey {
  */
 internal data class BookmarkRow(
     val id: String,
-    /** The list key: a node id, or a folder's empty line. */
-    val key: BookmarkRowKey = BookmarkRowKey.Node(id),
+    /** The row's identity in the list. */
+    val key: BookmarkRowKey = BookmarkRowKey(id),
     val kind: BookmarkRowKind,
     val title: String,
     /** The address of a bookmark; null otherwise. */
@@ -128,18 +112,7 @@ internal object BookmarksModel {
                     isRoot = node.isRoot,
                 )
                 if (open) {
-                    if (node.children.isEmpty()) {
-                        out += BookmarkRow(
-                            id = node.id,
-                            key = BookmarkRowKey.Empty(node.id),
-                            kind = BookmarkRowKind.EMPTY,
-                            title = "",
-                            parentId = node.id,
-                            depth = depth + 1,
-                        )
-                    } else {
-                        walk(node.children, node.id, depth + 1)
-                    }
+                    walk(node.children, node.id, depth + 1)
                 }
             }
         }
@@ -159,7 +132,7 @@ internal object BookmarksModel {
             val next = out.getOrNull(index + 1)
             row.copy(
                 groups = edges[index].map { it ?: BookmarkGroupEdge(top = false, bottom = false) },
-                showsSeparator = next != null && next.depth == row.depth && row.kind != BookmarkRowKind.EMPTY,
+                showsSeparator = next != null && next.depth == row.depth,
             )
         }
     }
@@ -180,7 +153,6 @@ internal object BookmarksModel {
 
     /** Everything but a Zen root moves (SPEC §7.6 rule 10). */
     fun canMove(source: BookmarksSource, row: BookmarkRow): Boolean = when (row.kind) {
-        BookmarkRowKind.EMPTY -> false
         BookmarkRowKind.SEPARATOR -> source == BookmarksSource.ZEN
         BookmarkRowKind.BOOKMARK, BookmarkRowKind.FOLDER -> !(source == BookmarksSource.ZEN && row.isRoot)
     }
@@ -275,9 +247,8 @@ internal object BookmarksModel {
 
     /**
      * Where dropping [draggedId] on [target] in [zone] puts it, or null when
-     * that drop is not allowed: into itself or below itself, onto an empty
-     * line's own folder only, or anywhere at Zen's top level (it holds only
-     * the roots). The index is the position among the new parent's children
+     * that drop is not allowed: into itself or below itself, or anywhere at
+     * Zen's top level (it holds only the roots). The index is the position among the new parent's children
      * once the dragged row is out of them.
      */
     fun dropPlacement(
@@ -294,8 +265,6 @@ internal object BookmarksModel {
         if (target.id in excluded) return null
 
         val placement = when {
-            target.kind == BookmarkRowKind.EMPTY ->
-                BookmarkDropPlacement(target.parentId, null, BookmarkMovePlacement.End)
             target.kind == BookmarkRowKind.FOLDER && zone == BookmarkDropZone.INTO ->
                 BookmarkDropPlacement(target.id, null, BookmarkMovePlacement.End)
             // Below an open folder is its first child's slot. That is the
@@ -337,7 +306,7 @@ internal object BookmarksModel {
         target: BookmarkRow,
         zone: BookmarkDropZone,
     ): BookmarkDropPlacement? =
-        dropPlacement(rows, tree, source, BookmarkRowKey.Node(draggedId), target, zone)
+        dropPlacement(rows, tree, source, BookmarkRowKey(draggedId), target, zone)
 
     /** The zone a finger at [fraction] of a row's height (0 top … 1 bottom) points at. */
     fun dropZone(kind: BookmarkRowKind, fraction: Float): BookmarkDropZone = when (kind) {
@@ -346,7 +315,6 @@ internal object BookmarksModel {
             fraction > 0.75f -> BookmarkDropZone.AFTER
             else -> BookmarkDropZone.INTO
         }
-        BookmarkRowKind.EMPTY -> BookmarkDropZone.INTO
         else -> if (fraction < 0.5f) BookmarkDropZone.BEFORE else BookmarkDropZone.AFTER
     }
 

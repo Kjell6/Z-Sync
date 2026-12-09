@@ -9,29 +9,22 @@ import android.os.Looper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WifiOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -41,7 +34,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -52,8 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.ui.theme.LocalZenColors
-import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
-import de.kjell.zencompanion.ui.theme.liftCard
+import de.kjell.zencompanion.ui.theme.ZenEmptyState
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -67,79 +58,39 @@ internal fun BrowserErrorPanel(
     host: String,
     isLoading: Boolean,
     onRetry: () -> Unit,
-    onSearch: () -> Unit,
-    /** Null while Z-Sync is the default browser: it would only open here again. */
-    onOpenExternally: (() -> Unit)?,
-    onLeave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
-    // The offline page is one plain sentence, as the system browser draws it:
-    // no glyph, no button, no waiting row. It retries by itself once the
-    // network returns.
-    if (error == BrowserPageError.OFFLINE) {
-        OfflineErrorText(onRetry, modifier)
-        return
-    }
-
-    Box(
+    // The panel covers the web view, so it takes the page's pull to refresh
+    // over: a pull retries the failed address. Its content scrolls inside
+    // a box of the panel's own height, so the pull has something to drag.
+    PullToRefreshBox(
+        isRefreshing = isLoading,
+        onRefresh = onRetry,
         modifier = modifier
             .fillMaxSize()
             .background(zen.background),
-        contentAlignment = Alignment.TopCenter,
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 420.dp)
-                .padding(start = 32.dp, end = 32.dp, top = 72.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .liftCard(RoundedCornerShape(18.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = error.icon(),
-                    contentDescription = null,
-                    tint = if (error == BrowserPageError.INSECURE) MaterialTheme.colorScheme.error else zen.ink,
-                    modifier = Modifier.size(26.dp),
-                )
-            }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = error.title(host),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = zen.ink,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = error.message(host),
-                style = MaterialTheme.typography.bodyMedium,
-                color = zen.ink60,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(22.dp))
-            when (error) {
-                // Offline draws [OfflineErrorText] instead, which has no actions.
-                BrowserPageError.OFFLINE -> Unit
-                BrowserPageError.HOST_NOT_FOUND -> {
-                    PrimaryButton(stringResource(R.string.browser_error_search_for, host), isLoading, onSearch)
-                    SecondaryButton(stringResource(R.string.browser_error_try_again), onRetry)
-                }
-                BrowserPageError.NOT_RESPONDING -> {
-                    PrimaryButton(stringResource(R.string.browser_error_try_again), isLoading, onRetry)
-                    onOpenExternally?.let {
-                        SecondaryButton(stringResource(R.string.browser_open_in_browser), it)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val height = maxHeight
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                Box(Modifier.fillMaxWidth().height(height)) {
+                    // The offline page is one plain sentence, as the system
+                    // browser draws it. It retries by itself once the network
+                    // returns.
+                    if (error == BrowserPageError.OFFLINE) {
+                        OfflineErrorText(onRetry)
+                    } else {
+                        // Any other page that can't load is an empty state:
+                        // a glyph, a title and a line. Reload is the address
+                        // bar's, or a pull.
+                        ZenEmptyState(
+                            title = error.title(host),
+                            message = error.message(host),
+                            icon = error.icon(),
+                        )
                     }
                 }
-                BrowserPageError.INSECURE ->
-                    PrimaryButton(stringResource(R.string.browser_error_go_back), isLoading = false, onLeave)
-                BrowserPageError.CRASHED ->
-                    PrimaryButton(stringResource(R.string.browser_error_reload), isLoading, onRetry)
             }
         }
     }
@@ -151,14 +102,10 @@ internal fun BrowserErrorPanel(
  * itself once the network returns.
  */
 @Composable
-private fun OfflineErrorText(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+private fun OfflineErrorText(onRetry: () -> Unit) {
     val zen = LocalZenColors.current
     RetryWhenOnline(onRetry)
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(zen.background),
-    ) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         // The middle of the sentence sits at 20% of the page height, as on iOS.
         val centre = maxHeight * 0.2f
         val density = LocalDensity.current
@@ -176,57 +123,6 @@ private fun OfflineErrorText(onRetry: () -> Unit, modifier: Modifier = Modifier)
                 .widthIn(max = 484.dp)
                 .padding(horizontal = 32.dp)
                 .onSizeChanged { textHeight = with(density) { it.height.toDp() } },
-        )
-    }
-}
-
-@Composable
-private fun PrimaryButton(label: String, isLoading: Boolean, onClick: () -> Unit) {
-    val zen = LocalZenColors.current
-    Button(
-        onClick = onClick,
-        enabled = !isLoading,
-        shapes = ButtonDefaults.shapes(shape = CircleShape),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = zen.ink,
-            contentColor = zen.paper,
-            disabledContainerColor = zen.ink,
-            disabledContentColor = zen.paper,
-        ),
-        modifier = Modifier.heightIn(min = 48.dp),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                color = if (isLoading) Color.Transparent else zen.paper,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
-            if (isLoading) {
-                ZenLoadingIndicator(
-                    modifier = Modifier.size(18.dp),
-                    color = zen.paper,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SecondaryButton(label: String, onClick: () -> Unit) {
-    val zen = LocalZenColors.current
-    TextButton(
-        onClick = onClick,
-        shapes = ButtonDefaults.shapes(),
-        modifier = Modifier.heightIn(min = 48.dp),
-    ) {
-        Text(
-            text = label,
-            color = zen.ink,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 12.dp),
         )
     }
 }

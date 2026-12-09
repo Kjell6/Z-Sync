@@ -2,7 +2,6 @@ package de.kjell.zencompanion.ui.sheets
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +13,8 @@ import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Tablet
+import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -33,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
@@ -42,6 +42,7 @@ import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceModel
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.ui.theme.ZenEmptyState
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.util.Haptics
@@ -123,6 +124,7 @@ fun SendToDeviceSheet(
                         detail = state.errorText
                             ?: state.errorRes?.let { stringResource(it) }
                             ?: stringResource(R.string.error_generic),
+                        icon = Icons.Outlined.Warning,
                         actionLabel = stringResource(R.string.send_tab_retry),
                         onAction = model::retry,
                     )
@@ -130,6 +132,7 @@ fun SendToDeviceSheet(
                     SendToDeviceModel.Phase.EMPTY -> SendTabStatus(
                         title = stringResource(R.string.send_tab_empty),
                         detail = stringResource(R.string.send_tab_empty_detail),
+                        icon = Icons.Outlined.Devices,
                     )
 
                     SendToDeviceModel.Phase.LIST,
@@ -226,34 +229,28 @@ private fun deviceIcon(type: String): ImageVector = when (deviceKind(type)) {
 private fun SendTabStatus(
     title: String,
     detail: String,
+    icon: ImageVector,
     actionLabel: String? = null,
     onAction: () -> Unit = {},
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            text = detail,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        if (actionLabel != null) {
+    val action: (@Composable () -> Unit)? = if (actionLabel != null) {
+        {
             TextButton(
                 onClick = onAction,
-                modifier = Modifier.padding(top = 4.dp),
+                shapes = ButtonDefaults.shapes(),
             ) {
                 Text(actionLabel)
             }
         }
+    } else {
+        null
     }
+    ZenEmptyState(
+        title = title,
+        message = detail,
+        icon = icon,
+        action = action,
+        fillHeight = false,
+        modifier = Modifier.padding(vertical = 28.dp),
+    )
 }

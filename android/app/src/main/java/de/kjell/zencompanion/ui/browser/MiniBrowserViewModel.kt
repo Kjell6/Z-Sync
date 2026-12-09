@@ -39,7 +39,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.URI
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -667,13 +666,6 @@ class MiniBrowserViewModel(
         }
     }
 
-    /** Search for the host that couldn't be found, usually a typo. */
-    fun searchForFailedHost(): String {
-        val failed = _state.value.failedUrl
-        if (failed.isEmpty()) return ""
-        val host = runCatching { URI(failed).host }.getOrNull()
-        return SearchEngines.current.formatQuery(if (host.isNullOrEmpty()) failed else host)
-    }
 
     /**
      * Resolves raw address input to a fully-qualified URL (or search URL).

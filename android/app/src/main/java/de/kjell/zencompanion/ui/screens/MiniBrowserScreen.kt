@@ -209,7 +209,6 @@ import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.components.openURLInApp
-import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
@@ -1715,7 +1714,7 @@ private fun BrowserPageScreen(
                 // The edit ended: a new page nothing was typed into ends with
                 // it (see the effect below).
                 MiniBrowserViewModel.BackAction.ClearAddressFocus -> focusManager.clearFocus()
-                MiniBrowserViewModel.BackAction.GoBack -> webView?.goBack()
+                MiniBrowserViewModel.BackAction.GoBack -> goBackPastError(webView, state, viewModel)
                 MiniBrowserViewModel.BackAction.Dismiss ->
                     // A page a link opened ends, and its opener comes back.
                     if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onLeave()
@@ -2274,7 +2273,6 @@ private fun BrowserPageScreen(
                     }
 
                     state.pageError?.let { error ->
-                        val isDefaultBrowser by rememberIsDefaultBrowser()
                         BrowserErrorPanel(
                             error = error,
                             host = addressDisplay(state.failedUrl),
@@ -2283,21 +2281,6 @@ private fun BrowserPageScreen(
                                 val target = state.failedUrl
                                 if (error == BrowserPageError.CRASHED) viewModel.clearPageError()
                                 openAddressTarget(target)
-                            },
-                            onSearch = { openAddressTarget(viewModel.searchForFailedHost()) },
-                            onOpenExternally = if (isDefaultBrowser) null else {
-                                { openURLExternally(context, state.failedUrl) }
-                            },
-                            onLeave = {
-                                val web = webView
-                                when (browserErrorExit(web?.url, state.failedUrl, web?.canGoBack() == true)) {
-                                    BrowserErrorExit.REVEAL -> viewModel.revealPage(web?.url.orEmpty())
-                                    BrowserErrorExit.GO_BACK -> web?.goBack()
-                                    BrowserErrorExit.DISMISS -> {
-                                        viewModel.commitPendingPinSave()
-                                        if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onLeave()
-                                    }
-                                }
                             },
                         )
                     }
@@ -2611,7 +2594,7 @@ private fun BrowserPageScreen(
                         // A page that failed to load has nothing worth pinning.
                         canPin = signedIn && allSpaces.isNotEmpty() && state.pageError == null,
                         pinAvailable = signedIn && allSpaces.isNotEmpty(),
-                        onBack = { webView?.goBack() },
+                        onBack = { goBackPastError(webView, state, viewModel) },
                         onForward = { webView?.goForward() },
                         onReload = { reloadPage() },
                         onStop = { webView?.stopLoading() },
@@ -3643,3 +3626,18 @@ private const val RecededCardDim = 0.42f
 /** The backdrop behind the receded card: a dark ground in either mode, so
  *  the status bar's glyphs go light on it and the address panel stands off it. */
 private fun recededBackdropScrim(dark: Boolean) = if (dark) 0.55f else 0.62f
+
+/**
+ * Back on a page behind the error panel. When the failed load never replaced
+ * the page underneath, back first shows that page again, as on iOS, instead of
+ * stepping history behind a panel that stays painted.
+ */
+private fun goBackPastError(webView: WebView?, state: MiniBrowserViewModel.State, viewModel: MiniBrowserViewModel) {
+    if (state.pageError != null &&
+        browserErrorExit(webView?.url, state.failedUrl, webView?.canGoBack() == true) == BrowserErrorExit.REVEAL
+    ) {
+        viewModel.revealPage(webView?.url.orEmpty())
+        return
+    }
+    webView?.goBack()
+}

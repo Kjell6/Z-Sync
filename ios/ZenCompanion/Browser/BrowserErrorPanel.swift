@@ -6,22 +6,32 @@ import SwiftUI
 /// to come back and then retries once by itself.
 struct BrowserErrorPanel: View {
     let error: BrowserPageError
-    /// Host of the failed address, for the title and the search button.
+    /// Host of the failed address, for the title.
     let host: String
-    let isLoading: Bool
     var onRetry: () -> Void
-    var onSearch: () -> Void
-    var onOpenExternally: () -> Void
-    var onLeave: () -> Void
 
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Group {
-            if error == .offline {
-                offlineText
-            } else {
-                panel
+        // The panel covers the web view, so it takes the page's pull to
+        // refresh over: a pull retries the failed address. The content sits
+        // in a scroll view of the panel's own height, so the pull has
+        // something to drag.
+        GeometryReader { proxy in
+            ScrollView {
+                Group {
+                    if error == .offline {
+                        offlineText
+                    } else {
+                        unavailable
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+            .refreshable {
+                onRetry()
+                // The spinner stays a moment, as the page's own pull does.
+                try? await Task.sleep(for: .milliseconds(600))
             }
         }
         .background(Palette.background(scheme))
@@ -48,32 +58,18 @@ struct BrowserErrorPanel: View {
         }
     }
 
-    private var panel: some View {
-        VStack(spacing: 0) {
-            Image(systemName: symbol)
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(error == .insecure ? Color.red : Palette.ink(scheme))
-                .frame(width: 56, height: 56)
-                .liftCard(scheme, cornerRadius: 18)
-                .padding(.bottom, 16)
-
-            title
-                .zenFont(20, weight: .semibold, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme))
-                .padding(.bottom, 6)
-
+    /// A page that can't load is an empty state, drawn by the system: a glyph,
+    /// a title and a line. Reload is the address bar's, or a pull.
+    private var unavailable: some View {
+        ContentUnavailableView {
+            Label {
+                title
+            } icon: {
+                Image(systemName: symbol)
+            }
+        } description: {
             message
-                .zenFont(15)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.6))
-                .padding(.bottom, 22)
-
-            actions
         }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: 420)
-        .padding(.horizontal, 32)
-        .padding(.top, 72)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var symbol: String {
@@ -104,61 +100,6 @@ struct BrowserErrorPanel: View {
         case .insecure: return Text("browser.error.insecure.message \(host)")
         case .crashed: return Text("browser.error.crashed.message")
         }
-    }
-
-    @ViewBuilder
-    private var actions: some View {
-        VStack(spacing: 4) {
-            switch error {
-            case .offline:
-                // Offline renders `offlineText` instead, which has no actions.
-                EmptyView()
-            case .hostNotFound:
-                primaryButton("browser.error.search_for \(host)", action: onSearch)
-                secondaryButton("browser.error.try_again", action: onRetry)
-            case .notResponding:
-                primaryButton("browser.error.try_again", action: onRetry)
-                secondaryButton("browser.open_in_browser", action: onOpenExternally)
-            case .insecure:
-                primaryButton("browser.error.go_back", action: onLeave)
-            case .crashed:
-                primaryButton("browser.error.reload", action: onRetry)
-            }
-        }
-    }
-
-    private func primaryButton(_ label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            ZStack {
-                Text(label)
-                    .lineLimit(1)
-                    .opacity(isLoading ? 0 : 1)
-                if isLoading {
-                    ProgressView()
-                        .tint(Palette.onInk(scheme))
-                }
-            }
-            .zenFont(16, weight: .semibold, design: .rounded)
-            .foregroundStyle(Palette.onInk(scheme))
-            .padding(.horizontal, 24)
-            .frame(minHeight: 48)
-            .background(Palette.ink(scheme), in: Capsule())
-        }
-        .buttonStyle(PressedButtonStyle())
-        .disabled(isLoading)
-    }
-
-    private func secondaryButton(_ label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .lineLimit(1)
-                .zenFont(16, weight: .semibold, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme))
-                .padding(.horizontal, 24)
-                .frame(minHeight: 48)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(PressedButtonStyle())
     }
 
     /// True once the network is usable. A path that already reads as

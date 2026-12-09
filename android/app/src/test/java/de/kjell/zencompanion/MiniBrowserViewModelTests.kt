@@ -510,15 +510,6 @@ class MiniBrowserViewModelTests {
         assertEquals("https://example.com/", vm.state.value.currentUrl)
     }
 
-    @Test
-    fun searchUsesTheHostThatCouldNotBeFound() = runTest(mainDispatcherRule.testDispatcher) {
-        val vm = newViewModel()
-        assertEquals("", vm.searchForFailedHost())
-
-        vm.onPageLoadFailed(BrowserPageError.HOST_NOT_FOUND, "https://wikipeida.org/wiki/Aurora")
-
-        assertEquals(SearchEngines.current.formatQuery("wikipeida.org"), vm.searchForFailedHost())
-    }
 
     @Test
     fun submitAddressResolvesUrlsAndSearchQueries() = runTest(mainDispatcherRule.testDispatcher) {

@@ -901,17 +901,6 @@
         }
       }
     },
-    "browser.error.go_back": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Go back"
-          }
-        }
-      }
-    },
     "browser.go_to %@": {
       "extractionState": "manual",
       "localizations": {
@@ -1022,39 +1011,6 @@
         }
       }
     },
-    "browser.error.reload": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reload"
-          }
-        }
-      }
-    },
-    "browser.error.search_for %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search for \"%@\""
-          }
-        }
-      }
-    },
-    "browser.error.try_again": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try again"
-          }
-        }
-      }
-    },
     "browser.field_next": {
       "extractionState": "manual",
       "localizations": {
@@ -1113,16 +1069,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "You’re browsing Incognito"
-          }
-        }
-      }
-    },
-    "browser.open_in_browser": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open in Default Browser"
           }
         }
       }
@@ -4551,16 +4497,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Saved"
-          }
-        }
-      }
-    },
-    "bookmarks.folder_empty": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Empty"
           }
         }
       }

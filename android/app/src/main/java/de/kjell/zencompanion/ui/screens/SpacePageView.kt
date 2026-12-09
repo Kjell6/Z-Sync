@@ -206,7 +206,9 @@ internal fun SpacePageView(
                     Text(
                         stringResource(R.string.tabs_empty),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        // The space's own ink, not the theme's grey: the grey
+                        // vanished into light space backgrounds.
+                        color = LocalZenColors.current.ink60,
                         modifier = Modifier
                             .padding(horizontal = 20.dp)
                             .padding(top = 12.dp),

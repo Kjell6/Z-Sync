@@ -1424,7 +1424,7 @@ final class MiniBrowserModel {
 
     func goBack() {
         // A failed load leaves the last good page current under the error
-        // panel. Back first reveals that page, as the panel's own button does,
+        // panel. Back first reveals that page,
         // instead of stepping history behind a panel that stays painted.
         if pageError != nil,
            BrowserPageError.exit(
@@ -2463,33 +2463,7 @@ final class MiniBrowserModel {
         webView?.load(URLRequest(url: failedURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData))
     }
 
-    /// Searches for the host that couldn't be found, usually a typo.
-    func searchFailedHost() {
-        guard let failedURL,
-              let url = searchEngine.current.searchURL(for: failedURL.host ?? failedURL.absoluteString)
-        else { return }
-        load(url: url)
-    }
 
-    /// "Go back" on the panel. Returns true when the browser should close.
-    func leaveErrorPage() -> Bool {
-        let exit = BrowserPageError.exit(
-            currentURL: webView?.url,
-            failedURL: failedURL,
-            canGoBack: webView?.canGoBack ?? false
-        )
-        switch exit {
-        case .reveal:
-            // The old page stays on screen: it is not a new document, so its
-            // translation and its Show original stay as they were.
-            clearPageError()
-        case .goBack:
-            goBack()
-        case .dismiss:
-            return true
-        }
-        return false
-    }
 
     // MARK: - Pin save state machine
 

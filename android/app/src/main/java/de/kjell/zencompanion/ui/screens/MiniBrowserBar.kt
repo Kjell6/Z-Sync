@@ -126,6 +126,11 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import de.kjell.zencompanion.ui.browser.submitOnEnter
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -2427,6 +2432,16 @@ private fun ComposerBar(
             modifier = Modifier
                 .weight(1f)
                 .focusRequester(focusRequester)
+                // Enter on a hardware keyboard means the same Go a soft
+                // keyboard sends. It arrives as a key, so it is answered here
+                // before the field sees it: an Enter the field takes as the
+                // end of the edit closes the composer with the address still
+                // unopened. The press counts, never the release.
+                .onPreviewKeyEvent { event ->
+                    val submit = submitOnEnter(event.key, event.type == KeyEventType.KeyDown)
+                    if (submit) onSubmitAddress(addressText.text)
+                    submit
+                }
                 // Only a focus *gain* is reported: the composer is composed by
                 // the address state, so its first attach reports `false` and
                 // would close the field again on the same frame. Closing is

@@ -2288,6 +2288,16 @@ private fun BrowserPageScreen(
                             onVisitAnyway = {
                                 val target = state.failedUrl
                                 pageHost(target)?.let { session.permissions.trustCertificate(it) }
+                                // The store is the only decision point, but
+                                // Chromium keeps its own table of accepted
+                                // certificates per WebView and would let an
+                                // earlier one - the certificate just replaced
+                                // among them - through without asking again.
+                                // The table names no host, so clearing it is
+                                // the whole view: the next challenge for every
+                                // host comes back to the store, which answers
+                                // for exactly this host and certificate.
+                                session.webView?.clearSslPreferences()
                                 openAddressTarget(target)
                             },
                         )

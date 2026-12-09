@@ -38,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
@@ -137,6 +138,7 @@ import de.kjell.zencompanion.ui.components.BookmarkSourceIcon
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
+import de.kjell.zencompanion.ui.theme.ZenEmptyState
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
@@ -363,15 +365,14 @@ internal fun BookmarksPage(
                         // A scrollable, not a fixed Box: Material3's
                         // pull-to-refresh drives itself through nested-scroll
                         // events, so the empty state must scroll too.
-                        Column(
+                        ZenEmptyState(
+                            title = stringResource(R.string.bookmarks_empty_title),
+                            message = stringResource(R.string.bookmarks_empty_detail),
+                            icon = Icons.Outlined.BookmarkBorder,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState()),
-                        ) {
-                            Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-                                BookmarksEmptyState()
-                            }
-                        }
+                        )
                     }
                 } else {
                     LazyColumn(
@@ -622,29 +623,6 @@ private fun BookmarksHeader(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun BookmarksEmptyState() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = SideMargin),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = stringResource(R.string.bookmarks_empty_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = stringResource(R.string.bookmarks_empty_detail),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp),
-        )
     }
 }
 

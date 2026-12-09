@@ -125,6 +125,10 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
@@ -165,6 +169,7 @@ import de.kjell.zencompanion.ui.BrowserRepository
 import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.AddressEditClose
 import de.kjell.zencompanion.ui.browser.AddressEditExit
+import de.kjell.zencompanion.ui.browser.submitOnEnter
 import de.kjell.zencompanion.ui.browser.BrowserDownloadCentre
 import de.kjell.zencompanion.ui.browser.BarGlow
 import de.kjell.zencompanion.ui.browser.BarGlowSampler
@@ -3575,7 +3580,16 @@ private fun MiniBrowserFindBar(
                 cursorBrush = SolidColor(zen.ink),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onSearch = { onNext() }),
-                modifier = Modifier.weight(1f),
+                // The find bar's Search is the next match, and a hardware
+                // keyboard's Enter is that same key. Answered before the field
+                // so both keyboards step through the page alike.
+                modifier = Modifier
+                    .weight(1f)
+                    .onPreviewKeyEvent { event ->
+                        val next = submitOnEnter(event.key, event.type == KeyEventType.KeyDown)
+                        if (next) onNext()
+                        next
+                    },
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (query.isEmpty()) {

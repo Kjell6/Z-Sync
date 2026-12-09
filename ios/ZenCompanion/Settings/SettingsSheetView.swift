@@ -39,6 +39,7 @@ struct SettingsSheet: View {
     @State private var model = SettingsModel()
     @State private var isShowingSignOutConfirm: Bool = false
     @State private var isShowingWhatsNew: Bool = false
+    @Bindable private var essentialsStore = SearchEssentialsStore.shared
 
     private var access: SettingsAccess {
         SettingsAccess(isSignedIn: account != nil)
@@ -271,6 +272,29 @@ struct SettingsSheet: View {
             }
 
             if access.isSignedIn {
+                SettingsSection(title: "settings.from_zen", scheme: scheme) {
+                    VStack(spacing: 0) {
+                        SettingsToggleRow(
+                            title: "bookmarks.zen_title",
+                            systemImage: "bookmark",
+                            scheme: scheme,
+                            subtitle: "settings.from_zen.bookmarks_subtitle",
+                            isOn: $model.bookmarksZenEnabled
+                        )
+
+                        SettingsHairline(scheme: scheme)
+
+                        SettingsToggleRow(
+                            title: "settings.from_zen.essentials",
+                            systemImage: "square.grid.3x2",
+                            scheme: scheme,
+                            subtitle: "settings.from_zen.essentials_subtitle",
+                            isOn: zenEssentialsBinding
+                        )
+                    }
+                    .groupedCard(scheme)
+                }
+
                 SettingsSection(title: "settings.spaces", scheme: scheme) {
                     VStack(spacing: 0) {
                         SettingsToggleRow(
@@ -328,6 +352,19 @@ struct SettingsSheet: View {
         } message: {
             Text(LocalizedStringKey(account?.isDemo == true ? "demo.exit.message" : "settings.sign_out.message"))
         }
+    }
+
+    /// The same choice as the Essentials page's source: on shows Zen's
+    /// essentials in the search, off goes back to this app's own set.
+    /// Turning it on also brings the row back if it was hidden.
+    private var zenEssentialsBinding: Binding<Bool> {
+        Binding(
+            get: { essentialsStore.isEnabled && essentialsStore.source(signedIn: access.isSignedIn) == .zen },
+            set: { isOn in
+                if isOn { essentialsStore.isEnabled = true }
+                essentialsStore.setSource(isOn ? .zen : .custom)
+            }
+        )
     }
 
     private var saveKindRow: some View {

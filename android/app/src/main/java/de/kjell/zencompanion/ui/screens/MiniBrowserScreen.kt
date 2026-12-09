@@ -2276,6 +2276,7 @@ private fun BrowserPageScreen(
                         BrowserErrorPanel(
                             error = error,
                             host = addressDisplay(state.failedUrl),
+                            isLoading = state.isLoading,
                             onRetry = {
                                 val target = state.failedUrl
                                 if (error == BrowserPageError.CRASHED) viewModel.clearPageError()

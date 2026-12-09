@@ -13,11 +13,25 @@ struct BrowserErrorPanel: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Group {
-            if error == .offline {
-                offlineText
-            } else {
-                unavailable
+        // The panel covers the web view, so it takes the page's pull to
+        // refresh over: a pull retries the failed address. The content sits
+        // in a scroll view of the panel's own height, so the pull has
+        // something to drag.
+        GeometryReader { proxy in
+            ScrollView {
+                Group {
+                    if error == .offline {
+                        offlineText
+                    } else {
+                        unavailable
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+            .refreshable {
+                onRetry()
+                // The spinner stays a moment, as the page's own pull does.
+                try? await Task.sleep(for: .milliseconds(600))
             }
         }
         .background(Palette.background(scheme))
@@ -45,8 +59,7 @@ struct BrowserErrorPanel: View {
     }
 
     /// A page that can't load is an empty state, drawn by the system: a glyph,
-    /// a title and a line. Only a crashed page offers a way out; the address
-    /// bar's reload covers the rest.
+    /// a title and a line. Reload is the address bar's, or a pull.
     private var unavailable: some View {
         ContentUnavailableView {
             Label {
@@ -56,14 +69,7 @@ struct BrowserErrorPanel: View {
             }
         } description: {
             message
-        } actions: {
-            if error == .crashed {
-                Button("browser.error.reload") { onRetry() }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var symbol: String {

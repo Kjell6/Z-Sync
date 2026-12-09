@@ -7,7 +7,12 @@ import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -18,8 +23,7 @@ import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WifiOff
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -52,43 +56,44 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal fun BrowserErrorPanel(
     error: BrowserPageError,
     host: String,
+    isLoading: Boolean,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
-    // The offline page is one plain sentence, as the system browser draws it:
-    // no glyph, no button, no waiting row. It retries by itself once the
-    // network returns.
-    if (error == BrowserPageError.OFFLINE) {
-        OfflineErrorText(onRetry, modifier)
-        return
-    }
-
-    // A page that can't load is an empty state, drawn by the app's shared one:
-    // a glyph, a title and a line. Only a crashed page offers a way out; the
-    // address bar's reload covers the rest.
-    val reload: (@Composable () -> Unit)? = if (error == BrowserPageError.CRASHED) {
-        {
-            FilledTonalButton(
-                onClick = onRetry,
-                shapes = ButtonDefaults.shapes(),
-            ) {
-                Text(stringResource(R.string.browser_error_reload))
-            }
-        }
-    } else {
-        null
-    }
-
-    ZenEmptyState(
-        title = error.title(host),
-        message = error.message(host),
-        icon = error.icon(),
-        action = reload,
+    // The panel covers the web view, so it takes the page's pull to refresh
+    // over: a pull retries the failed address. Its content scrolls inside
+    // a box of the panel's own height, so the pull has something to drag.
+    PullToRefreshBox(
+        isRefreshing = isLoading,
+        onRefresh = onRetry,
         modifier = modifier
             .fillMaxSize()
             .background(zen.background),
-    )
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val height = maxHeight
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                Box(Modifier.fillMaxWidth().height(height)) {
+                    // The offline page is one plain sentence, as the system
+                    // browser draws it. It retries by itself once the network
+                    // returns.
+                    if (error == BrowserPageError.OFFLINE) {
+                        OfflineErrorText(onRetry)
+                    } else {
+                        // Any other page that can't load is an empty state:
+                        // a glyph, a title and a line. Reload is the address
+                        // bar's, or a pull.
+                        ZenEmptyState(
+                            title = error.title(host),
+                            message = error.message(host),
+                            icon = error.icon(),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -97,14 +102,10 @@ internal fun BrowserErrorPanel(
  * itself once the network returns.
  */
 @Composable
-private fun OfflineErrorText(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+private fun OfflineErrorText(onRetry: () -> Unit) {
     val zen = LocalZenColors.current
     RetryWhenOnline(onRetry)
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(zen.background),
-    ) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         // The middle of the sentence sits at 20% of the page height, as on iOS.
         val centre = maxHeight * 0.2f
         val density = LocalDensity.current

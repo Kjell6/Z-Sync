@@ -1011,17 +1011,6 @@
         }
       }
     },
-    "browser.error.reload": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reload"
-          }
-        }
-      }
-    },
     "browser.field_next": {
       "extractionState": "manual",
       "localizations": {

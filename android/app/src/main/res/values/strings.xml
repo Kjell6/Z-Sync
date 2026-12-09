@@ -240,7 +240,6 @@
     <string name="browser_error_insecure_message">The certificate for %1$s isn\'t valid, so someone could read or change what you send.</string>
     <string name="browser_error_crashed_title">This page stopped working</string>
     <string name="browser_error_crashed_message">It may have used too much memory.</string>
-    <string name="browser_error_reload">Reload</string>
     <string name="browser_back">Back</string>
     <string name="browser_forward">Forward</string>
     <string name="browser_reload">Reload</string>

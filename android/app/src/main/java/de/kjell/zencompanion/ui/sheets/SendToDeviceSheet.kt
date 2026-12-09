@@ -250,6 +250,7 @@ private fun SendTabStatus(
         message = detail,
         icon = icon,
         action = action,
+        fillHeight = false,
         modifier = Modifier.padding(vertical = 28.dp),
     )
 }

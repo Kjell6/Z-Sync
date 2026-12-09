@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -90,9 +91,9 @@ internal fun BrowserDownloadsScreen(
     }
 
     val deleteLabel = stringResource(R.string.downloads_delete)
-    // Opens expanded: the centred empty state sits in the sheet's full
-    // height, so half-open would cut it off until the sheet is dragged up.
-    ZenSheet(onDismiss = onClose, skipPartiallyExpanded = true, containerColor = zen.grouped) {
+    // Opens half-open like iOS's Downloads sheet and is dragged up for a
+    // long list.
+    ZenSheet(onDismiss = onClose, containerColor = zen.grouped) {
         Column(modifier = Modifier.fillMaxSize()) {
             ZenSheetTopBar(
                 title = stringResource(R.string.downloads_title),
@@ -104,6 +105,10 @@ internal fun BrowserDownloadsScreen(
                     title = stringResource(R.string.downloads_empty),
                     message = stringResource(R.string.downloads_empty_message),
                     icon = Icons.Outlined.Download,
+                    // Sized to itself near the top, so the half-open sheet
+                    // shows it whole instead of centring it in the full height.
+                    fillHeight = false,
+                    modifier = Modifier.padding(top = 72.dp),
                 )
             } else {
                 LazyColumn(

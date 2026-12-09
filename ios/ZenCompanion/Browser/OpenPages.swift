@@ -877,7 +877,16 @@ final class OpenPagesStore: MiniBrowserPageHost {
     func capture(_ page: OpenPage) async -> UIImage? {
         guard let webView = page.model.webView, webView.window != nil,
               webView.bounds.width > 0, webView.bounds.height > 0 else { return nil }
-        guard let image = try? await webView.takeSnapshot(configuration: WKSnapshotConfiguration()) else { return nil }
+        // A web view that runs on under the status bar pictures the page
+        // from where it starts, as the card shows it.
+        let configuration = WKSnapshotConfiguration()
+        let top = (webView as? MiniBrowserWebView)?.topClearance ?? 0
+        if top > 0, webView.bounds.height > top {
+            configuration.rect = CGRect(
+                x: 0, y: top, width: webView.bounds.width, height: webView.bounds.height - top
+            )
+        }
+        guard let image = try? await webView.takeSnapshot(configuration: configuration) else { return nil }
         let small = Self.shrunk(image)
         page.shot = small
         page.shotStored = false

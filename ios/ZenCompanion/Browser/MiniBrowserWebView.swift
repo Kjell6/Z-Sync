@@ -12,6 +12,12 @@ import UIKit
 /// uses for its floating toolbar; plain `contentInset` would only add scroll
 /// range and leave fixed banners under the glass.
 ///
+/// On iOS 26 the top works the same way, as in Safari: the web view runs up
+/// to the screen's edge, and `topClearance` keeps the page's layout viewport
+/// below the status bar and the Dynamic Island. The page starts there and
+/// fixed headers and banners sit there; only what scrolls past runs on under
+/// the status bar, behind the system's soft scroll-edge blur.
+///
 /// What is left is WebKit's own chrome: the bottom scroll-edge pocket on
 /// iOS 26, and the keyboard accessory, which is replaced by our own bar
 /// (arrows plus Done) so it cannot stack under the floating toolbar.
@@ -36,6 +42,11 @@ final class MiniBrowserWebView: WKWebView {
     /// How far the page's layout viewport is pushed up from the bottom. Zero
     /// while the bar is tucked away, so the page uses the full height again.
     private(set) var bottomClearance: CGFloat = 0
+
+    /// How far the page's layout viewport starts below the web view's top:
+    /// the status bar's strip the web view runs under on iOS 26. Zero where
+    /// the web view starts below it.
+    private(set) var topClearance: CGFloat = 0
 
     /// True while a clearance change is settling. WebKit may clamp the scroll
     /// offset as part of it; the scroll observer must not read that as a scroll.
@@ -168,12 +179,39 @@ final class MiniBrowserWebView: WKWebView {
         let target = max(0, clearance.rounded())
         guard abs(target - bottomClearance) > 0.5 else { return }
         bottomClearance = target
+        applyClearances()
+    }
 
+    /// The page's top edge stays clear of the status bar the web view runs
+    /// under. Set by the view that lays the web view out, together with its
+    /// frame, so the page never starts lower or higher than the screen it is on.
+    func setTopClearance(_ clearance: CGFloat) {
+        let target = max(0, clearance.rounded())
+        guard abs(target - topClearance) > 0.5 else { return }
+        topClearance = target
+        configureScrollEdgeEffects()
+        applyClearances()
+    }
+
+    private func applyClearances() {
         guard #available(iOS 26.0, *) else { return }
         scrollClearanceIsChanging = true
         var insets = obscuredContentInsets
-        insets.bottom = target
+        insets.top = topClearance
+        insets.bottom = bottomClearance
         obscuredContentInsets = insets
+        // The obscured inset keeps fixed elements out from under the status
+        // bar, but does not let the page scroll down past its top: the
+        // content inset gives the page's first line its place below the bar.
+        if abs(scrollView.contentInset.top - topClearance) > 0.5 {
+            let atTop = scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 0.5
+            scrollView.contentInset.top = topClearance
+            scrollView.verticalScrollIndicatorInsets.top = topClearance
+            // A page resting at its top stays there, below the bar.
+            if atTop {
+                scrollView.contentOffset.y = -scrollView.adjustedContentInset.top
+            }
+        }
 
         // The offset WebKit settles on is not known synchronously: it may
         // clamp during the next layout pass instead.
@@ -196,12 +234,13 @@ final class MiniBrowserWebView: WKWebView {
     }
 
     /// The bar is a floating panel, not a scroll edge: no pocket below it.
-    /// The top keeps its own edge as well - the page does not run under the
-    /// status bar, so there is nothing for it to fade.
+    /// The top gets the system's soft blur while the page runs under the
+    /// status bar, and nothing where it starts below it.
     private func configureScrollEdgeEffects() {
         if #available(iOS 26.0, *) {
             scrollView.bottomEdgeEffect.isHidden = true
-            scrollView.topEdgeEffect.isHidden = true
+            scrollView.topEdgeEffect.isHidden = topClearance <= 0
+            scrollView.topEdgeEffect.style = .soft
         }
     }
 

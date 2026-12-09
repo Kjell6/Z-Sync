@@ -2592,27 +2592,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Their own page before your first space"
-          }
-        }
-      }
-    },
-    "settings.from_zen.essentials": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zen Essentials"
-          }
-        }
-      }
-    },
-    "settings.from_zen.essentials_subtitle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shown in the search instead of your own"
+            "value": "Show bookmarks in the spaces view"
           }
         }
       }

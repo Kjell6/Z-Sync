@@ -45,8 +45,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,8 +68,6 @@ import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngineValidation
-import de.kjell.zencompanion.data.SearchEssentialsSource
-import de.kjell.zencompanion.data.SearchEssentialsStore
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.PreferencesState
 import de.kjell.zencompanion.ui.theme.LocalZenColors
@@ -236,7 +232,7 @@ fun SettingsSheet(
                 }
                 return@ZenSheet
             }
-            SettingsPage.ESSENTIALS -> {
+            SettingsPage.ESSENTIALS, SettingsPage.ZEN_ESSENTIALS -> {
                 SettingsSubpage(
                     title = stringResource(R.string.essentials_title),
                     onBack = { page = page.parent },
@@ -327,6 +323,7 @@ fun SettingsSheet(
                         onSignOut = { showSignOutDialog = true },
                         onSetSaveKind = onSetSaveKind,
                         onSetBookmarkSourceEnabled = onSetBookmarkSourceEnabled,
+                        onOpenEssentials = { page = SettingsPage.ZEN_ESSENTIALS },
                         onSetSpacesFullScreen = onSetSpacesFullScreen,
                         onSetPeekSpaceTabs = onSetPeekSpaceTabs,
                         onSetEssentialsColumns = onSetEssentialsColumns,
@@ -590,15 +587,12 @@ private fun SettingsZenSyncBody(
     onSignOut: () -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
     onSetBookmarkSourceEnabled: (BookmarksSource, Boolean) -> Unit,
+    onOpenEssentials: () -> Unit,
     onSetSpacesFullScreen: (Boolean) -> Unit,
     onSetPeekSpaceTabs: (Boolean) -> Unit,
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
     onSetOpenSpaceLinksExternally: (Boolean) -> Unit,
 ) {
-    val context = LocalContext.current
-    LaunchedEffect(Unit) { SearchEssentialsStore.load(context) }
-    val essentials by SearchEssentialsStore.state.collectAsState()
-
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SettingsAccountCard(
             signedIn = signedIn,
@@ -629,8 +623,8 @@ private fun SettingsZenSyncBody(
     }
 
     if (signedIn) {
-        // The same switches as the Bookmarks page's Zen source and the
-        // Essentials page's source, one tap from the account.
+        // The Bookmarks page's Zen switch, and the Essentials page one tap
+        // away; Back from there returns here.
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsSectionLabel(stringResource(R.string.settings_from_zen_section))
 
@@ -642,21 +636,10 @@ private fun SettingsZenSyncBody(
                     checked = preferences.bookmarksZenEnabled,
                     onCheckedChange = { onSetBookmarkSourceEnabled(BookmarksSource.ZEN, it) },
                 )
-                ZenSwitchListItem(
-                    headline = stringResource(R.string.settings_from_zen_essentials),
-                    supportingText = stringResource(R.string.settings_from_zen_essentials_subtitle),
+                SettingsNavRow(
+                    title = stringResource(R.string.essentials_title),
                     icon = Icons.Outlined.GridView,
-                    checked = essentials.enabled &&
-                        essentials.source(signedIn) == SearchEssentialsSource.ZEN,
-                    onCheckedChange = { on ->
-                        // On also brings the row back if it was hidden; off
-                        // goes back to this app's own set.
-                        if (on) SearchEssentialsStore.setEnabled(context, true)
-                        SearchEssentialsStore.setSource(
-                            context,
-                            if (on) SearchEssentialsSource.ZEN else SearchEssentialsSource.CUSTOM,
-                        )
-                    },
+                    onClick = onOpenEssentials,
                 )
             }
         }
@@ -842,10 +825,17 @@ private fun SettingsLaunchDestinationRow(
 
 /** Which screen the sheet shows; [parent] is where Back leads. */
 private enum class SettingsPage {
-    MAIN, SEARCH, ESSENTIALS, BOOKMARKS, TABS, GLOBAL, PRIVACY, ADD_ENGINE, ZEN_SYNC, LICENSES;
+    MAIN, SEARCH, ESSENTIALS, BOOKMARKS, TABS, GLOBAL, PRIVACY, ADD_ENGINE, ZEN_SYNC, LICENSES,
+
+    /** The Essentials page opened from Zen Sync. */
+    ZEN_ESSENTIALS;
 
     val parent: SettingsPage
-        get() = if (this == ADD_ENGINE) SEARCH else MAIN
+        get() = when (this) {
+            ADD_ENGINE -> SEARCH
+            ZEN_ESSENTIALS -> ZEN_SYNC
+            else -> MAIN
+        }
 }
 
 /** The current route survives a configuration change as its name. */

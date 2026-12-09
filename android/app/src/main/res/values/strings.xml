@@ -197,9 +197,7 @@
     <string name="settings_sync_section">Sync</string>
     <string name="settings_spaces_section">Spaces</string>
     <string name="settings_from_zen_section">From Zen</string>
-    <string name="settings_from_zen_bookmarks_subtitle">Their own page before your first space</string>
-    <string name="settings_from_zen_essentials">Zen Essentials</string>
-    <string name="settings_from_zen_essentials_subtitle">Shown in the search instead of your own</string>
+    <string name="settings_from_zen_bookmarks_subtitle">Show bookmarks in the spaces view</string>
     <string name="settings_display_section">Display</string>
     <string name="settings_links_section">Links</string>
     <string name="settings_global_site_settings">Global Site Settings</string>

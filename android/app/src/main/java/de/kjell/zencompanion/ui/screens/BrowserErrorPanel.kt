@@ -23,8 +23,12 @@ import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WifiOff
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -58,9 +62,12 @@ internal fun BrowserErrorPanel(
     host: String,
     isLoading: Boolean,
     onRetry: () -> Unit,
+    /** Only a certificate error offers a way past, after a confirmation. */
+    onVisitAnyway: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val zen = LocalZenColors.current
+    var confirmingVisit by remember { mutableStateOf(false) }
     // The panel covers the web view, so it takes the page's pull to refresh
     // over: a pull retries the failed address. Its content scrolls inside
     // a box of the panel's own height, so the pull has something to drag.
@@ -83,16 +90,53 @@ internal fun BrowserErrorPanel(
                     } else {
                         // Any other page that can't load is an empty state:
                         // a glyph, a title and a line. Reload is the address
-                        // bar's, or a pull.
+                        // bar's, or a pull. A certificate error alone leaves
+                        // the reader a quiet way past it.
                         ZenEmptyState(
                             title = error.title(host),
                             message = error.message(host),
                             icon = error.icon(),
+                            action = if (error == BrowserPageError.INSECURE) {
+                                {
+                                    TextButton(onClick = { confirmingVisit = true }) {
+                                        Text(stringResource(R.string.browser_error_insecure_visit_anyway))
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                         )
                     }
                 }
             }
         }
+    }
+
+    if (confirmingVisit && error == BrowserPageError.INSECURE) {
+        AlertDialog(
+            onDismissRequest = { confirmingVisit = false },
+            title = { Text(stringResource(R.string.browser_error_insecure_confirm_title)) },
+            text = { Text(stringResource(R.string.browser_error_insecure_message, host)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmingVisit = false
+                        onVisitAnyway()
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(
+                        stringResource(R.string.browser_error_insecure_confirm_button),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingVisit = false }, shapes = ButtonDefaults.shapes()) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
     }
 }
 

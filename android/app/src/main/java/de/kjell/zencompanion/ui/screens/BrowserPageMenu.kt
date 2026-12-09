@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -115,6 +116,7 @@ import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.data.SiteTranslationRule
 import de.kjell.zencompanion.data.SiteTranslationRules
 import de.kjell.zencompanion.data.blockingSiteKey
+import de.kjell.zencompanion.data.foldedSiteHost
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
@@ -465,6 +467,10 @@ private fun SiteSettingsPage(
     val askedKinds = remember(asked, host) {
         SitePermission.entries.filter { it in permissions.askedKinds(host) }
     }
+    // A certificate the reader went past, collected so taking it back hides
+    // the row while the sheet is open.
+    val certificates by permissions.certificateExceptions.collectAsState()
+    val certificateTrusted = foldedSiteHost(host) in certificates
 
     Column(verticalArrangement = Arrangement.spacedBy(MenuGroupGap)) {
         // Header: back to the menu, the page's title, the site it is for.
@@ -571,6 +577,22 @@ private fun SiteSettingsPage(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // The certificate exception the reader gave this site, and the way
+        // back: the next visit stops at the error again.
+        if (certificateTrusted) {
+            Column {
+                ZenListSectionLabel(stringResource(R.string.site_settings_security))
+                ZenListGroup {
+                    MenuRow(
+                        icon = Icons.Outlined.GppMaybe,
+                        title = stringResource(R.string.site_settings_certificate_exception),
+                        trailing = { Text(stringResource(R.string.site_settings_certificate_forget)) },
+                        onClick = { permissions.forgetCertificate(host) },
+                    )
                 }
             }
         }

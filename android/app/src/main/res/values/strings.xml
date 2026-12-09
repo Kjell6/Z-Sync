@@ -237,6 +237,9 @@
     <string name="browser_error_not_responding_message">The site may be down or slow right now.</string>
     <string name="browser_error_insecure_title">This connection isn\'t private</string>
     <string name="browser_error_insecure_message">The certificate for %1$s isn\'t valid, so someone could read or change what you send.</string>
+    <string name="browser_error_insecure_visit_anyway">Visit Website Anyway</string>
+    <string name="browser_error_insecure_confirm_title">Visit this website?</string>
+    <string name="browser_error_insecure_confirm_button">Visit Website</string>
     <string name="browser_error_crashed_title">This page stopped working</string>
     <string name="browser_error_crashed_message">It may have used too much memory.</string>
     <string name="browser_back">Back</string>
@@ -387,6 +390,9 @@
     <string name="browser_cookie_mode_off">Off</string>
     <string name="site_settings_this_site">This Site</string>
     <string name="site_settings_permissions">Permissions</string>
+    <string name="site_settings_security">Security</string>
+    <string name="site_settings_certificate_exception">Certificate exception</string>
+    <string name="site_settings_certificate_forget">Forget</string>
     <string name="blocking_ads">Block ads</string>
     <string name="blocking_trackers">Block trackers</string>
     <string name="blocking_cookie_banners">Block cookie banners</string>

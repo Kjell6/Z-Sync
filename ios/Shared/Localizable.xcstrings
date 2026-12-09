@@ -934,6 +934,28 @@
         }
       }
     },
+    "browser.error.insecure.confirm_button": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visit Website"
+          }
+        }
+      }
+    },
+    "browser.error.insecure.confirm_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visit this website?"
+          }
+        }
+      }
+    },
     "browser.error.insecure.message %@": {
       "extractionState": "manual",
       "localizations": {
@@ -952,6 +974,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "This connection isn't private"
+          }
+        }
+      }
+    },
+    "browser.error.insecure.visit_anyway": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visit Website Anyway"
           }
         }
       }
@@ -3223,6 +3256,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Microphone"
+          }
+        }
+      }
+    },
+    "site_settings.certificate_exception": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Certificate exception"
+          }
+        }
+      }
+    },
+    "site_settings.certificate_forget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget"
           }
         }
       }

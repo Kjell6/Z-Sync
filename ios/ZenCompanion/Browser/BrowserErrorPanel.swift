@@ -9,8 +9,12 @@ struct BrowserErrorPanel: View {
     /// Host of the failed address, for the title.
     let host: String
     var onRetry: () -> Void
+    /// Only a certificate error offers a way past: the reader accepts the
+    /// site's certificate after a confirmation and the page loads.
+    var onVisitAnyway: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @State private var confirmingVisit = false
 
     var body: some View {
         // The panel covers the web view, so it takes the page's pull to
@@ -41,6 +45,20 @@ struct BrowserErrorPanel: View {
                 onRetry()
             }
         }
+        // An alert, not a confirmation dialog: the dialog draws as a menu here
+        // and leaves its Cancel out, which is no way to answer a security
+        // question. Both answers stay on screen.
+        .alert(
+            Text("browser.error.insecure.confirm_title"),
+            isPresented: $confirmingVisit
+        ) {
+            Button("browser.error.insecure.confirm_button", role: .destructive) {
+                onVisitAnyway()
+            }
+            Button("common.cancel", role: .cancel) {}
+        } message: {
+            Text("browser.error.insecure.message \(host)")
+        }
     }
 
     /// The offline page as the system browser draws it: one sentence of plain
@@ -59,7 +77,8 @@ struct BrowserErrorPanel: View {
     }
 
     /// A page that can't load is an empty state, drawn by the system: a glyph,
-    /// a title and a line. Reload is the address bar's, or a pull.
+    /// a title and a line. Reload is the address bar's, or a pull. A
+    /// certificate error alone leaves the reader a quiet way past it.
     private var unavailable: some View {
         ContentUnavailableView {
             Label {
@@ -69,6 +88,12 @@ struct BrowserErrorPanel: View {
             }
         } description: {
             message
+        } actions: {
+            if error == .insecure {
+                Button("browser.error.insecure.visit_anyway") {
+                    confirmingVisit = true
+                }
+            }
         }
     }
 

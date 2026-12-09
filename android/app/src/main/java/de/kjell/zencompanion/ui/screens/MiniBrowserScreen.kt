@@ -2282,6 +2282,14 @@ private fun BrowserPageScreen(
                                 if (error == BrowserPageError.CRASHED) viewModel.clearPageError()
                                 openAddressTarget(target)
                             },
+                            // The reader accepted the site's certificate: this
+                            // host is remembered, so the load below and every
+                            // later one go through without asking again.
+                            onVisitAnyway = {
+                                val target = state.failedUrl
+                                pageHost(target)?.let { session.permissions.trustCertificate(it) }
+                                openAddressTarget(target)
+                            },
                         )
                     }
 

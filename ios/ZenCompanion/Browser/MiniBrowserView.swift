@@ -1898,7 +1898,8 @@ private extension MiniBrowserView {
         BrowserErrorPanel(
             error: error,
             host: model.failedURL.map(BrowserInput.displayText(for:)) ?? "",
-            onRetry: { model.retryFailedLoad() }
+            onRetry: { model.retryFailedLoad() },
+            onVisitAnyway: { model.proceedToUntrustedSite() }
         )
     }
 

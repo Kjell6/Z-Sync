@@ -70,6 +70,7 @@ struct ShareSheetView: View {
                 status(
                     title: String(localized: "share.failed.title"),
                     detail: model.error ?? "Unknown error",
+                    systemImage: "exclamationmark.triangle",
                     action: String(localized: "common.done"),
                     run: finish,
                     secondary: model.offersBookmarks ? String(localized: "bookmark.add_to") : nil,

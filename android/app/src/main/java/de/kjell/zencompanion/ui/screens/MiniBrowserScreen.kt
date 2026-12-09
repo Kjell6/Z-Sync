@@ -209,7 +209,6 @@ import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.components.openURLInApp
-import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
@@ -2274,30 +2273,13 @@ private fun BrowserPageScreen(
                     }
 
                     state.pageError?.let { error ->
-                        val isDefaultBrowser by rememberIsDefaultBrowser()
                         BrowserErrorPanel(
                             error = error,
                             host = addressDisplay(state.failedUrl),
-                            isLoading = state.isLoading,
                             onRetry = {
                                 val target = state.failedUrl
                                 if (error == BrowserPageError.CRASHED) viewModel.clearPageError()
                                 openAddressTarget(target)
-                            },
-                            onSearch = { openAddressTarget(viewModel.searchForFailedHost()) },
-                            onOpenExternally = if (isDefaultBrowser) null else {
-                                { openURLExternally(context, state.failedUrl) }
-                            },
-                            onLeave = {
-                                val web = webView
-                                when (browserErrorExit(web?.url, state.failedUrl, web?.canGoBack() == true)) {
-                                    BrowserErrorExit.REVEAL -> viewModel.revealPage(web?.url.orEmpty())
-                                    BrowserErrorExit.GO_BACK -> web?.goBack()
-                                    BrowserErrorExit.DISMISS -> {
-                                        viewModel.commitPendingPinSave()
-                                        if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onLeave()
-                                    }
-                                }
                             },
                         )
                     }

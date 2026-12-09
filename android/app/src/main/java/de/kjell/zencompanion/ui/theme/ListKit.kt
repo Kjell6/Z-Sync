@@ -262,6 +262,8 @@ internal fun ZenEmptyState(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     message: String? = null,
+    /** An optional way out of the state, under the message. */
+    action: (@Composable () -> Unit)? = null,
 ) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
@@ -291,6 +293,7 @@ internal fun ZenEmptyState(
                     textAlign = TextAlign.Center,
                 )
             }
+            action?.invoke()
         }
     }
 }

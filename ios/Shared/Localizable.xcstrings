@@ -1022,17 +1022,6 @@
         }
       }
     },
-    "browser.error.search_for %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search for \"%@\""
-          }
-        }
-      }
-    },
     "browser.field_next": {
       "extractionState": "manual",
       "localizations": {

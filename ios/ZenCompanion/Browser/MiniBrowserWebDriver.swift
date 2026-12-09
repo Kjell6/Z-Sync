@@ -740,7 +740,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             // Reserving or releasing the chrome's space moves the offset
             // without a finger. Those moves must not drive the bar.
             guard (webView as? MiniBrowserWebView)?.scrollClearanceIsChanging != true else { return }
-            let y = scrollView.contentOffset.y
+            let y = Self.pageScrollY(scrollView)
             let viewport = scrollView.bounds.height
             let content = scrollView.contentSize.height
             // Read here: the drag has ended by the time the hop below runs.
@@ -783,7 +783,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func rebaseScrollOrigin() {
         guard let scrollView = webView?.scrollView else { return }
-        lastScrollY = scrollView.contentOffset.y
+        lastScrollY = Self.pageScrollY(scrollView)
         scrollDownRun = 0
     }
 
@@ -837,6 +837,13 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// or the very top of a long one, always keeps the bar. The rule itself
     /// lives in `MiniBrowserBarScroll`; a move without a finger only becomes
     /// the new baseline.
+    /// How far the page is scrolled from its top edge. A top inset (the
+    /// status bar the page runs under on iOS 26) puts that edge below zero
+    /// in the scroll view's own offset.
+    private static func pageScrollY(_ scrollView: UIScrollView) -> CGFloat {
+        scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+    }
+
     private func updateBarVisibility(scrollY: CGFloat, viewport: CGFloat, contentHeight: CGFloat, isUserDriven: Bool) {
         let delta = scrollY - lastScrollY
         let (decision, downRun) = MiniBrowserBarScroll.decision(
@@ -867,7 +874,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard !PageTitle.sameDocument(url, currentDocumentURL) else { return }
         currentDocumentURL = url
         pageGeneration += 1
-        lastScrollY = webView?.scrollView.contentOffset.y ?? 0
+        lastScrollY = webView.map { Self.pageScrollY($0.scrollView) } ?? 0
         scrollDownRun = 0
         model?.setScrollHidesBar(false)
         // The answer replaces the previous page's colour, with the default

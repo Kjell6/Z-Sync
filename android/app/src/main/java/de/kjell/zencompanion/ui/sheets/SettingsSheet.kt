@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -49,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -69,6 +71,9 @@ import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.PreferencesState
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListCardCorner
+import de.kjell.zencompanion.ui.components.DefaultBrowser
+import de.kjell.zencompanion.ui.components.rememberDefaultBrowserRequest
+import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenSheetTopBar
 import de.kjell.zencompanion.ui.theme.ZenListItem
@@ -98,7 +103,8 @@ internal object AccountOnlySettings {
 /**
  * Native Material 3 Settings Bottom Sheet.
  *
- * Rows are grouped (account, save kind, browser, layout, feedback, about) and
+ * Rows are grouped (default browser, account, save kind, browser, layout,
+ * feedback, about) and
  * change in place, except the Browser group: its three rows (Search, Pages &
  * tabs, Privacy & blocking) each open a sub-screen, so the browser's many
  * options stay one tap away without crowding the main sheet.
@@ -353,6 +359,8 @@ fun SettingsSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
 
+            SettingsDefaultBrowserCard()
+
             SettingsZenSyncEntry(onOpen = { page = SettingsPage.ZEN_SYNC })
 
             ZenListGroup(modifier = Modifier.fillMaxWidth()) {
@@ -496,6 +504,41 @@ private fun SettingsAccountCard(
                 modifier = Modifier.size(22.dp),
             )
         }
+    }
+}
+
+/**
+ * The first group on the root: make Z-Sync the system's browser (see
+ * [rememberDefaultBrowserRequest] for how a tap works across Android versions
+ * and makers). Once Z-Sync is the default the group is gone, as if the
+ * setting did not exist; it comes back if another browser takes the role.
+ */
+@Composable
+private fun SettingsDefaultBrowserCard() {
+    var isDefault by rememberIsDefaultBrowser()
+    val context = LocalContext.current
+    val request = rememberDefaultBrowserRequest(
+        onChanged = { isDefault = DefaultBrowser.isDefault(context) },
+    )
+    if (isDefault) return
+    ZenListGroup(modifier = Modifier.fillMaxWidth()) {
+        ZenListItem(
+            headline = stringResource(R.string.settings_set_default_browser),
+            supportingText = stringResource(R.string.settings_default_browser_subtitle),
+            onClick = request,
+            leadingContent = {
+                Icon(
+                    imageVector = Icons.Outlined.Public,
+                    contentDescription = null,
+                )
+            },
+            trailingContent = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                    contentDescription = null,
+                )
+            },
+        )
     }
 }
 

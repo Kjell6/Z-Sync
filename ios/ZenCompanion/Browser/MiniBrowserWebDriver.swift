@@ -109,10 +109,9 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// A page load (and its server redirects) is under way. Redirects while
     /// a page loads are part of reaching it, never blocked.
     private var navigationInFlight = false
-    /// The hosts whose server trust this navigation answered with the reader's
-    /// exception. Its document is not secure when its own host is among them;
-    /// the next navigation starts with none.
-    private var trustedExceptionHosts: Set<String> = []
+    /// Whether the document that committed came in under the reader's
+    /// certificate exception, as its own trust said at the commit.
+    private var committedDocumentUnderCertificateException = false
     /// When the page on screen finished loading.
     private var pageFinishedAt: CFTimeInterval = 0
     private var loadingObservation: NSKeyValueObservation?
@@ -515,10 +514,10 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
                 completionHandler(.performDefaultHandling, nil)
                 return
             }
-            // The trust is the reader's exception, not the system's: a document
-            // this navigation loads from that host is not secure, and the
-            // commit below says so.
-            trustedExceptionHosts.insert(SitePermissionStore.certificateHost(host))
+            // The trust is the reader's exception, not the system's. The
+            // document this loads says so for itself at its own commit, from
+            // the certificate it actually has: WebKit reuses TLS sessions, so
+            // a reload or a later page on this host often asks nothing at all.
             completionHandler(.useCredential, URLCredential(trust: trust))
             return
         }
@@ -1042,8 +1041,6 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         navigationInFlight = true
-        // A new document starts with no certificate exception of its own.
-        trustedExceptionHosts.removeAll()
         // A click from the page before this document is gone.
         lastConsentClick = nil
         DispatchQueue.main.async {
@@ -1070,11 +1067,12 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         // itself before this belongs to the document that is gone.
         lastRouteURL = webView.url
         startOver(for: webView.url)
-        // This document's own host was among the trusts the reader's exception
-        // answered: its connection is not secure, whatever its address says.
-        let loadedUnderCertificateException = webView.url?.host
-            .map(SitePermissionStore.certificateHost)
-            .map { trustedExceptionHosts.contains($0) } ?? false
+        // This document's own trust names the certificate its connection used:
+        // not secure when that is the one the reader accepted. Read here, so a
+        // reload served from the cached TLS session - with no challenge to
+        // watch - says the same as the first load did.
+        let loadedUnderCertificateException = documentCameInUnderCertificateException(webView)
+        committedDocumentUnderCertificateException = loadedUnderCertificateException
         DispatchQueue.main.async {
             self.model?.pageDidCommit(loadedUnderCertificateException: loadedUnderCertificateException)
             // A new document starts at 100%: this lands before the page is
@@ -1086,6 +1084,15 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         navigationInFlight = false
         pageFinishedAt = CACurrentMediaTime()
+        // The commit may have read the page's trust before WebKit settled it:
+        // the finished document has it now, so its state is read once more.
+        let settled = documentCameInUnderCertificateException(webView)
+        if settled != committedDocumentUnderCertificateException {
+            committedDocumentUnderCertificateException = settled
+            DispatchQueue.main.async {
+                self.model?.documentCertificateDidResolve(loadedUnderCertificateException: settled)
+            }
+        }
         // The reloaded document is laid out, but WebKit may still settle the
         // offset against the chrome's clearance; put the reader back after it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
@@ -1112,6 +1119,19 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             // A page whose own scripts rewrote the root style gets the
             // zoom back once it has settled.
             self.model?.applyPageZoom(force: true)
+        }
+    }
+
+    /// The document in the web view came in under the reader's certificate
+    /// exception: the leaf certificate its connection actually used is the one
+    /// the reader accepted for that host. Read from the page's own server trust
+    /// rather than from the challenge, which a reused TLS session skips.
+    private func documentCameInUnderCertificateException(_ webView: WKWebView) -> Bool {
+        guard let host = webView.url?.host,
+              let trust = webView.serverTrust,
+              let fingerprint = leafCertificateFingerprint(trust) else { return false }
+        return MainActor.assumeIsolated {
+            model?.isPageCertificateTrusted(host: host, fingerprint: fingerprint) ?? false
         }
     }
 

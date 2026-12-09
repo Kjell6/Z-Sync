@@ -724,8 +724,8 @@ final class MiniBrowserModel {
     private(set) var failedURL: URL?
     /// The document on screen came in under the reader's certificate
     /// exception: its connection is not secure, whatever its address says.
-    /// Set at the commit of the document the exception loaded, and cleared by
-    /// the next document's commit.
+    /// Read from the certificate the committed page actually has, and replaced
+    /// by the next document's own answer.
     private(set) var loadedUnderCertificateException = false
 
     /// The leaf certificate each host last presented to a server-trust
@@ -2263,6 +2263,22 @@ final class MiniBrowserModel {
         resetTranslationDocument(host: webView?.url?.host ?? currentURL?.host)
         // The new document gets its own look at the automatic rules.
         checkedAutoTranslation = false
+    }
+
+    /// The settled document's own trust was read after its commit: it is the
+    /// final word on whether that connection is not secure.
+    func documentCertificateDidResolve(loadedUnderCertificateException: Bool) {
+        guard self.loadedUnderCertificateException != loadedUnderCertificateException else { return }
+        self.loadedUnderCertificateException = loadedUnderCertificateException
+    }
+
+    /// Whether the certificate a page's own connection presented is the one the
+    /// reader accepted for that host: the document loaded only because of their
+    /// exception. Only the certificate decides, so a load WebKit serves from a
+    /// reused TLS session - with no challenge at all - is judged the same.
+    func isPageCertificateTrusted(host: String?, fingerprint: String?) -> Bool {
+        guard let host, let fingerprint else { return false }
+        return sitePermissions.isCertificateTrusted(host: host, fingerprint: fingerprint)
     }
 
     /// The error panel went without a new document taking its place. The page

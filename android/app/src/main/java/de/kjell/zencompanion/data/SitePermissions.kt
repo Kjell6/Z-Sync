@@ -70,6 +70,22 @@ internal fun certificateFingerprint(encoded: ByteArray): String =
         .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xFF) }
 
 /**
+ * Whether a committed document came in under the reader's certificate
+ * exception: the certificate its own connection used is the one the reader
+ * accepted for that host. Only the page's certificate decides, so a reload
+ * (Chromium remembers the proceed and raises no SSL error) is judged the same
+ * as the load that asked.
+ */
+internal fun documentLoadedUnderCertificateException(
+    host: String?,
+    fingerprint: String?,
+    certificateExceptions: SitePermissionStore,
+): Boolean {
+    if (host.isNullOrEmpty() || fingerprint.isNullOrEmpty()) return false
+    return certificateExceptions.isCertificateTrusted(host, fingerprint)
+}
+
+/**
  * One blocked kind blocks the whole request, and every kind must be allowed for
  * it to pass without asking.
  */

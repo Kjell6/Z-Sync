@@ -60,6 +60,7 @@ import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.data.certificateFingerprint
+import de.kjell.zencompanion.data.documentLoadedUnderCertificateException
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.AppOffer
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
@@ -289,16 +290,20 @@ internal fun MiniBrowserWebView(
             // Whether the main-frame load under way reported a failure. One that
             // did put no document in, so its finish is no commit either.
             var mainFrameFailed = false
-            // Whether the load under way had its own certificate answered with
-            // the reader's exception. It belongs to this document alone: the
-            // next load resets it, and its commit reports it.
-            var documentUsedCertificateException = false
             // The destination document is in the page. Called twice for one load
             // and after a failure, it does nothing.
-            val documentTookPage = {
+            val documentTookPage = { committedView: WebView?, committedUrl: String? ->
                 if (awaitingDocumentCommit) {
                     awaitingDocumentCommit = false
-                    documentCommitted(documentUsedCertificateException)
+                    // The page's own certificate decides, not an SSL error that
+                    // a reload (Chromium remembers the proceed) never raises.
+                    documentCommitted(
+                        documentUsesCertificateException(
+                            committedView,
+                            committedUrl,
+                            certificateExceptions,
+                        )
+                    )
                 }
             }
             val page = BrowserPullRefresh(ctx)
@@ -501,9 +506,6 @@ internal fun MiniBrowserWebView(
                         // view still shows the document before it.
                         awaitingDocumentCommit = true
                         mainFrameFailed = false
-                        // A new document has not used the exception until its
-                        // own certificate says so below.
-                        documentUsedCertificateException = false
                         // A new document cannot still be reading the old one's file.
                         requests.closePageFiles()
                         // Back and forward can skip the main-frame request.
@@ -573,7 +575,7 @@ internal fun MiniBrowserWebView(
                         onPageLoaded()
                         // Older WebViews may never report the first paint: a load
                         // that did not fail has its document in the view here.
-                        if (!mainFrameFailed) documentTookPage()
+                        if (!mainFrameFailed) documentTookPage(view, url)
                         // Automatic translation runs once per document, however
                         // often this callback fires for the same load. A load
                         // that failed has no document to translate: Chromium
@@ -611,7 +613,7 @@ internal fun MiniBrowserWebView(
                         super.onPageCommitVisible(view, url)
                         // The destination document is in the page now: the one it
                         // replaced, translation and all, is gone.
-                        documentTookPage()
+                        documentTookPage(view, url)
                         onPageDrawn()
                         // Without document-start support the page keeps its
                         // visible state from here: the destination document has
@@ -661,13 +663,6 @@ internal fun MiniBrowserWebView(
                         if (host != null && fingerprint != null &&
                             certificateExceptions.isCertificateTrusted(host, fingerprint)
                         ) {
-                            // The page's own certificate was answered with the
-                            // reader's exception: its document is not secure,
-                            // and its commit says so (a resource of another
-                            // host says nothing about the page's connection).
-                            if (isPageCertificateError(url, listOf(view?.url, mainFrameRequest))) {
-                                documentUsedCertificateException = true
-                            }
                             handler?.proceed()
                             // Chromium remembers an accepted certificate for the
                             // whole app. A private page's answer must not outlive
@@ -1776,3 +1771,20 @@ private fun sslCertificateFingerprint(certificate: SslCertificate?): String? {
     }
     return encoded?.let(::certificateFingerprint)
 }
+
+/**
+ * Whether the document in [view] came in under the reader's certificate
+ * exception: the certificate its own connection used is the one the reader
+ * accepted for its host. Read from the committed page itself, so a reload or a
+ * later page Chromium serves from its remembered proceed - with no SSL error
+ * to watch - is judged the same as the first load.
+ */
+private fun documentUsesCertificateException(
+    view: WebView?,
+    url: String?,
+    certificateExceptions: SitePermissionStore,
+): Boolean = documentLoadedUnderCertificateException(
+    host = (url ?: view?.url)?.let(::pageHost),
+    fingerprint = sslCertificateFingerprint(view?.certificate),
+    certificateExceptions = certificateExceptions,
+)

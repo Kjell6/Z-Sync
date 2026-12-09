@@ -190,4 +190,34 @@ final class SiteCertificateExceptionTests: XCTestCase {
         )
         XCTAssertNil(MiniBrowserTopBar.symbol(for: model.effectiveURL))
     }
+
+    func testAReloadWithoutAChallengeStillReportsTheException() {
+        let store = makeStore().0
+        store.trustCertificate(host: "expired.badssl.com", fingerprint: accepted)
+        let model = MiniBrowserModel(
+            initialURL: URL(string: "https://expired.badssl.com/"),
+            sitePermissions: store
+        )
+
+        // WebKit reuses the TLS session, so the reload presents no challenge to
+        // watch: the committed page's own certificate is what decides, and it
+        // is the one the reader accepted, load after load.
+        for _ in 0..<2 {
+            let notSecure = model.isPageCertificateTrusted(
+                host: model.effectiveURL?.host,
+                fingerprint: accepted
+            )
+            XCTAssertTrue(notSecure)
+            model.pageDidCommit(loadedUnderCertificateException: notSecure)
+            XCTAssertEqual(
+                MiniBrowserTopBar.connectionLabel(for: model),
+                String(localized: "browser.connection_insecure")
+            )
+        }
+
+        // Another certificate on the same host is not the reader's exception.
+        XCTAssertFalse(model.isPageCertificateTrusted(host: "expired.badssl.com", fingerprint: other))
+        XCTAssertFalse(model.isPageCertificateTrusted(host: nil, fingerprint: accepted))
+        XCTAssertFalse(model.isPageCertificateTrusted(host: "expired.badssl.com", fingerprint: nil))
+    }
 }

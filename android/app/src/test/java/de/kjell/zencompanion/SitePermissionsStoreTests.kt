@@ -6,6 +6,7 @@ import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.data.SitePermissionChoice
 import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.data.SitePermissions
+import de.kjell.zencompanion.data.documentLoadedUnderCertificateException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -173,6 +174,29 @@ class SitePermissionsStoreTests {
         // and still knows nothing.
         SitePermissions.start(FakePrefsContext(prefs))
         assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+    }
+
+    @Test
+    fun aReloadWithoutAnSslErrorStillSeesTheException() {
+        SitePermissions.start(FakePrefsContext(FakeSitePermissionStore()))
+        SitePermissions.trustCertificate("expired.badssl.com", accepted)
+
+        // Chromium remembers the proceed, so a reload raises no SSL error to
+        // watch. The committed page's own certificate decides, and it is the
+        // one the reader accepted, load after load.
+        repeat(2) {
+            assertTrue(
+                documentLoadedUnderCertificateException("expired.badssl.com", accepted, SitePermissions)
+            )
+        }
+
+        // Another certificate on the same host, or no certificate at all, is
+        // not the reader's exception.
+        assertFalse(
+            documentLoadedUnderCertificateException("expired.badssl.com", other, SitePermissions)
+        )
+        assertFalse(documentLoadedUnderCertificateException(null, accepted, SitePermissions))
+        assertFalse(documentLoadedUnderCertificateException("expired.badssl.com", null, SitePermissions))
     }
 
     private companion object {

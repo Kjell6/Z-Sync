@@ -508,10 +508,10 @@ private fun SettingsAccountCard(
 }
 
 /**
- * The first group on the root: make Z-Sync the system's browser. Not yet the
- * default, the row asks for it (see [rememberDefaultBrowserRequest] for how
- * that works across Android versions and makers). Once it is, the row says so
- * and still opens the system page, where the choice can be changed back.
+ * The first group on the root: make Z-Sync the system's browser (see
+ * [rememberDefaultBrowserRequest] for how a tap works across Android versions
+ * and makers). Once Z-Sync is the default the group is gone, as if the
+ * setting did not exist; it comes back if another browser takes the role.
  */
 @Composable
 private fun SettingsDefaultBrowserCard() {
@@ -520,11 +520,10 @@ private fun SettingsDefaultBrowserCard() {
     val request = rememberDefaultBrowserRequest(
         onChanged = { isDefault = DefaultBrowser.isDefault(context) },
     )
+    if (isDefault) return
     ZenListGroup(modifier = Modifier.fillMaxWidth()) {
         ZenListItem(
-            headline = stringResource(
-                if (isDefault) R.string.settings_default_browser else R.string.settings_set_default_browser,
-            ),
+            headline = stringResource(R.string.settings_set_default_browser),
             supportingText = stringResource(R.string.settings_default_browser_subtitle),
             onClick = request,
             leadingContent = {
@@ -534,14 +533,10 @@ private fun SettingsDefaultBrowserCard() {
                 )
             },
             trailingContent = {
-                if (isDefault) {
-                    ZenListValue(stringResource(R.string.settings_default_browser_value))
-                } else {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                        contentDescription = null,
-                    )
-                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                    contentDescription = null,
+                )
             },
         )
     }

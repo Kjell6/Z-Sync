@@ -174,10 +174,8 @@
     <string name="settings_open_space_links_externally_subtitle">Links you open from the synced spaces drawer leave Z-Sync.</string>
     <string name="settings_ask_before_apps">Ask before opening apps</string>
     <string name="settings_ask_before_apps_subtitle">When off, a tapped link to an app like YouTube opens that app right away.</string>
-    <string name="settings_default_browser">Default browser</string>
     <string name="settings_set_default_browser">Set as default browser</string>
     <string name="settings_default_browser_subtitle">Open links from other apps in Z-Sync</string>
-    <string name="settings_default_browser_value">Z-Sync</string>
     <string name="settings_tab_layout">Tab layout</string>
     <string name="settings_tab_layout_subtitle">How open tabs are arranged</string>
     <string name="settings_tab_layout_app_switcher">App Switcher</string>

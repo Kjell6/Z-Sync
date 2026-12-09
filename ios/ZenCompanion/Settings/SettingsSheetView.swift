@@ -250,8 +250,8 @@ struct SettingsSheet: View {
                 Text("home.disclaimer")
                     .zenFont(12, design: .rounded)
                     .foregroundStyle(Palette.ink(scheme).opacity(0.5))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
             }
 
             if access.showsSaveKind, normalTabsCapability != .absent {
@@ -271,6 +271,38 @@ struct SettingsSheet: View {
             }
 
             if access.isSignedIn {
+                SettingsSection(title: "settings.from_zen", scheme: scheme) {
+                    VStack(spacing: 0) {
+                        SettingsToggleRow(
+                            title: "bookmarks.zen_title",
+                            systemImage: "bookmark",
+                            scheme: scheme,
+                            subtitle: "settings.from_zen.bookmarks_subtitle",
+                            isOn: $model.bookmarksZenEnabled
+                        )
+
+                        SettingsHairline(scheme: scheme)
+
+                        NavigationLink {
+                            EssentialsSettingsPage(
+                                snapshot: snapshot,
+                                isSignedIn: access.isSignedIn,
+                                scheme: scheme
+                            )
+                        } label: {
+                            SettingsRow(
+                                title: "essentials.title",
+                                systemImage: "square.grid.3x2",
+                                scheme: scheme
+                            ) {
+                                SettingsChevron(scheme: scheme)
+                            }
+                        }
+                        .buttonStyle(PressedButtonStyle())
+                    }
+                    .groupedCard(scheme)
+                }
+
                 SettingsSection(title: "settings.spaces", scheme: scheme) {
                     VStack(spacing: 0) {
                         SettingsToggleRow(

@@ -2523,6 +2523,26 @@
         }
       }
     },
+    "settings.from_zen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From Zen"
+          }
+        }
+      }
+    },
+    "settings.from_zen.bookmarks_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show bookmarks in the spaces view"
+          }
+        }
+      }
+    },
     "settings.spaces": {
       "localizations": {
         "en": {

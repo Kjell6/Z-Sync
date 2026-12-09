@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Person
@@ -231,7 +232,7 @@ fun SettingsSheet(
                 }
                 return@ZenSheet
             }
-            SettingsPage.ESSENTIALS -> {
+            SettingsPage.ESSENTIALS, SettingsPage.ZEN_ESSENTIALS -> {
                 SettingsSubpage(
                     title = stringResource(R.string.essentials_title),
                     onBack = { page = page.parent },
@@ -321,6 +322,8 @@ fun SettingsSheet(
                         onSignIn = onSignIn,
                         onSignOut = { showSignOutDialog = true },
                         onSetSaveKind = onSetSaveKind,
+                        onSetBookmarkSourceEnabled = onSetBookmarkSourceEnabled,
+                        onOpenEssentials = { page = SettingsPage.ZEN_ESSENTIALS },
                         onSetSpacesFullScreen = onSetSpacesFullScreen,
                         onSetPeekSpaceTabs = onSetPeekSpaceTabs,
                         onSetEssentialsColumns = onSetEssentialsColumns,
@@ -583,6 +586,8 @@ private fun SettingsZenSyncBody(
     onSignIn: () -> Unit,
     onSignOut: () -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
+    onSetBookmarkSourceEnabled: (BookmarksSource, Boolean) -> Unit,
+    onOpenEssentials: () -> Unit,
     onSetSpacesFullScreen: (Boolean) -> Unit,
     onSetPeekSpaceTabs: (Boolean) -> Unit,
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
@@ -618,6 +623,27 @@ private fun SettingsZenSyncBody(
     }
 
     if (signedIn) {
+        // The Bookmarks page's Zen switch, and the Essentials page one tap
+        // away; Back from there returns here.
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionLabel(stringResource(R.string.settings_from_zen_section))
+
+            ZenListGroup {
+                ZenSwitchListItem(
+                    headline = stringResource(R.string.settings_bookmarks_zen),
+                    supportingText = stringResource(R.string.settings_from_zen_bookmarks_subtitle),
+                    icon = Icons.Outlined.BookmarkBorder,
+                    checked = preferences.bookmarksZenEnabled,
+                    onCheckedChange = { onSetBookmarkSourceEnabled(BookmarksSource.ZEN, it) },
+                )
+                SettingsNavRow(
+                    title = stringResource(R.string.essentials_title),
+                    icon = Icons.Outlined.GridView,
+                    onClick = onOpenEssentials,
+                )
+            }
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsSectionLabel(stringResource(R.string.settings_spaces_section))
 
@@ -799,10 +825,17 @@ private fun SettingsLaunchDestinationRow(
 
 /** Which screen the sheet shows; [parent] is where Back leads. */
 private enum class SettingsPage {
-    MAIN, SEARCH, ESSENTIALS, BOOKMARKS, TABS, GLOBAL, PRIVACY, ADD_ENGINE, ZEN_SYNC, LICENSES;
+    MAIN, SEARCH, ESSENTIALS, BOOKMARKS, TABS, GLOBAL, PRIVACY, ADD_ENGINE, ZEN_SYNC, LICENSES,
+
+    /** The Essentials page opened from Zen Sync. */
+    ZEN_ESSENTIALS;
 
     val parent: SettingsPage
-        get() = if (this == ADD_ENGINE) SEARCH else MAIN
+        get() = when (this) {
+            ADD_ENGINE -> SEARCH
+            ZEN_ESSENTIALS -> ZEN_SYNC
+            else -> MAIN
+        }
 }
 
 /** The current route survives a configuration change as its name. */

@@ -2275,7 +2275,7 @@ private fun BrowserPageScreen(
                     state.pageError?.let { error ->
                         BrowserErrorPanel(
                             error = error,
-                            host = addressDisplay(state.failedUrl),
+                            host = pageHost(state.failedUrl) ?: addressDisplay(state.failedUrl),
                             isLoading = state.isLoading,
                             onRetry = {
                                 val target = state.failedUrl

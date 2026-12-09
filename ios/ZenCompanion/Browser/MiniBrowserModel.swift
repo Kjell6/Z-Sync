@@ -722,6 +722,11 @@ final class MiniBrowserModel {
     /// The address that failed. The address bar, Safari and the panel's
     /// buttons act on it rather than on the page underneath.
     private(set) var failedURL: URL?
+    /// The document on screen came in under the reader's certificate
+    /// exception: its connection is not secure, whatever its address says.
+    /// Set at the commit of the document the exception loaded, and cleared by
+    /// the next document's commit.
+    private(set) var loadedUnderCertificateException = false
 
     /// The leaf certificate each host last presented to a server-trust
     /// challenge, as its SHA-256 fingerprint. The reader's answer names that
@@ -2244,8 +2249,11 @@ final class MiniBrowserModel {
         failedURL = webView?.url ?? currentURL
     }
 
-    /// A new page replaced whatever failed.
-    func pageDidCommit() {
+    /// A new page replaced whatever failed. A document the reader's certificate
+    /// exception loaded keeps saying its connection is not secure; the next
+    /// document's commit says otherwise for itself.
+    func pageDidCommit(loadedUnderCertificateException: Bool) {
+        self.loadedUnderCertificateException = loadedUnderCertificateException
         clearPageError()
         countedResources.removeAll()
         checkedResources = 0

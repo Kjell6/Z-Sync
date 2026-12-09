@@ -1114,7 +1114,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
             progress: model.estimatedProgress,
             addressText: MiniBrowserTopBar.addressText(for: model),
             addressSymbol: MiniBrowserTopBar.symbol(
-                for: model.pageError == nil ? model.effectiveURL : nil
+                for: model.pageError == nil ? model.effectiveURL : nil,
+                notSecure: model.loadedUnderCertificateException
             ),
             addressTitle: MiniBrowserTopBar.accessibilityTitle(for: model),
             connectionLabel: MiniBrowserTopBar.connectionLabel(for: model),
@@ -2401,7 +2402,10 @@ struct MiniBrowserTopBar: View {
                 isLoading: model.isLoading,
                 progress: model.estimatedProgress,
                 addressText: addressText,
-                addressSymbol: Self.symbol(for: model.pageError == nil ? model.effectiveURL : nil),
+                addressSymbol: Self.symbol(
+                    for: model.pageError == nil ? model.effectiveURL : nil,
+                    notSecure: model.loadedUnderCertificateException
+                ),
                 addressTitle: accessibilityTitle,
                 connectionLabel: connectionLabel,
                 addressDimmed: model.pageHost.isEmpty,
@@ -2510,7 +2514,7 @@ struct MiniBrowserTopBar: View {
         .overlay(alignment: .leading) {
             AddressLabel(
                 text: url.map(Self.domain(of:)) ?? String(localized: "browser.search_placeholder"),
-                symbol: Self.symbol(for: url),
+                symbol: Self.symbol(for: url, notSecure: peek.loadedUnderCertificateException),
                 barWidth: barWidth,
                 leadingInset: Self.leadingInset(back: back, forward: peek.canGoForward),
                 trailingInset: Self.trailingInset,
@@ -2648,10 +2652,11 @@ struct MiniBrowserTopBar: View {
     }
 
     /// An open padlock for an unencrypted page, the magnifier for an empty one,
-    /// nothing for an encrypted page: the domain alone says enough there.
-    static func symbol(for url: URL?) -> String? {
+    /// nothing for an encrypted page: the domain alone says enough there. A page
+    /// that only loaded past a certificate error says so instead.
+    static func symbol(for url: URL?, notSecure: Bool = false) -> String? {
         switch url?.scheme?.lowercased() {
-        case "https": return nil
+        case "https": return notSecure ? "exclamationmark.triangle.fill" : nil
         case "http": return "lock.open"
         case nil: return "magnifyingglass"
         default: return nil
@@ -2660,13 +2665,17 @@ struct MiniBrowserTopBar: View {
 
     /// Whether the page came over an encrypted connection, for VoiceOver.
     /// An error page (a bad certificate among them) made no connection to
-    /// vouch for, so it says nothing.
+    /// vouch for, so it says nothing. A page that only loaded past the reader's
+    /// certificate exception is not secure, however encrypted it is.
     private var connectionLabel: String? { Self.connectionLabel(for: model) }
 
     static func connectionLabel(for model: MiniBrowserModel) -> String? {
         guard model.pageError == nil else { return nil }
         switch model.effectiveURL?.scheme?.lowercased() {
-        case "https": return String(localized: "browser.connection_secure")
+        case "https":
+            return model.loadedUnderCertificateException
+                ? String(localized: "browser.connection_insecure")
+                : String(localized: "browser.connection_secure")
         case "http": return String(localized: "browser.connection_insecure")
         default: return nil
         }

@@ -3078,7 +3078,10 @@ private fun PageStack(
                             viewModel.clearPageError()
                             if (session === currentActive) onActivePageStarted()
                         },
-                        onDocumentCommitted = {
+                        onDocumentCommitted = { loadedUnderCertificateException ->
+                            // A certificate the reader went past loaded this
+                            // document: the bar keeps saying so only for it.
+                            viewModel.onDocumentCommitted(loadedUnderCertificateException)
                             // A new document took the page: the old translation
                             // went with it. A document of another site ends the
                             // tab's memory of translating the last one too.

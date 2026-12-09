@@ -217,6 +217,13 @@ class MiniBrowserViewModel(
         val pageError: BrowserPageError? = null,
         /** The address that failed; the address bar and the panel act on it. */
         val failedUrl: String = "",
+        /**
+         * The document on screen came in under the reader's certificate
+         * exception: its connection is not secure, whatever its address says.
+         * Set at the commit of the document the exception loaded, and cleared
+         * by the next document's commit.
+         */
+        val loadedUnderCertificateException: Boolean = false,
         /** Expanded page menu on the bottom bar. */
         val menuExpanded: Boolean = false,
         /** Reading view of the current page, or null for the page itself. */
@@ -646,6 +653,15 @@ class MiniBrowserViewModel(
                 addressText = if (it.isAddressFocused) it.addressText else TextFieldValue(displayHost(url)),
             )
         }
+    }
+
+    /**
+     * A new document is in the page: whether it loaded under the reader's
+     * certificate exception, which only that document knows.
+     */
+    fun onDocumentCommitted(loadedUnderCertificateException: Boolean) {
+        if (_state.value.loadedUnderCertificateException == loadedUnderCertificateException) return
+        _state.update { it.copy(loadedUnderCertificateException = loadedUnderCertificateException) }
     }
 
     /** A new load started, or the page underneath is shown again. */

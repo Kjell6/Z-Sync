@@ -159,4 +159,35 @@ final class SiteCertificateExceptionTests: XCTestCase {
         XCTAssertTrue(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted))
         XCTAssertFalse(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: other))
     }
+
+    // MARK: - The connection
+
+    func testAPageLoadedUnderTheExceptionIsNotAnnouncedAsSecure() {
+        let store = makeStore().0
+        let model = MiniBrowserModel(
+            initialURL: URL(string: "https://expired.badssl.com/"),
+            sitePermissions: store
+        )
+
+        // This document came in under the reader's exception: no secure label
+        // and no empty padlock slot, a warning instead.
+        model.pageDidCommit(loadedUnderCertificateException: true)
+        XCTAssertEqual(
+            MiniBrowserTopBar.connectionLabel(for: model),
+            String(localized: "browser.connection_insecure")
+        )
+        XCTAssertEqual(
+            MiniBrowserTopBar.symbol(for: model.effectiveURL, notSecure: true),
+            "exclamationmark.triangle.fill"
+        )
+
+        // The next document committed without one: secure again, and the
+        // symbol goes back to saying nothing for an encrypted page.
+        model.pageDidCommit(loadedUnderCertificateException: false)
+        XCTAssertEqual(
+            MiniBrowserTopBar.connectionLabel(for: model),
+            String(localized: "browser.connection_secure")
+        )
+        XCTAssertNil(MiniBrowserTopBar.symbol(for: model.effectiveURL))
+    }
 }

@@ -1132,7 +1132,7 @@ final class MiniBrowserModelTests: XCTestCase {
         model.loadDidFail(loadError(NSURLErrorTimedOut, failing: URL(string: "https://slow.example")!))
         XCTAssertEqual(model.pageError, .notResponding)
 
-        model.pageDidCommit()
+        model.pageDidCommit(loadedUnderCertificateException: false)
         model.pageErrorDidChange(isAddressFocused: false)
 
         XCTAssertNil(model.pageError)
@@ -1164,7 +1164,7 @@ final class MiniBrowserModelTests: XCTestCase {
         XCTAssertEqual(webView.loaded, [slow])
         XCTAssertEqual(webView.reloads, 0)
 
-        model.pageDidCommit()
+        model.pageDidCommit(loadedUnderCertificateException: false)
         model.reload()
         XCTAssertEqual(webView.reloads, 1)
     }

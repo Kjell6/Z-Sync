@@ -109,6 +109,10 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// A page load (and its server redirects) is under way. Redirects while
     /// a page loads are part of reaching it, never blocked.
     private var navigationInFlight = false
+    /// The hosts whose server trust this navigation answered with the reader's
+    /// exception. Its document is not secure when its own host is among them;
+    /// the next navigation starts with none.
+    private var trustedExceptionHosts: Set<String> = []
     /// When the page on screen finished loading.
     private var pageFinishedAt: CFTimeInterval = 0
     private var loadingObservation: NSKeyValueObservation?
@@ -511,6 +515,10 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
                 completionHandler(.performDefaultHandling, nil)
                 return
             }
+            // The trust is the reader's exception, not the system's: a document
+            // this navigation loads from that host is not secure, and the
+            // commit below says so.
+            trustedExceptionHosts.insert(SitePermissionStore.certificateHost(host))
             completionHandler(.useCredential, URLCredential(trust: trust))
             return
         }
@@ -1034,6 +1042,8 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         navigationInFlight = true
+        // A new document starts with no certificate exception of its own.
+        trustedExceptionHosts.removeAll()
         // A click from the page before this document is gone.
         lastConsentClick = nil
         DispatchQueue.main.async {
@@ -1060,8 +1070,13 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         // itself before this belongs to the document that is gone.
         lastRouteURL = webView.url
         startOver(for: webView.url)
+        // This document's own host was among the trusts the reader's exception
+        // answered: its connection is not secure, whatever its address says.
+        let loadedUnderCertificateException = webView.url?.host
+            .map(SitePermissionStore.certificateHost)
+            .map { trustedExceptionHosts.contains($0) } ?? false
         DispatchQueue.main.async {
-            self.model?.pageDidCommit()
+            self.model?.pageDidCommit(loadedUnderCertificateException: loadedUnderCertificateException)
             // A new document starts at 100%: this lands before the page is
             // painted, so the zoom never jumps in front of the reader.
             self.model?.applyPageZoom(force: true)

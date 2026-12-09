@@ -181,7 +181,7 @@ internal fun MiniBrowserWebView(
      * end of a load that did not fail. A load that fails before this put
      * nothing in the view: the page before it is still what is on screen.
      */
-    onDocumentCommitted: () -> Unit = {},
+    onDocumentCommitted: (loadedUnderCertificateException: Boolean) -> Unit = {},
     onLoadFailed: (BrowserPageError, String) -> Unit,
     onRendererGone: (String?) -> Unit,
     /** A link nobody can take: no app handles it, or the page never loaded. */
@@ -289,12 +289,16 @@ internal fun MiniBrowserWebView(
             // Whether the main-frame load under way reported a failure. One that
             // did put no document in, so its finish is no commit either.
             var mainFrameFailed = false
+            // Whether the load under way had its own certificate answered with
+            // the reader's exception. It belongs to this document alone: the
+            // next load resets it, and its commit reports it.
+            var documentUsedCertificateException = false
             // The destination document is in the page. Called twice for one load
             // and after a failure, it does nothing.
             val documentTookPage = {
                 if (awaitingDocumentCommit) {
                     awaitingDocumentCommit = false
-                    documentCommitted()
+                    documentCommitted(documentUsedCertificateException)
                 }
             }
             val page = BrowserPullRefresh(ctx)
@@ -497,6 +501,9 @@ internal fun MiniBrowserWebView(
                         // view still shows the document before it.
                         awaitingDocumentCommit = true
                         mainFrameFailed = false
+                        // A new document has not used the exception until its
+                        // own certificate says so below.
+                        documentUsedCertificateException = false
                         // A new document cannot still be reading the old one's file.
                         requests.closePageFiles()
                         // Back and forward can skip the main-frame request.
@@ -654,6 +661,13 @@ internal fun MiniBrowserWebView(
                         if (host != null && fingerprint != null &&
                             certificateExceptions.isCertificateTrusted(host, fingerprint)
                         ) {
+                            // The page's own certificate was answered with the
+                            // reader's exception: its document is not secure,
+                            // and its commit says so (a resource of another
+                            // host says nothing about the page's connection).
+                            if (isPageCertificateError(url, listOf(view?.url, mainFrameRequest))) {
+                                documentUsedCertificateException = true
+                            }
                             handler?.proceed()
                             // Chromium remembers an accepted certificate for the
                             // whole app. A private page's answer must not outlive

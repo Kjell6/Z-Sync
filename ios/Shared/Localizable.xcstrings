@@ -4555,16 +4555,6 @@
         }
       }
     },
-    "bookmarks.folder_empty": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Empty"
-          }
-        }
-      }
-    },
     "bookmark.sheet_title": {
       "localizations": {
         "en": {

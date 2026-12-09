@@ -671,7 +671,6 @@ private fun BookmarkListRow(
     val isBookmark = row.kind == BookmarkRowKind.BOOKMARK
     val isFolder = row.kind == BookmarkRowKind.FOLDER
     val isSeparator = row.kind == BookmarkRowKind.SEPARATOR
-    val interactive = row.kind != BookmarkRowKind.EMPTY
     val canRename = state.canRename(row)
     val canMove = state.canMove(row)
     val canDelete = state.canDelete(row)
@@ -802,93 +801,84 @@ private fun BookmarkListRow(
             }
             .indication(interaction, ripple(color = ink))
             .alpha(if (isDragged) 0.35f else 1f)
-            .then(
-                if (!interactive) {
-                    Modifier
-                } else {
-                    Modifier
-                        .onKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                            // The Menu key and Shift+F10 open the row's menu,
-                            // the keyboard's long press.
-                            if ((event.key == Key.Menu || (event.key == Key.F10 && event.isShiftPressed))) {
-                                if (currentMenuCount == 0) return@onKeyEvent false
-                                menuOpen = true
-                                return@onKeyEvent true
-                            }
-                            when (event.key) {
-                                Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
-                                    // A separator has no tap of its own: its
-                                    // actions are the menu.
-                                    if (isSeparator && currentMenuCount > 0) {
-                                        menuOpen = true
-                                    } else {
-                                        currentOnTap()
-                                    }
-                                    true
-                                }
-                                else -> false
-                            }
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                // The Menu key and Shift+F10 open the row's menu,
+                // the keyboard's long press.
+                if ((event.key == Key.Menu || (event.key == Key.F10 && event.isShiftPressed))) {
+                    if (currentMenuCount == 0) return@onKeyEvent false
+                    menuOpen = true
+                    return@onKeyEvent true
+                }
+                when (event.key) {
+                    Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
+                        // A separator has no tap of its own: its
+                        // actions are the menu.
+                        if (isSeparator && currentMenuCount > 0) {
+                            menuOpen = true
+                        } else {
+                            currentOnTap()
                         }
-                        .focusable(interactionSource = interaction)
-                        .pointerInput(row.key) {
-                            val dragStart = with(density) { DragStartDistance.toPx() }
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val press = PressInteraction.Press(down.position)
-                                interaction.tryEmit(press)
-                                val held = awaitLongPressOrCancellation(down.id)
-                                if (held == null) {
-                                    val up = currentEvent.changes.firstOrNull { it.id == down.id }
-                                    val tapped = up != null && up.changedToUp() && !up.isConsumed
-                                    interaction.tryEmit(
-                                        if (tapped) PressInteraction.Release(press) else PressInteraction.Cancel(press),
-                                    )
-                                    if (tapped) {
-                                        up?.consume()
-                                        currentOnTap()
-                                    }
-                                    return@awaitEachGesture
-                                }
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                currentOnHeldStart()
-                                var travelled = Offset.Zero
-                                var dragging = false
-                                val finished = drag(held.id) { change ->
-                                    travelled += change.positionChange()
-                                    val rootY = coordinates[0]?.localToRoot(change.position)?.y
-                                    if (!dragging && currentCanMove &&
-                                        travelled.getDistance() > dragStart && rootY != null
-                                    ) {
-                                        dragging = true
-                                        interaction.tryEmit(PressInteraction.Cancel(press))
-                                        currentOnHeldEnd()
-                                        currentOnDragStart(rootY)
-                                    } else if (dragging && rootY != null) {
-                                        currentOnDrag(rootY)
-                                    }
-                                    change.consume()
-                                }
-                                if (dragging) {
-                                    if (finished) currentOnDragEnd() else currentOnDragCancel()
-                                } else {
-                                    currentOnHeldEnd()
-                                    interaction.tryEmit(PressInteraction.Release(press))
-                                    if (finished && currentMenuCount > 0) menuOpen = true
-                                }
-                            }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .focusable(interactionSource = interaction)
+            .pointerInput(row.key) {
+                val dragStart = with(density) { DragStartDistance.toPx() }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val press = PressInteraction.Press(down.position)
+                    interaction.tryEmit(press)
+                    val held = awaitLongPressOrCancellation(down.id)
+                    if (held == null) {
+                        val up = currentEvent.changes.firstOrNull { it.id == down.id }
+                        val tapped = up != null && up.changedToUp() && !up.isConsumed
+                        interaction.tryEmit(
+                            if (tapped) PressInteraction.Release(press) else PressInteraction.Cancel(press),
+                        )
+                        if (tapped) {
+                            up?.consume()
+                            currentOnTap()
                         }
-                },
-            )
+                        return@awaitEachGesture
+                    }
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    currentOnHeldStart()
+                    var travelled = Offset.Zero
+                    var dragging = false
+                    val finished = drag(held.id) { change ->
+                        travelled += change.positionChange()
+                        val rootY = coordinates[0]?.localToRoot(change.position)?.y
+                        if (!dragging && currentCanMove &&
+                            travelled.getDistance() > dragStart && rootY != null
+                        ) {
+                            dragging = true
+                            interaction.tryEmit(PressInteraction.Cancel(press))
+                            currentOnHeldEnd()
+                            currentOnDragStart(rootY)
+                        } else if (dragging && rootY != null) {
+                            currentOnDrag(rootY)
+                        }
+                        change.consume()
+                    }
+                    if (dragging) {
+                        if (finished) currentOnDragEnd() else currentOnDragCancel()
+                    } else {
+                        currentOnHeldEnd()
+                        interaction.tryEmit(PressInteraction.Release(press))
+                        if (finished && currentMenuCount > 0) menuOpen = true
+                    }
+                }
+            }
             // The gesture above is raw pointer input: tell TalkBack
             // (and UI automation) that the row taps and long-presses.
             .semantics(mergeDescendants = true) {
-                if (interactive) {
-                    role = Role.Button
-                    if (isSeparator) contentDescription = separatorLabel
-                    onClick { currentOnTap(); true }
-                    if (menuCount > 0) onLongClick { menuOpen = true; true }
-                }
+                role = Role.Button
+                if (isSeparator) contentDescription = separatorLabel
+                onClick { currentOnTap(); true }
+                if (menuCount > 0) onLongClick { menuOpen = true; true }
             },
     ) {
         if (dropZone == BookmarkDropZone.BEFORE) {
@@ -905,7 +895,6 @@ private fun BookmarkListRow(
         ) {
             when (row.kind) {
                 BookmarkRowKind.SEPARATOR -> SeparatorRow(row.depth)
-                BookmarkRowKind.EMPTY -> EmptyFolderLine(row.depth)
                 else -> BookmarkRowContent(
                     row = row,
                     folderFallback = folderFallback,
@@ -1046,24 +1035,6 @@ private fun DropGap(depth: Int, onGone: () -> Unit, onBounds: (Rect) -> Unit) {
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
                     shape = RoundedCornerShape(RowCorner),
                 ),
-        )
-    }
-}
-
-/** The line an open folder with nothing in it shows, inside its card. */
-@Composable
-private fun EmptyFolderLine(depth: Int) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(36.dp)
-            .padding(start = RowPadding + IconSize + IconGap + LevelIndent * depth),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text(
-            text = stringResource(R.string.bookmarks_folder_empty),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

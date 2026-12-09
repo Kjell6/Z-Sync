@@ -347,7 +347,6 @@
     <string name="bookmarks_new_folder_placeholder">Folder name</string>
     <string name="bookmarks_new_folder_create">Create</string>
     <string name="bookmarks_folder_fallback">Folder</string>
-    <string name="bookmarks_folder_empty">Empty</string>
     <string name="bookmarks_separator">Separator</string>
 
     <!-- Settings: the two bookmark sources. -->

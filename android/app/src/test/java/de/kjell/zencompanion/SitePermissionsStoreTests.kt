@@ -127,10 +127,16 @@ class SitePermissionsStoreTests {
         // The earlier version saved a bare boolean for the host, with no
         // certificate to name.
         prefs.values["certificate|expired.badssl.com"] = true
+        // A valid exception in the same preferences proves the load keeps the
+        // entries it can read: these assertions would pass if it dropped them
+        // all.
+        prefs.values["certificate|valid.example.com"] = accepted
         SitePermissions.start(FakePrefsContext(prefs))
 
         assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
         assertFalse(SitePermissions.hasCertificateException("expired.badssl.com"))
+        // The valid entry survives beside the legacy one.
+        assertTrue(SitePermissions.isCertificateTrusted("valid.example.com", accepted))
     }
 
     @Test

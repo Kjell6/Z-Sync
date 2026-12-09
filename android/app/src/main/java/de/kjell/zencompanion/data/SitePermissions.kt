@@ -87,6 +87,13 @@ open class SitePermissionStore {
     private val _asked = MutableStateFlow<Map<String, Set<SitePermission>>>(emptyMap())
     val asked: StateFlow<Map<String, Set<SitePermission>>> = _asked.asStateFlow()
 
+    /**
+     * Hosts whose certificate the reader chose to go past. The same host is
+     * never asked about again, and a private page keeps its own only in memory.
+     */
+    private val _certificateExceptions = MutableStateFlow<Set<String>>(emptySet())
+    val certificateExceptions: StateFlow<Set<String>> = _certificateExceptions.asStateFlow()
+
     /** Kinds whose question went unanswered this run: no until the app restarts. */
     private val unanswered = mutableSetOf<String>()
 
@@ -137,6 +144,13 @@ open class SitePermissionStore {
             editor.apply()
         }
         _asked.value = storedAsked
+        _certificateExceptions.value = stored.all.entries.mapNotNull { (key, value) ->
+            if (value == true && key.startsWith(CERTIFICATE_PREFIX)) {
+                key.removePrefix(CERTIFICATE_PREFIX).takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+        }.toSet()
     }
 
     fun decision(kinds: List<SitePermission>, host: String): SitePermissionDecision =
@@ -181,6 +195,29 @@ open class SitePermissionStore {
      */
     fun shouldExplainSystemAccess(host: String): Boolean = explainedSystemAccess.add(foldedSiteHost(host))
 
+    /**
+     * The reader chose to visit a site whose certificate isn't valid: its
+     * server trust is answered with their own exception from now on, on this
+     * phone and only for that host. A private page's store writes nothing down.
+     */
+    fun isCertificateTrusted(host: String): Boolean =
+        foldedSiteHost(host).let { it.isNotEmpty() && it in _certificateExceptions.value }
+
+    fun trustCertificate(host: String) {
+        val site = foldedSiteHost(host)
+        if (site.isEmpty() || site in _certificateExceptions.value) return
+        _certificateExceptions.value = _certificateExceptions.value + site
+        prefs?.edit()?.putBoolean(certificateKey(site), true)?.apply()
+    }
+
+    /** Asks about the site's certificate again: the next visit stops there. */
+    fun forgetCertificate(host: String) {
+        val site = foldedSiteHost(host)
+        if (site !in _certificateExceptions.value) return
+        _certificateExceptions.value = _certificateExceptions.value - site
+        prefs?.edit()?.remove(certificateKey(site))?.apply()
+    }
+
     fun set(choice: SitePermissionChoice?, kinds: List<SitePermission>, host: String) {
         // An answer is also proof the site asked.
         markAsked(kinds, host)
@@ -205,6 +242,7 @@ open class SitePermissionStore {
     fun clear() {
         _choices.value = emptyMap()
         _asked.value = emptyMap()
+        _certificateExceptions.value = emptySet()
         unanswered.clear()
         explainedSystemAccess.clear()
         // A new answer is already folded, so nothing to move over later.
@@ -212,6 +250,9 @@ open class SitePermissionStore {
     }
 
     private fun key(kind: SitePermission, host: String) = "${foldedSiteHost(host)}|${kind.storageValue}"
+
+    /** [site] is already folded: one leading `www.` sits on the stored keys. */
+    private fun certificateKey(site: String) = "$CERTIFICATE_PREFIX$site"
 
     private fun askedKey(kind: SitePermission, host: String) = "$ASKED_PREFIX${key(kind, host)}"
 
@@ -231,6 +272,9 @@ open class SitePermissionStore {
 
         /** Prefix of the boolean keys that record a kind's question arriving. */
         const val ASKED_PREFIX = "asked|"
+
+        /** Prefix of the boolean keys that record a host the reader went past. */
+        const val CERTIFICATE_PREFIX = "certificate|"
     }
 }
 

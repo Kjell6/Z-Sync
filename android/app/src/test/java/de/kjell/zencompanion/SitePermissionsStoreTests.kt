@@ -4,9 +4,12 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.data.SitePermissionChoice
+import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.data.SitePermissions
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -54,6 +57,53 @@ class SitePermissionsStoreTests {
             mapOf("example.com|location" to SitePermissionChoice.ALLOW),
             SitePermissions.choices.value,
         )
+    }
+
+    @Test
+    fun anAcceptedCertificateHostProceedsAndSurvivesARestart() {
+        val prefs = FakeSitePermissionStore()
+        val context = FakePrefsContext(prefs)
+        SitePermissions.start(context)
+        SitePermissions.trustCertificate("expired.badssl.com")
+
+        // The next launch reads the saved exception again: the load goes on
+        // without a question, and another bad host still stops.
+        SitePermissions.start(context)
+        assertTrue(SitePermissions.isCertificateTrusted("expired.badssl.com"))
+        assertFalse(SitePermissions.isCertificateTrusted("self-signed.badssl.com"))
+    }
+
+    @Test
+    fun aPrivatePagesCertificateExceptionStaysInMemoryOnly() {
+        val privateStore = SitePermissionStore()
+        privateStore.trustCertificate("expired.badssl.com")
+        assertTrue(privateStore.isCertificateTrusted("expired.badssl.com"))
+
+        // Nothing was written down: the next launch's store knows nothing.
+        SitePermissions.start(FakePrefsContext(FakeSitePermissionStore()))
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com"))
+    }
+
+    @Test
+    fun forgettingACertificateExceptionAsksAgain() {
+        val prefs = FakeSitePermissionStore()
+        SitePermissions.start(FakePrefsContext(prefs))
+        SitePermissions.trustCertificate("expired.badssl.com")
+        SitePermissions.forgetCertificate("expired.badssl.com")
+
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com"))
+        SitePermissions.start(FakePrefsContext(prefs))
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com"))
+    }
+
+    @Test
+    fun clearingForgetsCertificateExceptionsToo() {
+        val prefs = FakeSitePermissionStore()
+        SitePermissions.start(FakePrefsContext(prefs))
+        SitePermissions.trustCertificate("expired.badssl.com")
+        SitePermissions.clear()
+
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com"))
     }
 }
 

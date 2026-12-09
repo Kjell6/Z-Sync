@@ -21,9 +21,11 @@ fun clearBrowserWebsiteData(context: Context) {
         clearFormData()
         clearHttpAuthUsernamePassword()
     }
-    // The cache is shared by every WebView, so a throwaway one reaches it.
+    // The cache and the accepted-certificate table are shared by every WebView,
+    // so a throwaway one reaches them.
     WebView(context).apply {
         clearCache(true)
+        clearSslPreferences()
         destroy()
     }
     SitePermissions.clear()

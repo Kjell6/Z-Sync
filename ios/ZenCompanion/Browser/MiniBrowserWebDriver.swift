@@ -479,14 +479,27 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// HTTP login, as on a router's page. Other challenges, certificates
-    /// among them, keep WebKit's own handling.
+    /// HTTP login, as on a router's page. A certificate the reader chose to go
+    /// past is trusted by their own exception; every other certificate keeps
+    /// WebKit's own handling.
     func webView(
         _ webView: WKWebView,
         didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
         let method = challenge.protectionSpace.authenticationMethod
+        if method == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust {
+            let trusted = MainActor.assumeIsolated {
+                model?.sitePermissions.isCertificateTrusted(host: challenge.protectionSpace.host) ?? false
+            }
+            guard trusted else {
+                completionHandler(.performDefaultHandling, nil)
+                return
+            }
+            completionHandler(.useCredential, URLCredential(trust: trust))
+            return
+        }
         let asksForLogin = method == NSURLAuthenticationMethodHTTPBasic
             || method == NSURLAuthenticationMethodHTTPDigest
             || method == NSURLAuthenticationMethodNTLM

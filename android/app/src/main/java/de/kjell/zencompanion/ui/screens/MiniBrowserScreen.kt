@@ -2972,6 +2972,7 @@ private fun PageStack(
                 key(session.webViewGeneration) {
                     MiniBrowserWebView(
                         privateProfile = session.privateProfile,
+                        certificateExceptions = session.permissions,
                         // After a crash it waits for Reload instead.
                         initialUrl = if (state.pageError == BrowserPageError.CRASHED) {
                             null

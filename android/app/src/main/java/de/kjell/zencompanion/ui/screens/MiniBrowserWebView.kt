@@ -56,6 +56,7 @@ import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.SitePermission
+import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.AppOffer
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
@@ -107,6 +108,11 @@ internal fun MiniBrowserWebView(
     initialUrl: String?,
     /** A private page's WebView runs on its own profile. */
     privateProfile: String? = null,
+    /**
+     * The page's site answers, its certificate exceptions among them: a host
+     * the reader chose to go past loads instead of stopping at the error.
+     */
+    certificateExceptions: SitePermissionStore,
     isAddressFocused: Boolean,
     desktopSite: Boolean,
     /** 1.0 = 100%. Page zoom for the page's document. */
@@ -318,6 +324,12 @@ internal fun MiniBrowserWebView(
             // Before the WebView does anything: the profile cannot change later.
             // A private page without its profile loads nothing at all.
             val canLoad = privateProfile == null || PrivateBrowsing.adopt(webView, privateProfile)
+            // Chromium's table of accepted certificates is the app's, not this
+            // page's, and outlives a forgotten answer. It starts empty for every
+            // page, so the store alone answers each certificate question; a
+            // private page's own answer is dropped again once its load is on
+            // its way (see `onReceivedSslError`).
+            webView.clearSslPreferences()
             // The page's own jar: a private page's sign-in lives in its profile.
             val jar = if (isPrivate && canLoad) PrivateBrowsing.cookies(webView) else CookieManager.getInstance()
             page.addView(
@@ -629,10 +641,32 @@ internal fun MiniBrowserWebView(
                     }
 
                     // The default cancels the load and shows nothing. Cancel too,
-                    // and explain it when the page itself is the bad one.
+                    // and explain it when the page itself is the bad one. A host
+                    // the reader chose to go past loads with their own answer.
                     override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                        val url = error?.url
+                        if (url != null && pageHost(url)?.let(certificateExceptions::isCertificateTrusted) == true) {
+                            handler?.proceed()
+                            // Chromium remembers an accepted certificate for the
+                            // whole app. A private page's answer must not outlive
+                            // it, so the table goes once the load is on its way;
+                            // this page's own in-memory answer still applies.
+                            if (isPrivate) {
+                                view?.postDelayed({ view.clearSslPreferences() }, 1_500)
+                            }
+                            return
+                        }
                         handler?.cancel()
-                        val url = error?.url ?: return
+                        // A load that never finished cannot put a no-cache
+                        // decision back (see `onPageFinished`).
+                        view?.settings?.let { settings ->
+                            if (!settings.blockNetworkLoads &&
+                                settings.cacheMode == WebSettings.LOAD_NO_CACHE
+                            ) {
+                                settings.cacheMode = WebSettings.LOAD_DEFAULT
+                            }
+                        }
+                        url ?: return
                         if (isPageCertificateError(url, listOf(view?.url, mainFrameRequest))) {
                             // Only the page's own certificate ends its load; a
                             // failed image or script leaves it loading.

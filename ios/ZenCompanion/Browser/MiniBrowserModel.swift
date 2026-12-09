@@ -2443,6 +2443,15 @@ final class MiniBrowserModel {
         addressText = BrowserInput.displayText(for: url)
     }
 
+    /// The reader chose to visit a site whose certificate isn't valid: this
+    /// host is remembered so the browser never asks again, and the failed
+    /// address is tried again, now answered with their own exception.
+    func proceedToUntrustedSite() {
+        guard pageError == .insecure, let host = failedURL?.host, !host.isEmpty else { return }
+        sitePermissions.trustCertificate(host: host)
+        retryFailedLoad()
+    }
+
     /// Retries the address that failed, or the page itself when none was kept.
     /// [ignoringCache] is the long press's hard reload: the failed address is
     /// tried again from the network rather than from any cache.

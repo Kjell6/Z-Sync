@@ -53,10 +53,15 @@ final class SitePermissionStore {
     /// Kinds each site has asked for, as `host|kind` keys. Site Settings shows
     /// a permission only once its site asked for it.
     private(set) var asked: Set<String>
+    /// Hosts whose certificate the reader chose to go past. The same host is
+    /// never asked about again, and a private page keeps its own only in memory.
+    private(set) var trustedCertificateHosts: Set<String>
     /// Nil for private pages: their answers live in memory only.
     @ObservationIgnored private let fileURL: URL?
     /// Beside the answers: the kinds each site asked for.
     @ObservationIgnored private let askedFileURL: URL?
+    /// Beside the answers: the certificate exceptions, one host each.
+    @ObservationIgnored private let certificateFileURL: URL?
     /// Beside the answers: notes that the old keys were folded, once.
     @ObservationIgnored private let migrationMarkerURL: URL?
     /// Kinds whose question went unanswered this run: no until the app restarts.
@@ -72,21 +77,29 @@ final class SitePermissionStore {
     private init(memoryOnly: Void) {
         self.fileURL = nil
         askedFileURL = nil
+        certificateFileURL = nil
         migrationMarkerURL = nil
         choices = [:]
         asked = []
+        trustedCertificateHosts = []
     }
 
     init(fileURL: URL = SitePermissionStore.defaultFileURL) {
         self.fileURL = fileURL
         let askedFileURL = fileURL.appendingPathExtension(Self.askedExtension)
         self.askedFileURL = askedFileURL
+        let certificateFileURL = fileURL.appendingPathExtension(Self.certificateExtension)
+        self.certificateFileURL = certificateFileURL
         let migrationMarkerURL = fileURL.appendingPathExtension(Self.keysFoldedExtension)
         self.migrationMarkerURL = migrationMarkerURL
         let saved = (try? Data(contentsOf: fileURL))
             .flatMap { try? JSONDecoder().decode([String: SitePermissionChoice].self, from: $0) }
         asked = Set(
             (try? Data(contentsOf: askedFileURL))
+                .flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        )
+        trustedCertificateHosts = Set(
+            (try? Data(contentsOf: certificateFileURL))
                 .flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
         )
         // Answers saved under a leading `www.` move over once, so a later
@@ -169,13 +182,37 @@ final class SitePermissionStore {
         explainedSystemAccess.insert(Self.foldedHost(host)).inserted
     }
 
+    /// The reader chose to visit a site whose certificate isn't valid: its
+    /// server trust is answered with the reader's own exception from now on,
+    /// on this phone and only for that host.
+    func isCertificateTrusted(host: String) -> Bool {
+        trustedCertificateHosts.contains(Self.foldedHost(host))
+    }
+
+    /// Remembers a host the reader went past a certificate error for. A
+    /// private page's store writes nothing down: the next launch asks again.
+    func trustCertificate(host: String) {
+        let host = Self.foldedHost(host)
+        guard !host.isEmpty, trustedCertificateHosts.insert(host).inserted else { return }
+        saveCertificates()
+    }
+
+    /// Asks about the site's certificate again. No entry means WebKit's own
+    /// handling keeps the page from loading.
+    func forgetCertificate(host: String) {
+        guard trustedCertificateHosts.remove(Self.foldedHost(host)) != nil else { return }
+        saveCertificates()
+    }
+
     func removeAll() {
         choices = [:]
         asked = []
+        trustedCertificateHosts = []
         unanswered = []
         explainedSystemAccess = []
         if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
         if let askedFileURL { try? FileManager.default.removeItem(at: askedFileURL) }
+        if let certificateFileURL { try? FileManager.default.removeItem(at: certificateFileURL) }
     }
 
     private func save() {
@@ -186,6 +223,12 @@ final class SitePermissionStore {
     private func saveAsked() {
         guard let askedFileURL, let data = try? JSONEncoder().encode(asked.sorted()) else { return }
         write(data, to: askedFileURL)
+    }
+
+    private func saveCertificates() {
+        guard let certificateFileURL,
+              let data = try? JSONEncoder().encode(trustedCertificateHosts.sorted()) else { return }
+        write(data, to: certificateFileURL)
     }
 
     /// A small file beside the answers, out of the device backup like them.
@@ -242,6 +285,7 @@ final class SitePermissionStore {
 
     private static let keysFoldedExtension = "keysFolded"
     private static let askedExtension = "asked"
+    private static let certificateExtension = "certificates"
 }
 
 /// What the browser keeps for websites. Open pages and history are the

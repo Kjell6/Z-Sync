@@ -723,6 +723,12 @@ final class MiniBrowserModel {
     /// buttons act on it rather than on the page underneath.
     private(set) var failedURL: URL?
 
+    /// The leaf certificate each host last presented to a server-trust
+    /// challenge, as its SHA-256 fingerprint. The reader's answer names that
+    /// certificate, so accepting the insecure page stores this one. In memory
+    /// only, like the page it belongs to.
+    @ObservationIgnored private var presentedCertificateFingerprints: [String: String] = [:]
+
     // MARK: Pin banner
     var showPinBanner = false
     var pinnedDestination = PinDestination(spaceId: "")
@@ -2444,12 +2450,26 @@ final class MiniBrowserModel {
     }
 
     /// The reader chose to visit a site whose certificate isn't valid: this
-    /// host is remembered so the browser never asks again, and the failed
-    /// address is tried again, now answered with their own exception.
+    /// certificate is remembered for its host, so the browser goes past this
+    /// one without asking again, and the failed address is tried again with
+    /// their own exception. A certificate the host presents later is a
+    /// different one: the insecure page shows again.
     func proceedToUntrustedSite() {
         guard pageError == .insecure, let host = failedURL?.host, !host.isEmpty else { return }
-        sitePermissions.trustCertificate(host: host)
+        // Without a certificate to name there is nothing to trust: the load
+        // below stops at the same error rather than granting the host a pass.
+        if let fingerprint = presentedCertificateFingerprints[SitePermissionStore.foldedHost(host)] {
+            sitePermissions.trustCertificate(host: host, fingerprint: fingerprint)
+        }
         retryFailedLoad()
+    }
+
+    /// A server-trust challenge presented this leaf certificate for the host:
+    /// the paper trail the reader's answer is pinned to.
+    func rememberCertificateFingerprint(_ fingerprint: String, host: String) {
+        let host = SitePermissionStore.foldedHost(host)
+        guard !host.isEmpty, !fingerprint.isEmpty else { return }
+        presentedCertificateFingerprints[host] = fingerprint.lowercased()
     }
 
     /// Retries the address that failed, or the page itself when none was kept.

@@ -228,7 +228,7 @@ struct SiteSettingsControls: View {
             }
             // A certificate the reader went past can be taken back here: the
             // next visit to the site stops at the error again.
-            if permissions.isCertificateTrusted(host: host) {
+            if permissions.hasCertificateException(host: host) {
                 SiteCertificateCard(host: host, scheme: scheme, store: permissions)
             }
             footer

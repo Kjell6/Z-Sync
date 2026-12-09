@@ -5,7 +5,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.net.http.SslCertificate
 import android.net.http.SslError
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -57,6 +59,7 @@ import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.data.SitePermissionStore
+import de.kjell.zencompanion.data.certificateFingerprint
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.AppOffer
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
@@ -642,10 +645,15 @@ internal fun MiniBrowserWebView(
 
                     // The default cancels the load and shows nothing. Cancel too,
                     // and explain it when the page itself is the bad one. A host
-                    // the reader chose to go past loads with their own answer.
+                    // the reader chose to go past loads with their own answer,
+                    // but only while it presents the certificate they accepted.
                     override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
                         val url = error?.url
-                        if (url != null && pageHost(url)?.let(certificateExceptions::isCertificateTrusted) == true) {
+                        val host = url?.let(::pageHost)
+                        val fingerprint = sslCertificateFingerprint(error?.certificate)
+                        if (host != null && fingerprint != null &&
+                            certificateExceptions.isCertificateTrusted(host, fingerprint)
+                        ) {
                             handler?.proceed()
                             // Chromium remembers an accepted certificate for the
                             // whole app. A private page's answer must not outlive
@@ -655,6 +663,12 @@ internal fun MiniBrowserWebView(
                                 view?.postDelayed({ view.clearSslPreferences() }, 1_500)
                             }
                             return
+                        }
+                        // The insecure page is about to show: keep the certificate
+                        // it presented, so accepting it stores that one and not
+                        // another the same host might serve later.
+                        if (host != null && fingerprint != null) {
+                            certificateExceptions.rememberPresentedCertificate(host, fingerprint)
                         }
                         handler?.cancel()
                         // A load that never finished cannot put a no-cache
@@ -1731,4 +1745,20 @@ private class ForceDarkSlot {
         val (forceDark, active) = applied ?: return
         if (forceDark) view.evaluateJavascript(ForceDarkScript.source(view.context, active), null)
     }
+}
+
+/**
+ * The SHA-256 of the certificate an SSL error presents, as lowercase hex: the
+ * name the reader's answer is pinned to. API levels without
+ * `getX509Certificate` hand back the same DER bytes in their saved state.
+ */
+private fun sslCertificateFingerprint(certificate: SslCertificate?): String? {
+    certificate ?: return null
+    val encoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        certificate.x509Certificate?.encoded
+    } else {
+        @Suppress("DEPRECATION")
+        SslCertificate.saveState(certificate)?.getByteArray("x509-certificate")
+    }
+    return encoded?.let(::certificateFingerprint)
 }

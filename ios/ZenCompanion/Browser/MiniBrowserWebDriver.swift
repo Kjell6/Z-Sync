@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import WebKit
 
@@ -480,8 +481,8 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// HTTP login, as on a router's page. A certificate the reader chose to go
-    /// past is trusted by their own exception; every other certificate keeps
-    /// WebKit's own handling.
+    /// past is trusted by their own exception while the host presents that same
+    /// certificate; every other certificate keeps WebKit's own handling.
     func webView(
         _ webView: WKWebView,
         didReceive challenge: URLAuthenticationChallenge,
@@ -490,10 +491,23 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         let method = challenge.protectionSpace.authenticationMethod
         if method == NSURLAuthenticationMethodServerTrust,
            let trust = challenge.protectionSpace.serverTrust {
+            let host = challenge.protectionSpace.host
+            let fingerprint = leafCertificateFingerprint(trust)
             let trusted = MainActor.assumeIsolated {
-                model?.sitePermissions.isCertificateTrusted(host: challenge.protectionSpace.host) ?? false
+                guard let model else { return false }
+                return fingerprint.map {
+                    model.sitePermissions.isCertificateTrusted(host: host, fingerprint: $0)
+                } ?? false
             }
             guard trusted else {
+                // The insecure page is about to show: keep the certificate it
+                // presented, so accepting it stores that one and not another
+                // the same host might serve later.
+                if let fingerprint {
+                    MainActor.assumeIsolated {
+                        model?.rememberCertificateFingerprint(fingerprint, host: host)
+                    }
+                }
                 completionHandler(.performDefaultHandling, nil)
                 return
             }
@@ -1178,4 +1192,14 @@ final class CookieBannerClickHandler: NSObject, WKScriptMessageHandler {
             driver?.cookieBannerClicked()
         }
     }
+}
+
+/// The SHA-256 of the leaf certificate a server trust presents, as lowercase
+/// hex: the name the reader's certificate exception is pinned to.
+private func leafCertificateFingerprint(_ trust: SecTrust) -> String? {
+    guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+          let leaf = chain.first else { return nil }
+    return SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
+        .map { String(format: "%02x", $0) }
+        .joined()
 }

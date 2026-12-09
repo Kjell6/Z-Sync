@@ -2,10 +2,14 @@ import XCTest
 
 @testable import ZenCompanion
 
-/// A certificate the reader chose to go past: the host is remembered, WebKit
-/// answers its own trust, and a private page keeps the answer only in memory.
+/// A certificate the reader chose to go past: the host and that certificate's
+/// fingerprint are remembered together, WebKit answers its own trust only for
+/// that pair, and a private page keeps the answer only in memory.
 @MainActor
 final class SiteCertificateExceptionTests: XCTestCase {
+    private let accepted = "aa11bb22cc33"
+    private let other = "dd44ee55ff66"
+
     private func makeStore() -> (SitePermissionStore, URL) {
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
@@ -16,67 +20,111 @@ final class SiteCertificateExceptionTests: XCTestCase {
 
     // MARK: - The decision
 
-    func testAnAcceptedHostProceedsAndSurvivesARelaunch() {
+    func testAnAcceptedCertificateProceedsAndSurvivesARelaunch() {
         let (store, file) = makeStore()
-        store.trustCertificate(host: "expired.badssl.com")
+        store.trustCertificate(host: "expired.badssl.com", fingerprint: accepted)
 
         // The server trust challenge answers with the reader's exception:
-        // this host alone proceeds, and the next launch still knows it.
-        XCTAssertTrue(store.isCertificateTrusted(host: "expired.badssl.com"))
-        XCTAssertTrue(SitePermissionStore(fileURL: file).isCertificateTrusted(host: "expired.badssl.com"))
+        // this certificate alone proceeds, and the next launch still knows it.
+        XCTAssertTrue(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted))
+        XCTAssertTrue(
+            SitePermissionStore(fileURL: file)
+                .isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted)
+        )
     }
 
-    func testAnotherHostKeepsWebKitsOwnHandling() {
+    func testAnotherCertificateOnTheSameHostIsAskedAboutAgain() {
         let store = makeStore().0
-        store.trustCertificate(host: "expired.badssl.com")
+        store.trustCertificate(host: "expired.badssl.com", fingerprint: accepted)
 
-        // A different bad certificate still stops the page.
-        XCTAssertFalse(store.isCertificateTrusted(host: "self-signed.badssl.com"))
-        XCTAssertFalse(store.isCertificateTrusted(host: ""))
+        // As in Safari the exception names the certificate, not the host: a
+        // different certificate there stops the page again.
+        XCTAssertFalse(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: other))
+        XCTAssertFalse(store.isCertificateTrusted(host: "self-signed.badssl.com", fingerprint: accepted))
+        XCTAssertFalse(store.isCertificateTrusted(host: "", fingerprint: accepted))
+        XCTAssertFalse(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: ""))
+    }
+
+    func testAcceptingAgainReplacesTheStoredFingerprint() {
+        let (store, file) = makeStore()
+        store.trustCertificate(host: "expired.badssl.com", fingerprint: accepted)
+        store.trustCertificate(host: "expired.badssl.com", fingerprint: other)
+
+        XCTAssertFalse(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted))
+        XCTAssertTrue(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: other))
+        XCTAssertTrue(
+            SitePermissionStore(fileURL: file)
+                .isCertificateTrusted(host: "expired.badssl.com", fingerprint: other)
+        )
     }
 
     func testOneLevelOfWWWFoldsAsInTheSitePermissions() {
         let store = makeStore().0
-        store.trustCertificate(host: "www.example.com")
+        store.trustCertificate(host: "www.example.com", fingerprint: accepted)
 
-        XCTAssertTrue(store.isCertificateTrusted(host: "example.com"))
-        XCTAssertTrue(store.isCertificateTrusted(host: "WWW.example.com"))
+        XCTAssertTrue(store.isCertificateTrusted(host: "example.com", fingerprint: accepted))
+        XCTAssertTrue(store.isCertificateTrusted(host: "WWW.example.com", fingerprint: accepted))
         // Only that one prefix folds: a deeper host keeps its own answer.
-        XCTAssertFalse(store.isCertificateTrusted(host: "maps.example.com"))
+        XCTAssertFalse(store.isCertificateTrusted(host: "maps.example.com", fingerprint: accepted))
+    }
+
+    func testAnOldHostOnlyEntryGrantsNoTrust() {
+        let (_, file) = makeStore()
+        let certificateFile = file.appendingPathExtension("certificates")
+        try? FileManager.default.createDirectory(
+            at: certificateFile.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        // The earlier version saved a bare list of hosts, with no certificate.
+        try? Data(#"["expired.badssl.com"]"#.utf8).write(to: certificateFile)
+
+        let store = SitePermissionStore(fileURL: file)
+
+        XCTAssertFalse(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted))
+        XCTAssertFalse(store.hasCertificateException(host: "expired.badssl.com"))
     }
 
     func testForgettingAsksAboutTheCertificateAgain() {
         let (store, file) = makeStore()
-        store.trustCertificate(host: "expired.badssl.com")
+        store.trustCertificate(host: "expired.badssl.com", fingerprint: accepted)
         store.forgetCertificate(host: "expired.badssl.com")
 
-        XCTAssertFalse(store.isCertificateTrusted(host: "expired.badssl.com"))
-        XCTAssertFalse(SitePermissionStore(fileURL: file).isCertificateTrusted(host: "expired.badssl.com"))
+        XCTAssertFalse(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted))
+        XCTAssertFalse(
+            SitePermissionStore(fileURL: file)
+                .isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted)
+        )
     }
 
     func testAPrivatePagesExceptionStaysInMemoryOnly() {
         let (saved, file) = makeStore()
         let privateStore = SitePermissionStore.inMemory()
-        privateStore.trustCertificate(host: "expired.badssl.com")
+        privateStore.trustCertificate(host: "expired.badssl.com", fingerprint: accepted)
 
         // The private page goes on within this run, but nothing was written
         // for the next launch.
-        XCTAssertTrue(privateStore.isCertificateTrusted(host: "expired.badssl.com"))
-        XCTAssertFalse(SitePermissionStore(fileURL: file).isCertificateTrusted(host: "expired.badssl.com"))
-        XCTAssertFalse(saved.isCertificateTrusted(host: "expired.badssl.com"))
+        XCTAssertTrue(privateStore.isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted))
+        XCTAssertFalse(
+            SitePermissionStore(fileURL: file)
+                .isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted)
+        )
+        XCTAssertFalse(saved.isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted))
     }
 
     func testClearingWebsiteDataForgetsTheException() {
         let (store, file) = makeStore()
-        store.trustCertificate(host: "expired.badssl.com")
+        store.trustCertificate(host: "expired.badssl.com", fingerprint: accepted)
         store.removeAll()
 
-        XCTAssertFalse(SitePermissionStore(fileURL: file).isCertificateTrusted(host: "expired.badssl.com"))
+        XCTAssertFalse(
+            SitePermissionStore(fileURL: file)
+                .isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted)
+        )
     }
 
     // MARK: - Going past the page
 
-    func testGoingPastTheCertificateErrorRemembersTheFailedHost() {
+    func testGoingPastTheCertificateErrorStoresTheCertificateItPresented() {
         let (store, _) = makeStore()
         let model = MiniBrowserModel(initialURL: nil, sitePermissions: store)
         let failed = URL(string: "https://expired.badssl.com/")!
@@ -86,9 +134,12 @@ final class SiteCertificateExceptionTests: XCTestCase {
             userInfo: [NSURLErrorFailingURLErrorKey: failed]
         ))
         XCTAssertEqual(model.pageError, .insecure)
+        model.rememberCertificateFingerprint(accepted, host: "expired.badssl.com")
 
         model.proceedToUntrustedSite()
 
-        XCTAssertTrue(store.isCertificateTrusted(host: "expired.badssl.com"))
+        // The failed certificate is the one the reader accepted, and only it.
+        XCTAssertTrue(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: accepted))
+        XCTAssertFalse(store.isCertificateTrusted(host: "expired.badssl.com", fingerprint: other))
     }
 }

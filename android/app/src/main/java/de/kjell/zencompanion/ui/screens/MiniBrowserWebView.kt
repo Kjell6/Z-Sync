@@ -5,7 +5,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.net.http.SslCertificate
 import android.net.http.SslError
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -56,6 +58,9 @@ import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.SitePermission
+import de.kjell.zencompanion.data.SitePermissionStore
+import de.kjell.zencompanion.data.certificateFingerprint
+import de.kjell.zencompanion.data.documentLoadedUnderCertificateException
 import de.kjell.zencompanion.ui.browser.AppLoadClock
 import de.kjell.zencompanion.ui.browser.AppOffer
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
@@ -107,6 +112,11 @@ internal fun MiniBrowserWebView(
     initialUrl: String?,
     /** A private page's WebView runs on its own profile. */
     privateProfile: String? = null,
+    /**
+     * The page's site answers, its certificate exceptions among them: a host
+     * the reader chose to go past loads instead of stopping at the error.
+     */
+    certificateExceptions: SitePermissionStore,
     isAddressFocused: Boolean,
     desktopSite: Boolean,
     /** 1.0 = 100%. Page zoom for the page's document. */
@@ -172,7 +182,7 @@ internal fun MiniBrowserWebView(
      * end of a load that did not fail. A load that fails before this put
      * nothing in the view: the page before it is still what is on screen.
      */
-    onDocumentCommitted: () -> Unit = {},
+    onDocumentCommitted: (loadedUnderCertificateException: Boolean) -> Unit = {},
     onLoadFailed: (BrowserPageError, String) -> Unit,
     onRendererGone: (String?) -> Unit,
     /** A link nobody can take: no app handles it, or the page never loaded. */
@@ -280,12 +290,25 @@ internal fun MiniBrowserWebView(
             // Whether the main-frame load under way reported a failure. One that
             // did put no document in, so its finish is no commit either.
             var mainFrameFailed = false
+            // The certificate-exception status last reported for the document
+            // in the page. A back or forward step can restore a document with
+            // no commit callback at all; the history update reports it instead
+            // (see `doUpdateVisitedHistory`).
+            var reportedDocumentCertificateException = false
             // The destination document is in the page. Called twice for one load
             // and after a failure, it does nothing.
-            val documentTookPage = {
+            val documentTookPage = { committedView: WebView?, committedUrl: String? ->
                 if (awaitingDocumentCommit) {
                     awaitingDocumentCommit = false
-                    documentCommitted()
+                    // The page's own certificate decides, not an SSL error that
+                    // a reload (Chromium remembers the proceed) never raises.
+                    val certificateException = documentUsesCertificateException(
+                        committedView,
+                        committedUrl,
+                        certificateExceptions,
+                    )
+                    reportedDocumentCertificateException = certificateException
+                    documentCommitted(certificateException)
                 }
             }
             val page = BrowserPullRefresh(ctx)
@@ -318,6 +341,12 @@ internal fun MiniBrowserWebView(
             // Before the WebView does anything: the profile cannot change later.
             // A private page without its profile loads nothing at all.
             val canLoad = privateProfile == null || PrivateBrowsing.adopt(webView, privateProfile)
+            // Chromium's table of accepted certificates is the app's, not this
+            // page's, and outlives a forgotten answer. It starts empty for every
+            // page, so the store alone answers each certificate question; a
+            // private page's own answer is dropped again once its load is on
+            // its way (see `onReceivedSslError`).
+            webView.clearSslPreferences()
             // The page's own jar: a private page's sign-in lives in its profile.
             val jar = if (isPrivate && canLoad) PrivateBrowsing.cookies(webView) else CookieManager.getInstance()
             page.addView(
@@ -551,7 +580,7 @@ internal fun MiniBrowserWebView(
                         onPageLoaded()
                         // Older WebViews may never report the first paint: a load
                         // that did not fail has its document in the view here.
-                        if (!mainFrameFailed) documentTookPage()
+                        if (!mainFrameFailed) documentTookPage(view, url)
                         // Automatic translation runs once per document, however
                         // often this callback fires for the same load. A load
                         // that failed has no document to translate: Chromium
@@ -589,7 +618,7 @@ internal fun MiniBrowserWebView(
                         super.onPageCommitVisible(view, url)
                         // The destination document is in the page now: the one it
                         // replaced, translation and all, is gone.
-                        documentTookPage()
+                        documentTookPage(view, url)
                         onPageDrawn()
                         // Without document-start support the page keeps its
                         // visible state from here: the destination document has
@@ -629,10 +658,43 @@ internal fun MiniBrowserWebView(
                     }
 
                     // The default cancels the load and shows nothing. Cancel too,
-                    // and explain it when the page itself is the bad one.
+                    // and explain it when the page itself is the bad one. A host
+                    // the reader chose to go past loads with their own answer,
+                    // but only while it presents the certificate they accepted.
                     override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                        val url = error?.url
+                        val host = url?.let(::pageHost)
+                        val fingerprint = sslCertificateFingerprint(error?.certificate)
+                        if (host != null && fingerprint != null &&
+                            certificateExceptions.isCertificateTrusted(host, fingerprint)
+                        ) {
+                            handler?.proceed()
+                            // Chromium remembers an accepted certificate for the
+                            // whole app. A private page's answer must not outlive
+                            // it, so the table goes once the load is on its way;
+                            // this page's own in-memory answer still applies.
+                            if (isPrivate) {
+                                view?.postDelayed({ view.clearSslPreferences() }, 1_500)
+                            }
+                            return
+                        }
+                        // The insecure page is about to show: keep the certificate
+                        // it presented, so accepting it stores that one and not
+                        // another the same host might serve later.
+                        if (host != null && fingerprint != null) {
+                            certificateExceptions.rememberPresentedCertificate(host, fingerprint)
+                        }
                         handler?.cancel()
-                        val url = error?.url ?: return
+                        // A load that never finished cannot put a no-cache
+                        // decision back (see `onPageFinished`).
+                        view?.settings?.let { settings ->
+                            if (!settings.blockNetworkLoads &&
+                                settings.cacheMode == WebSettings.LOAD_NO_CACHE
+                            ) {
+                                settings.cacheMode = WebSettings.LOAD_DEFAULT
+                            }
+                        }
+                        url ?: return
                         if (isPageCertificateError(url, listOf(view?.url, mainFrameRequest))) {
                             // Only the page's own certificate ends its load; a
                             // failed image or script leaves it loading.
@@ -690,7 +752,25 @@ internal fun MiniBrowserWebView(
                         onCanGoForwardChange(view?.canGoForward() == true)
                         // A new view inside the same document: the document
                         // already finished, so this is a route, not a load.
-                        if (documentFinished) routeChange(url)
+                        if (documentFinished) {
+                            // A back or forward step can put a document back on
+                            // screen with no commit callback: Chromium keeps it
+                            // in its back/forward cache and only this history
+                            // update announces it. Its own certificate decides
+                            // the bar's warning, read here as at any commit; a
+                            // route inside the same document reads the one it
+                            // already has and changes nothing.
+                            val certificateException = documentUsesCertificateException(
+                                view,
+                                url,
+                                certificateExceptions,
+                            )
+                            if (certificateException != reportedDocumentCertificateException) {
+                                reportedDocumentCertificateException = certificateException
+                                documentCommitted(certificateException)
+                            }
+                            routeChange(url)
+                        }
                     }
 
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -1698,3 +1778,36 @@ private class ForceDarkSlot {
         if (forceDark) view.evaluateJavascript(ForceDarkScript.source(view.context, active), null)
     }
 }
+
+/**
+ * The SHA-256 of the certificate an SSL error presents, as lowercase hex: the
+ * name the reader's answer is pinned to. API levels without
+ * `getX509Certificate` hand back the same DER bytes in their saved state.
+ */
+private fun sslCertificateFingerprint(certificate: SslCertificate?): String? {
+    certificate ?: return null
+    val encoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        certificate.x509Certificate?.encoded
+    } else {
+        @Suppress("DEPRECATION")
+        SslCertificate.saveState(certificate)?.getByteArray("x509-certificate")
+    }
+    return encoded?.let(::certificateFingerprint)
+}
+
+/**
+ * Whether the document in [view] came in under the reader's certificate
+ * exception: the certificate its own connection used is the one the reader
+ * accepted for its host. Read from the committed page itself, so a reload or a
+ * later page Chromium serves from its remembered proceed - with no SSL error
+ * to watch - is judged the same as the first load.
+ */
+private fun documentUsesCertificateException(
+    view: WebView?,
+    url: String?,
+    certificateExceptions: SitePermissionStore,
+): Boolean = documentLoadedUnderCertificateException(
+    host = (url ?: view?.url)?.let(::pageHost),
+    fingerprint = sslCertificateFingerprint(view?.certificate),
+    certificateExceptions = certificateExceptions,
+)

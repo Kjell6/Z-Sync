@@ -4,9 +4,13 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import de.kjell.zencompanion.data.SitePermission
 import de.kjell.zencompanion.data.SitePermissionChoice
+import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.data.SitePermissions
+import de.kjell.zencompanion.data.documentLoadedUnderCertificateException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -54,6 +58,156 @@ class SitePermissionsStoreTests {
             mapOf("example.com|location" to SitePermissionChoice.ALLOW),
             SitePermissions.choices.value,
         )
+    }
+
+    @Test
+    fun anAcceptedCertificateProceedsAndSurvivesARestart() {
+        val prefs = FakeSitePermissionStore()
+        val context = FakePrefsContext(prefs)
+        SitePermissions.start(context)
+        SitePermissions.trustCertificate("expired.badssl.com", accepted)
+
+        // The next launch reads the saved exception again: this certificate
+        // goes on without a question, another still stops.
+        SitePermissions.start(context)
+        assertTrue(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", other))
+        assertFalse(SitePermissions.isCertificateTrusted("self-signed.badssl.com", accepted))
+    }
+
+    @Test
+    fun wwwAndTheBareHostAreDecidedIndependently() {
+        val prefs = FakeSitePermissionStore()
+        SitePermissions.start(FakePrefsContext(prefs))
+        SitePermissions.trustCertificate("www.example.com", accepted)
+
+        // A certificate exception names one TLS host: only its case folds.
+        // Approving `www.example.com` says nothing about `example.com`.
+        assertTrue(SitePermissions.isCertificateTrusted("WWW.example.com", accepted))
+        assertFalse(SitePermissions.isCertificateTrusted("example.com", accepted))
+        assertFalse(SitePermissions.hasCertificateException("example.com"))
+        assertFalse(SitePermissions.isCertificateTrusted("maps.example.com", accepted))
+
+        // The other direction is the same: the bare host stays its own.
+        SitePermissions.trustCertificate("example.com", other)
+        assertTrue(SitePermissions.isCertificateTrusted("example.com", other))
+        assertTrue(SitePermissions.isCertificateTrusted("www.example.com", accepted))
+        assertEquals(accepted, prefs.values["certificate|www.example.com"])
+        assertEquals(other, prefs.values["certificate|example.com"])
+    }
+
+    @Test
+    fun acceptingTheInsecurePageStoresTheCertificateItPresented() {
+        val prefs = FakeSitePermissionStore()
+        SitePermissions.start(FakePrefsContext(prefs))
+        SitePermissions.rememberPresentedCertificate("expired.badssl.com", accepted)
+
+        // The panel's button names the certificate the error showed.
+        SitePermissions.trustCertificate("expired.badssl.com")
+
+        assertTrue(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", other))
+    }
+
+    @Test
+    fun acceptingAgainReplacesTheStoredFingerprint() {
+        val prefs = FakeSitePermissionStore()
+        SitePermissions.start(FakePrefsContext(prefs))
+        SitePermissions.trustCertificate("expired.badssl.com", accepted)
+        SitePermissions.trustCertificate("expired.badssl.com", other)
+
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+        assertTrue(SitePermissions.isCertificateTrusted("expired.badssl.com", other))
+        assertEquals(other, prefs.values["certificate|expired.badssl.com"])
+    }
+
+    @Test
+    fun anOldHostOnlyEntryGrantsNoTrust() {
+        val prefs = FakeSitePermissionStore()
+        // The earlier version saved a bare boolean for the host, with no
+        // certificate to name.
+        prefs.values["certificate|expired.badssl.com"] = true
+        // A valid exception in the same preferences proves the load keeps the
+        // entries it can read: these assertions would pass if it dropped them
+        // all.
+        prefs.values["certificate|valid.example.com"] = accepted
+        SitePermissions.start(FakePrefsContext(prefs))
+
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+        assertFalse(SitePermissions.hasCertificateException("expired.badssl.com"))
+        // The valid entry survives beside the legacy one.
+        assertTrue(SitePermissions.isCertificateTrusted("valid.example.com", accepted))
+    }
+
+    @Test
+    fun aPrivatePagesCertificateExceptionStaysInMemoryOnly() {
+        val privateStore = SitePermissionStore()
+        privateStore.trustCertificate("expired.badssl.com", accepted)
+        assertTrue(privateStore.isCertificateTrusted("expired.badssl.com", accepted))
+
+        // Nothing was written down: the next launch's store knows nothing.
+        SitePermissions.start(FakePrefsContext(FakeSitePermissionStore()))
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+    }
+
+    @Test
+    fun forgettingACertificateExceptionAsksAgain() {
+        val prefs = FakeSitePermissionStore()
+        SitePermissions.start(FakePrefsContext(prefs))
+        SitePermissions.trustCertificate("expired.badssl.com", accepted)
+        // The removal has something to remove: the negative below is a change,
+        // not an empty fixture.
+        assertTrue(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+        SitePermissions.forgetCertificate("expired.badssl.com")
+
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+        SitePermissions.start(FakePrefsContext(prefs))
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+    }
+
+    @Test
+    fun clearingForgetsCertificateExceptionsToo() {
+        val prefs = FakeSitePermissionStore()
+        SitePermissions.start(FakePrefsContext(prefs))
+        SitePermissions.trustCertificate("expired.badssl.com", accepted)
+        // The clear has something to clear: the negative below is a change,
+        // not an empty fixture.
+        assertTrue(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+        SitePermissions.clear()
+
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+        // The clear is written down too: the next launch reads the same prefs
+        // and still knows nothing.
+        SitePermissions.start(FakePrefsContext(prefs))
+        assertFalse(SitePermissions.isCertificateTrusted("expired.badssl.com", accepted))
+    }
+
+    @Test
+    fun aReloadWithoutAnSslErrorStillSeesTheException() {
+        SitePermissions.start(FakePrefsContext(FakeSitePermissionStore()))
+        SitePermissions.trustCertificate("expired.badssl.com", accepted)
+
+        // Chromium remembers the proceed, so a reload raises no SSL error to
+        // watch. The committed page's own certificate decides, and it is the
+        // one the reader accepted, load after load.
+        repeat(2) {
+            assertTrue(
+                documentLoadedUnderCertificateException("expired.badssl.com", accepted, SitePermissions)
+            )
+        }
+
+        // Another certificate on the same host, or no certificate at all, is
+        // not the reader's exception.
+        assertFalse(
+            documentLoadedUnderCertificateException("expired.badssl.com", other, SitePermissions)
+        )
+        assertFalse(documentLoadedUnderCertificateException(null, accepted, SitePermissions))
+        assertFalse(documentLoadedUnderCertificateException("expired.badssl.com", null, SitePermissions))
+    }
+
+    private companion object {
+        const val accepted = "aa11bb22cc33"
+        const val other = "dd44ee55ff66"
     }
 }
 

@@ -2275,11 +2275,29 @@ private fun BrowserPageScreen(
                     state.pageError?.let { error ->
                         BrowserErrorPanel(
                             error = error,
-                            host = addressDisplay(state.failedUrl),
+                            host = pageHost(state.failedUrl) ?: addressDisplay(state.failedUrl),
                             isLoading = state.isLoading,
                             onRetry = {
                                 val target = state.failedUrl
                                 if (error == BrowserPageError.CRASHED) viewModel.clearPageError()
+                                openAddressTarget(target)
+                            },
+                            // The reader accepted the site's certificate: this
+                            // host is remembered, so the load below and every
+                            // later one go through without asking again.
+                            onVisitAnyway = {
+                                val target = state.failedUrl
+                                pageHost(target)?.let { session.permissions.trustCertificate(it) }
+                                // The store is the only decision point, but
+                                // Chromium keeps its own table of accepted
+                                // certificates per WebView and would let an
+                                // earlier one - the certificate just replaced
+                                // among them - through without asking again.
+                                // The table names no host, so clearing it is
+                                // the whole view: the next challenge for every
+                                // host comes back to the store, which answers
+                                // for exactly this host and certificate.
+                                session.webView?.clearSslPreferences()
                                 openAddressTarget(target)
                             },
                         )
@@ -2972,6 +2990,7 @@ private fun PageStack(
                 key(session.webViewGeneration) {
                     MiniBrowserWebView(
                         privateProfile = session.privateProfile,
+                        certificateExceptions = session.permissions,
                         // After a crash it waits for Reload instead.
                         initialUrl = if (state.pageError == BrowserPageError.CRASHED) {
                             null
@@ -3069,7 +3088,10 @@ private fun PageStack(
                             viewModel.clearPageError()
                             if (session === currentActive) onActivePageStarted()
                         },
-                        onDocumentCommitted = {
+                        onDocumentCommitted = { loadedUnderCertificateException ->
+                            // A certificate the reader went past loaded this
+                            // document: the bar keeps saying so only for it.
+                            viewModel.onDocumentCommitted(loadedUnderCertificateException)
                             // A new document took the page: the old translation
                             // went with it. A document of another site ends the
                             // tab's memory of translating the last one too.

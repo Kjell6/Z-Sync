@@ -53,10 +53,17 @@ final class SitePermissionStore {
     /// Kinds each site has asked for, as `host|kind` keys. Site Settings shows
     /// a permission only once its site asked for it.
     private(set) var asked: Set<String>
+    /// The certificate the reader chose to go past for a host, as the SHA-256
+    /// fingerprint of its leaf. As in Safari, the exception names that one
+    /// certificate: the same host presenting another is asked about again. A
+    /// private page keeps its own only in memory.
+    private(set) var certificateFingerprints: [String: String]
     /// Nil for private pages: their answers live in memory only.
     @ObservationIgnored private let fileURL: URL?
     /// Beside the answers: the kinds each site asked for.
     @ObservationIgnored private let askedFileURL: URL?
+    /// Beside the answers: the certificate exceptions, one host each.
+    @ObservationIgnored private let certificateFileURL: URL?
     /// Beside the answers: notes that the old keys were folded, once.
     @ObservationIgnored private let migrationMarkerURL: URL?
     /// Kinds whose question went unanswered this run: no until the app restarts.
@@ -72,15 +79,19 @@ final class SitePermissionStore {
     private init(memoryOnly: Void) {
         self.fileURL = nil
         askedFileURL = nil
+        certificateFileURL = nil
         migrationMarkerURL = nil
         choices = [:]
         asked = []
+        certificateFingerprints = [:]
     }
 
     init(fileURL: URL = SitePermissionStore.defaultFileURL) {
         self.fileURL = fileURL
         let askedFileURL = fileURL.appendingPathExtension(Self.askedExtension)
         self.askedFileURL = askedFileURL
+        let certificateFileURL = fileURL.appendingPathExtension(Self.certificateExtension)
+        self.certificateFileURL = certificateFileURL
         let migrationMarkerURL = fileURL.appendingPathExtension(Self.keysFoldedExtension)
         self.migrationMarkerURL = migrationMarkerURL
         let saved = (try? Data(contentsOf: fileURL))
@@ -89,6 +100,10 @@ final class SitePermissionStore {
             (try? Data(contentsOf: askedFileURL))
                 .flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
         )
+        // The exceptions name the certificate itself: a host saved by an older
+        // version (a bare list of hosts) grants nothing, so it asks again.
+        certificateFingerprints = (try? Data(contentsOf: certificateFileURL))
+            .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
         // Answers saved under a leading `www.` move over once, so a later
         // change and a read agree on the same key. The marker keeps the fold
         // to the first launch: folding again would eat a second `www.`.
@@ -169,13 +184,54 @@ final class SitePermissionStore {
         explainedSystemAccess.insert(Self.foldedHost(host)).inserted
     }
 
+    /// The reader chose to visit a site whose certificate isn't valid: its
+    /// server trust is answered with the reader's own exception only while
+    /// that exact host presents that same leaf certificate. Another host,
+    /// `www.` or not, and another certificate on the same host are not
+    /// trusted here and get the insecure page again.
+    func isCertificateTrusted(host: String, fingerprint: String) -> Bool {
+        let host = Self.certificateHost(host)
+        let fingerprint = fingerprint.lowercased()
+        guard !host.isEmpty, !fingerprint.isEmpty, let stored = certificateFingerprints[host] else {
+            return false
+        }
+        return stored == fingerprint
+    }
+
+    /// True while the site has a certificate the reader went past, whichever
+    /// certificate it is. Site Settings offers the way back on this alone.
+    func hasCertificateException(host: String) -> Bool {
+        certificateFingerprints[Self.certificateHost(host)] != nil
+    }
+
+    /// Remembers the certificate the reader went past on this host, replacing
+    /// any earlier one. A private page's store writes nothing down: the next
+    /// launch asks again.
+    func trustCertificate(host: String, fingerprint: String) {
+        let host = Self.certificateHost(host)
+        let fingerprint = fingerprint.lowercased()
+        guard !host.isEmpty, !fingerprint.isEmpty else { return }
+        guard certificateFingerprints[host] != fingerprint else { return }
+        certificateFingerprints[host] = fingerprint
+        saveCertificates()
+    }
+
+    /// Asks about the site's certificate again. No entry means WebKit's own
+    /// handling keeps the page from loading.
+    func forgetCertificate(host: String) {
+        guard certificateFingerprints.removeValue(forKey: Self.certificateHost(host)) != nil else { return }
+        saveCertificates()
+    }
+
     func removeAll() {
         choices = [:]
         asked = []
+        certificateFingerprints = [:]
         unanswered = []
         explainedSystemAccess = []
         if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
         if let askedFileURL { try? FileManager.default.removeItem(at: askedFileURL) }
+        if let certificateFileURL { try? FileManager.default.removeItem(at: certificateFileURL) }
     }
 
     private func save() {
@@ -186,6 +242,12 @@ final class SitePermissionStore {
     private func saveAsked() {
         guard let askedFileURL, let data = try? JSONEncoder().encode(asked.sorted()) else { return }
         write(data, to: askedFileURL)
+    }
+
+    private func saveCertificates() {
+        guard let certificateFileURL,
+              let data = try? JSONEncoder().encode(certificateFingerprints) else { return }
+        write(data, to: certificateFileURL)
     }
 
     /// A small file beside the answers, out of the device backup like them.
@@ -213,9 +275,17 @@ final class SitePermissionStore {
 
     /// A leading `www.` is the same site as the bare host: one answer covers
     /// both. Only that one prefix is folded, so maps.google.com keeps its own.
-    private static func foldedHost(_ host: String) -> String {
+    static func foldedHost(_ host: String) -> String {
         let lower = host.lowercased()
         return lower.hasPrefix("www.") ? String(lower.dropFirst(4)) : lower
+    }
+
+    /// The host a certificate exception names: only its case is normalized.
+    /// Unlike `foldedHost`, a leading `www.` stays, because `www.example.com`
+    /// and `example.com` are separate TLS hosts: approving one must not
+    /// approve the other.
+    static func certificateHost(_ host: String) -> String {
+        host.lowercased()
     }
 
     private static func key(_ kind: SitePermission, host: String) -> String {
@@ -242,6 +312,7 @@ final class SitePermissionStore {
 
     private static let keysFoldedExtension = "keysFolded"
     private static let askedExtension = "asked"
+    private static let certificateExtension = "certificates"
 }
 
 /// What the browser keeps for websites. Open pages and history are the

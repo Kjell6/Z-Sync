@@ -722,6 +722,17 @@ final class MiniBrowserModel {
     /// The address that failed. The address bar, Safari and the panel's
     /// buttons act on it rather than on the page underneath.
     private(set) var failedURL: URL?
+    /// The document on screen came in under the reader's certificate
+    /// exception: its connection is not secure, whatever its address says.
+    /// Read from the certificate the committed page actually has, and replaced
+    /// by the next document's own answer.
+    private(set) var loadedUnderCertificateException = false
+
+    /// The leaf certificate each host last presented to a server-trust
+    /// challenge, as its SHA-256 fingerprint. The reader's answer names that
+    /// certificate, so accepting the insecure page stores this one. In memory
+    /// only, like the page it belongs to.
+    @ObservationIgnored private var presentedCertificateFingerprints: [String: String] = [:]
 
     // MARK: Pin banner
     var showPinBanner = false
@@ -1811,7 +1822,11 @@ final class MiniBrowserModel {
     /// asked for the page's own text, and the automatic rules then decide
     /// whether it is translated again: a site this tab translates reads its
     /// text from the cache almost at once.
-    func pageDidRestoreFromCache() {
+    /// [loadedUnderCertificateException] is read from the restored document's
+    /// own trust on the way back in: the page it replaced left its own answer,
+    /// which says nothing about this one.
+    func pageDidRestoreFromCache(loadedUnderCertificateException: Bool) {
+        self.loadedUnderCertificateException = loadedUnderCertificateException
         let host = webView?.url?.host ?? currentURL?.host
         documentGeneration &+= 1
         // The document gets its own look at the automatic rules, taken once the
@@ -2238,8 +2253,11 @@ final class MiniBrowserModel {
         failedURL = webView?.url ?? currentURL
     }
 
-    /// A new page replaced whatever failed.
-    func pageDidCommit() {
+    /// A new page replaced whatever failed. A document the reader's certificate
+    /// exception loaded keeps saying its connection is not secure; the next
+    /// document's commit says otherwise for itself.
+    func pageDidCommit(loadedUnderCertificateException: Bool) {
+        self.loadedUnderCertificateException = loadedUnderCertificateException
         clearPageError()
         countedResources.removeAll()
         checkedResources = 0
@@ -2249,6 +2267,22 @@ final class MiniBrowserModel {
         resetTranslationDocument(host: webView?.url?.host ?? currentURL?.host)
         // The new document gets its own look at the automatic rules.
         checkedAutoTranslation = false
+    }
+
+    /// The settled document's own trust was read after its commit: it is the
+    /// final word on whether that connection is not secure.
+    func documentCertificateDidResolve(loadedUnderCertificateException: Bool) {
+        guard self.loadedUnderCertificateException != loadedUnderCertificateException else { return }
+        self.loadedUnderCertificateException = loadedUnderCertificateException
+    }
+
+    /// Whether the certificate a page's own connection presented is the one the
+    /// reader accepted for that host: the document loaded only because of their
+    /// exception. Only the certificate decides, so a load WebKit serves from a
+    /// reused TLS session - with no challenge at all - is judged the same.
+    func isPageCertificateTrusted(host: String?, fingerprint: String?) -> Bool {
+        guard let host, let fingerprint else { return false }
+        return sitePermissions.isCertificateTrusted(host: host, fingerprint: fingerprint)
     }
 
     /// The error panel went without a new document taking its place. The page
@@ -2441,6 +2475,29 @@ final class MiniBrowserModel {
     func pageErrorDidChange(isAddressFocused: Bool) {
         guard !isAddressFocused, let url = failedURL ?? currentURL else { return }
         addressText = BrowserInput.displayText(for: url)
+    }
+
+    /// The reader chose to visit a site whose certificate isn't valid: this
+    /// certificate is remembered for its host, so the browser goes past this
+    /// one without asking again, and the failed address is tried again with
+    /// their own exception. A certificate the host presents later is a
+    /// different one: the insecure page shows again.
+    func proceedToUntrustedSite() {
+        guard pageError == .insecure, let host = failedURL?.host, !host.isEmpty else { return }
+        // Without a certificate to name there is nothing to trust: the load
+        // below stops at the same error rather than granting the host a pass.
+        if let fingerprint = presentedCertificateFingerprints[SitePermissionStore.certificateHost(host)] {
+            sitePermissions.trustCertificate(host: host, fingerprint: fingerprint)
+        }
+        retryFailedLoad()
+    }
+
+    /// A server-trust challenge presented this leaf certificate for the host:
+    /// the paper trail the reader's answer is pinned to.
+    func rememberCertificateFingerprint(_ fingerprint: String, host: String) {
+        let host = SitePermissionStore.certificateHost(host)
+        guard !host.isEmpty, !fingerprint.isEmpty else { return }
+        presentedCertificateFingerprints[host] = fingerprint.lowercased()
     }
 
     /// Retries the address that failed, or the page itself when none was kept.

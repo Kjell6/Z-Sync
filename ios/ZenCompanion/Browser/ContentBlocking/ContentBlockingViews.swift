@@ -226,6 +226,11 @@ struct SiteSettingsControls: View {
             if !askedKinds.isEmpty {
                 SitePermissionCard(host: host, kinds: askedKinds, scheme: scheme, store: permissions)
             }
+            // A certificate the reader went past can be taken back here: the
+            // next visit to the site stops at the error again.
+            if permissions.hasCertificateException(host: host) {
+                SiteCertificateCard(host: host, scheme: scheme, store: permissions)
+            }
             footer
         }
     }
@@ -451,6 +456,36 @@ private struct SiteTranslationRow: View {
         case .always: "browser.translate.site.always"
         case .never: "browser.translate.site.never"
         }
+    }
+}
+
+/// The certificate exception the reader gave this site, and the way back: the
+/// next visit stops at the certificate error again.
+private struct SiteCertificateCard: View {
+    let host: String
+    let scheme: ColorScheme
+    let store: SitePermissionStore
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.shield")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 24)
+            Text("site_settings.certificate_exception")
+                .zenFont(16, weight: .medium, design: .rounded)
+                .menuRowText()
+            Spacer(minLength: 8)
+            Button("site_settings.certificate_forget") {
+                store.forgetCertificate(host: host)
+            }
+            .buttonStyle(.plain)
+            .zenFont(15, design: .rounded)
+            .foregroundStyle(Color.primary.opacity(0.6))
+        }
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 16)
+        .frame(minHeight: MiniBrowserChromeMetrics.menuRowMinHeight)
+        .menuCard(scheme)
     }
 }
 

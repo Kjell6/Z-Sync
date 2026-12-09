@@ -1783,7 +1783,8 @@ private fun domainSymbol(
     certificateException: Boolean,
 ): ImageVector? = when {
     effectiveUrl.isEmpty() -> Icons.Outlined.Search
-    certificateException && effectiveUrl.startsWith("https://") -> Icons.Outlined.WarningAmber
+    certificateException && effectiveUrl.startsWith("https://") && !pageFailed ->
+        Icons.Outlined.WarningAmber
     effectiveUrl.startsWith("http://") && !pageFailed -> Icons.Outlined.LockOpen
     else -> null
 }

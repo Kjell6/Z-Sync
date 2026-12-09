@@ -90,9 +90,9 @@ internal fun BrowserDownloadsScreen(
     }
 
     val deleteLabel = stringResource(R.string.downloads_delete)
-    // Opens half-open like iOS's Downloads sheet and is dragged up for a
-    // long list.
-    ZenSheet(onDismiss = onClose, containerColor = zen.grouped) {
+    // Opens expanded: the centred empty state sits in the sheet's full
+    // height, so half-open would cut it off until the sheet is dragged up.
+    ZenSheet(onDismiss = onClose, skipPartiallyExpanded = true, containerColor = zen.grouped) {
         Column(modifier = Modifier.fillMaxSize()) {
             ZenSheetTopBar(
                 title = stringResource(R.string.downloads_title),

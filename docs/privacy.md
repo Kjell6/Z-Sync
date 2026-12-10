@@ -18,7 +18,7 @@ Z-Sync ("the app") is an independent mobile app. It lets you view the spaces and
 - **Page translation runs on your device.** iPhone uses Apple's Translation, Android uses Google ML Kit. Only the language packs are downloaded from Apple or Google; the page's text stays on the phone (see section 5.7).
 - The mini-browser's ad and tracker lists are **checked once a day** with the **EasyList project** and two more list projects. The check names the copy the app already holds, so a new copy is downloaded only when the list changed; on first use it asks for the full list. The system web view checks pages against a list of unsafe sites (see sections 5.4 and 5.5).
 - All remaining data stays **on your device**: Keychain / Android Keystore and local app storage.
-- Signing out removes the account's local data — the stored credentials, the cached preview data, the cached website icons, the cached Zen bookmark tree, and the Send Tab keys with the tabs received — and clears the Mozilla sign-in page's own web session. It also ends the Mozilla session on Mozilla's server. The mini-browser's open pages, history, website data and site permissions belong to the device, not to the account, and stay until you remove them or delete the app.
+- Signing out removes the account's local data — the stored credentials, the cached preview data, the cached website icons, the cached Zen bookmark tree, and the Send Tab keys with the tabs received — and clears the Mozilla sign-in page's own web session. It also asks Mozilla's server to end the session; if the phone is offline, that request fails and the local sign-out still completes. The mini-browser's open pages, history, website data and site permissions belong to the device, not to the account, and stay until you remove them or delete the app.
 
 ---
 
@@ -81,7 +81,7 @@ On iOS, saving an image from a website to your photo library asks for permission
 
 Sign-in does not run through the developer. The app opens Mozilla's official accounts page (`accounts.firefox.com`) in an embedded browser view, and you enter your credentials directly there. The developer never sees your password.
 
-Mozilla's page sets cookies and local browser storage inside the app so you don't have to re-enter everything during a session. That web session belongs to the sign-in page alone: when you sign out, the app clears it, so the next sign-in cannot reuse the previous Mozilla login, together with the stored credentials and the account's cached data (see section 7). Signing out also ends the session on Mozilla's server. The mini-browser's own cookies, site storage and website logins are not touched, with one exception on Android: there the sign-in page and the mini-browser share one cookie store, so a Mozilla account login (accounts.firefox.com) that you opened in the mini-browser ends too.
+Mozilla's page sets cookies and local browser storage inside the app so you don't have to re-enter everything during a session. That web session belongs to the sign-in page alone: when you sign out, the app clears it, so the next sign-in cannot reuse the previous Mozilla login, together with the stored credentials and the account's cached data (see section 7). Signing out also asks Mozilla's server to end the session (best effort: offline, only the local sign-out happens). The mini-browser's own cookies, site storage and website logins are not touched, with one exception on Android: there the sign-in page and the mini-browser share one cookie store, so a Mozilla account login (accounts.firefox.com) that you opened in the mini-browser ends too.
 
 ---
 
@@ -91,7 +91,7 @@ Mozilla's page sets cookies and local browser storage inside the app so you don'
 
 To do anything useful, the app must talk to the same infrastructure your Firefox-family browsers use:
 
-- `accounts.firefox.com` / `api.accounts.firefox.com` / `oauth.accounts.firefox.com` — sign-in, tokens, certificates; includes your email at login time, and the sign-out that ends the session
+- `accounts.firefox.com` / `api.accounts.firefox.com` / `oauth.accounts.firefox.com` — sign-in, tokens, certificates; includes your email at login time, and the sign-out request that asks Mozilla to end the session
 - `token.services.mozilla.com` — obtaining access to your personal Sync storage node; session-derived tokens
 - Mozilla Sync storage nodes — the collection records behind the features you use:
   - **read:** your spaces and tabs, the newest records of your synced history, the bookmark tree, the `prefs` record, `meta/global`, `info/collections` and the `crypto/keys` record
@@ -124,7 +124,7 @@ The synced tab address is enough. The tab is not opened in a browser inside the 
 - This lookup never runs when an icon from the site itself loaded; if the site's own icon fails, the domain-only fallback still applies. It never runs for a private or local address (`localhost`, a LAN IP such as `192.168.x.x`, a `.local`/`.internal` name, or a single-name intranet host). Those stay on your network.
 - Icons — including ones drawn from SVG — are cached, so a later launch re-downloads neither the page nor the icon.
 
-**Legal basis:** legitimate interest — Art. 6(1)(f) GDPR. The interest is a usable interface in which entries are recognisable at a glance. Requests go first to a site whose tab you have saved in Sync — whether or not that tab is currently open — without an account identifier; the domain-only fallback runs only when that fails. The developer receives none of these requests, so an objection is carried out on your device: the lookups follow the tabs in your Sync account, so removing a tab from Sync or deleting the app stops them. There is no separate switch for them in the app.
+**Legal basis:** legitimate interest — Art. 6(1)(f) GDPR. The interest is a usable interface in which entries are recognisable at a glance. Requests go first to a site whose tab you have saved in Sync — whether or not that tab is currently open — without an account identifier; the domain-only fallback runs only when that fails. The same lookup also runs for other places that show a site's icon, such as the mini-browser history, once a cached icon is older than 30 days. The developer receives none of these requests, so an objection is carried out on your device: remove the tab from Sync and the entry from the mini-browser history, or delete the app. There is no separate switch for them in the app.
 
 ### 5.3 Search suggestions
 
@@ -185,11 +185,11 @@ When another app hands a link to Z-Sync, the app fetches the start of that page 
 Pages are translated on your device. The text of a page is never sent to Apple, to Google or to the developer.
 
 - **iPhone:** Apple's Translation framework. If the language pair is not already on the phone, iOS shows its own download sheet and fetches the language pack from Apple. The app only learns whether the pair is available.
-- **Android:** Google ML Kit. The translation model for a language is downloaded from Google the first time you translate that language (about 30 MB), and the small language-identification model arrives through Google Play services. Both run on the phone.
+- **Android:** Google ML Kit. The translation model for a language is downloaded from Google the first time you translate that language (about 30 MB), and the small language-identification model is delivered through Google Play services when the app is installed, whether or not you ever translate. Both run on the phone.
 - **What reaches those companies is the download itself:** your device and IP address, the language pair, and the identifiers Google Play services uses for a download. The ML Kit SDK also keeps its own usage data, which it may send to Google. The app has no setting for that and does not control it.
 - **Not transmitted:** the page's text, its address, or your Mozilla account.
 
-**Legal basis:** performance of the feature you are using — Art. 6(1)(b) GDPR. You asked for the translation, and the language pack is what makes it work. If you never translate a page, nothing is downloaded.
+**Legal basis:** performance of the feature you are using — Art. 6(1)(b) GDPR. You asked for the translation, and the language pack is what makes it work. If you never translate a page, no translation model is downloaded; the language-identification model still arrives with the installation, as described above.
 
 ---
 
@@ -223,8 +223,8 @@ The daily list download goes to `easylist.to` (the EasyList project), `pgl.yoyo.
 ## 7. Retention and deletion
 
 - **Normal use:** the local data listed in section 3 persists on your device, each item for the time its entry names — the icon cache for 30 days, a received Send Tab entry until it reaches the list, the download list until it is cleared or grows past 500 entries. Server-side, Mozilla retains your sync data per its own retention rules.
-- **Signing out:** the app deletes the stored credentials, the cached preview data, the cached website icons, the cached Zen bookmark tree, and the Send Tab keys and inbox, and clears the Mozilla sign-in page's own web session, so the next sign-in starts fresh. It also ends the session on Mozilla's server. The mini-browser's open pages, history, website data, site permissions and certificate exceptions stay on the device: remove them yourself under Settings › Clear Website Data, by deleting history entries, and by closing pages.
-- **Deleting the app:** on Android, everything above is removed automatically. On iPhone the app's files go with the app, but iOS can keep Keychain entries after an app is deleted, and the app does not clean them up at first launch. That covers the stored account, the saved session cookies and the Send Tab state: a fresh install can read them until you sign out, and signing out deletes them. A new sign-in writes new entries.
+- **Signing out:** the app deletes the stored credentials, the cached preview data, the cached website icons, the cached Zen bookmark tree, and the Send Tab keys and inbox, and clears the Mozilla sign-in page's own web session, so the next sign-in starts fresh. It also asks Mozilla's server to end the session; offline, that request fails and the local sign-out still completes. The mini-browser's open pages, history, website data (including the saved session cookies), site permissions and certificate exceptions stay on the device: remove them yourself under Settings › Clear Website Data, by deleting history entries, and by closing pages.
+- **Deleting the app:** on Android, everything above is removed automatically. On iPhone the app's files go with the app, but iOS can keep Keychain entries after an app is deleted, and the app does not clean them up at first launch. That covers the stored account and the Send Tab state: a fresh install can read them until you sign out, and signing out deletes them. A new sign-in writes new entries. The saved session cookies are different: their Keychain record is tied to the installation that wrote it, so a new installation ignores it and removes it instead of restoring it.
 - **Server-side data:** your actual Mozilla sync data lives in your Mozilla account, outside this app's control; manage or delete it through Firefox or your Mozilla account settings.
 
 ---
@@ -244,7 +244,7 @@ If you are in the EU/EEA, you have the right to:
 
 Because the developer holds **no data about you** (nothing ever reaches him), most requests concern data held by **Apple, Google, or Mozilla**, by **the search engine you selected**, or by a website whose icon the app loaded — please direct such requests to those companies. Anything genuinely local to the app you control yourself: clear it under Settings › Clear Website Data, delete history entries, close pages, or delete the app.
 
-**Objection (Art. 21):** the developer receives none of the data described here, so an objection is carried out on your own device, and how depends on the feature. To stop the daily list download, turn ad and tracker blocking off in Settings. To stop favicon lookups, remove the tab from your Sync account, so it is no longer looked up, or delete the app. To stop search suggestions, choose an engine you added yourself or type addresses instead of searches. To stop translation downloads, do not translate a page. The app has no further switch for these.
+**Objection (Art. 21):** the developer receives none of the data described here, so an objection is carried out on your own device, and how depends on the feature. To stop the daily list download, turn ad and tracker blocking off in Settings. To stop favicon lookups, remove the tab from your Sync account and the page from the mini-browser history, or delete the app. To stop search suggestions, choose an engine you added yourself or type addresses instead of searches. To stop translation model downloads, do not translate a page; the small language-identification model on Android comes with the installation and can only be avoided by not installing the app. The app has no further switch for these.
 
 Questions or objections: Support@Kjell.cc
 

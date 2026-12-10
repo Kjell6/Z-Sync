@@ -358,8 +358,11 @@ final class FaviconLoader: @unchecked Sendable {
     }
 
     /// Loopback, RFC1918/LAN, `.local`/`.internal` and single-label hosts: keep off Google.
-    private static func isPrivateHost(_ host: String) -> Bool {
-        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+    static func isPrivateHost(_ host: String) -> Bool {
+        var h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        // A fully-qualified name can carry the root dot ("printer.local."), so drop
+        // every trailing dot before the checks below; a name that empties out is private.
+        while h.hasSuffix(".") { h.removeLast() }
         if h.isEmpty || h == "localhost" { return true }
         if h.allSatisfy({ $0.isNumber || $0 == "." }) {
             let parts = h.split(separator: ".").compactMap { Int($0) }

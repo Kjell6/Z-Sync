@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import de.kjell.zencompanion.favicon.FaviconDecoder
 import de.kjell.zencompanion.favicon.FaviconDiscovery
 import de.kjell.zencompanion.favicon.FaviconResolver
+import de.kjell.zencompanion.favicon.isPrivateHost
 import de.kjell.zencompanion.sync.ZenSpaces
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -229,6 +230,27 @@ class FaviconDiscoveryTests {
     fun loopbackIsNotFetched() {
         assertTrue(FaviconDiscovery.isLoopback(java.net.URI("http://localhost:3000/board")))
         assertFalse(FaviconDiscovery.isLoopback(java.net.URI("https://example.com")))
+    }
+}
+
+/** A trailing root dot ("printer.local.") must not sneak a LAN name past the check. */
+class FaviconPrivateHostTests {
+    @Test
+    fun trailingRootDotStillCountsAsPrivate() {
+        assertTrue(isPrivateHost("localhost."))
+        assertTrue(isPrivateHost("LOCALHOST.."))
+        assertTrue(isPrivateHost("printer.local."))
+        assertTrue(isPrivateHost("nas.internal."))
+        assertTrue(isPrivateHost("router."))
+        assertTrue(isPrivateHost("."))
+        assertTrue(isPrivateHost("192.168.1.10."))
+        assertFalse(isPrivateHost("example.com."))
+    }
+
+    @Test
+    fun publicHostsWithoutTrailingDotAreNotPrivate() {
+        assertFalse(isPrivateHost("example.com"))
+        assertFalse(isPrivateHost("news.ycombinator.com"))
     }
 }
 

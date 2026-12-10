@@ -125,6 +125,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -3554,6 +3555,14 @@ private fun MiniBrowserFindBar(
     onClose: () -> Unit,
 ) {
     val zen = LocalZenColors.current
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    // The bar is composed each time Find on page opens: put the cursor in the
+    // field with the keyboard up, as iOS's system find bar does.
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -3585,6 +3594,7 @@ private fun MiniBrowserFindBar(
                 // so both keyboards step through the page alike.
                 modifier = Modifier
                     .weight(1f)
+                    .focusRequester(focusRequester)
                     .onPreviewKeyEvent { event ->
                         val next = submitOnEnter(event.key, event.type == KeyEventType.KeyDown)
                         if (next) onNext()

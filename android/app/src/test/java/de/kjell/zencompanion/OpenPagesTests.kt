@@ -382,6 +382,53 @@ class OpenPagesTests {
     }
 
     @Test
+    fun pagesCloseAfterTwelveHoursWhenThatIsChosen() {
+        val pages = store()
+        pages.open(a)
+        pages.endSession { exit }
+
+        clock += 12 * 60 * 60 * 1000L - 1
+        pages.closeExpired(KeptPageLifetime.TWELVE_HOURS)
+        assertEquals(1, pages.pages.value.size)
+
+        clock += 1
+        pages.closeExpired(KeptPageLifetime.TWELVE_HOURS)
+        assertTrue(pages.pages.value.isEmpty())
+        assertTrue(store().pages.value.isEmpty())
+    }
+
+    @Test
+    fun pagesCloseAfterThreeDaysWhenThatIsChosen() {
+        val pages = store()
+        pages.open(a)
+        pages.endSession { exit }
+
+        clock += 3 * 24 * 60 * 60 * 1000L - 1
+        pages.closeExpired(KeptPageLifetime.THREE_DAYS)
+        assertEquals(1, pages.pages.value.size)
+
+        clock += 1
+        pages.closeExpired(KeptPageLifetime.THREE_DAYS)
+        assertTrue(pages.pages.value.isEmpty())
+        assertTrue(store().pages.value.isEmpty())
+    }
+
+    @Test
+    fun theLifetimesAreInTheMenuOrder() {
+        assertEquals(
+            listOf(
+                KeptPageLifetime.TWELVE_HOURS,
+                KeptPageLifetime.DAY,
+                KeptPageLifetime.THREE_DAYS,
+                KeptPageLifetime.WEEK,
+                KeptPageLifetime.MONTH,
+                KeptPageLifetime.NEVER,
+            ),
+            KeptPageLifetime.entries,
+        )
+    }
+
+    @Test
     fun thePageOnScreenNeverExpires() {
         val pages = store()
         val page = pages.open(a)
@@ -409,6 +456,9 @@ class OpenPagesTests {
     fun pagesCloseAfterAMonthUnlessToldOtherwise() {
         assertEquals(KeptPageLifetime.MONTH, KeptPageLifetime.fromStorage(null))
         assertEquals(KeptPageLifetime.MONTH, KeptPageLifetime.fromStorage("nonsense"))
+        assertEquals(KeptPageLifetime.TWELVE_HOURS, KeptPageLifetime.fromStorage("twelve_hours"))
+        assertEquals(KeptPageLifetime.DAY, KeptPageLifetime.fromStorage("day"))
+        assertEquals(KeptPageLifetime.THREE_DAYS, KeptPageLifetime.fromStorage("three_days"))
         assertEquals(KeptPageLifetime.NEVER, KeptPageLifetime.fromStorage("never"))
     }
 

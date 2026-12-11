@@ -460,6 +460,65 @@ final class OpenPagesTests: XCTestCase {
         XCTAssertTrue(store(directory: directory, preferences: preferences, now: { clock }).pages.isEmpty)
     }
 
+    func testKeptPagesCloseAfterTwelveHours() {
+        let preferences = FakePreferences()
+        preferences.setString(
+            KeptPageLifetime.twelveHours.rawValue, PreferenceKeys.keptPageLifetime, scope: .standard
+        )
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        let pages = store(preferences: preferences, now: { clock })
+        _ = pages.open(url: a)
+        pages.endBrowserSession()
+
+        clock += 43_200 - 1
+        pages.closeExpired()
+        XCTAssertEqual(pages.pages.count, 1)
+
+        clock += 1
+        pages.closeExpired()
+        XCTAssertTrue(pages.pages.isEmpty)
+    }
+
+    func testKeptPagesCloseAfterThreeDays() {
+        let preferences = FakePreferences()
+        preferences.setString(
+            KeptPageLifetime.threeDays.rawValue, PreferenceKeys.keptPageLifetime, scope: .standard
+        )
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        let pages = store(preferences: preferences, now: { clock })
+        _ = pages.open(url: a)
+        pages.endBrowserSession()
+
+        clock += 259_200 - 1
+        pages.closeExpired()
+        XCTAssertEqual(pages.pages.count, 1)
+
+        clock += 1
+        pages.closeExpired()
+        XCTAssertTrue(pages.pages.isEmpty)
+    }
+
+    /// What an earlier build stored still means what it did.
+    func testStoredLifetimesKeepTheirRawValues() {
+        let preferences = FakePreferences()
+        preferences.setString("day", PreferenceKeys.keptPageLifetime, scope: .standard)
+        XCTAssertEqual(KeptPageLifetime.stored(in: preferences), .day)
+
+        preferences.setString("twelve_hours", PreferenceKeys.keptPageLifetime, scope: .standard)
+        XCTAssertEqual(KeptPageLifetime.stored(in: preferences), .twelveHours)
+
+        preferences.setString("three_days", PreferenceKeys.keptPageLifetime, scope: .standard)
+        XCTAssertEqual(KeptPageLifetime.stored(in: preferences), .threeDays)
+    }
+
+    /// The order of the cases is the order of the menu.
+    func testLifetimesAreOfferedShortestFirst() {
+        XCTAssertEqual(
+            KeptPageLifetime.allCases,
+            [.twelveHours, .day, .threeDays, .week, .month, .never]
+        )
+    }
+
     func testThePageOnScreenNeverExpires() {
         let preferences = FakePreferences()
         preferences.setString(KeptPageLifetime.day.rawValue, PreferenceKeys.keptPageLifetime, scope: .standard)

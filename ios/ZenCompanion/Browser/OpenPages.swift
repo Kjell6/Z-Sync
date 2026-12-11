@@ -74,28 +74,34 @@ final class OpenPage: Identifiable {
 
 /// How long a page stays once the user has left it. A month by default.
 enum KeptPageLifetime: String, CaseIterable, Identifiable {
-    case never
+    case twelveHours = "twelve_hours"
     case day
+    case threeDays = "three_days"
     case week
     case month
+    case never
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .never: return String(localized: "settings.kept_lifetime.never")
-        case .day: return String(localized: "settings.kept_lifetime.day")
+        case .twelveHours: return String(localized: "settings.kept_lifetime.twelve_hours")
+        case .day: return String(localized: "settings.kept_lifetime.twenty_four_hours")
+        case .threeDays: return String(localized: "settings.kept_lifetime.three_days")
         case .week: return String(localized: "settings.kept_lifetime.week")
         case .month: return String(localized: "settings.kept_lifetime.month")
+        case .never: return String(localized: "settings.kept_lifetime.never")
         }
     }
 
     var interval: TimeInterval? {
         switch self {
-        case .never: return nil
+        case .twelveHours: return 43_200
         case .day: return 86_400
+        case .threeDays: return 3 * 86_400
         case .week: return 7 * 86_400
         case .month: return 30 * 86_400
+        case .never: return nil
         }
     }
 

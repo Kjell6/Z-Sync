@@ -930,8 +930,10 @@ private fun SettingsActionRow(
 @Composable
 private fun KeptPageLifetime.label(): String = stringResource(
     when (this) {
+        KeptPageLifetime.TWELVE_HOURS -> R.string.settings_kept_lifetime_twelve_hours
+        KeptPageLifetime.DAY -> R.string.settings_kept_lifetime_twenty_four_hours
+        KeptPageLifetime.THREE_DAYS -> R.string.settings_kept_lifetime_three_days
         KeptPageLifetime.NEVER -> R.string.settings_kept_lifetime_never
-        KeptPageLifetime.DAY -> R.string.settings_kept_lifetime_day
         KeptPageLifetime.WEEK -> R.string.settings_kept_lifetime_week
         KeptPageLifetime.MONTH -> R.string.settings_kept_lifetime_month
     },

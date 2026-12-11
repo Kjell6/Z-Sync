@@ -12,9 +12,10 @@ import UIKit
 /// learns when the menu closes again: the save confirmation's timer stops
 /// while the choice is on screen and only restarts from `onMenuDidDismiss`.
 struct SaveKindMenuButton: UIViewRepresentable {
-    /// A round button of its own in a sheet, or the small raised control the
-    /// save row uses.
-    enum Style { case circle, compact }
+    /// A round button of its own in a sheet, the same as a Liquid Glass
+    /// circle (iOS 26, `circle` before), or the small raised control the save
+    /// row uses.
+    enum Style { case circle, glass, compact }
 
     let kind: SaveKind
     let scheme: ColorScheme
@@ -69,6 +70,11 @@ struct SaveKindMenuButton: UIViewRepresentable {
         button.isEnabled = isEnabled
         button.tintColor = inked
         button.configuration = configuration(inked: inked)
+        // Glass takes its light or dark from the button's own traits: the
+        // host's scheme (a dark space), not the phone's.
+        if style == .glass {
+            button.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+        }
         button.accessibilityLabel = String(localized: "share.save_as")
         let valueKey: String.LocalizationValue =
             kind == .pinned ? "share.save_kind.pinned" : "share.save_kind.normal"
@@ -77,15 +83,24 @@ struct SaveKindMenuButton: UIViewRepresentable {
     }
 
     private func configuration(inked: UIColor) -> UIButton.Configuration {
-        var config = UIButton.Configuration.plain()
-        config.contentInsets = .zero
-        config.image = UIImage(
+        let image = UIImage(
             systemName: kind == .pinned ? "pin.fill" : "rectangle.stack",
             withConfiguration: UIImage.SymbolConfiguration(
-                pointSize: style == .circle ? 15 : 14,
+                pointSize: style == .compact ? 14 : 15,
                 weight: .semibold
             )
         )
+        if #available(iOS 26.0, *), style == .glass {
+            var config = UIButton.Configuration.glass()
+            config.contentInsets = .zero
+            config.cornerStyle = .capsule
+            config.image = image?.withTintColor(inked, renderingMode: .alwaysOriginal)
+            config.baseForegroundColor = inked
+            return config
+        }
+        var config = UIButton.Configuration.plain()
+        config.contentInsets = .zero
+        config.image = image
         config.baseForegroundColor = inked
         // The lift tile the whole app uses: a faint fill with one hairline rim.
         config.background.backgroundColor = UIColor(Palette.lift(scheme))
@@ -93,7 +108,7 @@ struct SaveKindMenuButton: UIViewRepresentable {
         config.background.strokeColor = UIColor.black.withAlphaComponent(CGFloat(Palette.rimOpacity))
         config.background.strokeWidth = Palette.rimWidth
         switch style {
-        case .circle:
+        case .circle, .glass:
             config.background.cornerRadius = 22
         case .compact:
             // 32pt reads right in the row; the rest is the finger's.

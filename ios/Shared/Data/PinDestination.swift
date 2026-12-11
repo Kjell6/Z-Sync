@@ -226,6 +226,9 @@ struct PinDestinationMenuButton: UIViewRepresentable {
     /// Overrides the button title/icon ink (e.g. when the host capsule is
     /// brand-tinted and the scheme-derived ink would not contrast).
     var inkColor: UIColor? = nil
+    /// Draws the pill as a Liquid Glass capsule of its own (iOS 26), padded
+    /// like a system glass button. Before iOS 26 the host draws the pill.
+    var glass: Bool = false
     let onSelect: (PinDestination) -> Void
     var onMenuWillOpen: () -> Void = {}
     var onMenuDidDismiss: () -> Void = {}
@@ -243,18 +246,21 @@ struct PinDestinationMenuButton: UIViewRepresentable {
         // presentation).
         button.showsMenuAsPrimaryAction = true
         button.menu = context.coordinator.makeMenu()
-        button.configurationUpdateHandler = { button in
-            let pressed = button.isHighlighted
-            let changes = { button.alpha = pressed ? 0.58 : 1 }
-            if UIAccessibility.isReduceMotionEnabled {
-                changes()
-            } else {
-                UIView.animate(
-                    withDuration: 0.08,
-                    delay: 0,
-                    options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut],
-                    animations: changes
-                )
+        // Glass answers a touch itself; the dim is for the bare title.
+        if !usesGlass {
+            button.configurationUpdateHandler = { button in
+                let pressed = button.isHighlighted
+                let changes = { button.alpha = pressed ? 0.58 : 1 }
+                if UIAccessibility.isReduceMotionEnabled {
+                    changes()
+                } else {
+                    UIView.animate(
+                        withDuration: 0.08,
+                        delay: 0,
+                        options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut],
+                        animations: changes
+                    )
+                }
             }
         }
         button.isEnabled = isEnabled
@@ -284,9 +290,22 @@ struct PinDestinationMenuButton: UIViewRepresentable {
         }
     }
 
+    private var usesGlass: Bool {
+        if #available(iOS 26.0, *) { return glass }
+        return false
+    }
+
     private func updateButton(_ button: UIButton, context: Context) {
-        var config = UIButton.Configuration.plain()
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
+        var config: UIButton.Configuration
+        if #available(iOS 26.0, *), glass {
+            config = .glass()
+            // The space icon's art sits inside its frame with a transparent
+            // margin the chevron does not have: 17/18 keeps both sides even.
+            config.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 17, bottom: 11, trailing: 18)
+        } else {
+            config = .plain()
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
+        }
         config.titleLineBreakMode = .byTruncatingTail
 
         let fallbackInk = scheme == .dark ? UIColor.white : UIColor(red: 0.1, green: 0.1, blue: 0.12, alpha: 1.0)
@@ -338,6 +357,11 @@ struct PinDestinationMenuButton: UIViewRepresentable {
         }
         config.indicator = .popup
 
+        if glass {
+            // Glass takes its light or dark from the button's own traits:
+            // the host's scheme (a dark space), not the phone's.
+            button.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+        }
         button.configuration = config
     }
 

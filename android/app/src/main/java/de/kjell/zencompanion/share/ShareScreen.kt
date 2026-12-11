@@ -1,6 +1,10 @@
 package de.kjell.zencompanion.share
 
 import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +54,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -77,6 +82,7 @@ import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
+import de.kjell.zencompanion.ui.theme.NebelwaldBackground
 import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
@@ -142,7 +148,6 @@ fun ShareScreen(
     sendTabProvider: SendTabProvider? = null,
 ) {
     val selectedSpace = spaces.firstOrNull { it.id == selected?.spaceId }
-    val isDark = selectedSpace?.theme?.isDarkTheme ?: isSystemInDarkTheme()
     // Saving a bookmark needs no spaces, only a link that can be bookmarked.
     // The scheme check ignores case, exactly like the share activity that let
     // an `HTTPS://…` share in.
@@ -154,6 +159,16 @@ fun ShareScreen(
     val canReturnToPin = spaces.isNotEmpty()
     val view = LocalView.current
     var sendToDeviceOpen by remember { mutableStateOf(false) }
+    // The space whose colours fill the screen: only while a tab is being
+    // pinned to a space that has a theme of its own. Everything else
+    // (bookmarks, status) sits on the app's Nebelwald fog, the tab
+    // switcher's background.
+    val backgroundTheme = selectedSpace?.theme?.takeIf {
+        !showsBookmarkForm && !bookmarkSaved &&
+            (phase == SharePhase.pick || phase == SharePhase.saving || phase == SharePhase.saved)
+    }
+    val systemDark = isSystemInDarkTheme()
+    val isDark = backgroundTheme?.isDarkTheme ?: systemDark
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
@@ -165,8 +180,18 @@ fun ShareScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        // Background = gradient of the SELECTED space, including system bars.
-        ZenSpaceGradientBackground(theme = selectedSpace?.theme, darkenDots = isDark)
+        // The fog everywhere; the selected space's gradient over it while a
+        // tab is pinned to a themed space. Both run under the system bars.
+        NebelwaldBackground(dark = systemDark)
+        var lastTheme by remember { mutableStateOf(backgroundTheme) }
+        if (backgroundTheme != null) lastTheme = backgroundTheme
+        AnimatedVisibility(
+            visible = backgroundTheme != null,
+            enter = fadeIn(tween(300)),
+            exit = fadeOut(tween(300)),
+        ) {
+            ZenSpaceGradientBackground(theme = lastTheme, darkenDots = isDark)
+        }
 
         ZenTheme(darkTheme = isDark) {
             val colors = LocalZenColors.current
@@ -455,17 +480,7 @@ private fun Picker(
             modifier = Modifier.padding(horizontal = 28.dp),
         )
 
-        url?.let { urlText ->
-            Text(
-                text = urlText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.ink45,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 32.dp).padding(top = 6.dp),
-            )
-        }
+        url?.let { SiteLine(it) }
 
         // Destination picker capsule backed by a dropdown menu (port of the
         // iOS PinDestinationMenuButton): spaces on top, divider, then a
@@ -478,6 +493,15 @@ private fun Picker(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.padding(horizontal = 24.dp),
         ) {
+            if (allowsNormalTabs) {
+                SaveKindMenuButton(
+                    selected = saveKind,
+                    onSelect = onSelectSaveKind,
+                    modifier = Modifier.padding(top = 28.dp),
+                    enabled = !saving,
+                )
+            }
+
             PinDestinationPicker(
                 spaces = spaces,
                 selected = selected,
@@ -498,22 +522,13 @@ private fun Picker(
                 // now could only contradict what is being written.
                 enabled = !saving,
             )
-
-            if (allowsNormalTabs) {
-                SaveKindMenuButton(
-                    selected = saveKind,
-                    onSelect = onSelectSaveKind,
-                    modifier = Modifier.padding(top = 28.dp),
-                    enabled = !saving,
-                )
-            }
         }
 
         Spacer(Modifier.weight(1f))
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = ShareBottomInset),
         ) {
             // Save: native button with the app's capsule look (disabled at 28% ink).
             Button(
@@ -554,6 +569,39 @@ private fun Picker(
             }
         }
     }
+}
+
+/**
+ * Room under Cancel. The screen already ends above the navigation bar, so a
+ * small gap keeps the actions low, where the thumb is.
+ */
+private val ShareBottomInset = 6.dp
+
+/**
+ * The site, not the address: one quiet line under the title, however long
+ * the path behind it is. Port of iOS `ShareSheetView.siteName`.
+ */
+@Composable
+private fun SiteLine(url: String) {
+    Text(
+        text = siteName(url),
+        style = ZenType.rounded(15, FontWeight.Medium),
+        color = LocalZenColors.current.ink50,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.MiddleEllipsis,
+        modifier = Modifier
+            .padding(horizontal = 32.dp)
+            .padding(top = 6.dp)
+            .semantics { contentDescription = url },
+    )
+}
+
+/** The host without "www.", or the whole address when there is none. */
+internal fun siteName(url: String): String {
+    val host = runCatching { java.net.URI(url.trim()).host }.getOrNull()
+    if (host.isNullOrEmpty()) return url
+    return host.removePrefix("www.")
 }
 
 /** Port of `headlineTitle`: real page title, otherwise the host. */
@@ -765,17 +813,7 @@ private fun BookmarkPicker(
                 enabled = !saving,
             )
 
-            url?.let { urlText ->
-                Text(
-                    text = urlText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.ink45,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 32.dp).padding(top = 6.dp),
-                )
-            }
+            url?.let { SiteLine(it) }
 
             if (sources.size > 1 && chosen != null) {
                 BookmarkSourceSwitcher(
@@ -803,10 +841,10 @@ private fun BookmarkPicker(
         }
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .padding(horizontal = 24.dp)
-                .padding(top = 12.dp, bottom = 28.dp),
+                .padding(top = 12.dp, bottom = ShareBottomInset),
         ) {
             // Right above Save, so a failed save shows however far the
             // folders are scrolled.

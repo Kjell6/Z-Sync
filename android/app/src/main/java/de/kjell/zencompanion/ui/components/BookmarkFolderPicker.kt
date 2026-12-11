@@ -245,8 +245,10 @@ internal fun BookmarkFolderPicker(
             .orEmpty()
     }
     var expanded by remember(source) { mutableStateOf(ancestors) }
-    // The share screen's trees arrive after it appears.
-    LaunchedEffect(folders) { expanded = expanded + ancestors }
+    // The share screen's trees, and its remembered folder, arrive after it
+    // appears: open the way to the chosen folder whenever either changes.
+    // Folders opened or closed by hand stay as they are.
+    LaunchedEffect(folders, ancestors) { expanded = expanded + ancestors }
 
     val context = LocalContext.current
     val state = PickerState(

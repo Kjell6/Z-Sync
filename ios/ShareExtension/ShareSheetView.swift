@@ -287,15 +287,6 @@ struct ShareSheetView: View {
                 )
                 .padding(.horizontal, 24)
                 .padding(.top, model.bookmarkSources.count > 1 ? 16 : 26)
-
-                if let error = model.error {
-                    Text(error)
-                        .zenFont(13, design: .rounded)
-                        .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.7))
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 28)
-                        .padding(.top, 12)
-                }
             }
             .padding(.bottom, 20)
         }
@@ -312,6 +303,15 @@ struct ShareSheetView: View {
         }
         .edgeBar(.bottom) {
             VStack(spacing: 14) {
+                // Right above Save, so a failed save shows however far the
+                // folders are scrolled.
+                if let error = model.error {
+                    Text(error)
+                        .zenFont(13, design: .rounded)
+                        .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.7))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 4)
+                }
                 Button {
                     Task { await model.saveBookmark() }
                 } label: {

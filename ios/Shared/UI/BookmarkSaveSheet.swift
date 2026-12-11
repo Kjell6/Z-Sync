@@ -174,6 +174,8 @@ struct BookmarkSourceSwitcher: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text(BookmarkDestinationNames.sourceTitle(source)))
+                .accessibilityAddTraits(source == selected ? .isSelected : [])
             }
         }
     }
@@ -262,18 +264,27 @@ struct BookmarkFolderPicker: View {
     }
 
     private var ancestorIDs: Set<String> {
-        guard let id = destination.folderId else { return [] }
-        return Set((FolderTreeNode.path(to: id, in: folderTree) ?? []).dropLast().map(\.id))
+        Self.ancestors(of: destination.folderId, in: folderTree)
+    }
+
+    private static func ancestors(of folderId: String?, in tree: [FolderTreeNode]) -> Set<String> {
+        guard let folderId else { return [] }
+        return Set((FolderTreeNode.path(to: folderId, in: tree) ?? []).dropLast().map(\.id))
     }
 
     var body: some View {
+        // The tree and the chosen folder's ancestors, once per render: the
+        // rows read them instead of walking the tree each.
+        let tree = folderTree
+        let ancestors = Self.ancestors(of: destination.folderId, in: tree)
         folderCard(
             FolderTreeNode(
                 id: Self.rootID,
                 name: BookmarkDestinationNames.sourceTitle(destination.source),
-                children: folderTree
+                children: tree
             ),
-            level: 0
+            level: 0,
+            ancestors: ancestors
         )
         .animation(.snappy(duration: 0.28), value: expanded)
         .animation(.snappy(duration: 0.2), value: destination)
@@ -283,17 +294,17 @@ struct BookmarkFolderPicker: View {
         .onChange(of: destination.source) { _, _ in expanded = ancestorIDs }
     }
 
-    private func folderCard(_ node: FolderTreeNode, level: Int) -> AnyView {
+    private func folderCard(_ node: FolderTreeNode, level: Int, ancestors: Set<String>) -> AnyView {
         let isRoot = node.id == Self.rootID
         let isOpen = isRoot || (expanded.contains(node.id) && !node.children.isEmpty)
         let margin: CGFloat = isRoot ? 0 : 2
         let insets = Self.cardInsets(level: level)
         return AnyView(
             VStack(alignment: .leading, spacing: 0) {
-                row(node, level: level, isOpen: isOpen, isRoot: isRoot)
+                row(node, level: level, isOpen: isOpen, isRoot: isRoot, ancestors: ancestors)
                 if isOpen {
                     ForEach(node.children) { child in
-                        folderCard(child, level: level + 1)
+                        folderCard(child, level: level + 1, ancestors: ancestors)
                     }
                 }
             }
@@ -319,9 +330,9 @@ struct BookmarkFolderPicker: View {
         return (8 + step * levelIndent, 8 + step * cardTrailingStep)
     }
 
-    private func row(_ node: FolderTreeNode, level: Int, isOpen: Bool, isRoot: Bool) -> some View {
+    private func row(_ node: FolderTreeNode, level: Int, isOpen: Bool, isRoot: Bool, ancestors: Set<String>) -> some View {
         let chosen = isRoot ? destination.folderId == nil : destination.folderId == node.id
-        let holdsChoice = !isOpen && ancestorIDs.contains(node.id)
+        let holdsChoice = !isOpen && ancestors.contains(node.id)
         let canOpen = !isRoot && !node.children.isEmpty
         return HStack(spacing: 0) {
             Button {

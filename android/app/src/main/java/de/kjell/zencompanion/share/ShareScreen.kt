@@ -799,16 +799,6 @@ private fun BookmarkPicker(
                         .padding(top = if (sources.size > 1) 16.dp else 26.dp),
                 )
             }
-
-            if (errorText != null) {
-                Text(
-                    text = errorText,
-                    style = ZenType.rounded(13, FontWeight.Normal),
-                    color = colors.ink70,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 28.dp).padding(top = 12.dp),
-                )
-            }
             Spacer(Modifier.height(20.dp))
         }
 
@@ -818,6 +808,17 @@ private fun BookmarkPicker(
                 .padding(horizontal = 24.dp)
                 .padding(top = 12.dp, bottom = 28.dp),
         ) {
+            // Right above Save, so a failed save shows however far the
+            // folders are scrolled.
+            if (errorText != null) {
+                Text(
+                    text = errorText,
+                    style = ZenType.rounded(13, FontWeight.Normal),
+                    color = colors.ink70,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                )
+            }
             // Save: the Pin button's look, labelled for a bookmark.
             Button(
                 onClick = onSave,

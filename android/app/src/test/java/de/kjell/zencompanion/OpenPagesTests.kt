@@ -387,7 +387,7 @@ class OpenPagesTests {
         pages.open(a)
         pages.endSession { exit }
 
-        clock += KeptPageLifetime.TWELVE_HOURS.millis!! - 1
+        clock += 12 * 60 * 60 * 1000L - 1
         pages.closeExpired(KeptPageLifetime.TWELVE_HOURS)
         assertEquals(1, pages.pages.value.size)
 

@@ -54,7 +54,10 @@ internal data class BookmarkRow(
     val expanded: Boolean = false,
     /** A Zen root (toolbar, menu, mobile, unfiled): never renamed, moved or deleted. */
     val isRoot: Boolean = false,
-    /** One edge per enclosing group, outermost first ([depth] entries). */
+    /**
+     * One edge per card the row sits on, outermost first: [depth] entries,
+     * plus its own card while it is an open folder.
+     */
     val groups: List<BookmarkGroupEdge> = emptyList(),
     /** A hairline under the row: the next row is a sibling in the same list. */
     val showsSeparator: Boolean = false,
@@ -118,21 +121,23 @@ internal object BookmarksModel {
         }
         walk(tree, null, 0)
 
-        // Each expanded folder's group is the run of deeper rows after it.
-        val edges = out.map { MutableList<BookmarkGroupEdge?>(it.depth) { null } }
+        // Each expanded folder's card holds its own row and the run of deeper
+        // rows after it, so the folder sits on the card it opens.
+        val edges = out.map { MutableList<BookmarkGroupEdge?>(it.depth + if (it.expanded) 1 else 0) { null } }
         out.forEachIndexed { start, row ->
             if (!row.expanded) return@forEachIndexed
             var end = start
             while (end + 1 < out.size && out[end + 1].depth > row.depth) end++
-            for (inside in start + 1..end) {
-                edges[inside][row.depth] = BookmarkGroupEdge(top = inside == start + 1, bottom = inside == end)
+            for (inside in start..end) {
+                edges[inside][row.depth] = BookmarkGroupEdge(top = inside == start, bottom = inside == end)
             }
         }
         return out.mapIndexed { index, row ->
             val next = out.getOrNull(index + 1)
             row.copy(
                 groups = edges[index].map { it ?: BookmarkGroupEdge(top = false, bottom = false) },
-                showsSeparator = next != null && next.depth == row.depth,
+                // No line right above an open folder's card.
+                showsSeparator = next != null && next.depth == row.depth && !next.expanded,
             )
         }
     }

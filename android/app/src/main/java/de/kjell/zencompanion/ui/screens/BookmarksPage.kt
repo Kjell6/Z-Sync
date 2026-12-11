@@ -155,6 +155,16 @@ private val RowPadding = 12.dp
 private val LevelIndent = 14.dp
 private val OuterCardCorner = 18.dp
 private val InnerCardCorner = 14.dp
+/** How far each nested card stays in from its parent card's right edge. */
+private val CardTrailingStep = 8.dp
+/** Air under a card's last row, so an outer card always reaches past the card inside it. */
+private val CardBottom = 6.dp
+
+/**
+ * How far a card of [level] reaches above its folder's row; twice that is
+ * left free under it, so the next card has room to reach up.
+ */
+private fun cardMargin(level: Int) = if (level == 0) 4.dp else 2.dp
 
 private val RowHeight = 46.dp
 private val RowCorner = 14.dp
@@ -381,7 +391,9 @@ internal fun BookmarksPage(
                         contentPadding = PaddingValues(
                             start = SideMargin,
                             end = SideMargin,
-                            top = 2.dp,
+                            // Room for a top-level card, which reaches a
+                            // little above its row, when the first folder is open.
+                            top = 4.dp,
                             bottom = 16.dp,
                         ),
                         userScrollEnabled = draggedKey == null,
@@ -702,11 +714,20 @@ private fun BookmarkListRow(
         label = "rowHoldScale",
     )
     val rowShape = RoundedCornerShape(RowCorner)
-    // The group a row sits in steps in from the row's own left edge; the
-    // innermost one bounds the drop highlight and the separator line.
+    // Where the row's content starts and ends: the separator line and the
+    // drop lines run between these.
     val innerInset = with(density) { (RowPadding + LevelIndent * row.depth).toPx() }
-    val topPad = if (row.groups.any { it.top }) 4.dp else 0.dp
-    val bottomPad = if (row.groups.any { it.bottom }) 4.dp else 0.dp
+    val innerEndInset = with(density) { (RowPadding + CardTrailingStep * row.depth).toPx() }
+    // The card the row sits on (its own while it is an open folder) bounds
+    // its press, drop and focus highlight; a top-level row spans the list.
+    val cardLevel = if (isFolder && row.expanded) row.depth else row.depth - 1
+    val highlightStart = if (cardLevel < 0) 0.dp else LevelIndent * cardLevel
+    val highlightEnd = if (cardLevel < 0) 0.dp else CardTrailingStep * cardLevel
+    // Under a card's last row: its air, then room outside it, for every card
+    // that ends here.
+    val bottomPad = row.groups.foldIndexed(0.dp) { level, sum, edge ->
+        if (edge.bottom) sum + CardBottom + cardMargin(level) * 2 else sum
+    }
     val separatorLabel = stringResource(R.string.bookmarks_separator)
 
     DisposableEffect(row.key) {
@@ -729,20 +750,33 @@ private fun BookmarkListRow(
                 scaleX = heldScale
                 scaleY = heldScale
             }
-            .clip(rowShape)
             .drawBehind {
-                // Each open folder around the row, outermost first: a card
-                // that rounds only at its first and last row.
+                // Each card the row sits on, outermost first, rounded only at
+                // its folder's row and its last row. A card reaches a little
+                // above its folder's row, so the row stays put as it opens.
+                var outside = 0.dp
                 row.groups.forEachIndexed { level, edge ->
-                    val inset = (RowPadding + LevelIndent * level).toPx()
                     val radius = CornerRadius(
                         (if (level == 0) OuterCardCorner else InnerCardCorner).toPx(),
                     )
                     val square = CornerRadius.Zero
+                    val top = if (edge.top) -cardMargin(level).toPx() else 0f
+                    // Outer cards ending here sit below this one.
+                    val bottom = if (edge.bottom) {
+                        size.height - (outside + cardMargin(level) * 2).toPx()
+                    } else {
+                        size.height
+                    }
+                    if (edge.bottom) outside += CardBottom + cardMargin(level) * 2
                     val path = Path().apply {
                         addRoundRect(
                             RoundRect(
-                                rect = Rect(inset, 0f, size.width - inset, size.height),
+                                rect = Rect(
+                                    (LevelIndent * level).toPx(),
+                                    top,
+                                    size.width - (CardTrailingStep * level).toPx(),
+                                    bottom,
+                                ),
                                 topLeft = if (edge.top) radius else square,
                                 topRight = if (edge.top) radius else square,
                                 bottomRight = if (edge.bottom) radius else square,
@@ -757,30 +791,30 @@ private fun BookmarkListRow(
                     drawLine(
                         color = hairline,
                         start = Offset(innerInset + IconSize.toPx() + IconGap.toPx(), y),
-                        end = Offset(size.width - innerInset, y),
+                        end = Offset(size.width - innerEndInset, y),
                         strokeWidth = 1f,
                     )
                 }
                 when (dropZone) {
                     BookmarkDropZone.INTO -> drawRoundRect(
                         color = accent.copy(alpha = 0.16f),
-                        topLeft = Offset(innerInset + 2.dp.toPx(), topPad.toPx()),
+                        topLeft = Offset(highlightStart.toPx(), 0f),
                         size = Size(
-                            size.width - 2 * (innerInset + 2.dp.toPx()),
-                            size.height - topPad.toPx() - bottomPad.toPx(),
+                            size.width - (highlightStart + highlightEnd).toPx(),
+                            size.height - bottomPad.toPx(),
                         ),
                         cornerRadius = CornerRadius(RowCorner.toPx()),
                     )
                     BookmarkDropZone.BEFORE, BookmarkDropZone.AFTER -> {
                         val y = if (dropZone == BookmarkDropZone.BEFORE) {
-                            topPad.toPx() + 1.dp.toPx()
+                            1.dp.toPx()
                         } else {
                             size.height - bottomPad.toPx() - 1.dp.toPx()
                         }
                         drawLine(
                             color = accent,
                             start = Offset(innerInset, y),
-                            end = Offset(size.width - innerInset, y),
+                            end = Offset(size.width - innerEndInset, y),
                             strokeWidth = 2.5.dp.toPx(),
                         )
                     }
@@ -789,17 +823,16 @@ private fun BookmarkListRow(
                 if (focused) {
                     drawRoundRect(
                         color = accent,
-                        topLeft = Offset(innerInset + 1.dp.toPx(), topPad.toPx() + 1.dp.toPx()),
+                        topLeft = Offset((highlightStart + 1.dp).toPx(), 1.dp.toPx()),
                         size = Size(
-                            size.width - 2 * (innerInset + 1.dp.toPx()),
-                            size.height - topPad.toPx() - bottomPad.toPx() - 2.dp.toPx(),
+                            size.width - (highlightStart + highlightEnd + 2.dp).toPx(),
+                            size.height - bottomPad.toPx() - 2.dp.toPx(),
                         ),
                         cornerRadius = CornerRadius(RowCorner.toPx()),
                         style = Stroke(width = 1.5.dp.toPx()),
                     )
                 }
             }
-            .indication(interaction, ripple(color = ink))
             .alpha(if (isDragged) 0.35f else 1f)
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
@@ -891,8 +924,19 @@ private fun BookmarkListRow(
         Box(
             Modifier
                 .onGloballyPositioned { onPositioned(it.boundsInRoot()) }
-                .padding(top = topPad, bottom = bottomPad),
+                .padding(bottom = bottomPad),
         ) {
+            // The press ripple covers only the row itself, on the card it
+            // sits on. A folder has none: its card answers the tap.
+            if (!isFolder) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .padding(start = highlightStart, end = highlightEnd)
+                        .clip(rowShape)
+                        .indication(interaction, ripple(color = ink)),
+                )
+            }
             when (row.kind) {
                 BookmarkRowKind.SEPARATOR -> SeparatorRow(row.depth)
                 else -> BookmarkRowContent(
@@ -1023,7 +1067,7 @@ private fun DropGap(depth: Int, onGone: () -> Unit, onBounds: (Rect) -> Unit) {
             .onGloballyPositioned { onBounds(it.boundsInRoot()) }
             .padding(
                 start = RowPadding + LevelIndent * depth,
-                end = RowPadding,
+                end = RowPadding + CardTrailingStep * depth,
             )
             .padding(vertical = 3.dp),
     ) {
@@ -1066,7 +1110,7 @@ private fun BookmarkRowContent(
             .height(RowHeight)
             .padding(
                 start = RowPadding + LevelIndent * depth,
-                end = RowPadding + 4.dp,
+                end = RowPadding + 4.dp + CardTrailingStep * depth,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {

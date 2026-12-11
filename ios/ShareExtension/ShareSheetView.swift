@@ -32,8 +32,20 @@ struct ShareSheetView: View {
 
     private var selectedSpace: ZenSpace? { model.selectedSpace }
 
+    /// The space whose colours fill the sheet: only while a tab is being
+    /// pinned to a space that has a theme of its own. Everything else
+    /// (bookmarks, sending, status) sits on the app's Nebelwald fog, the
+    /// tab switcher's background.
+    private var backgroundTheme: ZenSpaceTheme? {
+        guard !model.isPickingBookmark, !model.bookmarkSaved, deviceModel == nil else { return nil }
+        switch model.phase {
+        case .pick, .saving, .saved: return selectedSpace?.theme
+        default: return nil
+        }
+    }
+
     private var effectiveScheme: ColorScheme {
-        if let isDark = selectedSpace?.theme?.isDarkTheme {
+        if let isDark = backgroundTheme?.isDarkTheme {
             return isDark ? .dark : .light
         }
         return scheme
@@ -115,17 +127,28 @@ struct ShareSheetView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Glass and system controls read the sheet's own light or dark, the
+        // space's, not the phone's.
+        .environment(\.colorScheme, effectiveScheme)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: model.phase)
-        .background(
-            ZenSpaceGradientBackground(
-                theme: selectedSpace?.theme,
-                scheme: effectiveScheme,
-                // TEST (dark-mode experiment): follow the system appearance.
-                // Revert by deleting this argument.
-                darkenDots: scheme == .dark
-            )
+        .background {
+            ZStack {
+                NebelwaldBackground()
+                    .environment(\.colorScheme, scheme)
+                if let backgroundTheme {
+                    ZenSpaceGradientBackground(
+                        theme: backgroundTheme,
+                        scheme: effectiveScheme,
+                        // TEST (dark-mode experiment): follow the system appearance.
+                        // Revert by deleting this argument.
+                        darkenDots: scheme == .dark
+                    )
+                    .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.3), value: backgroundTheme != nil)
             .ignoresSafeArea()
-        )
+        }
         .onAppear { model.onFinished = finish }
         .onChange(of: model.headlineTitle) { _, _ in model.followResolvedTitle() }
         .onChange(of: model.phase) { _, newPhase in
@@ -177,6 +200,19 @@ struct ShareSheetView: View {
             pageHeader
 
             HStack(spacing: 10) {
+                if model.allowsNormalTabs {
+                    // Keep the round button whole; the pill is the part that
+                    // may have to truncate on a narrow sheet.
+                    SaveKindMenuButton(
+                        kind: model.saveKind,
+                        scheme: effectiveScheme,
+                        style: .glass,
+                        isEnabled: model.phase != .saving,
+                        onSelect: { model.selectSaveKind($0) }
+                    )
+                    .layoutPriority(1)
+                }
+
                 PinDestinationMenuButton(
                     destination: model.destination,
                     spaces: model.spaces,
@@ -185,32 +221,13 @@ struct ShareSheetView: View {
                     allowsFolders: model.saveKind == .pinned,
                     isEnabled: model.phase != .saving,
                     inkColor: UIColor(Palette.ink(effectiveScheme)),
+                    glass: true,
                     onSelect: { chosen in
                         model.selectDestination(chosen)
                     }
                 )
-                // The space icon's art sits inside its 24pt frame with a
-                // transparent margin the system chevron does not have, so an
-                // even pad reads a point heavier on the leading side. 17/18
-                // keeps the white space either side of the pill equal.
-                .padding(.leading, 17)
-                .padding(.trailing, 18)
-                .padding(.vertical, 11)
-                .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: effectiveScheme))
-                .glassRimCapsule()
+                .modifier(LegacyPillChrome(scheme: effectiveScheme))
                 .accessibilityLabel(Text("share.workspace"))
-
-                if model.allowsNormalTabs {
-                    // Keep the round button whole; the pill is the part that
-                    // may have to truncate on a narrow sheet.
-                    SaveKindMenuButton(
-                        kind: model.saveKind,
-                        scheme: effectiveScheme,
-                        isEnabled: model.phase != .saving,
-                        onSelect: { model.selectSaveKind($0) }
-                    )
-                    .layoutPriority(1)
-                }
             }
             .padding(.top, 28)
             .padding(.horizontal, 24)
@@ -221,40 +238,39 @@ struct ShareSheetView: View {
 
             Spacer()
 
-            VStack(spacing: 14) {
-                Button {
-                    Task { await model.save() }
-                } label: {
-                    Group {
-                        if model.phase == .saving {
-                            ProgressView().tint(Palette.onInk(effectiveScheme))
-                        } else {
-                            Text(LocalizedStringKey(model.saveKind == .normal ? "share.save_normal" : "share.save"))
-                                .zenFont(17, weight: .semibold, design: .rounded)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .foregroundStyle(Palette.onInk(effectiveScheme))
-                    .modifier(DomedFill(shape: Capsule(), scheme: effectiveScheme, fill: model.canSave ? Palette.ink(effectiveScheme) : Palette.ink(effectiveScheme).opacity(0.28)))
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(LiquidPressButtonStyle())
-                .disabled(!model.canSave)
-
-                Button(action: cancel) {
-                    Text("common.cancel")
-                        .zenFont(16, weight: .medium, design: .rounded)
-                        .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressedButtonStyle())
+            VStack(spacing: 6) {
+                ProminentGlassButton(
+                    title: Text(LocalizedStringKey(model.saveKind == .normal ? "share.save_normal" : "share.save")),
+                    isWorking: model.phase == .saving,
+                    isEnabled: model.canSave,
+                    scheme: effectiveScheme,
+                    action: { Task { await model.save() } }
+                )
+                cancelButton
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 28)
+            .padding(.bottom, Self.bottomInset)
         }
+    }
+
+    /// Room under Cancel. The sheet already ends above the home indicator,
+    /// so a small gap keeps the actions low, where the thumb is.
+    private static let bottomInset: CGFloat = 6
+
+    /// The corner buttons (the menu, Back) at the tab switcher's toolbar
+    /// size: its round Settings button, 48pt with an 18pt glyph.
+    private static let cornerButtonSide: CGFloat = 48
+
+    private var cancelButton: some View {
+        Button(action: cancel) {
+            Text("common.cancel")
+                .zenFont(16, weight: .medium, design: .rounded)
+                .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressedButtonStyle())
     }
 
     /// Bookmark mode: the Pin screen's page header, then the sources and the
@@ -302,7 +318,7 @@ struct ShareSheetView: View {
             .padding(.bottom, 8)
         }
         .edgeBar(.bottom) {
-            VStack(spacing: 14) {
+            VStack(spacing: 6) {
                 // Right above Save, so a failed save shows however far the
                 // folders are scrolled.
                 if let error = model.error {
@@ -312,39 +328,18 @@ struct ShareSheetView: View {
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 4)
                 }
-                Button {
-                    Task { await model.saveBookmark() }
-                } label: {
-                    Group {
-                        if model.phase == .bookmarkSaving {
-                            ProgressView().tint(Palette.onInk(effectiveScheme))
-                        } else {
-                            Text("bookmark.save_button")
-                                .zenFont(17, weight: .semibold, design: .rounded)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .foregroundStyle(Palette.onInk(effectiveScheme))
-                    .modifier(DomedFill(shape: Capsule(), scheme: effectiveScheme, fill: model.canSaveBookmark ? Palette.ink(effectiveScheme) : Palette.ink(effectiveScheme).opacity(0.28)))
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(LiquidPressButtonStyle())
-                .disabled(!model.canSaveBookmark)
-
-                Button(action: cancel) {
-                    Text("common.cancel")
-                        .zenFont(16, weight: .medium, design: .rounded)
-                        .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressedButtonStyle())
+                ProminentGlassButton(
+                    title: Text("bookmark.save_button"),
+                    isWorking: model.phase == .bookmarkSaving,
+                    isEnabled: model.canSaveBookmark,
+                    scheme: effectiveScheme,
+                    action: { Task { await model.saveBookmark() } }
+                )
+                cancelButton
             }
             .padding(.horizontal, 24)
             .padding(.top, 12)
-            .padding(.bottom, 28)
+            .padding(.bottom, Self.bottomInset)
         }
         .disabled(model.phase == .bookmarkSaving)
         .tint(Palette.accent(effectiveScheme))
@@ -376,16 +371,33 @@ struct ShareSheetView: View {
             .lineLimit(3)
             .padding(.horizontal, 28)
 
-            if let urlText = model.url?.absoluteString {
-                Text(urlText)
-                    .zenFont(14, weight: .regular, design: .rounded)
-                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.55))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
+            // A page without a title already shows its site as the title.
+            if let url = model.url,
+               model.isPickingBookmark || !Self.titleIsSite(model.headlineTitle, url) {
+                // The site, not the address: one quiet line the title leads,
+                // however long the path behind it is.
+                Text(verbatim: Self.siteName(url))
+                    .zenFont(15, weight: .medium, design: .rounded)
+                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.5))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                     .padding(.horizontal, 32)
                     .padding(.top, 6)
+                    .accessibilityLabel(Text(verbatim: url.absoluteString))
             }
         }
+    }
+
+    /// The host in lower case without "www.", or the whole address when
+    /// there is none.
+    static func siteName(_ url: URL) -> String {
+        guard let host = url.host()?.lowercased(), !host.isEmpty else { return url.absoluteString }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    static func titleIsSite(_ title: String, _ url: URL) -> Bool {
+        let bare = title.lowercased().hasPrefix("www.") ? String(title.dropFirst(4)) : title
+        return bare.caseInsensitiveCompare(siteName(url)) == .orderedSame
     }
 
     /// The sheet's corner chip: one menu for what it can do besides a save.
@@ -423,9 +435,9 @@ struct ShareSheetView: View {
             .disabled(model.phase == .saving || model.phase == .bookmarkSaving)
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(Palette.ink(effectiveScheme))
-                .frame(width: 44, height: 44)
+                .frame(width: Self.cornerButtonSide, height: Self.cornerButtonSide)
                 .modifier(GlassCircle(scheme: effectiveScheme))
                 .contentShape(Circle())
         }
@@ -433,40 +445,46 @@ struct ShareSheetView: View {
         .accessibilityLabel(Text("browser.more"))
     }
 
-    /// The device list with the share sheet's own chrome: back to Pin, the
-    /// page being sent, and Cancel. A successful send finishes the share the
-    /// way a successful pin does.
+    /// The device list in the share sheet's own chrome: the glass back
+    /// button where the menu chip sits, the page being sent as the header,
+    /// the devices as glass rows, and Cancel where the save actions are. A
+    /// successful send finishes the share the way a successful pin does.
     private func sendToDevice(_ deviceModel: SendToDeviceModel) -> some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack {
                 Button {
                     self.deviceModel = nil
                 } label: {
                     Image(systemName: "chevron.backward")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(Palette.ink(effectiveScheme))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                        .frame(width: Self.cornerButtonSide, height: Self.cornerButtonSide)
+                        .modifier(GlassCircle(scheme: effectiveScheme))
+                        .contentShape(Circle())
                 }
-                .buttonStyle(PressedButtonStyle())
+                .buttonStyle(.plain)
                 .accessibilityLabel(Text("browser.back"))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("send_tab.title")
-                        .zenFont(20, weight: .bold, design: .rounded)
-                        .foregroundStyle(Palette.ink(effectiveScheme))
-                    Text(verbatim: deviceModel.headline)
-                        .zenFont(14, design: .rounded)
-                        .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 10)
+                Spacer()
             }
-            .padding(.leading, 8)
-            .padding(.trailing, 20)
             .padding(.top, 20)
+            .padding(.horizontal, 24)
+
+            VStack(spacing: 0) {
+                Favicon(urlString: deviceModel.url.absoluteString, size: 52)
+                    .padding(.bottom, 14)
+                Text("send_tab.title")
+                    .zenFont(22, weight: .semibold, design: .rounded)
+                    .foregroundStyle(Palette.ink(effectiveScheme))
+                Text(verbatim: deviceModel.headline)
+                    .zenFont(15, weight: .medium, design: .rounded)
+                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.5))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 4)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.bottom, 22)
 
             // The list alone scrolls once the sheet is short of room, so the
             // header (back and the page being sent) and Cancel stay put.
@@ -475,21 +493,14 @@ struct ShareSheetView: View {
                 ScrollView(.vertical) {
                     SendToDeviceContent(model: deviceModel, inkScheme: effectiveScheme)
                 }
+                .scrollIndicators(.hidden)
             }
 
             Spacer(minLength: 16)
 
-            Button(action: cancel) {
-                Text("common.cancel")
-                    .zenFont(16, weight: .medium, design: .rounded)
-                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressedButtonStyle())
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
+            cancelButton
+                .padding(.horizontal, 24)
+                .padding(.bottom, Self.bottomInset)
         }
         .onAppear { deviceModel.onFinished = finish }
     }
@@ -524,16 +535,13 @@ struct ShareSheetView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
             if let action {
-                Button(action: run) {
-                    Text(action)
-                        .zenFont(17, weight: .semibold, design: .rounded)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16)
-                        .foregroundStyle(Palette.onInk(effectiveScheme))
-                        .modifier(DomedFill(shape: Capsule(), scheme: effectiveScheme, fill: Palette.ink(effectiveScheme)))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(LiquidPressButtonStyle())
+                ProminentGlassButton(
+                    title: Text(verbatim: action),
+                    isWorking: false,
+                    isEnabled: true,
+                    scheme: effectiveScheme,
+                    action: run
+                )
                 .padding(.horizontal, 24)
                 .padding(.top, 8)
             }
@@ -556,6 +564,80 @@ struct ShareSheetView: View {
 }
 
 // MARK: - Parts
+
+/// The sheet's main action, full width: a prominent Liquid Glass button in
+/// the ink colour on iOS 26, the domed ink pill before.
+private struct ProminentGlassButton: View {
+    let title: Text
+    let isWorking: Bool
+    let isEnabled: Bool
+    let scheme: ColorScheme
+    let action: () -> Void
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Button(action: action) {
+                label
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .foregroundStyle(Palette.onInk(scheme))
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .tint(Palette.ink(scheme))
+            .disabled(!isEnabled)
+        } else {
+            Button(action: action) {
+                label
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .foregroundStyle(Palette.onInk(scheme))
+                    .modifier(DomedFill(
+                        shape: Capsule(),
+                        scheme: scheme,
+                        fill: isEnabled ? Palette.ink(scheme) : Palette.ink(scheme).opacity(0.28)
+                    ))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(LiquidPressButtonStyle())
+            .disabled(!isEnabled)
+        }
+    }
+
+    @ViewBuilder
+    private var label: some View {
+        if isWorking {
+            ProgressView().tint(Palette.onInk(scheme))
+        } else {
+            title
+                .zenFont(17, weight: .semibold, design: .rounded)
+        }
+    }
+}
+
+/// Before iOS 26 the destination button is a bare title: the sheet draws
+/// the domed pill around it. On iOS 26 the button is its own glass capsule.
+private struct LegacyPillChrome: ViewModifier {
+    let scheme: ColorScheme
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else {
+            content
+                // The space icon's art sits inside its 24pt frame with a
+                // transparent margin the system chevron does not have, so an
+                // even pad reads a point heavier on the leading side. 17/18
+                // keeps the white space either side of the pill equal.
+                .padding(.leading, 17)
+                .padding(.trailing, 18)
+                .padding(.vertical, 11)
+                .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: scheme))
+                .glassRimCapsule()
+        }
+    }
+}
 
 /// Liquid Glass on iOS 26; the domed fill with its rim before.
 private struct GlassCircle: ViewModifier {

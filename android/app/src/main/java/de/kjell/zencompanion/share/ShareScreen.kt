@@ -1,6 +1,10 @@
 package de.kjell.zencompanion.share
 
 import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +32,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,6 +56,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -77,6 +84,7 @@ import de.kjell.zencompanion.ui.theme.ZenLoadingIndicator
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
+import de.kjell.zencompanion.ui.theme.NebelwaldBackground
 import de.kjell.zencompanion.ui.theme.ZenType
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
@@ -142,7 +150,6 @@ fun ShareScreen(
     sendTabProvider: SendTabProvider? = null,
 ) {
     val selectedSpace = spaces.firstOrNull { it.id == selected?.spaceId }
-    val isDark = selectedSpace?.theme?.isDarkTheme ?: isSystemInDarkTheme()
     // Saving a bookmark needs no spaces, only a link that can be bookmarked.
     // The scheme check ignores case, exactly like the share activity that let
     // an `HTTPS://…` share in.
@@ -154,6 +161,16 @@ fun ShareScreen(
     val canReturnToPin = spaces.isNotEmpty()
     val view = LocalView.current
     var sendToDeviceOpen by remember { mutableStateOf(false) }
+    // The space whose colours fill the screen: only while a tab is being
+    // pinned to a space that has a theme of its own. Everything else
+    // (bookmarks, status) sits on the app's Nebelwald fog, the tab
+    // switcher's background.
+    val backgroundTheme = selectedSpace?.theme?.takeIf {
+        !showsBookmarkForm && !bookmarkSaved &&
+            (phase == SharePhase.pick || phase == SharePhase.saving || phase == SharePhase.saved)
+    }
+    val systemDark = isSystemInDarkTheme()
+    val isDark = backgroundTheme?.isDarkTheme ?: systemDark
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
@@ -165,8 +182,18 @@ fun ShareScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        // Background = gradient of the SELECTED space, including system bars.
-        ZenSpaceGradientBackground(theme = selectedSpace?.theme, darkenDots = isDark)
+        // The fog everywhere; the selected space's gradient over it while a
+        // tab is pinned to a themed space. Both run under the system bars.
+        NebelwaldBackground(dark = systemDark)
+        var lastTheme by remember { mutableStateOf(backgroundTheme) }
+        if (backgroundTheme != null) lastTheme = backgroundTheme
+        AnimatedVisibility(
+            visible = backgroundTheme != null,
+            enter = fadeIn(tween(300)),
+            exit = fadeOut(tween(300)),
+        ) {
+            ZenSpaceGradientBackground(theme = lastTheme, darkenDots = isDark)
+        }
 
         ZenTheme(darkTheme = isDark) {
             val colors = LocalZenColors.current
@@ -356,14 +383,11 @@ private fun StatusView(
         if (actionLabel != null) {
             Button(
                 onClick = onAction,
-                shapes = ButtonDefaults.shapes(shape = CircleShape),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.ink,
-                    contentColor = colors.paper,
-                ),
-                contentPadding = PaddingValues(vertical = 16.dp),
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = ButtonDefaults.MediumContentPadding,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = ButtonDefaults.MediumContainerHeight)
                     .padding(horizontal = 24.dp)
                     .padding(top = 8.dp),
             ) {
@@ -377,7 +401,6 @@ private fun StatusView(
             TextButton(
                 onClick = onSecondary,
                 shapes = ButtonDefaults.shapes(),
-                colors = ButtonDefaults.textButtonColors(contentColor = colors.ink50),
             ) {
                 Text(
                     text = secondaryLabel,
@@ -423,7 +446,7 @@ private fun Picker(
             horizontalArrangement = Arrangement.End,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .height(64.dp)
                 .padding(start = 20.dp, end = 20.dp, top = 16.dp),
         ) {
             if (bookmarkAvailable || (sendAvailable && url != null)) {
@@ -455,17 +478,8 @@ private fun Picker(
             modifier = Modifier.padding(horizontal = 28.dp),
         )
 
-        url?.let { urlText ->
-            Text(
-                text = urlText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.ink45,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 32.dp).padding(top = 6.dp),
-            )
-        }
+        // A page without a title already shows its site as the title.
+        url?.takeUnless { titleIsSite(headlineTitle(pageTitle, it), it) }?.let { SiteLine(it) }
 
         // Destination picker capsule backed by a dropdown menu (port of the
         // iOS PinDestinationMenuButton): spaces on top, divider, then a
@@ -478,6 +492,16 @@ private fun Picker(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.padding(horizontal = 24.dp),
         ) {
+            if (allowsNormalTabs) {
+                SaveKindMenuButton(
+                    selected = saveKind,
+                    onSelect = onSelectSaveKind,
+                    modifier = Modifier.padding(top = 28.dp),
+                    enabled = !saving,
+                    medium = true,
+                )
+            }
+
             PinDestinationPicker(
                 spaces = spaces,
                 selected = selected,
@@ -498,39 +522,28 @@ private fun Picker(
                 // now could only contradict what is being written.
                 enabled = !saving,
             )
-
-            if (allowsNormalTabs) {
-                SaveKindMenuButton(
-                    selected = saveKind,
-                    onSelect = onSelectSaveKind,
-                    modifier = Modifier.padding(top = 28.dp),
-                    enabled = !saving,
-                )
-            }
         }
 
         Spacer(Modifier.weight(1f))
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = ShareBottomInset),
         ) {
             // Save: native button with the app's capsule look (disabled at 28% ink).
             Button(
                 onClick = onSave,
                 enabled = canSave && !saving,
-                shapes = ButtonDefaults.shapes(shape = Capsule),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.ink,
-                    contentColor = colors.paper,
-                    disabledContainerColor = colors.ink28,
-                    disabledContentColor = colors.paper,
-                ),
-                contentPadding = PaddingValues(vertical = 16.dp),
-                modifier = Modifier.fillMaxWidth(),
+                // Material's own medium filled button: its shape, colours
+                // and height.
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = ButtonDefaults.MediumContentPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = ButtonDefaults.MediumContainerHeight),
             ) {
                 if (saving) {
-                    ZenLoadingIndicator(color = colors.paper, modifier = Modifier.size(22.dp))
+                    ZenLoadingIndicator(color = LocalContentColor.current, modifier = Modifier.size(ButtonDefaults.MediumIconSize))
                 } else {
                     Text(
                         text = stringResource(
@@ -544,7 +557,6 @@ private fun Picker(
             TextButton(
                 onClick = onCancel,
                 shapes = ButtonDefaults.shapes(),
-                colors = ButtonDefaults.textButtonColors(contentColor = colors.ink50),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -555,6 +567,51 @@ private fun Picker(
         }
     }
 }
+
+/**
+ * Room under Cancel. The screen already ends above the navigation bar, so a
+ * small gap keeps the actions low, where the thumb is.
+ */
+private val ShareBottomInset = 6.dp
+
+/**
+ * The site, not the address: one quiet line under the title, however long
+ * the path behind it is. Port of iOS `ShareSheetView.siteName`.
+ */
+@Composable
+private fun SiteLine(url: String) {
+    Text(
+        text = siteName(url),
+        style = ZenType.rounded(15, FontWeight.Medium),
+        color = LocalZenColors.current.ink50,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.MiddleEllipsis,
+        modifier = Modifier
+            .padding(horizontal = 32.dp)
+            .padding(top = 6.dp)
+            .semantics { contentDescription = url },
+    )
+}
+
+/**
+ * The host in lower case without "www.", or the whole address when there is
+ * none. A Unicode domain (`bücher.de`), which `URI.host` leaves out, is read
+ * from the authority as written, without user info or port.
+ */
+internal fun siteName(url: String): String {
+    val uri = runCatching { java.net.URI(url.trim()) }.getOrNull()
+    val host = uri?.host?.takeIf { it.isNotEmpty() }
+        ?: uri?.rawAuthority
+            ?.substringAfterLast('@')
+            ?.let { if (it.startsWith("[")) it else it.substringBeforeLast(':') }
+            ?.takeIf { it.isNotEmpty() }
+    if (host == null) return url
+    return host.lowercase().removePrefix("www.")
+}
+
+internal fun titleIsSite(title: String, url: String): Boolean =
+    title.removePrefix("www.").equals(siteName(url), ignoreCase = true)
 
 /** Port of `headlineTitle`: real page title, otherwise the host. */
 internal fun headlineTitle(pageTitle: String, url: String?): String =
@@ -590,16 +647,14 @@ private fun ShareActionsButton(
         FilledTonalIconButton(
             onClick = { open = true },
             enabled = enabled,
-            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                containerColor = colors.lift,
-                contentColor = colors.ink,
-            ),
-            modifier = Modifier.size(40.dp),
+            // Material's tonal icon button at the tab switcher's toolbar
+            // size: its Settings button in the same corner, 48dp.
+            shapes = IconButtonDefaults.shapes(),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 imageVector = Icons.Outlined.MoreHoriz,
                 contentDescription = stringResource(R.string.browser_more),
-                modifier = Modifier.size(20.dp),
             )
         }
         ZenMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -728,7 +783,7 @@ private fun BookmarkPicker(
             horizontalArrangement = Arrangement.End,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .height(64.dp)
                 .padding(start = 20.dp, end = 20.dp, top = 16.dp),
         ) {
             if (canReturnToPin || sendAvailable) {
@@ -765,17 +820,7 @@ private fun BookmarkPicker(
                 enabled = !saving,
             )
 
-            url?.let { urlText ->
-                Text(
-                    text = urlText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.ink45,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 32.dp).padding(top = 6.dp),
-                )
-            }
+            url?.let { SiteLine(it) }
 
             if (sources.size > 1 && chosen != null) {
                 BookmarkSourceSwitcher(
@@ -803,10 +848,10 @@ private fun BookmarkPicker(
         }
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .padding(horizontal = 24.dp)
-                .padding(top = 12.dp, bottom = 28.dp),
+                .padding(top = 12.dp, bottom = ShareBottomInset),
         ) {
             // Right above Save, so a failed save shows however far the
             // folders are scrolled.
@@ -823,18 +868,16 @@ private fun BookmarkPicker(
             Button(
                 onClick = onSave,
                 enabled = canSave && !saving,
-                shapes = ButtonDefaults.shapes(shape = Capsule),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.ink,
-                    contentColor = colors.paper,
-                    disabledContainerColor = colors.ink28,
-                    disabledContentColor = colors.paper,
-                ),
-                contentPadding = PaddingValues(vertical = 16.dp),
-                modifier = Modifier.fillMaxWidth(),
+                // Material's own medium filled button: its shape, colours
+                // and height.
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = ButtonDefaults.MediumContentPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = ButtonDefaults.MediumContainerHeight),
             ) {
                 if (saving) {
-                    ZenLoadingIndicator(color = colors.paper, modifier = Modifier.size(22.dp))
+                    ZenLoadingIndicator(color = LocalContentColor.current, modifier = Modifier.size(ButtonDefaults.MediumIconSize))
                 } else {
                     Text(
                         text = stringResource(R.string.bookmark_save_button),
@@ -846,7 +889,6 @@ private fun BookmarkPicker(
             TextButton(
                 onClick = onCancel,
                 shapes = ButtonDefaults.shapes(),
-                colors = ButtonDefaults.textButtonColors(contentColor = colors.ink50),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(

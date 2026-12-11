@@ -18,10 +18,31 @@ struct HomeView: View {
     @Environment(\.colorScheme) private var scheme
     /// The first-run onboarding: up from the first frame on a fresh install,
     /// so the home screen never flashes before it.
-    @State private var showsOnboarding = OnboardingStore().shouldPresent
+    @State private var showsOnboarding: Bool
     /// The onboarding was opened again from Settings › About: the same screens
     /// as the first launch, and finishing must not touch the stored flags.
     @State private var isReplayingOnboarding = false
+    /// The saved settings the onboarding started from; it writes back only
+    /// what the reader changed.
+    @State private var onboardingStart: OnboardingChoices
+
+    init() {
+        let shows = OnboardingStore().shouldPresent
+        if shows { OnboardingStore.noteShownAtLaunch() }
+        _showsOnboarding = State(initialValue: shows)
+        _onboardingStart = State(initialValue: Self.savedOnboardingChoices())
+    }
+
+    /// The choices as saved now. The blocker is started first, so its
+    /// switches are read from disk and not its defaults.
+    private static func savedOnboardingChoices() -> OnboardingChoices {
+        ContentBlocker.shared.start()
+        return OnboardingChoices.current(
+            searchEngine: AppServices.searchEngine,
+            preferences: AppServices.preferences,
+            blocker: ContentBlocker.shared
+        )
+    }
 
     var body: some View {
         ZStack {
@@ -30,12 +51,18 @@ struct HomeView: View {
                 .allowsHitTesting(!showsOnboarding)
                 .accessibilityHidden(showsOnboarding)
             if showsOnboarding {
-                // PROTOTYPE: the new onboarding replaces the old one on this branch.
-                OnboardingV2View(
+                OnboardingView(
+                    choices: onboardingStart,
                     isSignedIn: model.account != nil,
                     onSignIn: { model.presentSignIn() },
                     onSignInHelp: { model.presentSignInHelp() }
-                ) {
+                ) { choices in
+                    choices.save(
+                        over: onboardingStart,
+                        searchEngine: AppServices.searchEngine,
+                        preferences: AppServices.preferences,
+                        blocker: ContentBlocker.shared
+                    )
                     if !isReplayingOnboarding {
                         OnboardingStore().markCompleted()
                     }
@@ -58,6 +85,7 @@ struct HomeView: View {
             onPresentSignInHelp: { model.presentSignInHelp() },
             onDemoTap: { model.registerDemoTap() },
             onReplayOnboarding: {
+                onboardingStart = Self.savedOnboardingChoices()
                 isReplayingOnboarding = true
                 withAnimation(.easeIn(duration: 0.25)) { showsOnboarding = true }
             }

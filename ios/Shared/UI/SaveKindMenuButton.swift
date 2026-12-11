@@ -56,13 +56,20 @@ struct SaveKindMenuButton: UIViewRepresentable {
         }
     }
 
-    /// Both styles are a 44pt touch target, as the SwiftUI label was.
+    /// The drawn styles are a 44pt touch target, as the SwiftUI label was.
+    /// Glass is the system's large button made round: as wide as it is
+    /// high, whatever the glyph.
     func sizeThatFits(
         _ proposal: ProposedViewSize,
         uiView: SaveKindMenuControl,
         context: Context
     ) -> CGSize? {
-        CGSize(width: 44, height: 44)
+        if style == .glass, #available(iOS 26.0, *) {
+            let natural = uiView.intrinsicContentSize
+            let side = max(natural.width, natural.height, 44)
+            return CGSize(width: side, height: side)
+        }
+        return CGSize(width: 44, height: 44)
     }
 
     private func apply(to button: UIButton) {
@@ -83,24 +90,29 @@ struct SaveKindMenuButton: UIViewRepresentable {
     }
 
     private func configuration(inked: UIColor) -> UIButton.Configuration {
-        let image = UIImage(
+        if #available(iOS 26.0, *), style == .glass {
+            // The system's large glass button, its glyph at the size the
+            // large button gives it.
+            var config = UIButton.Configuration.glass()
+            config.buttonSize = .large
+            config.cornerStyle = .capsule
+            config.image = UIImage(
+                systemName: kind == .pinned ? "pin.fill" : "rectangle.stack",
+                withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .large)
+                    .applying(UIImage.SymbolConfiguration(weight: .semibold))
+            )?.withTintColor(inked, renderingMode: .alwaysOriginal)
+            config.baseForegroundColor = inked
+            return config
+        }
+        var config = UIButton.Configuration.plain()
+        config.contentInsets = .zero
+        config.image = UIImage(
             systemName: kind == .pinned ? "pin.fill" : "rectangle.stack",
             withConfiguration: UIImage.SymbolConfiguration(
                 pointSize: style == .compact ? 14 : 15,
                 weight: .semibold
             )
         )
-        if #available(iOS 26.0, *), style == .glass {
-            var config = UIButton.Configuration.glass()
-            config.contentInsets = .zero
-            config.cornerStyle = .capsule
-            config.image = image?.withTintColor(inked, renderingMode: .alwaysOriginal)
-            config.baseForegroundColor = inked
-            return config
-        }
-        var config = UIButton.Configuration.plain()
-        config.contentInsets = .zero
-        config.image = image
         config.baseForegroundColor = inked
         // The lift tile the whole app uses: a faint fill with one hairline rim.
         config.background.backgroundColor = UIColor(Palette.lift(scheme))

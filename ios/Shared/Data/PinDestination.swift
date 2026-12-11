@@ -298,10 +298,11 @@ struct PinDestinationMenuButton: UIViewRepresentable {
     private func updateButton(_ button: UIButton, context: Context) {
         var config: UIButton.Configuration
         if #available(iOS 26.0, *), glass {
+            // The system's own large glass button: its height, padding and
+            // capsule, not a hand-made pill.
             config = .glass()
-            // The space icon's art sits inside its frame with a transparent
-            // margin the chevron does not have: 17/18 keeps both sides even.
-            config.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 17, bottom: 11, trailing: 18)
+            config.buttonSize = .large
+            config.cornerStyle = .capsule
         } else {
             config = .plain()
             config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)

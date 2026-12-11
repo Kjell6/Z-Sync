@@ -382,6 +382,36 @@ class OpenPagesTests {
     }
 
     @Test
+    fun pagesCloseAfterTwelveHoursWhenThatIsChosen() {
+        val pages = store()
+        pages.open(a)
+        pages.endSession { exit }
+
+        clock += KeptPageLifetime.TWELVE_HOURS.millis!! - 1
+        pages.closeExpired(KeptPageLifetime.TWELVE_HOURS)
+        assertEquals(1, pages.pages.value.size)
+
+        clock += 1
+        pages.closeExpired(KeptPageLifetime.TWELVE_HOURS)
+        assertTrue(pages.pages.value.isEmpty())
+        assertTrue(store().pages.value.isEmpty())
+    }
+
+    @Test
+    fun theLifetimesAreInTheMenuOrder() {
+        assertEquals(
+            listOf(
+                KeptPageLifetime.TWELVE_HOURS,
+                KeptPageLifetime.DAY,
+                KeptPageLifetime.WEEK,
+                KeptPageLifetime.MONTH,
+                KeptPageLifetime.NEVER,
+            ),
+            KeptPageLifetime.entries,
+        )
+    }
+
+    @Test
     fun thePageOnScreenNeverExpires() {
         val pages = store()
         val page = pages.open(a)
@@ -409,6 +439,8 @@ class OpenPagesTests {
     fun pagesCloseAfterAMonthUnlessToldOtherwise() {
         assertEquals(KeptPageLifetime.MONTH, KeptPageLifetime.fromStorage(null))
         assertEquals(KeptPageLifetime.MONTH, KeptPageLifetime.fromStorage("nonsense"))
+        assertEquals(KeptPageLifetime.TWELVE_HOURS, KeptPageLifetime.fromStorage("twelve_hours"))
+        assertEquals(KeptPageLifetime.DAY, KeptPageLifetime.fromStorage("day"))
         assertEquals(KeptPageLifetime.NEVER, KeptPageLifetime.fromStorage("never"))
     }
 

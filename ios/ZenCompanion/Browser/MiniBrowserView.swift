@@ -826,6 +826,9 @@ struct MiniBrowserView: View {
             .tint(Palette.ink(scheme))
             .onAppear {
                 safeBottom = Self.windowSafeBottom()
+                // Opened straight into the tab switcher: what ran out of time
+                // goes before the list shows it.
+                if showOverview { pages.closeExpired() }
                 // Tabs that arrived before this page was on screen join the
                 // open pages now, rather than waiting for a later arrival.
                 inbox.consume(into: pages)
@@ -1200,6 +1203,10 @@ private extension MiniBrowserView {
     private func beginPagePull(keepsMenu: Bool = false) {
         guard let page = pages.active, !committingPull else { return }
         transitionEpoch += 1
+        // A page can pass its lifetime while the browser stays on screen: the
+        // list about to come up must not hold one that has. Before the deck's
+        // order and size are read below.
+        pages.closeExpired()
         // A flight cut short must not hold back the search of later new pages.
         holdsNewPageSearch = false
         aheadReveal = activeDeckIndex < pages.pages.count - 1 ? 0 : 1
@@ -1394,6 +1401,8 @@ private extension MiniBrowserView {
     }
 
     private func fadeOverviewIn() {
+        // Same as the finger's way in: what ran out of time goes first.
+        pages.closeExpired()
         // A fade-out still running must not hide the deck coming back.
         transitionEpoch += 1
         overviewHoldsCards = false

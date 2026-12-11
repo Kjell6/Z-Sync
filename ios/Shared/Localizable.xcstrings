@@ -4052,12 +4052,22 @@
         }
       }
     },
-    "settings.kept_lifetime.day": {
+    "settings.kept_lifetime.twelve_hours": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "After a day"
+            "value": "After 12 hours"
+          }
+        }
+      }
+    },
+    "settings.kept_lifetime.twenty_four_hours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After 24 hours"
           }
         }
       }

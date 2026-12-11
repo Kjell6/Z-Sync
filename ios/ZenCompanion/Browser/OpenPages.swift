@@ -76,6 +76,7 @@ final class OpenPage: Identifiable {
 enum KeptPageLifetime: String, CaseIterable, Identifiable {
     case twelveHours = "twelve_hours"
     case day
+    case threeDays = "three_days"
     case week
     case month
     case never
@@ -86,6 +87,7 @@ enum KeptPageLifetime: String, CaseIterable, Identifiable {
         switch self {
         case .twelveHours: return String(localized: "settings.kept_lifetime.twelve_hours")
         case .day: return String(localized: "settings.kept_lifetime.twenty_four_hours")
+        case .threeDays: return String(localized: "settings.kept_lifetime.three_days")
         case .week: return String(localized: "settings.kept_lifetime.week")
         case .month: return String(localized: "settings.kept_lifetime.month")
         case .never: return String(localized: "settings.kept_lifetime.never")
@@ -96,6 +98,7 @@ enum KeptPageLifetime: String, CaseIterable, Identifiable {
         switch self {
         case .twelveHours: return 43_200
         case .day: return 86_400
+        case .threeDays: return 3 * 86_400
         case .week: return 7 * 86_400
         case .month: return 30 * 86_400
         case .never: return nil

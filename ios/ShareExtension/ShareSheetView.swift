@@ -257,51 +257,61 @@ struct ShareSheetView: View {
         }
     }
 
-    /// Bookmark mode: the Pin screen's page header, then where the bookmark
-    /// goes, as a list on the sheet itself. Pin and Bookmark switch in the
-    /// corner menu; the last one used is where the next share opens.
+    /// Bookmark mode: the Pin screen's page header, then the sources and the
+    /// folders as the browser's bookmark sheet shows them. The whole page
+    /// scrolls; the corner menu stays on top and Save and Cancel stay at the
+    /// bottom. Pin and Bookmark switch in the corner menu; the last one used
+    /// is where the next share opens.
     private var bookmarkPicker: some View {
-        VStack(spacing: 0) {
-            // Clear of the corner menu, which shares this band.
-            Color.clear.frame(height: 56)
+        ScrollView(.vertical) {
+            VStack(spacing: 0) {
+                pageHeader
 
-            pageHeader
+                if model.bookmarkSources.count > 1 {
+                    BookmarkSourceSwitcher(
+                        sources: model.bookmarkSources,
+                        selected: bookmarkDestination.source,
+                        scheme: effectiveScheme,
+                        centered: true,
+                        onSelect: { model.selectBookmarkDestination(BookmarkDestination(source: $0)) }
+                    )
+                    .padding(.horizontal, 24)
+                    .padding(.top, 24)
+                }
 
-            if model.bookmarkSources.count > 1 {
-                ShareBookmarkSourceChips(
-                    sources: model.bookmarkSources,
-                    selected: bookmarkDestination.source,
-                    scheme: effectiveScheme,
-                    onSelect: { source in
-                        guard source != bookmarkDestination.source else { return }
-                        model.selectBookmarkDestination(BookmarkDestination(source: source))
-                    }
-                )
-                .padding(.top, 22)
-            }
-
-            ScrollView {
-                ShareBookmarkPlaces(
+                BookmarkFolderPicker(
                     destination: bookmarkDestination,
                     trees: model.bookmarkTrees,
                     scheme: effectiveScheme,
                     onSelect: { model.selectBookmarkDestination($0) }
                 )
                 .padding(.horizontal, 24)
+                .padding(.top, model.bookmarkSources.count > 1 ? 16 : 26)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .padding(.top, model.bookmarkSources.count > 1 ? 14 : 24)
-
-            if let error = model.error {
-                Text(error)
-                    .zenFont(13, design: .rounded)
-                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.7))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 28)
-                    .padding(.top, 8)
+            .padding(.bottom, 20)
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .edgeBar(.top) {
+            HStack {
+                Spacer()
+                moreActions
             }
-
+            .padding(.top, 20)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+        }
+        .edgeBar(.bottom) {
             VStack(spacing: 14) {
+                // Right above Save, so a failed save shows however far the
+                // folders are scrolled.
+                if let error = model.error {
+                    Text(error)
+                        .zenFont(13, design: .rounded)
+                        .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.7))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 4)
+                }
                 Button {
                     Task { await model.saveBookmark() }
                 } label: {
@@ -337,11 +347,7 @@ struct ShareSheetView: View {
             .padding(.bottom, 28)
         }
         .disabled(model.phase == .bookmarkSaving)
-        .overlay(alignment: .topTrailing) {
-            moreActions
-                .padding(.top, 20)
-                .padding(.trailing, 24)
-        }
+        .tint(Palette.accent(effectiveScheme))
     }
 
     private var bookmarkDestination: BookmarkDestination {
@@ -417,11 +423,10 @@ struct ShareSheetView: View {
             .disabled(model.phase == .saving || model.phase == .bookmarkSaving)
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Palette.ink(effectiveScheme))
-                .frame(width: 40, height: 40)
-                .modifier(DomedFill(shape: Circle(), scheme: effectiveScheme))
-                .glassRimCapsule()
+                .frame(width: 44, height: 44)
+                .modifier(GlassCircle(scheme: effectiveScheme))
                 .contentShape(Circle())
         }
         .disabled(model.phase == .saving || model.phase == .bookmarkSaving)
@@ -550,121 +555,32 @@ struct ShareSheetView: View {
     }
 }
 
-// MARK: - Bookmark mode parts
+// MARK: - Parts
 
-/// Z-Sync or Zen, as two chips under the page: the chosen one filled with
-/// the accent.
-private struct ShareBookmarkSourceChips: View {
-    let sources: [BookmarksSource]
-    let selected: BookmarksSource
+/// Liquid Glass on iOS 26; the domed fill with its rim before.
+private struct GlassCircle: ViewModifier {
     let scheme: ColorScheme
-    let onSelect: (BookmarksSource) -> Void
 
-    var body: some View {
-        HStack(spacing: 8) {
-            ForEach(sources, id: \.self) { source in
-                let on = source == selected
-                Button {
-                    onSelect(source)
-                    UISelectionFeedbackGenerator().selectionChanged()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: BookmarkSourceIcon.symbol(source))
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(BookmarkDestinationNames.shortTitle(source))
-                            .zenFont(15, weight: on ? .semibold : .medium, design: .rounded)
-                    }
-                    .foregroundStyle(on ? Palette.onAccent(scheme) : Palette.ink(scheme))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: scheme, fill: on ? Palette.accent(scheme) : nil))
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(PressedButtonStyle())
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            content
+                .modifier(DomedFill(shape: Circle(), scheme: scheme))
+                .glassRimCapsule()
         }
     }
 }
 
-/// Every place of the chosen source, on one glass card: the source's root,
-/// then its folders indented by depth. The chosen one carries a checkmark.
-private struct ShareBookmarkPlaces: View {
-    let destination: BookmarkDestination
-    let trees: [BookmarksSource: [BookmarkNode]]
-    let scheme: ColorScheme
-    let onSelect: (BookmarkDestination) -> Void
-
-    var body: some View {
-        let source = destination.source
-        let folders = BookmarkDestinationNames.folders(in: trees[source] ?? [], source: source)
-        VStack(spacing: 0) {
-            row(
-                title: String(localized: "bookmarks.title"),
-                symbol: BookmarkSourceIcon.symbol(source),
-                depth: 0,
-                selected: destination.folderId == nil,
-                isFirst: true
-            ) {
-                onSelect(BookmarkDestination(source: source))
-            }
-            ForEach(folders, id: \.id) { folder in
-                row(
-                    title: folder.name,
-                    symbol: "folder",
-                    depth: folder.depth + 1,
-                    selected: destination.folderId == folder.id,
-                    isFirst: false
-                ) {
-                    onSelect(BookmarkDestination(source: source, folderId: folder.id))
-                }
-            }
+private extension View {
+    /// A bar the scroll content passes under: the system's soft scroll edge
+    /// on iOS 26, a plain inset before.
+    @ViewBuilder
+    func edgeBar<Bar: View>(_ edge: VerticalEdge, @ViewBuilder content: () -> Bar) -> some View {
+        if #available(iOS 26.0, *) {
+            safeAreaBar(edge: edge) { content() }
+        } else {
+            safeAreaInset(edge: edge) { content() }
         }
-        .modifier(DomedFill(shape: RoundedRectangle(cornerRadius: 22, style: .continuous), scheme: scheme))
-    }
-
-    private func row(
-        title: String,
-        symbol: String,
-        depth: Int,
-        selected: Bool,
-        isFirst: Bool,
-        select: @escaping () -> Void
-    ) -> some View {
-        Button {
-            select()
-            UISelectionFeedbackGenerator().selectionChanged()
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.75))
-                    .frame(width: 22)
-                Text(title)
-                    .zenFont(16, weight: .medium, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme))
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Palette.ink(scheme))
-                }
-            }
-            .padding(.leading, 16 + CGFloat(depth) * 18)
-            .padding(.trailing, 18)
-            .frame(minHeight: 46)
-            .overlay(alignment: .top) {
-                if !isFirst {
-                    Rectangle()
-                        .fill(Palette.ink(scheme).opacity(0.1))
-                        .frame(height: 0.5)
-                        .padding(.leading, 16)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressedButtonStyle())
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// Where a bookmark goes, as one small native sheet: a navigation bar with
-/// the system's close and confirm buttons (Liquid Glass on iOS 26), then a
-/// grouped list with the page's favicon and title, the source as a segmented
-/// picker when both are on, and every place of that source, folders stepped
-/// in by depth. No nested menus: each place is one tap.
+/// Where a bookmark goes: a native sheet with the system's close and confirm
+/// buttons, then, drawn like the drawer's bookmarks page, the page as a card,
+/// the sources as Liquid Glass buttons (`BookmarkSourceSwitcher`) and the
+/// source's folders (`BookmarkFolderPicker`).
 ///
-/// Used by the browser's Save tile and by the Share Extension.
+/// Used by the browser's Save tile. The Share Extension shows the same
+/// switcher and folder picker under its own page header.
 /// Android port: `BookmarkSaveSheet` in `ui/components/BookmarkSaveSheet.kt`.
 struct BookmarkSaveSheet: View {
     @Binding var title: String
@@ -23,51 +23,58 @@ struct BookmarkSaveSheet: View {
 
     @Environment(\.colorScheme) private var scheme
 
+    private static let sideMargin: CGFloat = 22
+    private static let rowPadding: CGFloat = 14
+
     private var canSave: Bool {
         !isSaving && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    titleRow
-                } footer: {
-                    if let error { Text(error) }
-                }
-
-                Section {
-                    places
-                } header: {
-                    // The source sits right above its places, as the list's
-                    // own header, instead of a section of its own.
-                    if sources.count > 1 {
-                        sourcePicker
-                            .textCase(nil)
-                            // Flush with the cards, not the header's text inset.
-                            .padding(.horizontal, -16)
-                            .padding(.bottom, 8)
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    pageCard
+                    if let error {
+                        Text(error)
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, Self.sideMargin + Self.rowPadding)
+                            .padding(.top, 10)
                     }
+                    if sources.count > 1 {
+                        BookmarkSourceSwitcher(
+                            sources: sources,
+                            selected: destination.source,
+                            scheme: scheme,
+                            onSelect: { destination = BookmarkDestination(source: $0) }
+                        )
+                        .padding(.horizontal, Self.sideMargin)
+                        .padding(.top, 22)
+                    }
+                    BookmarkFolderPicker(
+                        destination: destination,
+                        trees: trees,
+                        scheme: scheme,
+                        onSelect: { destination = $0 }
+                    )
+                    .padding(.horizontal, Self.sideMargin)
+                    .padding(.top, sources.count > 1 ? 14 : 22)
                 }
+                .padding(.top, 8)
+                .padding(.bottom, 28)
             }
-            .listStyle(.insetGrouped)
-            // The settings sheet's ground, not the system's grey.
-            .scrollContentBackground(.hidden)
-            .background(Palette.groupedBackground(scheme).ignoresSafeArea())
-            // Tighter than a settings page: three short groups in half a screen.
-            .listSectionSpacing(.custom(16))
-            .contentMargins(.top, 4, for: .scrollContent)
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+            .background(Palette.background(scheme).ignoresSafeArea())
             .navigationTitle(Text("bookmark.sheet_title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .disabled(isSaving)
         }
-        // The share extension has no app accent: without this the checkmark,
-        // the cursor and the segmented control fall back to system blue.
+        // Without this the checkmark and the cursor fall back to system blue.
         .tint(Palette.accent(scheme))
     }
-
-    // MARK: - Parts
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
@@ -82,10 +89,9 @@ struct BookmarkSaveSheet: View {
             if isSaving {
                 ProgressView()
             } else if #available(iOS 26.0, *) {
-                // The primary action takes the fallback fill; the rest of the
-                // sheet keeps the system's look. The glyph takes the on-accent
-                // colour itself: the system draws a white check on the tint,
-                // which would vanish on the near-white fill of Dark Mode.
+                // The glyph takes the on-accent colour itself: the system
+                // draws a white check on the tint, which would vanish on the
+                // near-white fill of Dark Mode.
                 Button(role: .confirm, action: onSave) {
                     Image(systemName: "checkmark")
                         .foregroundStyle(Palette.onAccent(scheme))
@@ -102,25 +108,34 @@ struct BookmarkSaveSheet: View {
         }
     }
 
-    private var titleRow: some View {
-        HStack(spacing: 12) {
-            Favicon(urlString: pageURL, size: 28)
-                .frame(width: 30, height: 30)
-            VStack(alignment: .leading, spacing: -1) {
+    private var pageCard: some View {
+        HStack(spacing: 14) {
+            Favicon(urlString: pageURL, size: 30)
+                .frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 2) {
                 TextField(String(localized: "bookmarks.rename_placeholder"), text: $title, axis: .vertical)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Palette.ink(scheme))
                     .lineLimit(1...3)
                     .disabled(!titleEditable)
                     .submitLabel(.done)
-                // The link, small under the title: which page this is.
                 if !shownURL.isEmpty {
                     Text(shownURL)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(Palette.ink(scheme).opacity(0.5))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
             }
         }
+        .padding(.horizontal, Self.rowPadding)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            BookmarkFolderPicker.cardFill(scheme),
+            in: RoundedRectangle(cornerRadius: BookmarkFolderPicker.cardRadius, style: .continuous)
+        )
+        .padding(.horizontal, Self.sideMargin)
     }
 
     /// The page's address without its scheme, as a browser's bar shows it.
@@ -132,79 +147,313 @@ struct BookmarkSaveSheet: View {
         if text.hasSuffix("/") { text.removeLast() }
         return text
     }
+}
 
-    private var sourcePicker: some View {
-        Picker(selection: Binding(
-            get: { destination.source },
-            set: { source in
-                guard source != destination.source else { return }
-                destination = BookmarkDestination(source: source)
-            }
-        )) {
-            ForEach(sources, id: \.self) { source in
-                Text(BookmarkDestinationNames.shortTitle(source)).tag(source)
-            }
-        } label: {
-            EmptyView()
-        }
-        .pickerStyle(.segmented)
-    }
+/// The bookmark sources as round Liquid Glass buttons: the chosen one grows
+/// sideways into a capsule that also names its source, tinted with the
+/// accent. Leading in the browser's sheet, centred in the Share Extension.
+struct BookmarkSourceSwitcher: View {
+    let sources: [BookmarksSource]
+    let selected: BookmarksSource
+    let scheme: ColorScheme
+    var centered = false
+    let onSelect: (BookmarksSource) -> Void
 
-    @ViewBuilder
-    private var places: some View {
-        let source = destination.source
-        let folders = BookmarkDestinationNames.folders(in: trees[source] ?? [], source: source)
-        placeRow(
-            title: String(localized: "bookmarks.title"),
-            symbol: BookmarkSourceIcon.symbol(source),
-            depth: 0,
-            selected: destination.folderId == nil
-        ) {
-            destination = BookmarkDestination(source: source)
-        }
-        ForEach(folders, id: \.id) { folder in
-            placeRow(
-                title: folder.name,
-                symbol: "folder",
-                depth: folder.depth + 1,
-                selected: destination.folderId == folder.id
-            ) {
-                destination = BookmarkDestination(source: source, folderId: folder.id)
+    @Namespace private var glassSpace
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 10) { row { glassButton($0) } }
+        } else {
+            row { source in
+                Button { choose(source) } label: {
+                    label(source)
+                        .background(
+                            source == selected ? AnyShapeStyle(Palette.accent(scheme)) : AnyShapeStyle(.ultraThinMaterial),
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(BookmarkDestinationNames.sourceTitle(source)))
+                .accessibilityAddTraits(source == selected ? .isSelected : [])
             }
         }
     }
 
-    private func placeRow(
-        title: String,
-        symbol: String,
-        depth: Int,
-        selected: Bool,
-        select: @escaping () -> Void
-    ) -> some View {
-        Button {
-            select()
-            UISelectionFeedbackGenerator().selectionChanged()
-        } label: {
-            HStack {
-                Label {
-                    Text(title)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
-                } icon: {
-                    Image(systemName: symbol)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.leading, CGFloat(depth) * 18)
-                Spacer(minLength: 8)
-                if selected {
-                    Image(systemName: "checkmark")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.tint)
+    private func row<B: View>(@ViewBuilder _ button: @escaping (BookmarksSource) -> B) -> some View {
+        HStack(spacing: 10) {
+            if centered { Spacer(minLength: 0) }
+            ForEach(sources, id: \.self) { button($0) }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func glassButton(_ source: BookmarksSource) -> some View {
+        let on = source == selected
+        return Button { choose(source) } label: {
+            label(source)
+                .glassEffect(
+                    on ? .regular.tint(Palette.accent(scheme)).interactive() : .regular.interactive(),
+                    in: .capsule
+                )
+                .glassEffectID(source, in: glassSpace)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(BookmarkDestinationNames.sourceTitle(source)))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func label(_ source: BookmarksSource) -> some View {
+        let on = source == selected
+        return HStack(spacing: 8) {
+            BookmarkSourceIcon(source: source, size: 18)
+            if on {
+                Text(BookmarkDestinationNames.shortTitle(source))
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.6, anchor: .leading)),
+                        removal: .opacity
+                    ))
+            }
+        }
+        .foregroundStyle(on ? Palette.onAccent(scheme) : Palette.ink(scheme))
+        .padding(.horizontal, on ? 18 : 0)
+        .frame(minWidth: 48, minHeight: 48)
+        .contentShape(Capsule())
+    }
+
+    private func choose(_ source: BookmarksSource) {
+        guard source != selected else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+        withAnimation(.bouncy(duration: 0.4, extraBounce: 0.08)) { onSelect(source) }
+    }
+}
+
+/// A source's folders as the drawer's bookmarks page draws them: one card
+/// whose first row is the source's top level, open folders as nested cards
+/// inside it (`BookmarksPageView.folderCard`).
+///
+/// Opening and choosing are separate: a tap on a folder opens or closes it,
+/// the round mark on the right chooses it. The folders above the chosen one
+/// start open; a closed one that holds the choice tints its icon.
+struct BookmarkFolderPicker: View {
+    let destination: BookmarkDestination
+    let trees: [BookmarksSource: [BookmarkNode]]
+    let scheme: ColorScheme
+    let onSelect: (BookmarkDestination) -> Void
+
+    @State private var expanded: Set<String> = []
+
+    static let cardRadius: CGFloat = 20
+    static func cardFill(_ scheme: ColorScheme) -> Color {
+        Palette.ink(scheme).opacity(scheme == .dark ? 0.07 : 0.045)
+    }
+
+    private static let rowHeight: CGFloat = 50
+    private static let rowPadding: CGFloat = 14
+    private static let levelIndent: CGFloat = 14
+    private static let cardBottom: CGFloat = 6
+    private static let cardTrailingStep: CGFloat = 8
+    private static let rootID = "\u{0}root"
+
+    private var folderTree: [FolderTreeNode] {
+        FolderTreeNode.tree(in: trees[destination.source] ?? [], source: destination.source)
+    }
+
+    private var ancestorIDs: Set<String> {
+        Self.ancestors(of: destination.folderId, in: folderTree)
+    }
+
+    private static func ancestors(of folderId: String?, in tree: [FolderTreeNode]) -> Set<String> {
+        guard let folderId else { return [] }
+        return Set((FolderTreeNode.path(to: folderId, in: tree) ?? []).dropLast().map(\.id))
+    }
+
+    var body: some View {
+        // The tree and the chosen folder's ancestors, once per render: the
+        // rows read them instead of walking the tree each.
+        let tree = folderTree
+        let ancestors = Self.ancestors(of: destination.folderId, in: tree)
+        folderCard(
+            FolderTreeNode(
+                id: Self.rootID,
+                name: BookmarkDestinationNames.sourceTitle(destination.source),
+                children: tree
+            ),
+            level: 0,
+            ancestors: ancestors
+        )
+        .animation(.snappy(duration: 0.28), value: expanded)
+        .animation(.snappy(duration: 0.2), value: destination)
+        .onAppear { expanded.formUnion(ancestorIDs) }
+        // The Share Extension's trees arrive after it appears.
+        .onChange(of: trees) { _, _ in expanded.formUnion(ancestorIDs) }
+        .onChange(of: destination.source) { _, _ in expanded = ancestorIDs }
+    }
+
+    private func folderCard(_ node: FolderTreeNode, level: Int, ancestors: Set<String>) -> AnyView {
+        let isRoot = node.id == Self.rootID
+        let isOpen = isRoot || (expanded.contains(node.id) && !node.children.isEmpty)
+        let margin: CGFloat = isRoot ? 0 : 2
+        let insets = Self.cardInsets(level: level)
+        return AnyView(
+            VStack(alignment: .leading, spacing: 0) {
+                row(node, level: level, isOpen: isOpen, isRoot: isRoot, ancestors: ancestors)
+                if isOpen {
+                    ForEach(node.children) { child in
+                        folderCard(child, level: level + 1, ancestors: ancestors)
+                    }
                 }
             }
-            .contentShape(Rectangle())
+            .padding(.bottom, isOpen ? Self.cardBottom + 2 * margin : 0)
+            .background(alignment: .top) {
+                RoundedRectangle(
+                    cornerRadius: isRoot ? Self.cardRadius : Self.cardRadius - 4 - CGFloat(min(level, 3)),
+                    style: .continuous
+                )
+                .fill(Self.cardFill(scheme))
+                .padding(.top, -margin)
+                .padding(.bottom, 2 * margin)
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
+                .opacity(isOpen ? 1 : 0)
+            }
+        )
+    }
+
+    private static func cardInsets(level: Int) -> (leading: CGFloat, trailing: CGFloat) {
+        guard level > 0 else { return (0, 0) }
+        let step = CGFloat(level - 1)
+        return (8 + step * levelIndent, 8 + step * cardTrailingStep)
+    }
+
+    private func row(_ node: FolderTreeNode, level: Int, isOpen: Bool, isRoot: Bool, ancestors: Set<String>) -> some View {
+        let chosen = isRoot ? destination.folderId == nil : destination.folderId == node.id
+        let holdsChoice = !isOpen && ancestors.contains(node.id)
+        let canOpen = !isRoot && !node.children.isEmpty
+        return HStack(spacing: 0) {
+            Button {
+                if canOpen { toggle(node) } else { choose(node, isRoot: isRoot) }
+            } label: {
+                HStack(spacing: 14) {
+                    Group {
+                        if isRoot {
+                            BookmarkSourceIcon(source: destination.source, size: 19)
+                        } else {
+                            Image(systemName: isOpen ? "folder.fill" : "folder")
+                                .font(.system(size: 20, weight: .regular))
+                        }
+                    }
+                    .foregroundStyle(holdsChoice ? Palette.accent(scheme) : Palette.ink(scheme).opacity(0.7))
+                    .frame(width: 28, height: 28)
+                    HStack(spacing: 6) {
+                        Text(node.name)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Palette.ink(scheme))
+                            .lineLimit(1)
+                        if canOpen {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Palette.ink(scheme).opacity(0.3))
+                                .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        }
+                    }
+                    Spacer(minLength: 8)
+                }
+                .padding(.leading, Self.rowPadding + CGFloat(level) * Self.levelIndent)
+                .frame(height: Self.rowHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(node.name))
+            .accessibilityHint(Text(verbatim: canOpen ? (isOpen ? "Closes the folder" : "Opens the folder") : ""))
+
+            // The choice: its own target, so opening a folder never picks it.
+            Button { choose(node, isRoot: isRoot) } label: {
+                Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22, weight: chosen ? .semibold : .light))
+                    .foregroundStyle(chosen ? Palette.accent(scheme) : Palette.ink(scheme).opacity(0.28))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 52, height: Self.rowHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 2 + (level > 0 ? 8 + CGFloat(level - 1) * Self.cardTrailingStep : 0))
+            .accessibilityLabel(Text(verbatim: "Save in \(node.name)"))
+            .accessibilityAddTraits(chosen ? .isSelected : [])
         }
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func toggle(_ node: FolderTreeNode) {
+        withAnimation(.snappy(duration: 0.28)) {
+            if expanded.contains(node.id) { expanded.remove(node.id) } else { expanded.insert(node.id) }
+        }
+    }
+
+    private func choose(_ node: FolderTreeNode, isRoot: Bool) {
+        let next = BookmarkDestination(source: destination.source, folderId: isRoot ? nil : node.id)
+        guard next != destination else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+        withAnimation(.snappy(duration: 0.24)) { onSelect(next) }
+    }
+}
+
+/// A folder of a bookmark source with its subfolders, for
+/// `BookmarkFolderPicker`. Mirrors `BookmarkDestinationNames.folders`:
+/// Zen's Mobile Bookmarks is the root, the synthetic `unfiled` is skipped.
+struct FolderTreeNode: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let children: [FolderTreeNode]
+
+    static func tree(in tree: [BookmarkNode], source: BookmarksSource) -> [FolderTreeNode] {
+        var visited = Set<String>()
+        func build(_ nodes: [BookmarkNode]) -> [FolderTreeNode] {
+            var out: [FolderTreeNode] = []
+            for node in nodes where node.kind == .folder && visited.insert(node.id).inserted {
+                if node.isSynthetic {
+                    out += build(node.children)
+                    continue
+                }
+                out.append(FolderTreeNode(
+                    id: node.id,
+                    name: BookmarkDestinationNames.folderName(node),
+                    children: build(node.children)
+                ))
+            }
+            return out
+        }
+        switch source {
+        case .local:
+            return build(tree)
+        case .zen:
+            var out: [FolderTreeNode] = []
+            if let mobile = tree.first(where: { $0.id == "mobile" }) {
+                out += build(mobile.children)
+            }
+            out += build(tree.filter { $0.id != "mobile" })
+            return out
+        }
+    }
+
+    /// The folders from the outermost one down to `id`, or nil.
+    static func path(to id: String, in nodes: [FolderTreeNode]) -> [FolderTreeNode]? {
+        for node in nodes {
+            if node.id == id { return [node] }
+            if let rest = path(to: id, in: node.children) { return [node] + rest }
+        }
+        return nil
+    }
+
+    static func find(_ id: String, in nodes: [FolderTreeNode]) -> FolderTreeNode? {
+        for node in nodes {
+            if node.id == id { return node }
+            if let found = find(id, in: node.children) { return found }
+        }
+        return nil
     }
 }
 

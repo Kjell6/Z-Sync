@@ -594,11 +594,20 @@ private fun SiteLine(url: String) {
     )
 }
 
-/** The host without "www.", or the whole address when there is none. */
+/**
+ * The host in lower case without "www.", or the whole address when there is
+ * none. A Unicode domain (`bücher.de`), which `URI.host` leaves out, is read
+ * from the authority as written, without user info or port.
+ */
 internal fun siteName(url: String): String {
-    val host = runCatching { java.net.URI(url.trim()).host }.getOrNull()
-    if (host.isNullOrEmpty()) return url
-    return host.removePrefix("www.")
+    val uri = runCatching { java.net.URI(url.trim()) }.getOrNull()
+    val host = uri?.host?.takeIf { it.isNotEmpty() }
+        ?: uri?.rawAuthority
+            ?.substringAfterLast('@')
+            ?.let { if (it.startsWith("[")) it else it.substringBeforeLast(':') }
+            ?.takeIf { it.isNotEmpty() }
+    if (host == null) return url
+    return host.lowercase().removePrefix("www.")
 }
 
 internal fun titleIsSite(title: String, url: String): Boolean =

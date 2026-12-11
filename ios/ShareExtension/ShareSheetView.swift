@@ -388,9 +388,10 @@ struct ShareSheetView: View {
         }
     }
 
-    /// The host without "www.", or the whole address when there is none.
+    /// The host in lower case without "www.", or the whole address when
+    /// there is none.
     static func siteName(_ url: URL) -> String {
-        guard let host = url.host(), !host.isEmpty else { return url.absoluteString }
+        guard let host = url.host()?.lowercased(), !host.isEmpty else { return url.absoluteString }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 

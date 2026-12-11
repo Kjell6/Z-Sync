@@ -440,12 +440,13 @@ struct ShareSheetView: View {
         .accessibilityLabel(Text("browser.more"))
     }
 
-    /// The device list with the share sheet's own chrome: back to Pin, the
-    /// page being sent, and Cancel. A successful send finishes the share the
-    /// way a successful pin does.
+    /// The device list in the share sheet's own chrome: the glass back
+    /// button where the menu chip sits, the page being sent as the header,
+    /// the devices as glass rows, and Cancel where the save actions are. A
+    /// successful send finishes the share the way a successful pin does.
     private func sendToDevice(_ deviceModel: SendToDeviceModel) -> some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack {
                 Button {
                     self.deviceModel = nil
                 } label: {
@@ -453,27 +454,32 @@ struct ShareSheetView: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(Palette.ink(effectiveScheme))
                         .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                        .modifier(GlassCircle(scheme: effectiveScheme))
+                        .contentShape(Circle())
                 }
-                .buttonStyle(PressedButtonStyle())
+                .buttonStyle(.plain)
                 .accessibilityLabel(Text("browser.back"))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("send_tab.title")
-                        .zenFont(20, weight: .bold, design: .rounded)
-                        .foregroundStyle(Palette.ink(effectiveScheme))
-                    Text(verbatim: deviceModel.headline)
-                        .zenFont(14, design: .rounded)
-                        .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 10)
+                Spacer()
             }
-            .padding(.leading, 8)
-            .padding(.trailing, 20)
             .padding(.top, 20)
+            .padding(.horizontal, 24)
+
+            VStack(spacing: 0) {
+                Favicon(urlString: deviceModel.url.absoluteString, size: 52)
+                    .padding(.bottom, 14)
+                Text("send_tab.title")
+                    .zenFont(22, weight: .semibold, design: .rounded)
+                    .foregroundStyle(Palette.ink(effectiveScheme))
+                Text(verbatim: deviceModel.headline)
+                    .zenFont(15, weight: .medium, design: .rounded)
+                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.5))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 4)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.bottom, 22)
 
             // The list alone scrolls once the sheet is short of room, so the
             // header (back and the page being sent) and Cancel stay put.
@@ -482,21 +488,14 @@ struct ShareSheetView: View {
                 ScrollView(.vertical) {
                     SendToDeviceContent(model: deviceModel, inkScheme: effectiveScheme)
                 }
+                .scrollIndicators(.hidden)
             }
 
             Spacer(minLength: 16)
 
-            Button(action: cancel) {
-                Text("common.cancel")
-                    .zenFont(16, weight: .medium, design: .rounded)
-                    .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.6))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressedButtonStyle())
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
+            cancelButton
+                .padding(.horizontal, 24)
+                .padding(.bottom, Self.bottomInset)
         }
         .onAppear { deviceModel.onFinished = finish }
     }

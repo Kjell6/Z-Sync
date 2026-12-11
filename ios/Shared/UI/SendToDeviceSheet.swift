@@ -346,29 +346,25 @@ struct SendToDeviceContent: View {
         }
     }
 
+    /// Each device its own row on the screen's ground: Liquid Glass on
+    /// iOS 26, the lift tile before.
     private var list: some View {
         VStack(spacing: 12) {
-            VStack(spacing: 0) {
-                ForEach(Array(model.devices.enumerated()), id: \.element.id) { index, device in
-                    SendToDeviceRow(
-                        device: device,
-                        sending: model.sendingDeviceID == device.id,
-                        sent: model.sentDeviceID == device.id,
-                        enabled: model.phase == .list,
-                        scheme: scheme
-                    ) {
-                        Task { await model.send(device) }
-                    }
-                    if index < model.devices.count - 1 {
-                        Rectangle()
-                            .fill(Palette.ink(scheme).opacity(0.08))
-                            .frame(height: 0.5)
-                            .padding(.leading, 48)
+            GlassRowGroup {
+                VStack(spacing: 10) {
+                    ForEach(model.devices) { device in
+                        SendToDeviceRow(
+                            device: device,
+                            sending: model.sendingDeviceID == device.id,
+                            sent: model.sentDeviceID == device.id,
+                            enabled: model.phase == .list,
+                            scheme: scheme
+                        ) {
+                            Task { await model.send(device) }
+                        }
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .liftCard(scheme)
 
             if let failure = model.failure {
                 Text(verbatim: failure)
@@ -379,8 +375,38 @@ struct SendToDeviceContent: View {
                     .padding(.horizontal, 24)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 10)
+        .padding(.horizontal, 24)
+    }
+}
+
+/// Lets neighbouring glass rows share one sampling pass on iOS 26.
+private struct GlassRowGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 10) { content }
+        } else {
+            content
+        }
+    }
+}
+
+/// A device row's ground: interactive Liquid Glass on iOS 26, the lift tile
+/// with its rim before.
+private struct GlassRowBackground: ViewModifier {
+    let scheme: ColorScheme
+    static let cornerRadius: CGFloat = 22
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(
+                .regular.interactive(),
+                in: .rect(cornerRadius: Self.cornerRadius, style: .continuous)
+            )
+        } else {
+            content.liftCard(scheme, cornerRadius: Self.cornerRadius)
+        }
     }
 }
 
@@ -416,26 +442,26 @@ private struct SendToDeviceRow: View {
                 }
             }
             .foregroundStyle(Palette.ink(scheme))
-            .frame(minHeight: 48)
-            .contentShape(Rectangle())
+            .frame(minHeight: 56)
+            .padding(.horizontal, 18)
+            .modifier(GlassRowBackground(scheme: scheme))
+            .contentShape(RoundedRectangle(cornerRadius: GlassRowBackground.cornerRadius, style: .continuous))
         }
-        .buttonStyle(SendToDeviceRowStyle(reduceMotion: reduceMotion, ink: Palette.ink(scheme)))
+        .buttonStyle(SendToDeviceRowStyle(reduceMotion: reduceMotion))
         .disabled(!enabled)
         .accessibilityLabel(Text(sent ? String(localized: "send_tab.sent") : device.name))
     }
 }
 
-/// Press feedback inside the card: a soft fill and a small dim, like the page
-/// menu's rows.
+/// Press feedback for a device row: a small settle and dim.
 private struct SendToDeviceRowStyle: ButtonStyle {
     let reduceMotion: Bool
-    let ink: Color
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed ? ink.opacity(0.08) : Color.clear)
-            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.99 : 1)
-            .opacity(configuration.isPressed ? 0.6 : 1)
+            // The row's own glass answers the touch; this only settles it.
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.98 : 1)
+            .opacity(configuration.isPressed ? 0.8 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }

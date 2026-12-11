@@ -167,6 +167,7 @@
     <string name="settings_kept_lifetime_never">Never</string>
     <string name="settings_kept_lifetime_twelve_hours">After 12 hours</string>
     <string name="settings_kept_lifetime_twenty_four_hours">After 24 hours</string>
+    <string name="settings_kept_lifetime_three_days">After 3 days</string>
     <string name="settings_kept_lifetime_week">After a week</string>
     <string name="settings_kept_lifetime_month">After a month</string>
     <string name="settings_peek_space_tabs">Preview tabs from spaces</string>

@@ -61,6 +61,7 @@ data class OpenPage(
 enum class KeptPageLifetime(val storageValue: String, val millis: Long?) {
     TWELVE_HOURS("twelve_hours", 43_200_000L),
     DAY("day", 86_400_000L),
+    THREE_DAYS("three_days", 3 * 86_400_000L),
     WEEK("week", 7 * 86_400_000L),
     MONTH("month", 30 * 86_400_000L),
     NEVER("never", null),

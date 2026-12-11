@@ -4072,6 +4072,16 @@
         }
       }
     },
+    "settings.kept_lifetime.three_days": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After 3 days"
+          }
+        }
+      }
+    },
     "settings.kept_lifetime.week": {
       "localizations": {
         "en": {

@@ -539,6 +539,9 @@ fun MiniBrowserScreen(
         if (committingPull) return
         move[0]?.cancel()
         pullPassedPoint = false
+        // A page can pass its lifetime while the browser stays on screen: the
+        // list about to come up must not hold one that has.
+        pages.closeExpired()
         // A card may still be growing into this page, and that deck has its
         // focus and order from before. A page coming back keeps its deck.
         if (!pageFloats) {
@@ -704,6 +707,9 @@ fun MiniBrowserScreen(
      */
     fun fadeOverviewIn() {
         if (showOverview) return
+        // Same as the finger's way in: the list closes what ran out of time
+        // before the reader sees it.
+        pages.closeExpired()
         hiddenCardId = null
         expandingCardId = null
         excludedCardId = null

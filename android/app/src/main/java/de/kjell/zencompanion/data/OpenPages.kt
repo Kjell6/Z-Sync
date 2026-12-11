@@ -54,12 +54,16 @@ data class OpenPage(
     val isPrivate: Boolean get() = privateProfile != null
 }
 
-/** How long a page stays once the user has left it. A month by default. */
+/**
+ * How long a page stays once the user has left it. A month by default. The
+ * entries are in the Settings menu's order, shortest first.
+ */
 enum class KeptPageLifetime(val storageValue: String, val millis: Long?) {
-    NEVER("never", null),
+    TWELVE_HOURS("twelve_hours", 43_200_000L),
     DAY("day", 86_400_000L),
     WEEK("week", 7 * 86_400_000L),
     MONTH("month", 30 * 86_400_000L),
+    NEVER("never", null),
     ;
 
     companion object {

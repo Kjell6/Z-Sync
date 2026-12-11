@@ -32,6 +32,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -381,14 +383,11 @@ private fun StatusView(
         if (actionLabel != null) {
             Button(
                 onClick = onAction,
-                shapes = ButtonDefaults.shapes(shape = CircleShape),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.ink,
-                    contentColor = colors.paper,
-                ),
-                contentPadding = PaddingValues(vertical = 16.dp),
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = ButtonDefaults.MediumContentPadding,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = ButtonDefaults.MediumContainerHeight)
                     .padding(horizontal = 24.dp)
                     .padding(top = 8.dp),
             ) {
@@ -402,7 +401,6 @@ private fun StatusView(
             TextButton(
                 onClick = onSecondary,
                 shapes = ButtonDefaults.shapes(),
-                colors = ButtonDefaults.textButtonColors(contentColor = colors.ink50),
             ) {
                 Text(
                     text = secondaryLabel,
@@ -500,6 +498,7 @@ private fun Picker(
                     onSelect = onSelectSaveKind,
                     modifier = Modifier.padding(top = 28.dp),
                     enabled = !saving,
+                    medium = true,
                 )
             }
 
@@ -535,18 +534,16 @@ private fun Picker(
             Button(
                 onClick = onSave,
                 enabled = canSave && !saving,
-                shapes = ButtonDefaults.shapes(shape = Capsule),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.ink,
-                    contentColor = colors.paper,
-                    disabledContainerColor = colors.ink28,
-                    disabledContentColor = colors.paper,
-                ),
-                contentPadding = PaddingValues(vertical = 16.dp),
-                modifier = Modifier.fillMaxWidth(),
+                // Material's own medium filled button: its shape, colours
+                // and height.
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = ButtonDefaults.MediumContentPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = ButtonDefaults.MediumContainerHeight),
             ) {
                 if (saving) {
-                    ZenLoadingIndicator(color = colors.paper, modifier = Modifier.size(22.dp))
+                    ZenLoadingIndicator(color = LocalContentColor.current, modifier = Modifier.size(ButtonDefaults.MediumIconSize))
                 } else {
                     Text(
                         text = stringResource(
@@ -560,7 +557,6 @@ private fun Picker(
             TextButton(
                 onClick = onCancel,
                 shapes = ButtonDefaults.shapes(),
-                colors = ButtonDefaults.textButtonColors(contentColor = colors.ink50),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -642,16 +638,12 @@ private fun ShareActionsButton(
         FilledTonalIconButton(
             onClick = { open = true },
             enabled = enabled,
-            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                containerColor = colors.lift,
-                contentColor = colors.ink,
-            ),
-            modifier = Modifier.size(40.dp),
+            // Material's own tonal icon button at its standard size.
+            shapes = IconButtonDefaults.shapes(),
         ) {
             Icon(
                 imageVector = Icons.Outlined.MoreHoriz,
                 contentDescription = stringResource(R.string.browser_more),
-                modifier = Modifier.size(20.dp),
             )
         }
         ZenMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -865,18 +857,16 @@ private fun BookmarkPicker(
             Button(
                 onClick = onSave,
                 enabled = canSave && !saving,
-                shapes = ButtonDefaults.shapes(shape = Capsule),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.ink,
-                    contentColor = colors.paper,
-                    disabledContainerColor = colors.ink28,
-                    disabledContentColor = colors.paper,
-                ),
-                contentPadding = PaddingValues(vertical = 16.dp),
-                modifier = Modifier.fillMaxWidth(),
+                // Material's own medium filled button: its shape, colours
+                // and height.
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = ButtonDefaults.MediumContentPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = ButtonDefaults.MediumContainerHeight),
             ) {
                 if (saving) {
-                    ZenLoadingIndicator(color = colors.paper, modifier = Modifier.size(22.dp))
+                    ZenLoadingIndicator(color = LocalContentColor.current, modifier = Modifier.size(ButtonDefaults.MediumIconSize))
                 } else {
                     Text(
                         text = stringResource(R.string.bookmark_save_button),
@@ -888,7 +878,6 @@ private fun BookmarkPicker(
             TextButton(
                 onClick = onCancel,
                 shapes = ButtonDefaults.shapes(),
-                colors = ButtonDefaults.textButtonColors(contentColor = colors.ink50),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(

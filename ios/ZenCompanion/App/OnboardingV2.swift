@@ -207,7 +207,7 @@ struct OnboardingV2View: View {
         case .welcome: "Let’s go"
         case .more: "Start browsing"
         case .fork: "Yes, I use Zen"
-        case .spaces: isSignedIn ? "Continue" : "Sign in with Mozilla"
+        case .spaces: "Sign in with Mozilla"
         default: "Continue"
         }
     }
@@ -215,7 +215,7 @@ struct OnboardingV2View: View {
     private var secondaryTitle: LocalizedStringKey? {
         switch page {
         case .fork: "I don’t use Zen"
-        case .spaces: isSignedIn ? nil : "Later"
+        case .spaces: "Later"
         default: nil
         }
     }
@@ -492,8 +492,8 @@ private struct PageLayout<Art: View, Controls: View>: View {
             }
             if disclaimer {
                 Text("Not affiliated with Mozilla or Zen Browser.")
-                    .zenFont(14, weight: .medium, design: .rounded)
-                    .foregroundStyle(ink.opacity(0.42))
+                    .zenFont(14, weight: .semibold, design: .rounded)
+                    .foregroundStyle(ink.opacity(0.7))
             }
         }
         .multilineTextAlignment(.leading)
@@ -783,38 +783,21 @@ private struct StartCards: View {
     let showsSpaces: Bool
     @Environment(\.colorScheme) private var scheme
 
-    /// With Zen Spaces there are four choices: they scroll in the room of
-    /// three (and a peek), so the picture above keeps its size.
-    private static let roomForThree: CGFloat = 3 * 68 + 2 * 10 + 40
-
+    /// Titles only, on slim cards: four fit where three used to, and the
+    /// picture above gets the room back.
     var body: some View {
-        if showsSpaces {
-            ScrollView(.vertical) {
-                cards.padding(.vertical, 12)
-            }
-            .scrollIndicators(.hidden)
-            .frame(height: Self.roomForThree + 24)
-            .padding(.vertical, -12)
-            .mask {
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 12)
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 10)
-                }
-            }
-        } else {
-            cards
-        }
+        cards
     }
 
     private var cards: some View {
         let ink = Palette.ink(scheme)
-        return VStack(spacing: 10) {
+        return VStack(spacing: 8) {
             ForEach(LaunchDestination.allCases.filter { showsSpaces || $0 != .spaces }) { destination in
                 GlassChoiceCard(
                     title: title(destination),
-                    detail: detail(destination),
+                    detail: nil,
                     selected: selection == destination,
+                    height: 54,
                     action: { selection = destination }
                 ) {
                     if destination == .tabs {
@@ -851,15 +834,6 @@ private struct StartCards: View {
         case .tabs: "Tab switcher"
         case .lastTab: "Last tab"
         case .spaces: "Zen Spaces"
-        }
-    }
-
-    private func detail(_ destination: LaunchDestination) -> String {
-        switch destination {
-        case .search: "Start typing right away"
-        case .tabs: "All your open tabs at a glance"
-        case .lastTab: "Pick up where you left off"
-        case .spaces: "Your spaces from Zen"
         }
     }
 }
@@ -1114,18 +1088,9 @@ private struct MorePreview: View {
     let feature: Feature
 
     var body: some View {
-        Group {
-            switch feature {
-            case .peek: PeekPreview()
-            case .bookmarks: BookmarksPreview()
-            case .essentials: EssentialsPreview()
-            case .gestures: GesturesPreview()
-            }
-        }
-        .id(feature)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .transition(.asymmetric(insertion: .scale(scale: 0.92).combined(with: .opacity), removal: .opacity))
+        MoreScene(feature: feature)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -1839,6 +1804,10 @@ private struct BrowserScene: View {
     /// How far that new tab has joined the deck, 0...1: the cards make room
     /// and it takes the front.
     var newPage: CGFloat = 1
+    /// The link on the article under a finger.
+    var linkHighlighted = false
+    /// The bars step back, for a link preview open over the page.
+    var chromeAway = false
 
     private static let screen = PreviewSize.screen
     private static let titles = [("Northern lights", "fav-wikipedia"), ("YouTube", "fav-youtube"), ("GitHub", "fav-github")]
@@ -1881,6 +1850,8 @@ private struct BrowserScene: View {
             }
             BrowserChromeMock(domains: domains, swipe: swipe, overview: deck)
                 .frame(width: Self.screen.width, height: Self.screen.height, alignment: .bottom)
+                .opacity(chromeAway ? 0 : 1)
+                .scaleEffect(chromeAway ? 0.92 : 1, anchor: .bottom)
         }
         .frame(width: Self.screen.width, height: Self.screen.height)
     }
@@ -1888,7 +1859,7 @@ private struct BrowserScene: View {
     @ViewBuilder
     private func page(_ index: Int) -> some View {
         switch index {
-        case 0: AuroraArticle()
+        case 0: AuroraArticle(linkHighlighted: linkHighlighted)
         case 1: VideoPage()
         default: CodePage()
         }
@@ -1908,45 +1879,23 @@ private struct BrowserScene: View {
 /// Long-press a link: the finger rests on it, the page dims, and the preview
 /// card grows out of the link with its glass buttons under it. Then the
 /// finger scrolls the page inside the card, which works like any page.
-private struct PeekPreview: View {
+/// Drawn over the browser, which hides its own bars meanwhile.
+private struct PeekOverlay: View {
     /// 0 page, 1 finger down, 2 card open, 3 finger on the card, 4 scrolled.
-    @State private var step = 0
+    let step: Int
 
     var body: some View {
-        PreviewScreen {
-            ZStack {
-                AuroraArticle(linkHighlighted: step == 1)
-                // The page's own bar steps back while the preview is open:
-                // only the preview's glass buttons stay.
-                BrowserChromeMock(domains: ["aurora-guide.com"])
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .opacity(step >= 2 ? 0 : 1)
-                    .scaleEffect(step >= 2 ? 0.92 : 1, anchor: .bottom)
-                Color.black.opacity(step >= 2 ? 0.28 : 0)
-                card
-                    .scaleEffect(step >= 2 ? 1 : 0.1, anchor: UnitPoint(x: 0.3, y: 0.66))
-                    .opacity(step >= 2 ? 1 : 0)
-                Fingertip()
-                    .position(x: step >= 3 ? 220 : 130, y: step == 4 ? 210 : (step == 3 ? 390 : 410))
-                    .opacity(step == 1 || step == 3 || step == 4 ? 1 : 0)
-                    .scaleEffect(step == 1 || step >= 3 ? 1 : 1.4)
-            }
+        ZStack {
+            Color.black.opacity(step >= 2 ? 0.28 : 0)
+            card
+                .scaleEffect(step >= 2 ? 1 : 0.1, anchor: UnitPoint(x: 0.3, y: 0.66))
+                .opacity(step >= 2 ? 1 : 0)
+            Fingertip()
+                .position(x: step >= 3 ? 220 : 130, y: step == 4 ? 210 : (step == 3 ? 390 : 410))
+                .opacity(step == 1 || step == 3 || step == 4 ? 1 : 0)
+                .scaleEffect(step == 1 || step >= 3 ? 1 : 1.4)
         }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(0.8))
-                withAnimation(.easeOut(duration: 0.25)) { step = 1 }
-                try? await Task.sleep(for: .seconds(0.7))
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { step = 2 }
-                try? await Task.sleep(for: .seconds(1.0))
-                withAnimation(.easeOut(duration: 0.25)) { step = 3 }
-                try? await Task.sleep(for: .seconds(0.3))
-                withAnimation(.easeInOut(duration: 0.9)) { step = 4 }
-                try? await Task.sleep(for: .seconds(1.8))
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) { step = 0 }
-                try? await Task.sleep(for: .seconds(0.4))
-            }
-        }
+        .frame(width: PreviewSize.width, height: PreviewSize.height)
     }
 
     /// The preview card as `SpacePeekCard` draws it: the page, rounded, with
@@ -2002,80 +1951,15 @@ private struct PeekPreview: View {
 /// The bookmarks wait behind the tab switcher: swipe on past the last card
 /// and the browser moves aside as a darker card; a folder opens into its own
 /// card.
-private struct BookmarksPreview: View {
+private struct BookmarksDrawerPage: View {
+    var folderOpen: Bool
     @Environment(\.colorScheme) private var scheme
-    @State private var drawer: CGFloat = 0
-    @State private var folderOpen = false
-    @State private var finger: CGPoint = CGPoint(x: 330, y: 330)
-    @State private var fingerShown = false
-    @State private var pressed = false
 
-    private static let travel: CGFloat = PreviewSize.width * DrawerMotion.widthShare
+    static let travel: CGFloat = PreviewSize.width * DrawerMotion.widthShare
     /// Where the "Iceland trip" folder row sits once the drawer is open.
-    private static let folderPoint = CGPoint(x: PreviewSize.width - travel + 110, y: 136)
+    static let folderPoint = CGPoint(x: PreviewSize.width - travel + 110, y: 136)
 
-    var body: some View {
-        PreviewScreen {
-            ZStack(alignment: .topLeading) {
-                bookmarksPage
-                BrowserScene(swipe: 1, deck: 1, focus: 2)
-                    .overlay(Color.black.opacity(0.47 * drawer))
-                    .clipShape(RoundedRectangle(cornerRadius: 54 * min(1, drawer * 8), style: .continuous))
-                    .shadow(color: .black.opacity(0.18 * drawer), radius: 18, x: 4)
-                    .offset(x: -Self.travel * drawer)
-                Fingertip()
-                    .scaleEffect(pressed ? 0.8 : 1)
-                    .position(finger)
-                    .opacity(fingerShown ? 1 : 0)
-            }
-            .frame(width: PreviewSize.width, height: PreviewSize.height, alignment: .topLeading)
-        }
-        .task {
-            while !Task.isCancelled {
-                // From the front card, swipe on to the bookmarks.
-                try? await Task.sleep(for: .seconds(1.1))
-                finger = CGPoint(x: 330, y: 330)
-                withAnimation(.easeOut(duration: 0.2)) { fingerShown = true }
-                try? await Task.sleep(for: .seconds(0.3))
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) {
-                    drawer = 1
-                    finger = CGPoint(x: 40, y: 330)
-                }
-                try? await Task.sleep(for: .seconds(0.35))
-                withAnimation(.easeOut(duration: 0.2)) { fingerShown = false }
-                // Tap the folder open.
-                try? await Task.sleep(for: .seconds(0.7))
-                await tap(at: Self.folderPoint)
-                withAnimation(.easeInOut(duration: 0.4)) { folderOpen = true }
-                try? await Task.sleep(for: .seconds(2.2))
-                // Tap it closed again.
-                await tap(at: Self.folderPoint)
-                withAnimation(.easeInOut(duration: 0.4)) { folderOpen = false }
-                // Swipe back to the tabs.
-                try? await Task.sleep(for: .seconds(0.9))
-                finger = CGPoint(x: 30, y: 330)
-                withAnimation(.easeOut(duration: 0.2)) { fingerShown = true }
-                try? await Task.sleep(for: .seconds(0.3))
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) {
-                    drawer = 0
-                    finger = CGPoint(x: 330, y: 330)
-                }
-                try? await Task.sleep(for: .seconds(0.35))
-                withAnimation(.easeOut(duration: 0.2)) { fingerShown = false }
-            }
-        }
-    }
-
-    /// The finger comes down on a point, presses, and lifts.
-    private func tap(at point: CGPoint) async {
-        finger = point
-        withAnimation(.easeOut(duration: 0.2)) { fingerShown = true }
-        try? await Task.sleep(for: .seconds(0.35))
-        withAnimation(.easeOut(duration: 0.12)) { pressed = true }
-        try? await Task.sleep(for: .seconds(0.14))
-        withAnimation(.easeOut(duration: 0.15)) { pressed = false }
-        withAnimation(.easeOut(duration: 0.2).delay(0.15)) { fingerShown = false }
-    }
+    var body: some View { bookmarksPage }
 
     private var bookmarksPage: some View {
         let ink = Palette.ink(scheme)
@@ -2143,43 +2027,6 @@ private struct BookmarksPreview: View {
         }
         .padding(.horizontal, BookmarksPageView.rowPadding)
         .frame(height: BookmarksPageView.rowHeight)
-    }
-}
-
-/// The search layer as it opens, the same parts as on the first page: new
-/// essentials drop into the grid one by one.
-private struct EssentialsPreview: View {
-    @State private var count = 3
-
-    var body: some View {
-        PreviewScreen {
-            ZStack(alignment: .bottom) {
-                AuroraArticle()
-                    .frame(width: PreviewSize.width, height: PreviewSize.height, alignment: .top)
-                    .clipped()
-                Color.black.opacity(0.12)
-                // The keyboard up under the field says "search" at a glance.
-                SearchLayerMock(essentials: Array(SearchLayerMock.coolSites.prefix(count)), text: "", rows: [], keyboard: true)
-                    .frame(width: PreviewSize.width - 16)
-                .padding(.bottom, 8)
-            }
-        }
-        .animation(.spring(response: 0.45, dampingFraction: 0.75), value: count)
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1.0))
-                for next in 4...6 {
-                    count = next
-                    try? await Task.sleep(for: .seconds(0.6))
-                }
-                try? await Task.sleep(for: .seconds(2.0))
-                // They leave the way they came, and the run starts over.
-                for next in (3...5).reversed() {
-                    count = next
-                    try? await Task.sleep(for: .seconds(0.45))
-                }
-            }
-        }
     }
 }
 
@@ -2256,73 +2103,203 @@ private struct KeyboardMock: View {
     }
 }
 
-/// One run through both gestures, the way the app moves: a swipe on the
-/// address bar takes the bar and the page along to the next tab, then a pull
-/// up on the bar shrinks the page into the tab switcher's deck.
-private struct GesturesPreview: View {
+/// "More to discover" as one app, used the whole time: picking a feature
+/// leaves the last one the way it came, back to the article, and goes on from
+/// there into the new one, whose run then repeats. Like the start page.
+private struct MoreScene: View {
+    let feature: Feature
     @State private var swipe: CGFloat = 0
+    @State private var focus: CGFloat = 0
     @State private var deck: CGFloat = 0
-    @State private var finger = CGPoint(x: 300, y: 520)
+    @State private var drawer: CGFloat = 0
+    @State private var folderOpen = false
+    @State private var searchOpen = false
+    @State private var essentials = 3
+    @State private var peek = 0
+    @State private var finger = CGPoint(x: 200, y: 520)
     @State private var fingerShown = false
     @State private var pressed = false
+
+    private static let travel = BookmarksDrawerPage.travel
+    private static let quick = Animation.spring(response: 0.4, dampingFraction: 0.9)
+    private static let slide = Animation.spring(response: 0.6, dampingFraction: 0.92)
+    private static let shrink = Animation.spring(response: 0.55, dampingFraction: 0.88)
+    private static let step = Animation.spring(response: 0.5, dampingFraction: 0.88)
 
     var body: some View {
         PreviewScreen {
             ZStack(alignment: .topLeading) {
-                BrowserScene(swipe: swipe, deck: deck, showsHeaders: false)
+                BookmarksDrawerPage(folderOpen: folderOpen)
+                ZStack(alignment: .bottom) {
+                    BrowserScene(
+                        swipe: swipe, deck: deck, focus: focus, showsHeaders: true,
+                        domains: ["aurora-guide.com", "youtube.com", "github.com"],
+                        linkHighlighted: peek == 1,
+                        chromeAway: peek >= 2
+                    )
+                    PeekOverlay(step: peek)
+                    Color.black.opacity(searchOpen ? 0.12 : 0)
+                    // The keyboard up under the field says "search" at a glance.
+                    SearchLayerMock(
+                        essentials: Array(SearchLayerMock.coolSites.prefix(essentials)),
+                        text: "", rows: [], keyboard: true
+                    )
+                    .frame(width: PreviewSize.width - 16)
+                    .padding(.bottom, 8)
+                    .offset(y: searchOpen ? 0 : PreviewSize.height)
+                }
+                .frame(width: PreviewSize.width, height: PreviewSize.height)
+                .overlay(Color.black.opacity(0.47 * drawer))
+                .clipShape(RoundedRectangle(cornerRadius: 54 * min(1, drawer * 8), style: .continuous))
+                .shadow(color: .black.opacity(0.18 * drawer), radius: 18, x: 4)
+                .offset(x: -Self.travel * drawer)
                 Fingertip()
                     .scaleEffect(pressed ? 0.8 : 1)
                     .position(finger)
                     .opacity(fingerShown ? 1 : 0)
             }
+            .frame(width: PreviewSize.width, height: PreviewSize.height, alignment: .topLeading)
         }
-        .task {
-            while !Task.isCancelled {
+        .animation(.spring(response: 0.45, dampingFraction: 0.75), value: essentials)
+        .task(id: feature) {
+            do {
+                try await settle()
+                try await play(feature)
+            } catch {}
+        }
+    }
+
+    private func wait(_ seconds: Double) async throws {
+        try await Task.sleep(for: .seconds(seconds))
+    }
+
+    /// Back to the article, undoing what is open in the reverse order, but
+    /// quickly: the switch should not keep the new feature waiting.
+    private func settle() async throws {
+        withAnimation(.easeOut(duration: 0.12)) { fingerShown = false; pressed = false }
+        if peek > 0 {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { peek = 0 }
+            try await wait(0.25)
+        }
+        if searchOpen || folderOpen {
+            withAnimation(Self.quick) { searchOpen = false; folderOpen = false }
+            essentials = 3
+            try await wait(0.2)
+        }
+        if drawer > 0 || deck > 0 || swipe != 0 {
+            // Drawer, deck and tab go back in one motion.
+            withAnimation(Self.quick) { drawer = 0; deck = 0; swipe = 0; focus = 0 }
+            try await wait(0.4)
+        }
+        focus = 0
+    }
+
+    private func play(_ feature: Feature) async throws {
+        switch feature {
+        case .peek:
+            var lead = 0.3
+            while true {
+                try await wait(lead)
+                lead = 0.8
+                withAnimation(.easeOut(duration: 0.25)) { peek = 1 }
+                try await wait(0.7)
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { peek = 2 }
+                try await wait(1.0)
+                withAnimation(.easeOut(duration: 0.25)) { peek = 3 }
+                try await wait(0.3)
+                withAnimation(.easeInOut(duration: 0.9)) { peek = 4 }
+                try await wait(1.8)
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) { peek = 0 }
+                try await wait(0.4)
+            }
+        case .essentials:
+            try await wait(0.25)
+            withAnimation(Self.step) { searchOpen = true }
+            while true {
+                try await wait(1.0)
+                for next in 4...6 {
+                    essentials = next
+                    try await wait(0.6)
+                }
+                try await wait(2.0)
+                // They leave the way they came, and the run starts over.
+                for next in (3...5).reversed() {
+                    essentials = next
+                    try await wait(0.45)
+                }
+            }
+        case .bookmarks:
+            // Up into the tab switcher, and along to the last card.
+            // Quick on the way in: one pull up lands on the last card.
+            try await wait(0.15)
+            try await drag(from: CGPoint(x: 200, y: 520), to: CGPoint(x: 120, y: 400), Self.shrink, quick: true) {
+                deck = 1; focus = 2
+            }
+            var first = true
+            while true {
+                // On past the last card, to the bookmarks.
+                try await wait(first ? 0.05 : 0.6)
+                try await drag(from: CGPoint(x: 330, y: 330), to: CGPoint(x: 40, y: 330), Self.slide, quick: first) { drawer = 1 }
+                first = false
+                // Tap the folder open, and closed again.
+                try await wait(0.7)
+                try await tap(at: BookmarksDrawerPage.folderPoint)
+                withAnimation(.easeInOut(duration: 0.4)) { folderOpen = true }
+                try await wait(2.2)
+                try await tap(at: BookmarksDrawerPage.folderPoint)
+                withAnimation(.easeInOut(duration: 0.4)) { folderOpen = false }
+                // Swipe back to the tabs.
+                try await wait(0.9)
+                try await drag(from: CGPoint(x: 30, y: 330), to: CGPoint(x: 330, y: 330), Self.slide) { drawer = 0 }
+            }
+        case .gestures:
+            while true {
                 // Swipe the bar to the next tab.
-                try? await Task.sleep(for: .seconds(0.9))
-                finger = CGPoint(x: 300, y: 520)
-                withAnimation(.easeOut(duration: 0.2)) { fingerShown = true }
-                try? await Task.sleep(for: .seconds(0.25))
-                withAnimation(.spring(response: 0.6, dampingFraction: 0.92)) {
-                    swipe = 1
-                    finger = CGPoint(x: 80, y: 520)
+                try await wait(0.9)
+                try await drag(from: CGPoint(x: 300, y: 520), to: CGPoint(x: 80, y: 520), Self.slide) {
+                    swipe = 1; focus = 1
                 }
-                try? await Task.sleep(for: .seconds(0.45))
-                withAnimation(.easeOut(duration: 0.2)) { fingerShown = false }
                 // Pull the bar up into the tab switcher.
-                try? await Task.sleep(for: .seconds(0.9))
-                finger = CGPoint(x: 200, y: 520)
-                withAnimation(.easeOut(duration: 0.2)) { fingerShown = true }
-                try? await Task.sleep(for: .seconds(0.25))
-                withAnimation(.spring(response: 0.6, dampingFraction: 0.88)) {
-                    deck = 1
-                    finger = CGPoint(x: 210, y: 400)
-                }
-                try? await Task.sleep(for: .seconds(0.45))
-                withAnimation(.easeOut(duration: 0.2)) { fingerShown = false }
+                try await wait(0.9)
+                try await drag(from: CGPoint(x: 200, y: 520), to: CGPoint(x: 210, y: 400), Self.shrink) { deck = 1 }
                 // Tap the card to go back into the tab.
-                try? await Task.sleep(for: .seconds(1.2))
-                finger = CGPoint(x: 200, y: 290)
-                withAnimation(.easeOut(duration: 0.2)) { fingerShown = true }
-                try? await Task.sleep(for: .seconds(0.3))
-                withAnimation(.easeOut(duration: 0.12)) { pressed = true }
-                try? await Task.sleep(for: .seconds(0.14))
-                withAnimation(.easeOut(duration: 0.15)) { pressed = false }
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) { deck = 0 }
-                withAnimation(.easeOut(duration: 0.2).delay(0.1)) { fingerShown = false }
+                try await wait(1.2)
+                try await tap(at: CGPoint(x: 200, y: 290))
+                withAnimation(Self.shrink) { deck = 0 }
                 // And swipe back to where it all began.
-                try? await Task.sleep(for: .seconds(1.0))
-                finger = CGPoint(x: 100, y: 520)
-                withAnimation(.easeOut(duration: 0.2)) { fingerShown = true }
-                try? await Task.sleep(for: .seconds(0.25))
-                withAnimation(.spring(response: 0.6, dampingFraction: 0.92)) {
-                    swipe = 0
-                    finger = CGPoint(x: 320, y: 520)
+                try await wait(1.0)
+                try await drag(from: CGPoint(x: 100, y: 520), to: CGPoint(x: 320, y: 520), Self.slide) {
+                    swipe = 0; focus = 0
                 }
-                try? await Task.sleep(for: .seconds(0.45))
-                withAnimation(.easeOut(duration: 0.2)) { fingerShown = false }
             }
         }
+    }
+
+    /// The finger comes down, moves with the change, and lifts.
+    private func drag(
+        from start: CGPoint, to end: CGPoint, _ animation: Animation, quick: Bool = false,
+        change: () -> Void
+    ) async throws {
+        finger = start
+        withAnimation(.easeOut(duration: quick ? 0.1 : 0.2)) { fingerShown = true }
+        try await wait(quick ? 0.12 : 0.25)
+        withAnimation(animation) {
+            change()
+            finger = end
+        }
+        try await wait(quick ? 0.3 : 0.4)
+        withAnimation(.easeOut(duration: 0.2)) { fingerShown = false }
+    }
+
+    /// The finger comes down on a point, presses, and lifts.
+    private func tap(at point: CGPoint) async throws {
+        finger = point
+        withAnimation(.easeOut(duration: 0.2)) { fingerShown = true }
+        try await wait(0.35)
+        withAnimation(.easeOut(duration: 0.12)) { pressed = true }
+        try await wait(0.14)
+        withAnimation(.easeOut(duration: 0.15)) { pressed = false }
+        withAnimation(.easeOut(duration: 0.2).delay(0.15)) { fingerShown = false }
     }
 }
 
@@ -2409,8 +2386,10 @@ private let cardShape = RoundedRectangle(cornerRadius: 26, style: .continuous)
 /// check on the right.
 private struct GlassChoiceCard<Icon: View>: View {
     let title: String
-    let detail: String
+    /// The line under the title; nil for a title-only card.
+    let detail: String?
     let selected: Bool
+    var height: CGFloat = 68
     let action: () -> Void
     @ViewBuilder var icon: () -> Icon
 
@@ -2425,17 +2404,19 @@ private struct GlassChoiceCard<Icon: View>: View {
                     Text(verbatim: title)
                         .zenFont(17, weight: .semibold, design: .rounded)
                         .foregroundStyle(ink)
-                    Text(verbatim: detail)
-                        .zenFont(14, design: .rounded)
-                        .foregroundStyle(ink.opacity(0.55))
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail {
+                        Text(verbatim: detail)
+                            .zenFont(14, design: .rounded)
+                            .foregroundStyle(ink.opacity(0.55))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 8)
                 CheckMark(on: selected)
             }
             .padding(.leading, 14)
             .padding(.trailing, 18)
-            .frame(maxWidth: .infinity, minHeight: 68)
+            .frame(maxWidth: .infinity, minHeight: height)
             .contentShape(cardShape)
             .onboardingGlass(cardShape, interactive: true)
         }
@@ -2742,181 +2723,132 @@ private struct FitScaled<Content: View>: View {
 /// in Z-Sync on a phone in front of it. A tab opened on the computer shows up
 /// on the phone a moment later.
 private struct ZenDevicesIllustration: View {
-    @Environment(\.colorScheme) private var scheme
-    @State private var onLaptop = false
-    @State private var onPhone = false
+    @State private var newTab = false
 
-    private static let theme = zenPictureTheme
+    /// Zen's window, drawn at this size and shrunk onto the screen.
+    private static let window = CGSize(width: 640, height: 400)
+    private static let shrink: CGFloat = 0.5
+    private static let pageMargin: CGFloat = 10
 
     var body: some View {
-        // As on the website: the whole iPhone in front, the laptop beside it,
-        // cut off by the edge.
-        FitScaled(size: CGSize(width: 360, height: 420)) {
-            ZStack(alignment: .topLeading) {
-                laptop.offset(x: 222, y: 14)
-                phone.offset(x: 8, y: 4)
-            }
-            // The laptop runs on past the edge of the screen.
-            .frame(width: 360, height: 420, alignment: .topLeading)
+        FitScaled(size: CGSize(width: 380, height: 260)) {
+            laptop
+                .frame(width: 380, height: 260)
         }
         .task {
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1.2))
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { onLaptop = true }
-                try? await Task.sleep(for: .seconds(0.9))
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { onPhone = true }
+                try? await Task.sleep(for: .seconds(1.4))
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { newTab = true }
                 try? await Task.sleep(for: .seconds(2.8))
-                withAnimation(.easeInOut(duration: 0.35)) { onLaptop = false; onPhone = false }
+                withAnimation(.easeInOut(duration: 0.35)) { newTab = false }
             }
         }
     }
 
+    /// A whole MacBook: aluminium lid with a black bezel, the
+    /// base under it.
     private var laptop: some View {
-        let screen = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let line = Color.black.opacity(0.32)
+        let screen = CGSize(width: Self.window.width * Self.shrink, height: Self.window.height * Self.shrink)
+        let bezel: CGFloat = 7
+        let lidWidth = screen.width + bezel * 2
+        return VStack(spacing: 0) {
+            zenWindow
+                .frame(width: Self.window.width, height: Self.window.height)
+                .scaleEffect(Self.shrink, anchor: .topLeading)
+                .frame(width: screen.width, height: screen.height, alignment: .topLeading)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .padding(bezel)
+                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color(white: 0.07)))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(Color(white: 0.6), lineWidth: 1.2)
+                )
+            ZStack(alignment: .top) {
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 2, bottomLeadingRadius: 10,
+                    bottomTrailingRadius: 10, topTrailingRadius: 2
+                )
+                .fill(LinearGradient(
+                    colors: [Color(white: 0.86), Color(white: 0.66)],
+                    startPoint: .top, endPoint: .bottom
+                ))
+                .frame(width: lidWidth + 44, height: 12)
+                UnevenRoundedRectangle(bottomLeadingRadius: 5, bottomTrailingRadius: 5)
+                    .fill(Color(white: 0.58))
+                    .frame(width: 62, height: 4)
+            }
+        }
+        .shadow(color: .black.opacity(0.2), radius: 22, y: 14)
+    }
+
+    /// Zen as on the desktop: the space's sidebar with the window buttons and
+    /// the address on top, the page floating beside it on the same gradient.
+    private var zenWindow: some View {
+        let line = Color.black.opacity(0.4)
         return HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    ForEach(0..<3, id: \.self) { _ in
-                        Circle().fill(Color.black.opacity(0.16)).frame(width: 9, height: 9)
-                    }
-                    Image(systemName: "sidebar.left").font(.system(size: 11)).foregroundStyle(line)
-                        .padding(.leading, 4)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 7) {
+                    Circle().fill(Color(red: 1, green: 0.37, blue: 0.34)).frame(width: 11, height: 11)
+                    Circle().fill(Color(red: 1, green: 0.74, blue: 0.18)).frame(width: 11, height: 11)
+                    Circle().fill(Color(red: 0.16, green: 0.78, blue: 0.25)).frame(width: 11, height: 11)
                     Spacer()
-                    Image(systemName: "arrow.left").font(.system(size: 11)).foregroundStyle(line)
-                    Image(systemName: "arrow.right").font(.system(size: 11)).foregroundStyle(line)
+                    Image(systemName: "sidebar.left")
+                    Image(systemName: "arrow.left")
+                    Image(systemName: "arrow.clockwise")
                 }
-                .padding(.bottom, 2)
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.black.opacity(0.05))
-                    .frame(height: 26)
-                SidebarSpace(showsNewTab: onLaptop)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(line)
+                HStack {
+                    Text(verbatim: "aurora-guide.com")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color.black.opacity(0.6))
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.black.opacity(0.05)))
+                SidebarSpace(showsNewTab: newTab, listIndent: 8)
+                Spacer(minLength: 0)
+                HStack(spacing: 14) {
+                    Image("zen-leaf").renderingMode(.template).resizable().scaledToFit()
+                        .frame(width: 12, height: 12).foregroundStyle(Palette.accent(.light))
+                    Circle().fill(Color.black.opacity(0.2)).frame(width: 6, height: 6)
+                    Circle().fill(Color.black.opacity(0.2)).frame(width: 6, height: 6)
+                }
+                .frame(maxWidth: .infinity)
             }
-            .padding(14)
-            .frame(width: 200, alignment: .topLeading)
-            .frame(maxHeight: .infinity, alignment: .top)
-            // A plain gradient: the app's space background reaches past the
-            // safe area and would spill out of the device.
-            .background(zenPictureGradient)
-            Rectangle().fill(Color.white)
+            .padding(16)
+            .frame(width: 210)
+            // The page, an article column on white, with the same margin of
+            // the space's gradient all the way round.
+            AuroraArticle()
+                .frame(width: Self.window.width - 210 - Self.pageMargin, height: Self.window.height - 2 * Self.pageMargin, alignment: .top)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                .padding([.vertical, .trailing], Self.pageMargin)
         }
+        .frame(width: Self.window.width, height: Self.window.height)
+        .background(zenPictureGradient)
         .environment(\.colorScheme, .light)
-        .clipShape(screen)
-        .padding(8)
-        .frame(width: 330, height: 420)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(white: 0.1)))
-        .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
-    }
-
-    /// An iPhone 17 Pro in front view: titanium rim, black bezel, island.
-    private var phone: some View {
-        let width: CGFloat = 196, height: CGFloat = 404
-        let ink = Color.black.opacity(0.75)
-        let display = VStack(alignment: .leading, spacing: 10) {
-            // Status bar with the island between time and icons.
-            HStack(spacing: 0) {
-                Text(verbatim: "9:41")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 46)
-                Spacer()
-                Capsule().fill(Color.black).frame(width: 58, height: 17)
-                Spacer()
-                HStack(spacing: 3) {
-                    Image(systemName: "cellularbars")
-                    Image(systemName: "wifi")
-                    Image(systemName: "battery.100")
-                }
-                .font(.system(size: 8.5, weight: .semibold))
-                .frame(width: 46)
-            }
-            .foregroundStyle(ink)
-            .padding(.top, 9)
-            .padding(.horizontal, -4)
-            // Archive, search, settings.
-            HStack(spacing: 6) {
-                Image(systemName: "archivebox")
-                    .frame(width: 24, height: 24)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.black.opacity(0.05)))
-                HStack(spacing: 4) {
-                    Image(systemName: "magnifyingglass")
-                    Text(verbatim: "Search…").font(.system(size: 10, design: .rounded))
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 7)
-                .frame(height: 24)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.black.opacity(0.05)))
-                Image(systemName: "gearshape")
-                    .frame(width: 24, height: 24)
-            }
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(Color.black.opacity(0.45))
-            SidebarSpace(showsNewTab: onPhone)
-            Spacer(minLength: 0)
-            // Space dots.
-            HStack(spacing: 14) {
-                Image("zen-leaf").renderingMode(.template).resizable().scaledToFit()
-                    .frame(width: 11, height: 11).foregroundStyle(Palette.accent(.light))
-                Circle().fill(Color.black.opacity(0.2)).frame(width: 6, height: 6)
-                Circle().fill(Color.black.opacity(0.2)).frame(width: 6, height: 6)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.bottom, 16)
-        }
-        .padding(.horizontal, 12)
-        .frame(width: width - 14, height: height - 14)
-        // A plain gradient: the app's space background reaches past the
-            // safe area and would spill out of the device.
-            .background(zenPictureGradient)
-        .environment(\.colorScheme, .light)
-        .clipShape(RoundedRectangle(cornerRadius: 37, style: .continuous))
-
-        return display
-            .padding(5)
-            .background(RoundedRectangle(cornerRadius: 42, style: .continuous).fill(Color.black))
-            .overlay(
-                // The titanium rim.
-                RoundedRectangle(cornerRadius: 43.5, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Color(white: 0.62), Color(white: 0.36), Color(white: 0.55)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 2.5
-                    )
-                    .padding(-2)
-            )
-            .background(alignment: .topLeading) {
-                // Action button and volume on the left, power on the right.
-                ZStack(alignment: .topLeading) {
-                    sideButton(height: 18).offset(x: -4.5, y: 70)
-                    sideButton(height: 32).offset(x: -4.5, y: 100)
-                    sideButton(height: 32).offset(x: -4.5, y: 140)
-                    sideButton(height: 48).offset(x: width - 0.5, y: 116)
-                }
-            }
-            .frame(width: width, height: height)
-            .shadow(color: .black.opacity(0.22), radius: 20, y: 12)
-    }
-
-    private func sideButton(height: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: 1.5).fill(Color(white: 0.4)).frame(width: 3, height: height)
     }
 }
 
-/// The Zen space in the pictures: the light mint-to-cream of a real space
-/// in the app (as on the website), so it reads as the app's own screen and
-/// stands apart from the deeper fog around it.
-private let zenPictureTheme = ZenSpaceTheme(gradientColors: ["#D3E6D2", "#F3E9DA"], opacity: 0.85)
+/// The Zen space in the pictures: a cool periwinkle to lavender, the
+/// counterpart of the onboarding's sage fog, so the space stands out on it.
+private let zenPictureTheme = ZenSpaceTheme(gradientColors: ["#C9D3F2", "#E4D6EF"], opacity: 0.85)
 
 /// The same colors as a plain gradient, for the devices on the Zen question.
 private let zenPictureGradient = LinearGradient(
-    colors: [Color(red: 0.84, green: 0.91, blue: 0.83), Color(red: 0.95, green: 0.92, blue: 0.86)],
+    colors: [Color(red: 0.79, green: 0.83, blue: 0.95), Color(red: 0.89, green: 0.84, blue: 0.94)],
     startPoint: .top, endPoint: .bottom
 )
 
 /// One Zen space as the sidebar shows it: essentials, the space name, pinned tabs.
 private struct SidebarSpace: View {
     var showsNewTab: Bool
+    /// How far the space name and its tabs sit in from the essentials.
+    var listIndent: CGFloat = 0
     @Environment(\.colorScheme) private var scheme
 
     private let essentials = ["fav-discord", "fav-nytimes", "fav-chatgpt", "fav-reddit", "fav-github", "fav-youtube"]
@@ -2947,13 +2879,16 @@ private struct SidebarSpace: View {
                     .font(.system(size: 13, weight: .bold, design: .rounded))
             }
             .padding(.top, 2)
+            .padding(.leading, listIndent)
             ForEach(pinned, id: \.0) { title, icon in
                 HStack(spacing: 7) {
                     asset(icon, size: 13)
                     Text(verbatim: title).font(.system(size: 12, weight: .medium, design: .rounded))
                 }
+                .padding(.leading, listIndent)
             }
             Rectangle().fill(ink.opacity(0.15)).frame(height: 1)
+                .padding(.leading, listIndent)
             if showsNewTab {
                 HStack(spacing: 7) {
                     asset("OnboardingCafe", size: 13, radius: 3)
@@ -2965,6 +2900,7 @@ private struct SidebarSpace: View {
                 .padding(.horizontal, 6)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.55)))
                 .padding(.horizontal, -6)
+                .padding(.leading, listIndent)
                 .transition(.asymmetric(insertion: .scale(scale: 0.6, anchor: .leading).combined(with: .opacity), removal: .opacity))
             }
         }

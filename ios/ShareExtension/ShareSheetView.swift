@@ -257,6 +257,10 @@ struct ShareSheetView: View {
     /// so a small gap keeps the actions low, where the thumb is.
     private static let bottomInset: CGFloat = 6
 
+    /// The corner buttons (the menu, Back) at the tab switcher's toolbar
+    /// size: its round Settings button, 48pt with an 18pt glyph.
+    private static let cornerButtonSide: CGFloat = 48
+
     private var cancelButton: some View {
         Button(action: cancel) {
             Text("common.cancel")
@@ -430,9 +434,9 @@ struct ShareSheetView: View {
             .disabled(model.phase == .saving || model.phase == .bookmarkSaving)
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(Palette.ink(effectiveScheme))
-                .frame(width: 44, height: 44)
+                .frame(width: Self.cornerButtonSide, height: Self.cornerButtonSide)
                 .modifier(GlassCircle(scheme: effectiveScheme))
                 .contentShape(Circle())
         }
@@ -451,9 +455,9 @@ struct ShareSheetView: View {
                     self.deviceModel = nil
                 } label: {
                     Image(systemName: "chevron.backward")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(Palette.ink(effectiveScheme))
-                        .frame(width: 44, height: 44)
+                        .frame(width: Self.cornerButtonSide, height: Self.cornerButtonSide)
                         .modifier(GlassCircle(scheme: effectiveScheme))
                         .contentShape(Circle())
                 }

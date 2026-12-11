@@ -446,7 +446,7 @@ private fun Picker(
             horizontalArrangement = Arrangement.End,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .height(64.dp)
                 .padding(start = 20.dp, end = 20.dp, top = 16.dp),
         ) {
             if (bookmarkAvailable || (sendAvailable && url != null)) {
@@ -638,8 +638,10 @@ private fun ShareActionsButton(
         FilledTonalIconButton(
             onClick = { open = true },
             enabled = enabled,
-            // Material's own tonal icon button at its standard size.
+            // Material's tonal icon button at the tab switcher's toolbar
+            // size: its Settings button in the same corner, 48dp.
             shapes = IconButtonDefaults.shapes(),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 imageVector = Icons.Outlined.MoreHoriz,
@@ -772,7 +774,7 @@ private fun BookmarkPicker(
             horizontalArrangement = Arrangement.End,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .height(64.dp)
                 .padding(start = 20.dp, end = 20.dp, top = 16.dp),
         ) {
             if (canReturnToPin || sendAvailable) {

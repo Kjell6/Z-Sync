@@ -420,16 +420,19 @@ extension Color {
 struct PrimaryCapsuleButton: View {
     let titleKey: LocalizedStringKey
     let scheme: ColorScheme
+    /// Replaces the accent fill and its text color, e.g. white over a picture.
+    var fill: Color? = nil
+    var foreground: Color? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Text(titleKey)
                 .zenFont(17, weight: .semibold, design: .rounded)
-                .foregroundStyle(Palette.onAccent(scheme))
+                .foregroundStyle(foreground ?? Palette.onAccent(scheme))
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 56)
-                .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: scheme, fill: Palette.accent(scheme)))
+                .modifier(DomedFill(shape: Capsule(style: .continuous), scheme: scheme, fill: fill ?? Palette.accent(scheme)))
                 .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(LiquidPressButtonStyle())

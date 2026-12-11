@@ -241,7 +241,7 @@ private struct IllustrationCard: ViewModifier {
 /// The spaces screen in small, built like the real one: essentials, a space
 /// with its tabs, and at the bottom the space switcher and the action bar.
 /// It shrinks to fit a short screen instead of being cut off.
-private struct OnboardingSpacesIllustration: View {
+struct OnboardingSpacesIllustration: View {
     let scheme: ColorScheme
 
     private static let cardSize = CGSize(width: 292, height: 452)
@@ -382,7 +382,7 @@ private struct OnboardingSpacesIllustration: View {
 /// Sharing: Z-Sync's own save screen fills the space, and the system share
 /// sheet sits over its lower part like the dialog it was picked from. The
 /// whole picture fades out at the bottom.
-private struct OnboardingShareIllustration: View {
+struct OnboardingShareIllustration: View {
     let scheme: ColorScheme
 
     private static let width: CGFloat = 330

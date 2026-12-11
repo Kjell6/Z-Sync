@@ -26,8 +26,16 @@ struct HomeView: View {
     var body: some View {
         ZStack {
             home
+                // Nothing under the onboarding takes a tap or the keyboard.
+                .allowsHitTesting(!showsOnboarding)
+                .accessibilityHidden(showsOnboarding)
             if showsOnboarding {
-                OnboardingView {
+                // PROTOTYPE: the new onboarding replaces the old one on this branch.
+                OnboardingV2View(
+                    isSignedIn: model.account != nil,
+                    onSignIn: { model.presentSignIn() },
+                    onSignInHelp: { model.presentSignInHelp() }
+                ) {
                     if !isReplayingOnboarding {
                         OnboardingStore().markCompleted()
                     }

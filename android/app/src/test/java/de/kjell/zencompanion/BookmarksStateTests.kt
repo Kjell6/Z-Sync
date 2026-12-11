@@ -111,10 +111,12 @@ class BookmarksStateTests {
         val open = state.state.value.rows
         assertEquals(listOf("Reading", "Zen", "Top"), open.map { it.title })
         assertTrue(open.first().expanded)
-        // The child sits in the folder's group, not indented in its own row.
+        // The folder opens the card and the child closes it, one level in.
+        assertEquals(listOf(BookmarkGroupEdge(top = true, bottom = false)), open[0].groups)
         assertEquals(1, open[1].depth)
         assertEquals(BookmarkRowKind.BOOKMARK, open[1].kind)
-        assertEquals(listOf(BookmarkGroupEdge(top = true, bottom = true)), open[1].groups)
+        assertEquals(listOf(BookmarkGroupEdge(top = false, bottom = true)), open[1].groups)
+        assertTrue(open[2].groups.isEmpty())
 
         // A second page for the same source starts with the folder still open.
         val again = newState(scope, StandardTestDispatcher(testScheduler))

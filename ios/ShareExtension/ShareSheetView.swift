@@ -367,7 +367,9 @@ struct ShareSheetView: View {
             .lineLimit(3)
             .padding(.horizontal, 28)
 
-            if let url = model.url {
+            // A page without a title already shows its site as the title.
+            if let url = model.url,
+               model.isPickingBookmark || !Self.titleIsSite(model.headlineTitle, url) {
                 // The site, not the address: one quiet line the title leads,
                 // however long the path behind it is.
                 Text(verbatim: Self.siteName(url))
@@ -386,6 +388,11 @@ struct ShareSheetView: View {
     static func siteName(_ url: URL) -> String {
         guard let host = url.host(), !host.isEmpty else { return url.absoluteString }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    static func titleIsSite(_ title: String, _ url: URL) -> Bool {
+        let bare = title.lowercased().hasPrefix("www.") ? String(title.dropFirst(4)) : title
+        return bare.caseInsensitiveCompare(siteName(url)) == .orderedSame
     }
 
     /// The sheet's corner chip: one menu for what it can do besides a save.

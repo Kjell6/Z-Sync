@@ -480,7 +480,8 @@ private fun Picker(
             modifier = Modifier.padding(horizontal = 28.dp),
         )
 
-        url?.let { SiteLine(it) }
+        // A page without a title already shows its site as the title.
+        url?.takeUnless { titleIsSite(headlineTitle(pageTitle, it), it) }?.let { SiteLine(it) }
 
         // Destination picker capsule backed by a dropdown menu (port of the
         // iOS PinDestinationMenuButton): spaces on top, divider, then a
@@ -603,6 +604,9 @@ internal fun siteName(url: String): String {
     if (host.isNullOrEmpty()) return url
     return host.removePrefix("www.")
 }
+
+internal fun titleIsSite(title: String, url: String): Boolean =
+    title.removePrefix("www.").equals(siteName(url), ignoreCase = true)
 
 /** Port of `headlineTitle`: real page title, otherwise the host. */
 internal fun headlineTitle(pageTitle: String, url: String?): String =

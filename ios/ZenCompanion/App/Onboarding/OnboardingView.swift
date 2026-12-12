@@ -124,6 +124,8 @@ struct OnboardingView: View {
             .frame(maxWidth: compact ? .infinity : SpacesLayout.maxWidth)
             .padding(.horizontal, compact ? 12 : 0)
         }
+        // Beyond this the choices no longer stand side by side with their names.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         // The sheet signed in: on to the start page.
         .onChange(of: isSignedIn) { _, signed in
             if signed && page == .spaces {

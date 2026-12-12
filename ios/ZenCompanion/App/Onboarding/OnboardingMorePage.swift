@@ -37,6 +37,7 @@ struct MorePreview: View {
 struct MoreList: View {
     @Binding var selection: OnboardingFeature
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let ink = Palette.ink(scheme)
@@ -46,11 +47,17 @@ struct MoreList: View {
                 Button {
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { selection = feature }
                 } label: {
-                    HStack {
-                        Text(verbatim: feature.title).zenFont(17, weight: .semibold, design: .rounded)
-                        Spacer(minLength: 8)
+                    // Large type puts the hint under the name.
+                    let line = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                        : AnyLayout(HStackLayout())
+                    line {
+                        Text(verbatim: feature.title)
+                            .zenFont(17, weight: .semibold, design: .rounded)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         Text(verbatim: feature.hint).zenFont(13, design: .rounded).opacity(0.65)
                     }
+                    .padding(.vertical, 6)
                     .foregroundStyle(on ? Palette.onInk(scheme) : ink)
                     .padding(.horizontal, 20)
                     .frame(maxWidth: .infinity, minHeight: 46)

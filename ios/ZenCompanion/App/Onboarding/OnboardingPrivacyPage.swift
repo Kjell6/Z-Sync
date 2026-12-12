@@ -27,6 +27,9 @@ struct PrivacyControls: View {
                             Text(verbatim: title(mode))
                                 .zenFont(16, weight: .semibold, design: .rounded)
                                 .foregroundStyle(cookies == mode ? Palette.onInk(scheme) : ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                                .padding(.horizontal, 6)
                                 .frame(maxWidth: .infinity, minHeight: 40)
                                 .background {
                                     if cookies == mode {
@@ -60,7 +63,8 @@ struct PrivacyControls: View {
         }
         .foregroundStyle(Palette.ink(scheme))
         .padding(.horizontal, 18)
-        .frame(height: 54)
+        .padding(.vertical, 8)
+        .frame(minHeight: 54)
     }
 
     private func title(_ mode: CookieBannerMode) -> String {

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -11,10 +12,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Button
@@ -38,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,11 +53,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.kjell.zencompanion.R
@@ -147,164 +151,172 @@ fun OnboardingFlow(
     val chromeAlpha by animateFloatAsState(if (chromeShown) 1f else 0f, tween(700), label = "chrome")
     val welcomeAlpha by animateFloatAsState(if (onWelcome) 1f else 0f, tween(800), label = "welcome")
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            // Nothing below takes a touch while the onboarding is up. Not a
-            // clickable: that would read the whole page as one element.
-            .pointerInput(Unit) {},
-    ) {
-        OnboardingBackdrop()
-        if (welcomeAlpha > 0f) {
-            WelcomeBackdrop(Modifier.fillMaxSize().graphicsLayer { alpha = welcomeAlpha }, flowing = onWelcome)
-        }
-        Column(
+    // Beyond this the choices no longer stand side by side with their names.
+    val density = LocalDensity.current
+    val capped = if (density.fontScale > MAX_FONT_SCALE) Density(density.density, MAX_FONT_SCALE) else density
+    CompositionLocalProvider(LocalDensity provides capped) {
+        Box(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .widthIn(max = ZenLayout.MaxContentWidth)
-                .align(Alignment.TopCenter),
+                // Nothing below takes a touch while the onboarding is up. Not a
+                // clickable: that would read the whole page as one element.
+                .pointerInput(Unit) {},
         ) {
-            // Top: back, how far along, skip.
-            Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp)) {
-                if (index > 0) {
-                    IconButton(onClick = ::back, modifier = Modifier.align(Alignment.CenterStart)) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.onboarding_back),
-                            tint = zen.ink.copy(alpha = 0.7f),
-                        )
-                    }
-                }
-                val label = stringResource(R.string.onboarding_progress, index + 1, path.size)
-                val dotInk by animateColorAsState(if (onWelcome) WelcomeInk else zen.ink, tween(800), label = "dots")
-                // How far along: one dot per page, the current one a short bar.
-                Row(
-                    Modifier
-                        .align(Alignment.Center)
-                        .alpha(chromeAlpha)
-                        .semantics { contentDescription = label },
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    path.indices.forEach { i ->
-                        val current = i == index
-                        val width by animateDpAsState(if (current) 18.dp else 6.dp, tween(250), label = "dot")
-                        val alpha by animateFloatAsState(if (current) 1f else 0.22f, tween(250), label = "dotAlpha")
-                        Box(Modifier.width(width).height(6.dp).background(dotInk.copy(alpha = alpha), CircleShape))
-                    }
-                }
-                if (step !in listOf(OnboardingStep.WELCOME, OnboardingStep.FORK, OnboardingStep.SPACES, OnboardingStep.MORE)) {
-                    TextButton(onClick = ::skip, modifier = Modifier.align(Alignment.CenterEnd)) {
-                        Text(
-                            stringResource(R.string.onboarding_skip),
-                            color = zen.ink.copy(alpha = 0.7f),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-            }
-
-            AnimatedContent(
-                targetState = step,
-                transitionSpec = {
-                    // Material's shared X axis: a short slide with a crossfade.
-                    val dir = if (forward) 1 else -1
-                    (slideInHorizontally(tween(420, delayMillis = 60)) { it / 6 * dir } + fadeIn(tween(260, delayMillis = 110)))
-                        .togetherWith(slideOutHorizontally(tween(420)) { -it / 6 * dir } + fadeOut(tween(110)))
-                },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                label = "step",
-            ) { shown ->
-                StepContent(
-                    step = shown,
-                    choices = choices,
-                    onChoices = { new ->
-                        if (new != choices) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        choices = new
-                    },
-                    feature = feature,
-                    onFeature = {
-                        if (it != feature) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        feature = it
-                    },
-                    animatedWelcome = forward,
-                    onWelcomeReady = { welcomeReady = true },
-                    showsSpaces = isSignedIn,
-                    opening = opening,
-                    ownEngine = ownEngine,
-                    onOpenChangelog = onOpenChangelog,
-                )
-            }
-
-            // Bottom: one button, sometimes a second choice under it.
-            val primary = when (step) {
-                OnboardingStep.WELCOME ->
-                    if (opening == OnboardingOpening.UPDATE) R.string.onboarding_update_start else R.string.onboarding_welcome_start
-                OnboardingStep.MORE -> R.string.onboarding_more_finish
-                OnboardingStep.FORK -> R.string.onboarding_zen_yes
-                // Signed in already, it simply goes on.
-                OnboardingStep.SPACES -> if (isSignedIn) R.string.onboarding_continue else R.string.onboarding_zen_sign_in
-                else -> R.string.onboarding_continue
-            }
-            val secondary = when (step) {
-                OnboardingStep.FORK -> R.string.onboarding_zen_no
-                OnboardingStep.SPACES -> if (isSignedIn) null else R.string.onboarding_zen_later
-                else -> null
+            OnboardingBackdrop()
+            if (welcomeAlpha > 0f) {
+                WelcomeBackdrop(Modifier.fillMaxSize().graphicsLayer { alpha = welcomeAlpha }, flowing = onWelcome)
             }
             Column(
                 Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .padding(top = 20.dp, bottom = if (secondary == null) 16.dp else 4.dp)
-                    .alpha(chromeAlpha)
-                    .graphicsLayer { translationY = (1f - chromeAlpha) * 16.dp.toPx() },
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .widthIn(max = ZenLayout.MaxContentWidth)
+                    .align(Alignment.TopCenter),
             ) {
-                val container by animateColorAsState(if (onWelcome) WelcomeInk else zen.accent, tween(800), label = "button")
-                val content by animateColorAsState(if (onWelcome) WelcomeButtonInk else zen.paper, tween(800), label = "buttonInk")
-                Button(
-                    onClick = {
-                        when (step) {
-                            OnboardingStep.FORK -> { usesZen = true; go(OnboardingStep.SPACES) }
-                            OnboardingStep.SPACES ->
-                                if (isSignedIn) next() else { signInTried = true; onSignIn() }
-                            else -> next()
+                // Top: back, how far along, skip.
+                Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp)) {
+                    if (index > 0) {
+                        IconButton(onClick = ::back, modifier = Modifier.align(Alignment.CenterStart)) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.onboarding_back),
+                                tint = zen.ink.copy(alpha = 0.7f),
+                            )
                         }
-                    },
-                    enabled = chromeShown,
-                    shapes = ButtonDefaults.shapes(),
-                    colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                ) {
-                    Text(stringResource(primary), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                }
-                if (secondary != null) {
-                    TextButton(
-                        onClick = {
-                            if (step == OnboardingStep.FORK) { usesZen = false; go(OnboardingStep.START) } else next()
-                        },
-                        shapes = ButtonDefaults.shapes(),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(top = 4.dp),
+                    }
+                    val label = stringResource(R.string.onboarding_progress, index + 1, path.size)
+                    val dotInk by animateColorAsState(if (onWelcome) WelcomeInk else zen.ink, tween(800), label = "dots")
+                    // How far along: one dot per page, the current one a short bar.
+                    Row(
+                        Modifier
+                            .align(Alignment.Center)
+                            .alpha(chromeAlpha)
+                            .semantics { contentDescription = label },
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            stringResource(secondary),
-                            color = zen.ink.copy(alpha = 0.7f),
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        path.indices.forEach { i ->
+                            val current = i == index
+                            val width by animateDpAsState(if (current) 18.dp else 6.dp, tween(250), label = "dot")
+                            val alpha by animateFloatAsState(if (current) 1f else 0.22f, tween(250), label = "dotAlpha")
+                            Box(Modifier.width(width).height(6.dp).background(dotInk.copy(alpha = alpha), CircleShape))
+                        }
+                    }
+                    if (step !in listOf(OnboardingStep.WELCOME, OnboardingStep.FORK, OnboardingStep.SPACES, OnboardingStep.MORE)) {
+                        TextButton(onClick = ::skip, modifier = Modifier.align(Alignment.CenterEnd)) {
+                            Text(
+                                stringResource(R.string.onboarding_skip),
+                                color = zen.ink.copy(alpha = 0.7f),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
                     }
                 }
-                AnimatedVisibility(step == OnboardingStep.SPACES && signInTried && !isSignedIn) {
-                    TextButton(onClick = onSignInHelp) {
-                        Text(stringResource(R.string.onboarding_zen_sign_in_help), color = zen.ink.copy(alpha = 0.55f), fontSize = 15.sp)
+
+                AnimatedContent(
+                    targetState = step,
+                    transitionSpec = {
+                        // Material's shared X axis: a short slide with a crossfade.
+                        val dir = if (forward) 1 else -1
+                        (slideInHorizontally(tween(420, delayMillis = 60)) { it / 6 * dir } + fadeIn(tween(260, delayMillis = 110)))
+                            .togetherWith(slideOutHorizontally(tween(420)) { -it / 6 * dir } + fadeOut(tween(110)))
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    label = "step",
+                ) { shown ->
+                    StepContent(
+                        step = shown,
+                        choices = choices,
+                        onChoices = { new ->
+                            if (new != choices) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            choices = new
+                        },
+                        feature = feature,
+                        onFeature = {
+                            if (it != feature) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            feature = it
+                        },
+                        animatedWelcome = forward,
+                        onWelcomeReady = { welcomeReady = true },
+                        showsSpaces = isSignedIn,
+                        opening = opening,
+                        ownEngine = ownEngine,
+                        onOpenChangelog = onOpenChangelog,
+                    )
+                }
+
+                // Bottom: one button, sometimes a second choice under it.
+                val primary = when (step) {
+                    OnboardingStep.WELCOME ->
+                        if (opening == OnboardingOpening.UPDATE) R.string.onboarding_update_start else R.string.onboarding_welcome_start
+                    OnboardingStep.MORE -> R.string.onboarding_more_finish
+                    OnboardingStep.FORK -> R.string.onboarding_zen_yes
+                    // Signed in already, it simply goes on.
+                    OnboardingStep.SPACES -> if (isSignedIn) R.string.onboarding_continue else R.string.onboarding_zen_sign_in
+                    else -> R.string.onboarding_continue
+                }
+                val secondary = when (step) {
+                    OnboardingStep.FORK -> R.string.onboarding_zen_no
+                    OnboardingStep.SPACES -> if (isSignedIn) null else R.string.onboarding_zen_later
+                    else -> null
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .padding(top = 20.dp, bottom = if (secondary == null) 16.dp else 4.dp)
+                        .alpha(chromeAlpha)
+                        .graphicsLayer { translationY = (1f - chromeAlpha) * 16.dp.toPx() },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val container by animateColorAsState(if (onWelcome) WelcomeInk else zen.accent, tween(800), label = "button")
+                    val content by animateColorAsState(if (onWelcome) WelcomeButtonInk else zen.paper, tween(800), label = "buttonInk")
+                    Button(
+                        onClick = {
+                            when (step) {
+                                OnboardingStep.FORK -> { usesZen = true; go(OnboardingStep.SPACES) }
+                                OnboardingStep.SPACES ->
+                                    if (isSignedIn) next() else { signInTried = true; onSignIn() }
+                                else -> next()
+                            }
+                        },
+                        enabled = chromeShown,
+                        shapes = ButtonDefaults.shapes(),
+                        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                    ) {
+                        Text(stringResource(primary), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    }
+                    if (secondary != null) {
+                        TextButton(
+                            onClick = {
+                                if (step == OnboardingStep.FORK) { usesZen = false; go(OnboardingStep.START) } else next()
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(top = 4.dp),
+                        ) {
+                            Text(
+                                stringResource(secondary),
+                                color = zen.ink.copy(alpha = 0.7f),
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                    AnimatedVisibility(step == OnboardingStep.SPACES && signInTried && !isSignedIn) {
+                        TextButton(onClick = onSignInHelp) {
+                            Text(stringResource(R.string.onboarding_zen_sign_in_help), color = zen.ink.copy(alpha = 0.55f), fontSize = 15.sp)
+                        }
                     }
                 }
             }
         }
     }
 }
+
+private const val MAX_FONT_SCALE = 1.5f
 
 @Composable
 private fun StepContent(

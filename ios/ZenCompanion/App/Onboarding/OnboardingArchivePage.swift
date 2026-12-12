@@ -108,27 +108,38 @@ struct ArchiveDemo: View {
 struct ArchiveChoices: View {
     @Binding var selection: KeptPageLifetime
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let ink = Palette.ink(scheme)
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
-            ForEach(KeptPageLifetime.allCases, id: \.self) { option in
-                let on = selection == option
-                Button { selection = option } label: {
-                    Text(verbatim: option.onboardingTitle)
-                        .zenFont(17, weight: .semibold, design: .rounded)
-                        .foregroundStyle(on ? Palette.onInk(scheme) : ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .background { if on { Capsule().fill(ink) } }
-                        .contentShape(Capsule())
-                        .onboardingGlass(Capsule(), interactive: true)
+        // More air per choice in large type: two to a row instead of three.
+        let perRow = typeSize.isAccessibilitySize ? 2 : 3
+        let options = KeptPageLifetime.allCases
+        Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+            ForEach(Array(stride(from: 0, to: options.count, by: perRow)), id: \.self) { start in
+                GridRow {
+                    ForEach(options[start..<min(start + perRow, options.count)], id: \.self, content: choice)
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 20)
         .animation(.easeInOut(duration: 0.2), value: selection)
+    }
+
+    private func choice(_ option: KeptPageLifetime) -> some View {
+        let on = selection == option
+        let ink = Palette.ink(scheme)
+        return Button { selection = option } label: {
+            Text(verbatim: option.onboardingTitle)
+                .zenFont(17, weight: .semibold, design: .rounded)
+                .foregroundStyle(on ? Palette.onInk(scheme) : ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background { if on { Capsule().fill(ink) } }
+                .contentShape(Capsule())
+                .onboardingGlass(Capsule(), interactive: true)
+        }
+        .buttonStyle(.plain)
     }
 }

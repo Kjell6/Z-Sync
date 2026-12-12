@@ -19,7 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.BuildConfig
@@ -69,7 +68,6 @@ internal fun SettingsFeedbackSection() {
  */
 @Composable
 internal fun SettingsAboutSection(
-    onOpenWhatsNew: () -> Unit,
     onOpenOnboarding: () -> Unit,
     onOpenLicenses: () -> Unit,
 ) {
@@ -79,16 +77,13 @@ internal fun SettingsAboutSection(
         SettingsSectionLabel(stringResource(R.string.settings_about_section))
 
         ZenListGroup {
-            // What's New — reopens the release notes for the current version.
-            ZenListItem(
-                headline = stringResource(R.string.settings_whats_new),
-                onClick = onOpenWhatsNew,
-                trailingContent = {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
+            // The release notes of every version, on GitHub.
+            LinkRow(
+                label = stringResource(R.string.settings_whats_new),
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Legal.changelogURL)))
+                    }
                 },
             )
 

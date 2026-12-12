@@ -110,6 +110,11 @@ enum KeptPageLifetime: String, CaseIterable, Identifiable {
         preferences.string(PreferenceKeys.keptPageLifetime, scope: .standard)
             .flatMap(KeptPageLifetime.init(rawValue:)) ?? .month
     }
+
+    @MainActor
+    func store(in preferences: PreferencesStoring) {
+        preferences.setString(rawValue, PreferenceKeys.keptPageLifetime, scope: .standard)
+    }
 }
 
 /// What ending a browser session does with a page.

@@ -23,7 +23,7 @@ enum PreferenceKeys {
     /// Which bookmarks the page shows: this app's own or Zen's. Written to
     /// both stores so the Share Extension sees the same choice.
     static let bookmarksSource = "bookmarksSource"
-    /// No longer a setting; kept so `WhatsNew` still recognises an older store.
+    /// No longer a setting; kept so `FirstLaunch` still recognises an older store.
     static let toolbarPlacement = "toolbar_placement"
     /// Older launch choice; read once to migrate into `launchDestination`.
     static let openIntoSearch = "open_into_search"
@@ -60,14 +60,15 @@ enum PreferenceKeys {
     static let translationTargetLanguage = "translation_target_language"
     /// Pages are translated as they load, without a tap.
     static let translationAuto = "translation_auto"
-    /// Marketing version whose What's New sheet was already presented.
-    static let whatsNewShownVersion = "whatsNewShownVersion"
     /// Marketing version of the first launch that recorded it, or
     /// `updatedFromEarlierVersion` when the app was in use before that.
     static let firstLaunchVersion = "firstLaunchVersion"
     static let updatedFromEarlierVersion = "earlier"
-    /// The first-run onboarding was finished or skipped.
+    /// The short onboarding of 1.7 was finished. Only read now: it marks a
+    /// reader who knew the app before the browser onboarding.
     static let didCompleteOnboarding = "didCompleteOnboarding"
+    /// The browser onboarding was finished.
+    static let didCompleteBrowserOnboarding = "didCompleteBrowserOnboarding"
 }
 
 enum PreferenceScope {

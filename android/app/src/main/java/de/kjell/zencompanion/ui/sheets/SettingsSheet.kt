@@ -144,7 +144,6 @@ fun SettingsSheet(
     onSetRequestDesktopSite: (Boolean) -> Unit,
     onSetLinkPreviews: (Boolean) -> Unit,
     onSignOut: () -> Unit,
-    onOpenWhatsNew: () -> Unit,
     onOpenOnboarding: () -> Unit,
     onDone: () -> Unit,
 ) {
@@ -399,7 +398,6 @@ fun SettingsSheet(
             SettingsFeedbackSection()
 
             SettingsAboutSection(
-                onOpenWhatsNew = onOpenWhatsNew,
                 onOpenOnboarding = onOpenOnboarding,
                 onOpenLicenses = { page = SettingsPage.LICENSES },
             )

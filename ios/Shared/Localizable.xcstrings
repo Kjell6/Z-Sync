@@ -237,46 +237,6 @@
         }
       }
     },
-    "blocking.setup.body": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pages you open in Z-Sync load without ads and trackers, and cookie banners are answered for you."
-          }
-        }
-      }
-    },
-    "blocking.setup.continue": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Continue"
-          }
-        }
-      }
-    },
-    "blocking.setup.note": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You can change this in Settings, or for a single site from the browser menu."
-          }
-        }
-      }
-    },
-    "blocking.setup.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Block ads and trackers?"
-          }
-        }
-      }
-    },
     "blocking.site.ads_and_trackers": {
       "localizations": {
         "en": {
@@ -2078,12 +2038,122 @@
         }
       }
     },
-    "onboarding.browser.title": {
+    "onboarding.archive.archive": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "With a browser\nbuilt right in"
+            "value": "Archive"
+          }
+        }
+      }
+    },
+    "onboarding.archive.empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing here yet"
+          }
+        }
+      }
+    },
+    "onboarding.archive.month": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 month"
+          }
+        }
+      }
+    },
+    "onboarding.archive.never": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never"
+          }
+        }
+      }
+    },
+    "onboarding.archive.open_tabs": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open tabs"
+          }
+        }
+      }
+    },
+    "onboarding.archive.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabs you haven’t looked at in a while move to the Archive. You can reopen them there for 30 days."
+          }
+        }
+      }
+    },
+    "onboarding.archive.three_days": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 days"
+          }
+        }
+      }
+    },
+    "onboarding.archive.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabs tidy up on their own"
+          }
+        }
+      }
+    },
+    "onboarding.archive.twelve_hours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "12 hours"
+          }
+        }
+      }
+    },
+    "onboarding.archive.twenty_four_hours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 hours"
+          }
+        }
+      }
+    },
+    "onboarding.archive.week": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 week"
+          }
+        }
+      }
+    },
+    "onboarding.back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
           }
         }
       }
@@ -2098,22 +2168,252 @@
         }
       }
     },
-    "onboarding.page %lld %lld": {
+    "onboarding.more.bookmarks": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Page %1$lld of %2$lld"
+            "value": "Bookmarks"
           }
         }
       }
     },
-    "onboarding.share.title": {
+    "onboarding.more.bookmarks.hint": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save links from any app\ninto a space"
+            "value": "In the side drawer"
+          }
+        }
+      }
+    },
+    "onboarding.more.essentials": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Essentials"
+          }
+        }
+      }
+    },
+    "onboarding.more.essentials.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Top sites, one tap away"
+          }
+        }
+      }
+    },
+    "onboarding.more.finish": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start browsing"
+          }
+        }
+      }
+    },
+    "onboarding.more.gestures": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Familiar gestures"
+          }
+        }
+      }
+    },
+    "onboarding.more.gestures.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swipe the bar"
+          }
+        }
+      }
+    },
+    "onboarding.more.peek": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link previews"
+          }
+        }
+      }
+    },
+    "onboarding.more.peek.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Long-press a link"
+          }
+        }
+      }
+    },
+    "onboarding.more.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More to discover"
+          }
+        }
+      }
+    },
+    "onboarding.privacy.block": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Block ads and trackers"
+          }
+        }
+      }
+    },
+    "onboarding.privacy.cookie_banners": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cookie banners"
+          }
+        }
+      }
+    },
+    "onboarding.privacy.cookies.accept": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accept"
+          }
+        }
+      }
+    },
+    "onboarding.privacy.cookies.decline": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decline"
+          }
+        }
+      }
+    },
+    "onboarding.privacy.cookies.off": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
+    "onboarding.privacy.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "And no more cookie pop-ups. Change it any time, for every site or just one."
+          }
+        }
+      }
+    },
+    "onboarding.privacy.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fewer ads, no trackers"
+          }
+        }
+      }
+    },
+    "onboarding.search.detail.bing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft’s search engine"
+          }
+        }
+      }
+    },
+    "onboarding.search.detail.brave": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its own independent index"
+          }
+        }
+      }
+    },
+    "onboarding.search.detail.duckduckgo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Private and never tracks you"
+          }
+        }
+      }
+    },
+    "onboarding.search.detail.ecosia": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plants trees with its profits"
+          }
+        }
+      }
+    },
+    "onboarding.search.detail.google": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The biggest index on the web"
+          }
+        }
+      }
+    },
+    "onboarding.search.detail.own": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your own search engine"
+          }
+        }
+      }
+    },
+    "onboarding.search.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can change it any time in Settings, and add your own search engine there too."
+          }
+        }
+      }
+    },
+    "onboarding.search.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick your search engine"
           }
         }
       }
@@ -2128,22 +2428,192 @@
         }
       }
     },
-    "onboarding.spaces.title": {
+    "onboarding.start.subtitle": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your tabs & spaces,\nnow on your phone"
+            "value": "Choose what you see first when the app starts up."
           }
         }
       }
     },
-    "onboarding.start": {
+    "onboarding.start.title": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Get started"
+            "value": "Where should Z‑Sync start?"
+          }
+        }
+      }
+    },
+    "onboarding.start.zen_spaces": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zen Spaces"
+          }
+        }
+      }
+    },
+    "onboarding.sync.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spaces, pinned tabs, essentials and bookmarks, both ways."
+          }
+        }
+      }
+    },
+    "onboarding.sync.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everything in sync with Zen"
+          }
+        }
+      }
+    },
+    "onboarding.update.body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It’s now a browser first, and everything you used before is still here."
+          }
+        }
+      }
+    },
+    "onboarding.update.changelog": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See everything that’s new"
+          }
+        }
+      }
+    },
+    "onboarding.update.start": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let’s get started"
+          }
+        }
+      }
+    },
+    "onboarding.update.title %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Z‑Sync is now\n%@"
+          }
+        }
+      }
+    },
+    "onboarding.welcome.start": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let’s go"
+          }
+        }
+      }
+    },
+    "onboarding.welcome.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Welcome to Z‑Sync"
+          }
+        }
+      }
+    },
+    "onboarding.zen.disclaimer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not affiliated with Mozilla or Zen Browser."
+          }
+        }
+      }
+    },
+    "onboarding.zen.later": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        }
+      }
+    },
+    "onboarding.zen.no": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I don’t use Zen"
+          }
+        }
+      }
+    },
+    "onboarding.zen.sign_in": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with Mozilla"
+          }
+        }
+      }
+    },
+    "onboarding.zen.sign_in_help": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Need help signing in?"
+          }
+        }
+      }
+    },
+    "onboarding.zen.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Z‑Sync can bring your spaces, tabs and bookmarks over, both ways."
+          }
+        }
+      }
+    },
+    "onboarding.zen.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Do you use Zen on your computer?"
+          }
+        }
+      }
+    },
+    "onboarding.zen.yes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yes, I use Zen"
           }
         }
       }
@@ -3601,28 +4071,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "New Tab"
-          }
-        }
-      }
-    },
-    "whats_new.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What’s New"
-          }
-        }
-      }
-    },
-    "whats_new.done": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Done"
           }
         }
       }

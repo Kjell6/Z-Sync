@@ -8,17 +8,19 @@ import de.kjell.zencompanion.data.AppEvents
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.BrowserHistory
+import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.CookieBannerMode
 import de.kjell.zencompanion.data.DemoCatalog
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.LaunchDestination
+import de.kjell.zencompanion.data.OnboardingChoices
 import de.kjell.zencompanion.data.OpenPagesStore
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SnapshotCache
 import de.kjell.zencompanion.data.TabLayout
-import de.kjell.zencompanion.data.WhatsNewRepository
 import de.kjell.zencompanion.sync.SpacesSyncService
 import de.kjell.zencompanion.sync.ReceivedTab
 import de.kjell.zencompanion.sync.SendTabDevice
@@ -106,8 +108,6 @@ class AppViewModelTests {
         browser: FakeBrowserRepository = FakeBrowserRepository(),
         preferences: PreferencesRepository = FakePreferencesRepository(),
         activity: ActivityRepository = FakeActivityRepository(),
-        whatsNew: WhatsNewRepository = FakeWhatsNewRepository(),
-        appVersion: String = "1.5",
         revokeSession: suspend (String) -> Unit = {},
         now: () -> Long = { 0L },
         sendTabProvider: SendTabProvider = NoopSendTabProvider(),
@@ -118,8 +118,6 @@ class AppViewModelTests {
         preferences,
         activity,
         revokeSession = revokeSession,
-        whatsNewRepository = whatsNew,
-        appVersion = appVersion,
         now = now,
         sendTabProvider = sendTabProvider,
     ).also { createdViewModels += it }
@@ -978,77 +976,84 @@ class AppViewModelTests {
         assertEquals(5_000L, prefs.lastReviewAt)
     }
 
-    // What's New
+    // Onboarding
 
     @Test
-    fun whatsNewPresentsOncePerRelease() = runTest(mainDispatcherRule.testDispatcher) {
-        val repo = FakeWhatsNewRepository()
-        val vm = newViewModel(whatsNew = repo, appVersion = "1.6")
+    fun onboardingStartsFromWhatIsSaved() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = newViewModel()
+        vm.setSearchEngine(SearchEngine.ECOSIA)
+        vm.setKeptPageLifetime(KeptPageLifetime.THREE_DAYS)
+        vm.setLaunchDestination(LaunchDestination.LAST_TAB)
 
-        vm.presentWhatsNewIfNeeded()
-        assertTrue(vm.whatsNewVisible.value)
-        assertEquals("1.6", repo.version)
-
-        vm.dismissWhatsNew()
-        vm.presentWhatsNewIfNeeded()
-        assertFalse(vm.whatsNewVisible.value)
-    }
-
-    @Test
-    fun whatsNewPresentsForTheReleaseVersionOnly() = runTest(mainDispatcherRule.testDispatcher) {
-        val repo = FakeWhatsNewRepository()
-        val vm = newViewModel(whatsNew = repo, appVersion = "1.4.1")
-
-        vm.presentWhatsNewIfNeeded()
-
-        assertFalse(vm.whatsNewVisible.value)
-        assertNull(repo.version)
-    }
-
-    @Test
-    fun whatsNewPresentsAgainForANewerStoredVersion() = runTest(mainDispatcherRule.testDispatcher) {
-        val repo = FakeWhatsNewRepository(version = "1.4.0")
-        val vm = newViewModel(whatsNew = repo, appVersion = "1.6")
-
-        vm.presentWhatsNewIfNeeded()
-
-        assertTrue(vm.whatsNewVisible.value)
-        assertEquals("1.6", repo.version)
-    }
-
-    @Test
-    fun whatsNewCanBeReopenedFromSettingsEvenAfterItWasShown() = runTest(mainDispatcherRule.testDispatcher) {
-        val vm = newViewModel(
-            whatsNew = FakeWhatsNewRepository(version = "1.6"),
-            appVersion = "1.6",
+        val choices = vm.onboardingChoices(
+            ContentBlockingSettings(trackers = false, cookieBannerMode = CookieBannerMode.ACCEPT),
         )
-        assertFalse(vm.whatsNewVisible.value)
 
-        vm.openWhatsNew()
-
-        assertTrue(vm.whatsNewVisible.value)
-        vm.dismissWhatsNew()
-        assertFalse(vm.whatsNewVisible.value)
+        assertEquals(
+            OnboardingChoices(
+                searchEngineId = SearchEngine.ECOSIA.id,
+                // Ads and trackers share a switch: on only when both are.
+                blocksAdsAndTrackers = false,
+                cookies = CookieBannerMode.ACCEPT,
+                keptPageLifetime = KeptPageLifetime.THREE_DAYS,
+                launchDestination = LaunchDestination.LAST_TAB,
+            ),
+            choices,
+        )
     }
 
     @Test
-    fun whatsNewDoesNotAutoPresentInDemoMode() = runTest(mainDispatcherRule.testDispatcher) {
-        val browser = FakeBrowserRepository().apply { demo = true }
-        val repo = FakeWhatsNewRepository()
-        val vm = newViewModel(browser = browser, whatsNew = repo, appVersion = "1.6")
+    fun onboardingSavesEveryChangedChoice() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = newViewModel()
+        val initial = vm.onboardingChoices(ContentBlockingSettings())
 
-        vm.presentWhatsNewIfNeeded()
+        vm.saveOnboarding(
+            initial.copy(
+                searchEngineId = SearchEngine.BRAVE.id,
+                keptPageLifetime = KeptPageLifetime.TWELVE_HOURS,
+                launchDestination = LaunchDestination.SEARCH,
+            ),
+            initial,
+        )
 
-        assertFalse(vm.whatsNewVisible.value)
-        assertNull(repo.version)
+        val saved = vm.preferences.value
+        assertEquals(SearchEngine.BRAVE, saved.searchEngine)
+        assertEquals(KeptPageLifetime.TWELVE_HOURS, saved.keptPageLifetime)
+        assertEquals(LaunchDestination.SEARCH, saved.launchDestination)
     }
-}
 
-private class FakeWhatsNewRepository(var version: String? = null) : WhatsNewRepository {
-    override fun shownVersion(): String? = version
+    @Test
+    fun onboardingLeavesAnUnchangedCustomEngineAlone() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = newViewModel()
+        assertNull(vm.addSearchEngine("Mine", "https://example.com/?q={query}"))
+        val before = vm.preferences.value
+        val initial = vm.onboardingChoices(ContentBlockingSettings())
 
-    override fun setShownVersion(version: String) {
-        this.version = version
+        vm.saveOnboarding(initial, initial)
+
+        assertEquals(before, vm.preferences.value)
+        assertEquals("Mine", vm.preferences.value.searchEngine.displayName)
+    }
+
+    @Test
+    fun reviewPromptWaitsForALaterLaunchAfterTheOnboarding() = runTest(mainDispatcherRule.testDispatcher) {
+        val prefs = FakePreferencesRepository().apply { reviewArmed = true }
+        val vm = newViewModel(
+            browser = FakeBrowserRepository(snapshot = snapshotWithPinnedTab()),
+            preferences = prefs,
+        )
+        val received = mutableListOf<Unit>()
+        backgroundScope.launch { vm.reviewRequests.collect { received += it } }
+        vm.noteOnboardingShown()
+
+        vm.completeSignIn(snapshot())
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        // The tabs are there: only the onboarding holds the question back.
+        assertTrue(vm.browser.value.snapshot.hasSyncedTabs)
+        assertTrue(received.isEmpty())
+        assertFalse(prefs.reviewRequested)
     }
 }
 

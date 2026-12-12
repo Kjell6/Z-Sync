@@ -199,7 +199,7 @@ class ZenColors(
     /** The brand accent; see `AccentLight` / `AccentDark` above. */
     val accent: Color,
     val isDark: Boolean,
-    /** Opaque fill of a plain sheet (What's New, sign-in help, sync setup). */
+    /** Opaque fill of a plain sheet (sign-in help, sync setup). */
     val sheet: Color,
     /** The page behind the cards of a grouped page: settings, history, downloads. */
     val grouped: Color,

@@ -125,6 +125,12 @@ enum LaunchDestination: String, CaseIterable, Identifiable, Equatable {
         }
         return .tabs
     }
+    /// Saves the choice; the older "Open into search" key is folded into it.
+    @MainActor
+    func store(in preferences: PreferencesStoring) {
+        preferences.setString(rawValue, PreferenceKeys.launchDestination, scope: .standard)
+        preferences.remove(PreferenceKeys.openIntoSearch, scope: .standard)
+    }
 }
 
 /// Preferences state owner for `SettingsSheet`: persistence for the browsing,
@@ -203,8 +209,7 @@ final class SettingsModel {
     var launchDestination: LaunchDestination {
         didSet {
             guard launchDestination != oldValue else { return }
-            preferences.setString(launchDestination.rawValue, PreferenceKeys.launchDestination, scope: .standard)
-            preferences.remove(PreferenceKeys.openIntoSearch, scope: .standard)
+            launchDestination.store(in: preferences)
         }
     }
 
@@ -219,7 +224,7 @@ final class SettingsModel {
     /// How long an open page stays once it was last used. A month by default;
     /// read by `OpenPagesStore`.
     var keptPageLifetime: KeptPageLifetime {
-        didSet { preferences.setString(keptPageLifetime.rawValue, PreferenceKeys.keptPageLifetime, scope: .standard) }
+        didSet { keptPageLifetime.store(in: preferences) }
     }
 
     /// Show every page in the mini-browser dark, unless it has a dark look of

@@ -31,6 +31,29 @@ enum class BlockCategory(internal val storageKey: String) {
     COOKIE_BANNERS("cookie_banners"),
 }
 
+/** What the app does with a cookie banner it finds by itself. */
+enum class CookieBannerMode(internal val storageValue: String) {
+    /** Answer "Reject all", as the switch did before the choice existed. */
+    DECLINE("decline"),
+
+    /** Answer "Accept all". */
+    ACCEPT("accept"),
+
+    /** Leave the banner to the reader. */
+    OFF("off"),
+    ;
+
+    internal companion object {
+        /**
+         * The stored three-way choice. The switch it replaced saved a Boolean:
+         * on was "decline", its only action. A stored mode wins.
+         */
+        fun fromStorage(stored: String?, legacySwitch: Boolean?): CookieBannerMode =
+            entries.firstOrNull { it.storageValue == stored }
+                ?: if (legacySwitch == false) OFF else DECLINE
+    }
+}
+
 /** The key a site's own switches are stored under: the host without `www.`. */
 fun blockingSiteKey(host: String): String = host.lowercase().trimEnd('.').removePrefix("www.")
 
@@ -41,7 +64,7 @@ fun blockingSiteKey(host: String): String = host.lowercase().trimEnd('.').remove
 data class ContentBlockingSettings(
     val ads: Boolean = true,
     val trackers: Boolean = true,
-    val cookieBanners: Boolean = true,
+    val cookieBannerMode: CookieBannerMode = CookieBannerMode.DECLINE,
     /**
      * Hides the page elements EasyList names, not just the requests: the empty
      * boxes ads leave behind. Follows the ads switch.
@@ -52,7 +75,7 @@ data class ContentBlockingSettings(
     fun isOn(category: BlockCategory): Boolean = when (category) {
         BlockCategory.ADS -> ads
         BlockCategory.TRACKERS -> trackers
-        BlockCategory.COOKIE_BANNERS -> cookieBanners
+        BlockCategory.COOKIE_BANNERS -> cookieBannerMode != CookieBannerMode.OFF
     }
 
     /** On in Settings and not turned off for the site of [host]. */
@@ -62,7 +85,8 @@ data class ContentBlockingSettings(
     fun with(category: BlockCategory, on: Boolean): ContentBlockingSettings = when (category) {
         BlockCategory.ADS -> copy(ads = on)
         BlockCategory.TRACKERS -> copy(trackers = on)
-        BlockCategory.COOKIE_BANNERS -> copy(cookieBanners = on)
+        BlockCategory.COOKIE_BANNERS ->
+            copy(cookieBannerMode = if (on) CookieBannerMode.DECLINE else CookieBannerMode.OFF)
     }
 
     fun withSite(category: BlockCategory, host: String, on: Boolean): ContentBlockingSettings {
@@ -89,7 +113,10 @@ internal class ContentBlockingStore(context: Context) {
     fun load(): ContentBlockingSettings = ContentBlockingSettings(
         ads = prefs.getBoolean(key(BlockCategory.ADS), true),
         trackers = prefs.getBoolean(key(BlockCategory.TRACKERS), true),
-        cookieBanners = prefs.getBoolean(key(BlockCategory.COOKIE_BANNERS), true),
+        cookieBannerMode = CookieBannerMode.fromStorage(
+            stored = prefs.getString(KEY_COOKIE_MODE, null),
+            legacySwitch = key(BlockCategory.COOKIE_BANNERS).takeIf(prefs::contains)?.let { prefs.getBoolean(it, true) },
+        ),
         cosmetic = prefs.getBoolean(KEY_COSMETIC, true),
         offForSites = BlockCategory.entries.associateWith { category ->
             prefs.getStringSet(siteKey(category), emptySet()).orEmpty().toSet()
@@ -99,17 +126,13 @@ internal class ContentBlockingStore(context: Context) {
     fun save(settings: ContentBlockingSettings) {
         prefs.edit().apply {
             putBoolean(KEY_COSMETIC, settings.cosmetic)
+            putString(KEY_COOKIE_MODE, settings.cookieBannerMode.storageValue)
             BlockCategory.entries.forEach { category ->
                 putBoolean(key(category), settings.isOn(category))
                 putStringSet(siteKey(category), settings.offForSites[category].orEmpty())
             }
         }.apply()
     }
-
-    /** Whether the setup question was answered. */
-    var asked: Boolean
-        get() = prefs.getBoolean(KEY_ASKED, false)
-        set(value) = prefs.edit().putBoolean(KEY_ASKED, value).apply()
 
     /** What the last check of one list left behind. */
     fun listState(id: String): FilterListState = FilterListState(
@@ -134,8 +157,8 @@ internal class ContentBlockingStore(context: Context) {
 
     private companion object {
         const val PREFS = "content_blocking"
-        const val KEY_ASKED = "setup_asked"
         const val KEY_COSMETIC = "cosmetic"
+        const val KEY_COOKIE_MODE = "cookie_banner_mode"
     }
 }
 
@@ -298,10 +321,6 @@ object ContentBlocking {
     private val _settings = MutableStateFlow(ContentBlockingSettings())
     val settings: StateFlow<ContentBlockingSettings> = _settings.asStateFlow()
 
-    private val _asked = MutableStateFlow(true)
-    /** False until the setup question was answered. */
-    val asked: StateFlow<Boolean> = _asked.asStateFlow()
-
     /** One parsed list per filter list id: a category can hold several lists. */
     @Volatile
     private var lists: Map<String, BlockList> = emptyMap()
@@ -337,7 +356,6 @@ object ContentBlocking {
         val app = context.applicationContext
         val store = ContentBlockingStore(app).also { store = it }
         _settings.value = store.load()
-        _asked.value = store.asked
         scope.launch {
             var superseded = false
             try {
@@ -357,13 +375,6 @@ object ContentBlocking {
     fun update(settings: ContentBlockingSettings) {
         _settings.value = settings
         store?.save(settings)
-    }
-
-    /** The answer to the setup question: the three switches, saved at once. */
-    fun answerSetup(settings: ContentBlockingSettings) {
-        update(settings)
-        store?.asked = true
-        _asked.value = true
     }
 
     /** The category that blocks [requestHost] on a page from [pageHost], if any. */

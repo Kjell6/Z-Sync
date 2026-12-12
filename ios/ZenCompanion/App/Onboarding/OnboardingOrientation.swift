@@ -5,11 +5,16 @@ import UIKit
 /// is done. The app delegate hands UIKit whatever `mask` says.
 @MainActor
 enum OrientationLock {
-    static var mask: UIInterfaceOrientationMask = .all
+    static var mask = free
+
+    /// What Info.plist allows: the iPhone never turns upside down.
+    private static var free: UIInterfaceOrientationMask {
+        UIDevice.current.userInterfaceIdiom == .phone ? .allButUpsideDown : .all
+    }
 
     static func portrait(_ on: Bool) {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
-        mask = on ? .portrait : .all
+        mask = on ? .portrait : free
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             for window in scene.windows {
                 window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()

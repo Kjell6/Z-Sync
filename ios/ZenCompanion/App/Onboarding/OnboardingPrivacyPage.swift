@@ -39,6 +39,7 @@ struct PrivacyControls: View {
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(cookies == mode ? .isSelected : [])
                     }
                 }
                 // A rail under all three, the picked one riding on it.

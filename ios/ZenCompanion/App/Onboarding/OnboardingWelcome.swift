@@ -148,6 +148,12 @@ struct WelcomeIntro: View {
         }
     }
 
+    /// Only once the page is complete: before that a tap would cancel the
+    /// drawing that brings in the button.
+    private func redraw() {
+        if settled { replays += 1 }
+    }
+
     private var welcome: some View {
         GeometryReader { geo in
             let h = geo.size.height
@@ -156,7 +162,7 @@ struct WelcomeIntro: View {
                 DrawnMark(progress: draw)
                     .frame(width: markSize, height: markSize)
                     .contentShape(Rectangle())
-                    .onTapGesture { replays += 1 }
+                    .onTapGesture(perform: redraw)
                     .position(x: geo.size.width / 2, y: h * 0.42)
                 Text("onboarding.welcome.title")
                     .zenFont(36, weight: .bold, design: .rounded)
@@ -192,7 +198,7 @@ struct WelcomeIntro: View {
                 DrawnMark(progress: draw)
                     .frame(width: markSize, height: markSize)
                     .contentShape(Rectangle())
-                    .onTapGesture { replays += 1 }
+                    .onTapGesture(perform: redraw)
                     .position(x: geo.size.width / 2, y: geo.size.height * 0.52)
             }
             .frame(idealHeight: scrolls ? 160 : 80, maxHeight: scrolls ? 160 : .infinity)
@@ -230,9 +236,10 @@ struct WelcomeIntro: View {
     /// Steps the drawing from 0 to 1 by hand, frame by frame, so the glass
     /// (whose shape SwiftUI cannot animate for it) moves smoothly.
     private func run(duration: Double, _ apply: (CGFloat) -> Void) async {
-        let start = Date.now
+        let clock = ContinuousClock()
+        let start = clock.now
         while !Task.isCancelled {
-            let t = min(1, Date.now.timeIntervalSince(start) / duration)
+            let t = min(1, (clock.now - start) / .seconds(duration))
             apply(CGFloat(t))
             if t >= 1 { break }
             try? await Task.sleep(for: .milliseconds(8))

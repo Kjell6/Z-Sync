@@ -60,8 +60,8 @@ struct OnboardingView: View {
     /// The welcome intro has played: the button and dots may show.
     @State private var welcomeReady = false
     @State private var usesZen = false
-    /// Signed in on the Zen page, or played along in a preview.
-    @State private var signedInHere = false
+    /// Played along in a preview, where there is no account to sign in to.
+    @State private var playedSignIn = false
     /// Sign-in was opened once: the help link shows from then on.
     @State private var signInTried = false
     @State private var feature: OnboardingFeature = .peek
@@ -75,7 +75,7 @@ struct OnboardingView: View {
     }
 
     /// Spaces need the Zen account.
-    private var hasSpaces: Bool { isSignedIn || signedInHere }
+    private var hasSpaces: Bool { isSignedIn || playedSignIn }
 
     private var index: Int { path.firstIndex(of: page) ?? 0 }
     private var compact: Bool { verticalSizeClass == .compact }
@@ -128,10 +128,7 @@ struct OnboardingView: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         // The sheet signed in: on to the start page.
         .onChange(of: isSignedIn) { _, signed in
-            if signed && page == .spaces {
-                signedInHere = true
-                next()
-            }
+            if signed && page == .spaces { next() }
         }
         .onAppear { OrientationLock.portrait(true) }
         .onDisappear { OrientationLock.portrait(false) }
@@ -244,7 +241,7 @@ struct OnboardingView: View {
                 onSignIn()
             } else {
                 // No app around it (previews): play along.
-                signedInHere = true
+                playedSignIn = true
                 next()
             }
         } else {
@@ -276,21 +273,24 @@ struct OnboardingView: View {
             if let secondaryTitle {
                 secondary(secondaryTitle, action: secondaryAction)
             }
-            // Only once the sign-in sheet has been open: a way out if it
-            // did not work.
-            if page == .spaces && signInTried && !isSignedIn {
-                Button(action: onSignInHelp) {
-                    Text("onboarding.zen.sign_in_help")
-                        .zenFont(15, design: .rounded)
-                        .foregroundStyle(ink.opacity(0.5))
-                        .frame(minHeight: 36)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressedButtonStyle())
-                .transition(.opacity)
-            }
+            if offersSignInHelp { signInHelp }
         }
         .animation(.easeInOut(duration: 0.25), value: signInTried)
+    }
+
+    /// Only once the sign-in sheet has been open: a way out if it did not work.
+    private var offersSignInHelp: Bool { page == .spaces && signInTried && !isSignedIn }
+
+    private var signInHelp: some View {
+        Button(action: onSignInHelp) {
+            Text("onboarding.zen.sign_in_help")
+                .zenFont(15, design: .rounded)
+                .foregroundStyle(ink.opacity(0.5))
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressedButtonStyle())
+        .transition(.opacity)
     }
 
     /// Sideways the screen is short: the second choice and the main button
@@ -298,6 +298,7 @@ struct OnboardingView: View {
     private var compactBottom: some View {
         HStack(spacing: 12) {
             Spacer(minLength: 8)
+            if offersSignInHelp { signInHelp }
             if let secondaryTitle {
                 Button(action: secondaryAction) {
                     Text(secondaryTitle)

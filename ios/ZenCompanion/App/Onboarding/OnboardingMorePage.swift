@@ -66,6 +66,7 @@ struct MoreList: View {
                     .onboardingGlass(Capsule(), interactive: true)
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(.horizontal, 20)

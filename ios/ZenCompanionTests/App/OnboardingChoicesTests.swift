@@ -110,7 +110,6 @@ final class OnboardingChoicesTests: XCTestCase {
 
     func testTheRealBlockerSavesBothSwitchesOff() {
         let blocker = ContentBlocker(preferences: preferences)
-        blocker.start()
         let initial = OnboardingChoices.current(searchEngine: searchEngine, preferences: preferences, blocker: blocker)
         var choices = initial
         choices.blocksAdsAndTrackers = false

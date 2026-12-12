@@ -518,7 +518,7 @@
     <string name="onboarding_privacy_block">Block ads and trackers</string>
     <string name="onboarding_privacy_cookie_banners">Cookie banners</string>
     <string name="onboarding_archive_title">Tabs tidy up on their own</string>
-    <string name="onboarding_archive_subtitle">Tabs you haven’t looked at in a while move to the Archive. Nothing gets lost.</string>
+    <string name="onboarding_archive_subtitle">Tabs you haven’t looked at in a while move to the Archive. You can reopen them there for 30 days.</string>
     <string name="onboarding_archive_open_tabs">Open tabs</string>
     <string name="onboarding_archive_archive">Archive</string>
     <string name="onboarding_archive_empty">Nothing here yet</string>

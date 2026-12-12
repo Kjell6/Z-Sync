@@ -585,6 +585,20 @@ final class BrowserModel {
         launchPending = nil
     }
 
+    /// The first onboarding is done: the launch it held back follows what was
+    /// just chosen there, not what was saved when the app started.
+    func reconsiderLaunchDestination() {
+        launchPending = nil
+        launchConsidered = false
+        considerLaunchDestination()
+    }
+
+    /// This launch opened something else, such as a link.
+    func skipLaunchDestination() {
+        launchPending = nil
+        launchConsidered = true
+    }
+
     // MARK: - In-app review
 
     /// Native StoreKit stars dialog. Apple decides whether it actually

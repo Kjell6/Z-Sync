@@ -31,6 +31,10 @@ struct SpacesBrowserView: View {
     /// sheet is gone, in the same presentation the first launch uses.
     var onReplayOnboarding: () -> Void = {}
 
+    /// This screen started under the onboarding, so its launch is still to
+    /// come. Shown again from Settings, the onboarding opens nothing after it.
+    @State private var launchesAfterOnboarding: Bool
+
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     /// Compact on an iPhone held sideways, which hides the status bar.
@@ -127,6 +131,7 @@ struct SpacesBrowserView: View {
         self.onDemoTap = onDemoTap
         self.isCovered = isCovered
         self.onReplayOnboarding = onReplayOnboarding
+        _launchesAfterOnboarding = State(initialValue: isCovered)
         _model = State(initialValue: BrowserModel(account: account))
         // "Open app to: Spaces" is there on the first frame: the drawer must
         // not slide open under the reader's eyes after the start.
@@ -699,12 +704,22 @@ struct SpacesBrowserView: View {
             // launch is for; otherwise the launch opens what was just chosen.
             let hadLink = incomingLink != nil
             takeIncomingLink()
-            if model.launchPending != nil {
-                if !hadLink, activeSheet == nil {
-                    applyLaunchDestination(LaunchDestination.stored(in: AppServices.preferences))
+            if launchesAfterOnboarding, !hadLink, activeSheet == nil {
+                // Saved spaces opened the drawer underneath; with another
+                // choice it must not stay over the open pages.
+                if !openPages.pages.isEmpty, drawer.isOpen,
+                   LaunchDestination.stored(in: AppServices.preferences) == .tabs {
+                    drawer.showRequestedPage(animated: false)
                 }
-                model.consumeLaunchDestination()
+                model.reconsiderLaunchDestination()
+                if let pending = model.launchPending {
+                    applyLaunchDestination(pending)
+                    model.consumeLaunchDestination()
+                }
+            } else {
+                model.skipLaunchDestination()
             }
+            launchesAfterOnboarding = false
             Task { await receiveSendTabs() }
         }
         .onChange(of: model.reviewPromptPending) { _, pending in

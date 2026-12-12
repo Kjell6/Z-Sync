@@ -141,5 +141,6 @@ struct ArchiveChoices: View {
                 .onboardingGlass(Capsule(), interactive: true)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

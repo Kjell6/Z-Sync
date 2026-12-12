@@ -135,6 +135,11 @@ struct StartPreview: View {
                     newPage = 0
                 }
             }
+            if Task.isCancelled { return }
+            // Picked again before the new tab had opened: it goes as it came.
+            if swipe < 2.5 && newPage > 0 && !wantsSearch {
+                withAnimation(Self.quick) { newPage = 0 }
+            }
             if drawer > 0.5 && !wantsDrawer {
                 withAnimation(Self.quick) { drawer = 0 }
                 try? await Task.sleep(for: .seconds(0.25))

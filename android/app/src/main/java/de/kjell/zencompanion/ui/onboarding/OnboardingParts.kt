@@ -359,7 +359,11 @@ internal fun WelcomeIntro(
     }
     val mark = Modifier
         .clearAndSetSemantics {}
-        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { replays++ }
+        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+            // Only once the page is complete: before that a tap would cancel
+            // the drawing that brings in the button.
+            if (settled) replays++
+        }
     when (opening) {
         OnboardingOpening.WELCOME -> BoxWithConstraints(Modifier.fillMaxSize()) {
             val markSize = minOf(290.dp, maxHeight * 0.52f, maxWidth * 0.72f)

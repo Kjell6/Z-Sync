@@ -220,6 +220,7 @@ struct OnboardingChoiceCard<Icon: View>: View {
                 }
                 Spacer(minLength: 8)
                 OnboardingCheckMark(on: selected)
+                    .accessibilityHidden(true)
             }
             .padding(.leading, 14)
             .padding(.trailing, 18)
@@ -228,6 +229,7 @@ struct OnboardingChoiceCard<Icon: View>: View {
             .onboardingGlass(onboardingCardShape, interactive: true)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

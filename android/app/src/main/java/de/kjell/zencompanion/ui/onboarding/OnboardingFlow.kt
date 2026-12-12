@@ -168,11 +168,12 @@ fun OnboardingFlow(
             }
             Column(
                 Modifier
+                    .align(Alignment.TopCenter)
+                    // Before the size: after it the cap would do nothing.
+                    .widthIn(max = ZenLayout.MaxContentWidth)
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .widthIn(max = ZenLayout.MaxContentWidth)
-                    .align(Alignment.TopCenter),
+                    .navigationBarsPadding(),
             ) {
                 // Top: back, how far along, skip.
                 Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp)) {

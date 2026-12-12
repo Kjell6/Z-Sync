@@ -91,6 +91,7 @@ import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.LaunchDestination
+import de.kjell.zencompanion.data.reachable
 import de.kjell.zencompanion.data.OnboardingOpening
 import de.kjell.zencompanion.data.OnboardingStore
 import de.kjell.zencompanion.ui.onboarding.OnboardingChoicesSaver
@@ -442,11 +443,17 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     }
 
     val launchPending by viewModel.launchPending.collectAsState()
+    // The launch waits behind the first onboarding and then opens what was just
+    // chosen there. Shown again from Settings, the onboarding opens nothing.
+    var launchesAfterOnboarding by rememberSaveable { mutableStateOf(showOnboarding) }
     LaunchedEffect(launchPending, showOnboarding) {
-        val pending = launchPending ?: return@LaunchedEffect
         if (showOnboarding) return@LaunchedEffect
-        // Behind the onboarding the launch waited: it opens what was just chosen.
-        val destination = if (launchedIntoOnboarding) viewModel.preferences.value.launchDestination else pending
+        val destination = if (launchesAfterOnboarding) {
+            viewModel.preferences.value.launchDestination.reachable(signedIn)
+        } else {
+            launchPending ?: return@LaunchedEffect
+        }
+        launchesAfterOnboarding = false
         // Leave the settings or activity sheet where the user left it. A link
         // from another app is the tab this launch is for.
         if (incomingLink == null && !showSettings) {
@@ -455,8 +462,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 // up: the browser opened it on its first frame. Only when it
                 // could not (the onboarding was up) it opens here.
                 LaunchDestination.SEARCH -> if (pages.active == null) openBrowser(null, null)
-                // The tab switcher is where the browser starts already.
-                LaunchDestination.TABS -> Unit
+                // The tab switcher is where the browser starts already. Only
+                // saved spaces, changed in the onboarding, are open over it.
+                LaunchDestination.TABS -> if (openPages.isNotEmpty() && drawer.isOpen) drawer.close()
                 // The page on screen when the app last left; the tab switcher
                 // when nothing stayed. The browser opened onto it already.
                 LaunchDestination.LAST_TAB -> {

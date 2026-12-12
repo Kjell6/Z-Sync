@@ -763,6 +763,8 @@ internal fun StartPreview(selection: LaunchDestination) {
                 newPage.snapTo(0f)
             }
         }
+        // Picked again before the new tab had opened: it goes as it came.
+        if (swipe.targetValue < 2.5f && newPage.targetValue > 0f && !wantsSearch) go(newPage, 0f, Quick)
         if (drawer.targetValue > 0.5f && !wantsDrawer) {
             go(drawer, 0f, Quick); delay(250)
         }

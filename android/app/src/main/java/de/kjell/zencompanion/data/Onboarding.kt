@@ -69,7 +69,7 @@ data class OnboardingChoices(
      * reader picks something else.
      */
     fun shownLaunchDestination(signedIn: Boolean): LaunchDestination =
-        if (!signedIn && launchDestination == LaunchDestination.SPACES) LaunchDestination.TABS else launchDestination
+        launchDestination.reachable(signedIn)
 
     /** [settings] with what differs from [initial]; the rest stays as it is. */
     fun blocking(settings: ContentBlockingSettings, initial: OnboardingChoices): ContentBlockingSettings {
@@ -81,3 +81,7 @@ data class OnboardingChoices(
         return result
     }
 }
+
+/** Where a start can go: signed out there are no spaces, so it goes to the tabs. */
+fun LaunchDestination.reachable(signedIn: Boolean): LaunchDestination =
+    if (!signedIn && this == LaunchDestination.SPACES) LaunchDestination.TABS else this

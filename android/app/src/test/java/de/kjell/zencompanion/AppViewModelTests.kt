@@ -1050,6 +1050,8 @@ class AppViewModelTests {
         advanceTimeBy(60_000)
         runCurrent()
 
+        // The tabs are there: only the onboarding holds the question back.
+        assertTrue(vm.browser.value.snapshot.hasSyncedTabs)
         assertTrue(received.isEmpty())
         assertFalse(prefs.reviewRequested)
     }

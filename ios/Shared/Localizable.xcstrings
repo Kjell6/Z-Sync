@@ -2093,7 +2093,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tabs you haven’t looked at in a while move to the Archive. Nothing gets lost."
+            "value": "Tabs you haven’t looked at in a while move to the Archive. You can reopen them there for 30 days."
           }
         }
       }

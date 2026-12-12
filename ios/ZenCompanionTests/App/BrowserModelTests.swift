@@ -552,6 +552,32 @@ final class BrowserModelTests: XCTestCase {
         XCTAssertEqual(model.launchPending, .search, "a search needs no account")
     }
 
+    func testTheFirstOnboardingsChoiceOpensEvenWhenTheStartHadNone() async {
+        let repo = FakeSpacesRepository()
+        repo.cached = snapshot(["a"])
+        repo.refreshResult = .success(snapshot(["a"]))
+        let prefs = FakePreferences()
+        let model = makeModel(repo, preferences: prefs)
+        await model.initialLoad()
+        XCTAssertNil(model.launchPending)
+
+        prefs.setString(LaunchDestination.search.rawValue, PreferenceKeys.launchDestination, scope: .standard)
+        model.reconsiderLaunchDestination()
+
+        XCTAssertEqual(model.launchPending, .search)
+    }
+
+    func testALaunchThatOpenedALinkOpensNothingElse() async {
+        let repo = FakeSpacesRepository()
+        repo.refreshResult = .success(snapshot(["a"]))
+        let model = makeModel(repo, preferences: launchPreferences(.search))
+
+        model.skipLaunchDestination()
+        await model.initialLoad()
+
+        XCTAssertNil(model.launchPending)
+    }
+
     func testTheLaunchChoiceIsSpentForTheProcess() async {
         let repo = FakeSpacesRepository()
         repo.cached = snapshot(["a"])

@@ -5,19 +5,19 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import de.kjell.zencompanion.BuildConfig
 import de.kjell.zencompanion.data.AccountStore
 import de.kjell.zencompanion.data.AppEvents
-import de.kjell.zencompanion.data.AndroidWhatsNewRepository
 import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.BookmarksSaving
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.KeptPageLifetime
+import de.kjell.zencompanion.data.ContentBlockingSettings
 import de.kjell.zencompanion.data.DemoCatalog
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.data.ForceDarkSchedule
 import de.kjell.zencompanion.data.LaunchDestination
+import de.kjell.zencompanion.data.OnboardingChoices
 import de.kjell.zencompanion.data.SaveKind
 import de.kjell.zencompanion.data.SearchEngine
 import de.kjell.zencompanion.data.SearchEngines
@@ -26,8 +26,6 @@ import de.kjell.zencompanion.data.SearchEngineValidation
 import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.data.SnapshotCache
 import de.kjell.zencompanion.data.SpacesSyncCacheOps
-import de.kjell.zencompanion.data.WhatsNewController
-import de.kjell.zencompanion.data.WhatsNewRepository
 import de.kjell.zencompanion.favicon.FaviconLoader
 import de.kjell.zencompanion.sync.FxAClient
 import de.kjell.zencompanion.sync.FxACrypto
@@ -399,8 +397,6 @@ class AppViewModel(
     private val revokeSession: suspend (String) -> Unit = { token ->
         FxAClient(transport = AccountStore.authTransport).destroySession(token)
     },
-    private val whatsNewRepository: WhatsNewRepository = AndroidWhatsNewRepository(appContext),
-    private val appVersion: String = BuildConfig.VERSION_NAME,
     /** Wall clock for the repeated review prompt; replaceable in tests. */
     private val now: () -> Long = System::currentTimeMillis,
     /** Send Tab (real, or the demo stand-in); replaceable in tests. */
@@ -426,10 +422,6 @@ class AppViewModel(
 
     private val _activity = MutableStateFlow(ActivityState())
     val activity: StateFlow<ActivityState> = _activity
-
-    private val whatsNew = WhatsNewController(whatsNewRepository, appVersion)
-    private val _whatsNewVisible = MutableStateFlow(false)
-    val whatsNewVisible: StateFlow<Boolean> = _whatsNewVisible
 
     private val _reviewRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val reviewRequests: SharedFlow<Unit> = _reviewRequests
@@ -473,6 +465,8 @@ class AppViewModel(
     private var reloading = false
     private var bootstrapped = false
     private var reviewArmedThisProcess = false
+    /** The onboarding ran at this launch: the review waits for a later one. */
+    private var onboardingShownThisLaunch = false
 
     // A cold start is the only open that counts: one process launch, one
     // consideration of where the app should open.
@@ -618,7 +612,6 @@ class AppViewModel(
         preferencesRepository.setSyncSetupHintDismissed(false)
         _browser.value = BrowserState()
         _activity.value = ActivityState()
-        _whatsNewVisible.value = false
         _launchPending.value = null
         _sessionNotice.value = null
         if (account != null) {
@@ -644,27 +637,6 @@ class AppViewModel(
     fun dismissSyncSetupHint() {
         preferencesRepository.setSyncSetupHintDismissed(true)
         _browser.value = _browser.value.copy(syncSetupHintDismissed = true)
-    }
-
-    /**
-     * Presents the What's New sheet once per app version. Demo mode skips it
-     * like the other onboarding prompts. Recording the version on presentation
-     * means a relaunch after the user swipes it away stays quiet.
-     */
-    fun presentWhatsNewIfNeeded() {
-        if (!whatsNew.shouldPresent(browserRepository.isDemo())) return
-        whatsNew.markPresented()
-        _whatsNewVisible.value = true
-    }
-
-    /** Reopens the same notes from Settings, regardless of the stored version. */
-    fun openWhatsNew() {
-        whatsNew.markPresented()
-        _whatsNewVisible.value = true
-    }
-
-    fun dismissWhatsNew() {
-        _whatsNewVisible.value = false
     }
 
     fun selectSpace(index: Int) {
@@ -817,6 +789,7 @@ class AppViewModel(
      */
     internal fun considerReviewPrompt() {
         if (browserRepository.isDemo()) return
+        if (onboardingShownThisLaunch) return
         if (!_browser.value.snapshot.hasSyncedTabs) return
         if (preferencesRepository.didRequestReview()) {
             considerRepeatReviewPrompt()
@@ -1029,6 +1002,34 @@ class AppViewModel(
     fun setLaunchDestination(destination: LaunchDestination) {
         preferencesRepository.setLaunchDestination(destination)
         _preferences.value = _preferences.value.copy(launchDestination = destination)
+    }
+
+    /** The saved settings as the onboarding starts from them. */
+    fun onboardingChoices(blocking: ContentBlockingSettings): OnboardingChoices {
+        val saved = _preferences.value
+        return OnboardingChoices(
+            searchEngineId = saved.searchEngine.id,
+            blocksAdsAndTrackers = blocking.ads && blocking.trackers,
+            cookies = blocking.cookieBannerMode,
+            keptPageLifetime = saved.keptPageLifetime,
+            launchDestination = saved.launchDestination,
+        )
+    }
+
+    /** Writes what differs from [initial]; the blocker's part is the caller's. */
+    fun saveOnboarding(choices: OnboardingChoices, initial: OnboardingChoices) {
+        if (choices.searchEngineId != initial.searchEngineId) {
+            (SearchEngines.builtIn + _preferences.value.customSearchEngines)
+                .firstOrNull { it.id == choices.searchEngineId }
+                ?.let(::setSearchEngine)
+        }
+        if (choices.keptPageLifetime != initial.keptPageLifetime) setKeptPageLifetime(choices.keptPageLifetime)
+        if (choices.launchDestination != initial.launchDestination) setLaunchDestination(choices.launchDestination)
+    }
+
+    /** The onboarding came up at this launch (not a replay from Settings). */
+    fun noteOnboardingShown() {
+        onboardingShownThisLaunch = true
     }
 
     fun setSpacesFullScreen(enabled: Boolean) {

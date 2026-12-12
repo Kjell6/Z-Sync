@@ -5,6 +5,8 @@ enum Legal {
     static let supportEmail = "Support@Kjell.cc"
     static let publicPolicyURL = URL(string: "https://github.com/Kjell6/Z-Sync/blob/main/docs/privacy.md")!
     static var supportURL: URL { URL(string: "mailto:\(supportEmail)")! }
+    /// Every version's release notes.
+    static let changelogURL = URL(string: "https://github.com/Kjell6/Z-Sync/releases")!
     static let feedbackURL = URL(string: "https://github.com/Kjell6/Z-Sync/issues")!
     /// Direct App Store deep link to the "Write a Review" page.
     static let writeReviewURL = URL(string: "https://apps.apple.com/app/id6804470330?action=write-review")!
@@ -16,9 +18,11 @@ struct HomeView: View {
     @State private var model = SessionModel()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var scheme
-    /// The first-run onboarding: up from the first frame on a fresh install,
-    /// so the home screen never flashes before it.
+    /// The onboarding: up from the first frame while it is due, so the home
+    /// screen never flashes before it.
     @State private var showsOnboarding: Bool
+    /// The page it starts on: a welcome, or the news for an earlier reader.
+    @State private var onboardingOpening: OnboardingOpening
     /// The onboarding was opened again from Settings › About: the same screens
     /// as the first launch, and finishing must not touch the stored flags.
     @State private var isReplayingOnboarding = false
@@ -27,9 +31,10 @@ struct HomeView: View {
     @State private var onboardingStart: OnboardingChoices
 
     init() {
-        let shows = OnboardingStore().shouldPresent
-        if shows { OnboardingStore.noteShownAtLaunch() }
-        _showsOnboarding = State(initialValue: shows)
+        let pending = OnboardingStore().pending
+        if pending != nil { OnboardingStore.noteShownAtLaunch() }
+        _showsOnboarding = State(initialValue: pending != nil)
+        _onboardingOpening = State(initialValue: pending ?? .welcome)
         _onboardingStart = State(initialValue: Self.savedOnboardingChoices())
     }
 
@@ -52,7 +57,9 @@ struct HomeView: View {
                 .accessibilityHidden(showsOnboarding)
             if showsOnboarding {
                 OnboardingView(
+                    opening: onboardingOpening,
                     choices: onboardingStart,
+                    customEngines: AppServices.searchEngine.custom,
                     isSignedIn: model.account != nil,
                     onSignIn: { model.presentSignIn() },
                     onSignInHelp: { model.presentSignInHelp() }
@@ -84,8 +91,10 @@ struct HomeView: View {
             onPresentSignIn: { model.presentSignIn() },
             onPresentSignInHelp: { model.presentSignInHelp() },
             onDemoTap: { model.registerDemoTap() },
+            isCovered: showsOnboarding,
             onReplayOnboarding: {
                 onboardingStart = Self.savedOnboardingChoices()
+                onboardingOpening = .welcome
                 isReplayingOnboarding = true
                 withAnimation(.easeIn(duration: 0.25)) { showsOnboarding = true }
             }

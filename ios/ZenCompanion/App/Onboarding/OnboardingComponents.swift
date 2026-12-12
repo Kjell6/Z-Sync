@@ -14,7 +14,8 @@ extension EnvironmentValues {
 
 /// Everything hangs at the bottom. With a picture: picture, headline,
 /// controls. Without one: free space, headline, choices. Sideways, the
-/// picture goes left and the text and choices scroll on the right.
+/// picture goes left and the text and choices scroll on the right. Where large
+/// type or a small screen leaves no room, the whole page scrolls.
 struct OnboardingPage<Art: View, Controls: View>: View {
     let title: LocalizedStringKey
     let subtitle: LocalizedStringKey?
@@ -44,18 +45,32 @@ struct OnboardingPage<Art: View, Controls: View>: View {
                 .frame(maxWidth: art == nil ? 560 : .infinity)
             }
         } else {
-            VStack(spacing: 0) {
-                if let art {
-                    art.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        // A picture of the app: its drawn buttons are not for VoiceOver.
-                        .accessibilityHidden(true)
-                    heading.padding(.top, 36)
-                } else {
-                    Spacer(minLength: 0)
-                    heading
+            ViewThatFits(in: .vertical) {
+                upright(scrolls: false)
+                ScrollView {
+                    upright(scrolls: true).padding(.bottom, 12)
                 }
-                if let controls { controls.padding(.top, 22) }
+                .scrollBounceBehavior(.basedOnSize)
             }
+        }
+    }
+
+    /// The picture gets what the text leaves free, down to a strip; on a page
+    /// that scrolls it has a fixed height.
+    private func upright(scrolls: Bool) -> some View {
+        VStack(spacing: 0) {
+            if let art {
+                art
+                    .frame(maxWidth: .infinity)
+                    .frame(idealHeight: scrolls ? 200 : 60, maxHeight: scrolls ? 200 : .infinity)
+                    // A picture of the app: its drawn buttons are not for VoiceOver.
+                    .accessibilityHidden(true)
+                heading.padding(.top, 36)
+            } else {
+                Spacer(minLength: 0)
+                heading
+            }
+            if let controls { controls.padding(.top, 22) }
         }
     }
 

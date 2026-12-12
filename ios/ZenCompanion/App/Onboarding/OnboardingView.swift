@@ -12,6 +12,11 @@ import SwiftUI
 /// The choices start from what is saved and come back in `onFinish`; the
 /// caller writes them (see `OnboardingChoices.save`).
 struct OnboardingView: View {
+    /// The first page: a welcome, or what changed for an earlier reader.
+    let opening: OnboardingOpening
+    /// The reader's own search engine when it is the saved choice: the search
+    /// page offers it beside the built-in ones.
+    let ownEngine: SearchEngine?
     /// Signed in to the Zen account (the app's session).
     let isSignedIn: Bool
     /// Opens the app's Mozilla sign-in sheet; nil in previews, where the
@@ -22,12 +27,16 @@ struct OnboardingView: View {
     let onFinish: (OnboardingChoices) -> Void
 
     init(
+        opening: OnboardingOpening = .welcome,
         choices: OnboardingChoices,
+        customEngines: [SearchEngine] = [],
         isSignedIn: Bool,
         onSignIn: (() -> Void)? = nil,
         onSignInHelp: @escaping () -> Void = {},
         onFinish: @escaping (OnboardingChoices) -> Void
     ) {
+        self.opening = opening
+        self.ownEngine = customEngines.first { $0.id == choices.searchEngineID }
         _choices = State(initialValue: choices)
         self.isSignedIn = isSignedIn
         self.onSignIn = onSignIn
@@ -64,6 +73,9 @@ struct OnboardingView: View {
             + (usesZen ? [.spaces] : [])
             + [.start, .more]
     }
+
+    /// Spaces need the Zen account.
+    private var hasSpaces: Bool { isSignedIn || signedInHere }
 
     private var index: Int { path.firstIndex(of: page) ?? 0 }
     private var compact: Bool { verticalSizeClass == .compact }
@@ -201,11 +213,11 @@ struct OnboardingView: View {
 
     private var primaryTitle: LocalizedStringKey {
         switch page {
-        case .welcome: "onboarding.welcome.start"
+        case .welcome: opening == .update ? "onboarding.update.start" : "onboarding.welcome.start"
         case .more: "onboarding.more.finish"
         case .fork: "onboarding.zen.yes"
-        // Signed in already (a replay), it simply goes on.
-        case .spaces: "onboarding.zen.sign_in"
+        // Signed in already, it simply goes on.
+        case .spaces: isSignedIn ? "onboarding.continue" : "onboarding.zen.sign_in"
         default: "onboarding.continue"
         }
     }
@@ -213,7 +225,7 @@ struct OnboardingView: View {
     private var secondaryTitle: LocalizedStringKey? {
         switch page {
         case .fork: "onboarding.zen.no"
-        case .spaces: "onboarding.zen.later"
+        case .spaces: isSignedIn ? nil : "onboarding.zen.later"
         default: nil
         }
     }
@@ -242,8 +254,6 @@ struct OnboardingView: View {
         if page == .fork {
             usesZen = false
             go(.start)
-        } else if page == .spaces {
-            next()
         } else {
             next()
         }
@@ -336,7 +346,7 @@ struct OnboardingView: View {
     private func pageView(_ page: Page) -> some View {
         switch page {
         case .welcome:
-            WelcomeIntro(animated: forward) {
+            WelcomeIntro(opening: opening, animated: forward) {
                 welcomeReady = true
             }
         case .search:
@@ -344,7 +354,7 @@ struct OnboardingView: View {
                 choicesTitle: "onboarding.search.title",
                 subtitle: "onboarding.search.subtitle"
             ) {
-                SearchEngineCards(selection: $choices.searchEngineID)
+                SearchEngineCards(selection: $choices.searchEngineID, own: ownEngine)
             }
         case .privacy:
             OnboardingPage(
@@ -374,10 +384,15 @@ struct OnboardingView: View {
             }
         case .start:
             OnboardingPage(title: "onboarding.start.title", subtitle: "onboarding.start.subtitle") {
-                StartPreview(selection: choices.launchDestination)
+                StartPreview(selection: choices.shownLaunchDestination(signedIn: hasSpaces))
             } controls: {
-                // Spaces need the Zen account.
-                StartCards(selection: $choices.launchDestination, showsSpaces: isSignedIn || signedInHere)
+                StartCards(
+                    selection: Binding(
+                        get: { choices.shownLaunchDestination(signedIn: hasSpaces) },
+                        set: { choices.launchDestination = $0 }
+                    ),
+                    showsSpaces: hasSpaces
+                )
             }
         case .more:
             OnboardingPage(title: "onboarding.more.title", subtitle: nil) {

@@ -15,6 +15,16 @@ have?" without guessing.
 Keep this table current when a build ships. iOS is the only platform using
 TestFlight; Android releases go through Google Play, shipped by the maintainer.
 
+## Before the next release: the new name
+
+The onboarding tells readers of an earlier version "Z-Sync is now …". The name
+is still a placeholder, `[new name]`. Fill it in on both platforms before
+anything ships:
+
+- iOS: `AppRename.newName` in `ios/ZenCompanion/App/AppRename.swift`
+- Android: `AppRename.NEW_NAME` in
+  `android/app/src/main/java/de/kjell/zencompanion/data/AppRename.kt`
+
 ## Where the version lives
 
 `ios/project.yml` is the source of truth: `MARKETING_VERSION` is the marketing

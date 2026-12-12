@@ -1,8 +1,16 @@
 import SwiftUI
 
-/// Whether the short onboarding still has to run. It is for people who just
-/// installed the app: a reader who updated from an earlier version already
-/// knows it, and the What's New sheet covers what changed for them.
+/// The page the onboarding starts on. Everything after it is the same.
+enum OnboardingOpening {
+    /// A fresh install: "Welcome to Z-Sync".
+    case welcome
+    /// A reader who had the app before: its new name, and what changed.
+    case update
+}
+
+/// Whether the onboarding still has to run, and how it opens. Everyone sees it
+/// once: a fresh install as a welcome, a reader of an earlier version with the
+/// news that the app is now a browser first.
 @MainActor
 struct OnboardingStore {
     private let preferences: PreferencesStoring
@@ -11,17 +19,23 @@ struct OnboardingStore {
         self.preferences = preferences
     }
 
-    /// True on a fresh install until the onboarding was finished or skipped.
+    /// The opening page while the onboarding is due, nil once it was finished.
     /// Without a recorded first launch nothing is known, so it stays quiet.
-    var shouldPresent: Bool {
+    var pending: OnboardingOpening? {
         #if DEBUG
-        // `-showOnboarding` at launch shows it again on an installed app.
-        if ProcessInfo.processInfo.arguments.contains("-showOnboarding") { return true }
+        // Shows it again on an installed app.
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-showOnboarding") { return .welcome }
+        if arguments.contains("-showOnboardingUpdate") { return .update }
         #endif
-        guard !preferences.bool(PreferenceKeys.didCompleteOnboarding, scope: .standard),
+        guard !preferences.bool(PreferenceKeys.didCompleteBrowserOnboarding, scope: .standard),
               let firstLaunch = preferences.string(PreferenceKeys.firstLaunchVersion, scope: .standard)
-        else { return false }
-        return firstLaunch != PreferenceKeys.updatedFromEarlierVersion
+        else { return nil }
+        // 1.7 had a short onboarding of its own: who finished it has used the
+        // app, although they started on a version that recorded itself.
+        let knowsTheApp = firstLaunch == PreferenceKeys.updatedFromEarlierVersion
+            || preferences.bool(PreferenceKeys.didCompleteOnboarding, scope: .standard)
+        return knowsTheApp ? .update : .welcome
     }
 
     /// The onboarding came up at this launch (not a replay). The review
@@ -35,6 +49,6 @@ struct OnboardingStore {
     /// Call when the reader finishes the onboarding. An app killed halfway
     /// shows it again on the next launch.
     func markCompleted() {
-        preferences.setBool(true, PreferenceKeys.didCompleteOnboarding, scope: .standard)
+        preferences.setBool(true, PreferenceKeys.didCompleteBrowserOnboarding, scope: .standard)
     }
 }

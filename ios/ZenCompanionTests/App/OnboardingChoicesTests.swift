@@ -47,6 +47,16 @@ final class OnboardingChoicesTests: XCTestCase {
         XCTAssertEqual(choices.launchDestination, .lastTab)
     }
 
+    func testSavedSpacesStartStaysWhileSignedOut() {
+        LaunchDestination.spaces.store(in: preferences)
+        let choices = current()
+        XCTAssertEqual(choices.shownLaunchDestination(signedIn: false), .tabs)
+        XCTAssertEqual(choices.shownLaunchDestination(signedIn: true), .spaces)
+
+        save(choices, over: current())
+        XCTAssertEqual(LaunchDestination.stored(in: preferences), .spaces)
+    }
+
     func testSavesEveryChangedChoice() {
         let initial = current()
         var choices = initial

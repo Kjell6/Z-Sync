@@ -105,7 +105,11 @@ let welcomeFade = Animation.easeInOut(duration: 0.8)
 /// Liquid Glass, both at once, one each way round. Then the title, dots and button come
 /// in together. Coming back to the page skips straight to the end. A tap on
 /// the mark draws it again.
+///
+/// For a reader who had the app before, the same page says what the app is
+/// called now and that nothing they used is gone.
 struct WelcomeIntro: View {
+    var opening: OnboardingOpening = .welcome
     let animated: Bool
     let onReady: () -> Void
 
@@ -116,6 +120,35 @@ struct WelcomeIntro: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        Group {
+            switch opening {
+            case .welcome: welcome
+            case .update: update
+            }
+        }
+        .task(id: replays) {
+            // Coming back to the page, or with Reduce Motion: drawn at once.
+            if replays == 0 && (!animated || reduceMotion) {
+                draw = 1
+                settled = true
+                onReady()
+                return
+            }
+            // A tap on the mark redraws only the mark.
+            let withTitle = replays == 0
+            draw = 0
+            if withTitle { settled = false }
+            try? await Task.sleep(for: .seconds(0.3))
+            await run(duration: 1.6) { draw = $0 }
+            guard withTitle else { return }
+            withAnimation(welcomeSettle) {
+                settled = true
+                onReady()
+            }
+        }
+    }
+
+    private var welcome: some View {
         GeometryReader { geo in
             let h = geo.size.height
             let markSize = min(290, h * 0.52, geo.size.width * 0.72)
@@ -138,25 +171,59 @@ struct WelcomeIntro: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("onboarding.welcome.title"))
         .accessibilityAddTraits(.isHeader)
-        .task(id: replays) {
-            // Coming back to the page, or with Reduce Motion: drawn at once.
-            if replays == 0 && (!animated || reduceMotion) {
-                draw = 1
-                settled = true
-                onReady()
-                return
+    }
+
+    /// The mark takes what the text leaves free, so a long name or large type
+    /// makes it smaller. With no room left at all, the page scrolls.
+    private var update: some View {
+        ViewThatFits(in: .vertical) {
+            updatePage(scrolls: false)
+            ScrollView {
+                updatePage(scrolls: true)
             }
-            // A tap on the mark redraws only the mark.
-            let withTitle = replays == 0
-            draw = 0
-            if withTitle { settled = false }
-            try? await Task.sleep(for: .seconds(0.3))
-            await run(duration: 1.6) { draw = $0 }
-            guard withTitle else { return }
-            withAnimation(welcomeSettle) {
-                settled = true
-                onReady()
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private func updatePage(scrolls: Bool) -> some View {
+        VStack(spacing: 0) {
+            GeometryReader { geo in
+                let markSize = min(290, geo.size.height * 0.8, geo.size.width * 0.72)
+                DrawnMark(progress: draw)
+                    .frame(width: markSize, height: markSize)
+                    .contentShape(Rectangle())
+                    .onTapGesture { replays += 1 }
+                    .position(x: geo.size.width / 2, y: geo.size.height * 0.52)
             }
+            .frame(idealHeight: scrolls ? 160 : 80, maxHeight: scrolls ? 160 : .infinity)
+            .accessibilityHidden(true)
+            VStack(spacing: 12) {
+                Text("onboarding.update.title \(AppRename.newName)")
+                    .zenFont(36, weight: .bold, design: .rounded)
+                    .accessibilityAddTraits(.isHeader)
+                Text("onboarding.update.body")
+                    .zenFont(17, design: .rounded)
+                    .opacity(0.85)
+                Link(destination: Legal.changelogURL) {
+                    HStack(spacing: 5) {
+                        Text("onboarding.update.changelog")
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 11, weight: .bold))
+                            .accessibilityHidden(true)
+                    }
+                    .zenFont(15, weight: .semibold, design: .rounded)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressedButtonStyle())
+            }
+            .foregroundStyle(welcomeInk(scheme))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 28)
+            .opacity(settled ? 1 : 0)
+            .offset(y: settled ? 0 : 16)
+            .allowsHitTesting(settled)
         }
     }
 

@@ -415,8 +415,8 @@ extension Color {
     }
 }
 
-/// The full-width call to action at the bottom of the onboarding and the
-/// What's New sheet: a capsule in the brand colour with the liquid press.
+/// The full-width call to action at the bottom of the onboarding: a capsule in
+/// the brand colour with the liquid press.
 struct PrimaryCapsuleButton: View {
     let titleKey: LocalizedStringKey
     let scheme: ColorScheme

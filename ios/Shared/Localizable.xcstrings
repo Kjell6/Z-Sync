@@ -2428,6 +2428,16 @@
         }
       }
     },
+    "onboarding.search.detail.own": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your own search engine"
+          }
+        }
+      }
+    },
     "onboarding.search.subtitle": {
       "localizations": {
         "en": {
@@ -2504,6 +2514,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "Everything in sync with Zen"
+          }
+        }
+      }
+    },
+    "onboarding.update.body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It’s now a browser first, and everything you used before is still here."
+          }
+        }
+      }
+    },
+    "onboarding.update.changelog": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See everything that’s new"
+          }
+        }
+      }
+    },
+    "onboarding.update.start": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let’s get started"
+          }
+        }
+      }
+    },
+    "onboarding.update.title %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Z‑Sync is now\n%@"
           }
         }
       }
@@ -4061,28 +4111,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "New Tab"
-          }
-        }
-      }
-    },
-    "whats_new.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What’s New"
-          }
-        }
-      }
-    },
-    "whats_new.done": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Done"
           }
         }
       }

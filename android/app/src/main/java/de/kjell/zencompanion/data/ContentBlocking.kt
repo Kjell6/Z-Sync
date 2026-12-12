@@ -31,6 +31,29 @@ enum class BlockCategory(internal val storageKey: String) {
     COOKIE_BANNERS("cookie_banners"),
 }
 
+/** What the app does with a cookie banner it finds by itself. */
+enum class CookieBannerMode(internal val storageValue: String) {
+    /** Answer "Reject all", as the switch did before the choice existed. */
+    DECLINE("decline"),
+
+    /** Answer "Accept all". */
+    ACCEPT("accept"),
+
+    /** Leave the banner to the reader. */
+    OFF("off"),
+    ;
+
+    internal companion object {
+        /**
+         * The stored three-way choice. The switch it replaced saved a Boolean:
+         * on was "decline", its only action. A stored mode wins.
+         */
+        fun fromStorage(stored: String?, legacySwitch: Boolean?): CookieBannerMode =
+            entries.firstOrNull { it.storageValue == stored }
+                ?: if (legacySwitch == false) OFF else DECLINE
+    }
+}
+
 /** The key a site's own switches are stored under: the host without `www.`. */
 fun blockingSiteKey(host: String): String = host.lowercase().trimEnd('.').removePrefix("www.")
 
@@ -41,7 +64,7 @@ fun blockingSiteKey(host: String): String = host.lowercase().trimEnd('.').remove
 data class ContentBlockingSettings(
     val ads: Boolean = true,
     val trackers: Boolean = true,
-    val cookieBanners: Boolean = true,
+    val cookieBannerMode: CookieBannerMode = CookieBannerMode.DECLINE,
     /**
      * Hides the page elements EasyList names, not just the requests: the empty
      * boxes ads leave behind. Follows the ads switch.
@@ -52,7 +75,7 @@ data class ContentBlockingSettings(
     fun isOn(category: BlockCategory): Boolean = when (category) {
         BlockCategory.ADS -> ads
         BlockCategory.TRACKERS -> trackers
-        BlockCategory.COOKIE_BANNERS -> cookieBanners
+        BlockCategory.COOKIE_BANNERS -> cookieBannerMode != CookieBannerMode.OFF
     }
 
     /** On in Settings and not turned off for the site of [host]. */
@@ -62,7 +85,8 @@ data class ContentBlockingSettings(
     fun with(category: BlockCategory, on: Boolean): ContentBlockingSettings = when (category) {
         BlockCategory.ADS -> copy(ads = on)
         BlockCategory.TRACKERS -> copy(trackers = on)
-        BlockCategory.COOKIE_BANNERS -> copy(cookieBanners = on)
+        BlockCategory.COOKIE_BANNERS ->
+            copy(cookieBannerMode = if (on) CookieBannerMode.DECLINE else CookieBannerMode.OFF)
     }
 
     fun withSite(category: BlockCategory, host: String, on: Boolean): ContentBlockingSettings {
@@ -89,7 +113,10 @@ internal class ContentBlockingStore(context: Context) {
     fun load(): ContentBlockingSettings = ContentBlockingSettings(
         ads = prefs.getBoolean(key(BlockCategory.ADS), true),
         trackers = prefs.getBoolean(key(BlockCategory.TRACKERS), true),
-        cookieBanners = prefs.getBoolean(key(BlockCategory.COOKIE_BANNERS), true),
+        cookieBannerMode = CookieBannerMode.fromStorage(
+            stored = prefs.getString(KEY_COOKIE_MODE, null),
+            legacySwitch = key(BlockCategory.COOKIE_BANNERS).takeIf(prefs::contains)?.let { prefs.getBoolean(it, true) },
+        ),
         cosmetic = prefs.getBoolean(KEY_COSMETIC, true),
         offForSites = BlockCategory.entries.associateWith { category ->
             prefs.getStringSet(siteKey(category), emptySet()).orEmpty().toSet()
@@ -99,6 +126,7 @@ internal class ContentBlockingStore(context: Context) {
     fun save(settings: ContentBlockingSettings) {
         prefs.edit().apply {
             putBoolean(KEY_COSMETIC, settings.cosmetic)
+            putString(KEY_COOKIE_MODE, settings.cookieBannerMode.storageValue)
             BlockCategory.entries.forEach { category ->
                 putBoolean(key(category), settings.isOn(category))
                 putStringSet(siteKey(category), settings.offForSites[category].orEmpty())
@@ -136,6 +164,7 @@ internal class ContentBlockingStore(context: Context) {
         const val PREFS = "content_blocking"
         const val KEY_ASKED = "setup_asked"
         const val KEY_COSMETIC = "cosmetic"
+        const val KEY_COOKIE_MODE = "cookie_banner_mode"
     }
 }
 

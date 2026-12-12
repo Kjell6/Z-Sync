@@ -2,6 +2,9 @@ import SwiftUI
 
 struct SearchEngineCards: View {
     @Binding var selection: String
+    /// The reader's own engine, when that is what they search with today.
+    /// Others of their own stay in Settings, so the page fits the screen.
+    var own: SearchEngine? = nil
 
     /// One line on each built-in engine; an engine added later shows its
     /// name alone until it gets one.
@@ -14,12 +17,13 @@ struct SearchEngineCards: View {
     ]
 
     var body: some View {
-        VStack(spacing: 10) {
-            ForEach(SearchEngines.builtIn) { engine in
+        VStack(spacing: own == nil ? 10 : 8) {
+            ForEach(SearchEngines.builtIn + (own.map { [$0] } ?? [])) { engine in
                 OnboardingChoiceCard(
                     title: engine.displayName,
-                    detail: Self.details[engine.id],
+                    detail: engine == own ? String(localized: "onboarding.search.detail.own") : Self.details[engine.id],
                     selected: selection == engine.id,
+                    height: own == nil ? 68 : 58,
                     action: { selection = engine.id }
                 ) {
                     EngineIcon(engine: engine)

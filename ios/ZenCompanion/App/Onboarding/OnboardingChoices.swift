@@ -37,6 +37,13 @@ struct OnboardingChoices: Equatable {
         )
     }
 
+    /// The start the page marks. Signed out, the spaces are not offered: it
+    /// stands on the tabs then, but a saved "Spaces" stays saved until the
+    /// reader picks something else.
+    func shownLaunchDestination(signedIn: Bool) -> LaunchDestination {
+        !signedIn && launchDestination == .spaces ? .tabs : launchDestination
+    }
+
     /// Writes what differs from `initial`. The blocker's setup question
     /// counts as answered either way: the onboarding asked it.
     @MainActor

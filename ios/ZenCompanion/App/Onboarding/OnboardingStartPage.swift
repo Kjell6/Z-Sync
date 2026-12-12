@@ -34,12 +34,6 @@ struct StartCards: View {
             }
         }
         .padding(.horizontal, 20)
-        .onAppear {
-            if !showsSpaces && selection == .spaces { selection = .tabs }
-        }
-        .onChange(of: showsSpaces) { _, shows in
-            if !shows && selection == .spaces { selection = .tabs }
-        }
     }
 
     private func symbol(_ destination: LaunchDestination) -> String {

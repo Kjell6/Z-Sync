@@ -573,8 +573,7 @@ struct ContentBlockingSetupView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    // No badge at the top: the title carries the screen, the
-                    // same way the What's New sheet opens on its title.
+                    // No badge at the top: the title carries the screen.
                     Text("blocking.setup.title")
                         .zenFont(30, weight: .bold, design: .rounded)
                         .foregroundStyle(Palette.ink(scheme))

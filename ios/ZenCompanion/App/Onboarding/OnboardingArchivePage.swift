@@ -29,23 +29,25 @@ struct ArchiveDemo: View {
         let hours: Double
     }
 
+    /// One tab for every step between two choices, so each choice moves a tab.
     private let tabs = [
         Tab(id: "a", icon: "fav-wikipedia", title: "Aurora", age: "Now", hours: 0),
         Tab(id: "b", icon: "fav-googledocs", title: "Packing list", age: "13 hours", hours: 13),
-        Tab(id: "c", icon: "fav-youtube", title: "Bike repair", age: "3 days", hours: 72),
+        Tab(id: "f", icon: "fav-github", title: "Side project", age: "2 days", hours: 48),
+        Tab(id: "c", icon: "fav-youtube", title: "Bike repair", age: "4 days", hours: 96),
         Tab(id: "d", icon: "fav-nytimes", title: "Best films", age: "2 weeks", hours: 336),
         Tab(id: "e", icon: "fav-reddit", title: "Headphones", age: "6 weeks", hours: 1008),
     ]
 
     private func archived(_ tab: Tab) -> Bool {
         guard let limit = after.interval else { return false }
-        return tab.hours * 3600 > limit
+        return tab.hours * 3600 >= limit
     }
 
-    /// The panes' height at full size: both headers, five rows and the
+    /// The panes' height at full size: both headers, six rows and the
     /// empty line. Only the height scales them down; the width then grows
     /// back so they stand as wide as the ads demo.
-    private static let designHeight: CGFloat = 322
+    private static let designHeight: CGFloat = 358
     private static let rowHeight: CGFloat = 36
 
     var body: some View {

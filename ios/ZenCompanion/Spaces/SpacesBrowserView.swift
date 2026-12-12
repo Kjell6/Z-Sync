@@ -23,6 +23,10 @@ struct SpacesBrowserView: View {
     var onPresentSignInHelp: () -> Void = {}
     /// The hidden demo unlock behind the card's app mark and title.
     var onDemoTap: () -> Void = {}
+    /// The onboarding is up over this screen: nothing opens by itself until
+    /// it is gone (the launch page, a link, a sent tab), so no keyboard and
+    /// no question comes up over it.
+    var isCovered = false
     /// Settings › About asked for the onboarding again. It comes up after the
     /// sheet is gone, in the same presentation the first launch uses.
     var onReplayOnboarding: () -> Void = {}
@@ -37,14 +41,12 @@ struct SpacesBrowserView: View {
     private enum ActiveSheet: Identifiable, Equatable {
         case account
         case syncSetup
-        case whatsNew
         case bookmarks
 
         var id: String {
             switch self {
             case .account: return "account"
             case .syncSetup: return "syncSetup"
-            case .whatsNew: return "whatsNew"
             case .bookmarks: return "bookmarks"
             }
         }
@@ -63,9 +65,6 @@ struct SpacesBrowserView: View {
     /// and doing that while the sheet slides away could leave its dimming
     /// over a home that no longer answers touches.
     @State private var signOutAfterSettings: (@MainActor () -> Void)?
-    /// Once-per-app-version release notes. Marked as presented as soon as the
-    /// sheet opens, so a relaunch does not show it again.
-    @State private var whatsNew: WhatsNewStore
     /// A pin inside the mini-browser (or a delete from it) fired while a sheet
     /// was up; refresh once the last sheet is gone.
     @State private var pendingStaleReload = false
@@ -131,6 +130,7 @@ struct SpacesBrowserView: View {
         onPresentSignIn: @escaping () -> Void = {},
         onPresentSignInHelp: @escaping () -> Void = {},
         onDemoTap: @escaping () -> Void = {},
+        isCovered: Bool = false,
         onReplayOnboarding: @escaping () -> Void = {}
     ) {
         self.account = account
@@ -140,9 +140,9 @@ struct SpacesBrowserView: View {
         self.onPresentSignIn = onPresentSignIn
         self.onPresentSignInHelp = onPresentSignInHelp
         self.onDemoTap = onDemoTap
+        self.isCovered = isCovered
         self.onReplayOnboarding = onReplayOnboarding
         _model = State(initialValue: BrowserModel(account: account))
-        _whatsNew = State(initialValue: WhatsNewStore())
         // "Open app to: Spaces" is there on the first frame: the drawer must
         // not slide open under the reader's eyes after the start.
         let opensOnSpaces = account != nil
@@ -604,10 +604,6 @@ struct SpacesBrowserView: View {
                 })
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
-            case .whatsNew:
-                WhatsNewSheet(release: whatsNew.release, scheme: effectiveScheme)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
             case .bookmarks:
                 // Signed out or without spaces there is no pager to hold the
                 // page, so the drawer row opens it here. The page keeps its
@@ -682,19 +678,6 @@ struct SpacesBrowserView: View {
         .task(id: incomingLink) {
             takeIncomingLink()
         }
-        .task {
-            // Show release notes once per app version, after the first frame
-            // has had a moment to settle, and only to readers who used an
-            // earlier version (see `WhatsNewStore`). Demo mode skips it like
-            // the other onboarding prompts. Only the main spaces screen
-            // reaches this task: the Share Extension has its own view
-            // controller, so sharing a link never triggers the sheet.
-            try? await Task.sleep(for: .milliseconds(450))
-            guard !isDemo, activeSheet == nil, !isAskingBlocker,
-                  whatsNew.shouldPresent else { return }
-            whatsNew.markPresented()
-            activeSheet = .whatsNew
-        }
         // A source switched on or off, or the account changed: the pager's
         // bookmarks pages follow.
         .onReceive(NotificationCenter.default.publisher(for: .bookmarksDidChange)) { _ in
@@ -739,13 +722,27 @@ struct SpacesBrowserView: View {
             Task { await receiveSendTabs() }
         }
         .onChange(of: model.launchPending) { _, pending in
-            guard let pending else { return }
+            guard let pending, !isCovered else { return }
             // Leave an open browser or settings sheet where the user left it.
             // A link from another app is the page this launch is for.
             if activeSheet == nil, incomingLink == nil {
                 applyLaunchDestination(pending)
             }
             model.consumeLaunchDestination()
+        }
+        .onChange(of: isCovered) { _, covered in
+            guard !covered else { return }
+            // What waited behind the onboarding. A link is the page this
+            // launch is for; otherwise the launch opens what was just chosen.
+            let hadLink = incomingLink != nil
+            takeIncomingLink()
+            if model.launchPending != nil {
+                if !hadLink, activeSheet == nil {
+                    applyLaunchDestination(LaunchDestination.stored(in: AppServices.preferences))
+                }
+                model.consumeLaunchDestination()
+            }
+            Task { await receiveSendTabs() }
         }
         .onChange(of: model.reviewPromptPending) { _, pending in
             guard pending else { return }
@@ -762,7 +759,7 @@ struct SpacesBrowserView: View {
     /// The browser is the drawer's card here, always up: the newest arrival
     /// becomes its page, brought back over the spaces.
     private func receiveSendTabs() async {
-        guard isSignedIn, !isDemo else { return }
+        guard isSignedIn, !isDemo, !isCovered else { return }
         // The save capability follows the account before a page is opened, so
         // an arrival is kept the same way a tapped tab is.
         prepareOpenPages()
@@ -874,7 +871,7 @@ struct SpacesBrowserView: View {
     /// Opens the link another app handed over, exactly once. The very first
     /// page waits behind the content-blocking question, like every other.
     private func takeIncomingLink() {
-        guard let url = incomingLink else { return }
+        guard !isCovered, let url = incomingLink else { return }
         onConsumeIncomingLink()
         presentBrowser(url: url, title: nil)
     }

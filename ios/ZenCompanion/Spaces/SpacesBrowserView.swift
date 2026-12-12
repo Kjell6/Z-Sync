@@ -537,10 +537,13 @@ struct SpacesBrowserView: View {
                 // part the browser card leaves showing, until the reader closes
                 // it or opens it as a page (see `SpacePeekCard`).
                 if let peek = spacePeek {
+                    // Over the whole screen, not just the part beside the
+                    // browser strip: the strip's leading edge is rounded, and
+                    // the corners cut into it would show the spaces' bright
+                    // background in a crescent along the card's edge.
                     SpacePeekScrim(shown: peekShown, exit: peekExit) {
                         peekCloseRequests += 1
                     }
-                    .padding(.leading, inset)
 
                     SpacePeekOverlay(
                         peek: peek,

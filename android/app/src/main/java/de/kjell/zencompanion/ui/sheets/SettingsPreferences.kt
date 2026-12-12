@@ -741,17 +741,21 @@ internal fun SettingsBookmarksBody(
                 headline = stringResource(R.string.settings_bookmarks_zen),
                 supportingText = stringResource(R.string.settings_bookmarks_zen_detail),
                 leadingContent = {
-                    BookmarkSourceIcon(source = BookmarksSource.ZEN, size = 22.dp)
+                    // A 24dp slot like the Material icon above, so both
+                    // headlines start at the same x.
+                    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        BookmarkSourceIcon(source = BookmarksSource.ZEN, size = 22.dp)
+                    }
                 },
                 checked = preferences.bookmarksZenEnabled && signedIn,
                 enabled = signedIn,
                 onCheckedChange = { onSetEnabled(BookmarksSource.ZEN, it) },
             )
         }
-        if (!signedIn) {
-            SettingsFootnote(stringResource(R.string.settings_bookmarks_zen_signed_out))
+        // Only while Zen's bookmarks are actually in use.
+        if (signedIn && preferences.bookmarksZenEnabled) {
+            SettingsFootnote(stringResource(R.string.zen_disclaimer))
         }
-        SettingsFootnote(stringResource(R.string.settings_bookmarks_footer))
     }
 }
 

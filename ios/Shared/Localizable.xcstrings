@@ -1811,26 +1811,6 @@
         }
       }
     },
-    "essentials.source.footer_custom": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "These are the essentials you pick yourself. They stay on this phone. Tap + above, or open a page's menu, tap Save and choose Add to Essentials. Long-press a tile to rename, move or remove it."
-          }
-        }
-      }
-    },
-    "essentials.source.footer_signed_out": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "These are the essentials you pick yourself. They stay on this phone. Tap + above, or open a page's menu, tap Save and choose Add to Essentials. Sign in to Zen Sync to show your Zen essentials instead."
-          }
-        }
-      }
-    },
     "essentials.source.zen": {
       "localizations": {
         "en": {
@@ -2379,7 +2359,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Toolbar and interface icons."
+            "value": "Toolbar and interface icons from the Zen Browser project. Z-Sync is not affiliated with Zen Browser."
           }
         }
       }
@@ -4516,16 +4496,6 @@
         }
       }
     },
-    "bookmarks.sources_footer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Each bookmark source you turn on gets its own page before your first space."
-          }
-        }
-      }
-    },
     "bookmarks.untitled_folder": {
       "localizations": {
         "en": {
@@ -4542,16 +4512,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Zen"
-          }
-        }
-      }
-    },
-    "bookmarks.zen_signed_out": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sign in to Zen Sync to use Zen bookmarks."
           }
         }
       }
@@ -4576,16 +4536,6 @@
         }
       }
     },
-    "essentials.source.footer_zen %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shows the essentials from your Zen sidebar. Pick %@ to choose your own instead."
-          }
-        }
-      }
-    },
     "settings.saved": {
       "localizations": {
         "en": {
@@ -4602,6 +4552,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bookmark"
+          }
+        }
+      }
+    },
+    "zen.disclaimer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Z-Sync is an independent app and is not affiliated with Zen Browser."
           }
         }
       }

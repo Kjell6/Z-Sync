@@ -812,7 +812,10 @@ private struct EssentialsSettingsPage: View {
                 SettingsSection(title: "essentials.source", scheme: scheme) {
                     VStack(alignment: .leading, spacing: 8) {
                         sourceCard
-                        footnote(sourceFooter)
+                        // Only while the essentials come from Zen.
+                        if isSignedIn && source == .zen {
+                            footnote("zen.disclaimer")
+                        }
                     }
                 }
             }
@@ -962,11 +965,6 @@ private struct EssentialsSettingsPage: View {
                 SettingsMenuValue(text: title, scheme: scheme)
             }
         }
-    }
-
-    private var sourceFooter: LocalizedStringKey {
-        if !isSignedIn { return "essentials.source.footer_signed_out" }
-        return source == .custom ? "essentials.source.footer_custom" : "essentials.source.footer_zen \(AppBrand.name)"
     }
 
     private func footnote(_ text: LocalizedStringKey) -> some View {
@@ -1468,10 +1466,10 @@ private struct BookmarksSettingsPage: View {
                 }
                 .groupedCard(scheme)
 
-                if !isSignedIn {
-                    note("bookmarks.zen_signed_out")
+                // Only while Zen's bookmarks are actually in use.
+                if isSignedIn && model.bookmarksZenEnabled {
+                    note("zen.disclaimer")
                 }
-                note("bookmarks.sources_footer")
             }
         }
     }

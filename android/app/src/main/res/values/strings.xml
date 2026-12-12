@@ -7,6 +7,7 @@
     <string name="signed_out_sign_in">Sign in with Mozilla</string>
     <string name="home_sign_out">Sign out</string>
     <string name="home_disclaimer">Not affiliated with Mozilla or Zen Browser.</string>
+    <string name="zen_disclaimer">Z-Sync is an independent app and is not affiliated with Zen Browser.</string>
 
     <string name="demo_banner">Sample data — not connected to a Mozilla account</string>
     <string name="demo_account_name">Sample data</string>
@@ -218,7 +219,7 @@
     <string name="settings_made_by">Made by Kjell Behrens</string>
     <string name="licenses_intro">Open-source components this app is built with.</string>
     <string name="licenses_zen_icons">Zen Browser icons</string>
-    <string name="licenses_zen_icons_detail">MPL 2.0 · Toolbar and interface icons.</string>
+    <string name="licenses_zen_icons_detail">MPL 2.0 · Toolbar and interface icons from the Zen Browser project. Z-Sync is not affiliated with Zen Browser.</string>
     <string name="licenses_filter_lists">EasyList and EasyPrivacy</string>
     <string name="licenses_filter_lists_detail">CC BY-SA 3.0 · Ad and tracker filter lists.</string>
     <string name="licenses_autoconsent">DuckDuckGo autoconsent</string>
@@ -356,8 +357,6 @@
     <string name="settings_bookmarks_custom_detail">Kept on this phone</string>
     <string name="settings_bookmarks_zen">Zen Bookmarks</string>
     <string name="settings_bookmarks_zen_detail">Synced with Zen through Firefox Sync</string>
-    <string name="settings_bookmarks_zen_signed_out">Sign in to Zen Sync to use Zen bookmarks.</string>
-    <string name="settings_bookmarks_footer">Each bookmark source you turn on gets its own page before your first space.</string>
 
     <!-- Bookmark sources and destinations. The local source is named after the
          app itself (R.string.app_name), never spelled out here. -->
@@ -496,9 +495,6 @@
     <string name="essentials_source_zen">Synced from Zen</string>
     <string name="essentials_container">Container</string>
     <string name="essentials_container_default">Default</string>
-    <string name="essentials_source_footer_custom">These are the essentials you pick yourself. They stay on this phone. Tap + above, or open a page\'s menu, tap Save and choose Add to Essentials. Long-press a tile to rename, move or remove it.</string>
-    <string name="essentials_source_footer_zen">Shows the essentials from your Zen sidebar. Pick %1$s to choose your own instead.</string>
-    <string name="essentials_source_footer_signed_out">These are the essentials you pick yourself. They stay on this phone. Tap + above, or open a page\'s menu, tap Save and choose Add to Essentials. Sign in to Zen Sync to show your Zen essentials instead.</string>
     <string name="essentials_zen_empty">No essentials in Zen yet.</string>
     <string name="essentials_add">Add Essential</string>
     <string name="essentials_add_title">Add Essential</string>

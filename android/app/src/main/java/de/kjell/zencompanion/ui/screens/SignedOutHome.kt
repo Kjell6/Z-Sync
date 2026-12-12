@@ -258,5 +258,15 @@ private fun SignInPrompt(
                 color = zen.ink.copy(alpha = 0.55f),
             )
         }
+
+        // The first screen names Zen, so it says up front that the app is
+        // not Zen's own.
+        Text(
+            text = stringResource(R.string.home_disclaimer),
+            style = MaterialTheme.typography.labelSmall,
+            color = zen.ink.copy(alpha = 0.4f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 2.dp),
+        )
     }
 }

@@ -6,13 +6,13 @@ import XCTest
 final class OnboardingChoicesTests: XCTestCase {
     private var preferences: FakePreferences!
     private var searchEngine: FakeOnboardingSearchEngine!
-    private var blocker: FakeSetupBlocker!
+    private var blocker: FakeBlocker!
 
     override func setUp() {
         super.setUp()
         preferences = FakePreferences()
         searchEngine = FakeOnboardingSearchEngine()
-        blocker = FakeSetupBlocker()
+        blocker = FakeBlocker()
     }
 
     private func current() -> OnboardingChoices {
@@ -69,7 +69,7 @@ final class OnboardingChoicesTests: XCTestCase {
         save(choices, over: initial)
 
         XCTAssertEqual(searchEngine.current, .brave)
-        XCTAssertEqual(blocker.answers.count, 1)
+        XCTAssertEqual(blocker.updates.count, 1)
         XCTAssertFalse(blocker.settings.ads)
         XCTAssertFalse(blocker.settings.trackers)
         XCTAssertEqual(blocker.settings.cookieBannerMode, .off)
@@ -88,17 +88,12 @@ final class OnboardingChoicesTests: XCTestCase {
         save(initial, over: initial)
 
         XCTAssertEqual(searchEngine.current, custom)
+        XCTAssertTrue(blocker.updates.isEmpty)
         XCTAssertTrue(blocker.settings.ads)
         XCTAssertFalse(blocker.settings.trackers)
         XCTAssertEqual(blocker.settings.cookieBannerMode, .accept)
         XCTAssertNil(preferences.string(PreferenceKeys.keptPageLifetime, scope: .standard))
         XCTAssertNil(preferences.string(PreferenceKeys.launchDestination, scope: .standard))
-    }
-
-    func testTheBlockerSetupQuestionCountsAsAnswered() {
-        let initial = current()
-        save(initial, over: initial)
-        XCTAssertEqual(blocker.answers.count, 1)
     }
 
     func testTurningTheSwitchBackOnEnablesAdsAndTrackers() {
@@ -124,7 +119,6 @@ final class OnboardingChoicesTests: XCTestCase {
 
         XCTAssertFalse(preferences.bool("content_blocking_ads", scope: .standard))
         XCTAssertFalse(preferences.bool("content_blocking_trackers", scope: .standard))
-        XCTAssertTrue(preferences.bool("content_blocking_setup_asked", scope: .standard))
     }
 
     func testLaunchDestinationClearsTheOldOpenIntoSearchSwitch() {
@@ -150,14 +144,14 @@ private final class FakeOnboardingSearchEngine: SearchEngineProviding {
 }
 
 @MainActor
-private final class FakeSetupBlocker: ContentBlockingSetupAnswering {
+private final class FakeBlocker: ContentBlockingStoring {
     var settings = ContentBlockingSettings()
-    private(set) var answers: [ContentBlockingSettings] = []
+    private(set) var updates: [ContentBlockingSettings] = []
 
     nonisolated init() {}
 
-    func answerSetup(_ settings: ContentBlockingSettings) {
+    func update(_ settings: ContentBlockingSettings) {
         self.settings = settings
-        answers.append(settings)
+        updates.append(settings)
     }
 }

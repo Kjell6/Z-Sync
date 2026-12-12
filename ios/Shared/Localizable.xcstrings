@@ -237,46 +237,6 @@
         }
       }
     },
-    "blocking.setup.body": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pages you open in Z-Sync load without ads and trackers, and cookie banners are answered for you."
-          }
-        }
-      }
-    },
-    "blocking.setup.continue": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Continue"
-          }
-        }
-      }
-    },
-    "blocking.setup.note": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You can change this in Settings, or for a single site from the browser menu."
-          }
-        }
-      }
-    },
-    "blocking.setup.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Block ads and trackers?"
-          }
-        }
-      }
-    },
     "blocking.site.ads_and_trackers": {
       "localizations": {
         "en": {

@@ -14,7 +14,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,7 +36,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,7 +49,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Velocity
 import androidx.lifecycle.Lifecycle
@@ -90,7 +87,6 @@ import de.kjell.zencompanion.ui.screens.rememberSpacesDrawerState
 import de.kjell.zencompanion.ui.sheets.SettingsSheet
 import de.kjell.zencompanion.ui.sheets.SignInHelpSheet
 import de.kjell.zencompanion.ui.sheets.SyncedActivityContent
-import de.kjell.zencompanion.ui.sheets.ContentBlockingSetupScreen
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
 import de.kjell.zencompanion.data.ContentBlocking
@@ -103,8 +99,6 @@ import de.kjell.zencompanion.ui.screens.Legal
 import de.kjell.zencompanion.ui.sendtab.SendTabHintBanner
 import de.kjell.zencompanion.ui.sendtab.SendTabHints
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.ZenLayout
@@ -112,27 +106,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-/** A page that waits for the content-blocking answer, so it loads with the reader's choice. */
-private data class PendingPage(
-    val url: String?,
-    val title: String?,
-    val openedFromSpace: Boolean,
-)
-
-/** Keeps a page waiting for the blocking answer across configuration changes. */
-private val PendingPageSaver = listSaver<PendingPage?, Any?>(
-    save = { page ->
-        if (page == null) emptyList() else listOf(page.url, page.title, page.openedFromSpace)
-    },
-    restore = { values ->
-        if (values.isEmpty()) null else PendingPage(
-            values[0] as String?,
-            values[1] as String?,
-            values[2] as Boolean,
-        )
-    },
-)
 
 /** A web link another app handed over that has not opened yet. */
 private const val PENDING_LINK_KEY = "pendingIncomingLink"
@@ -239,7 +212,6 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     val session by viewModel.session.collectAsState()
     val preferences by viewModel.preferences.collectAsState()
     val activityState by viewModel.activity.collectAsState()
-    val blockingAsked by ContentBlocking.asked.collectAsState()
     val signedIn = session != null
     // One bookmarks page per source that is on and usable, Custom first.
     val bookmarkSources = remember(preferences.bookmarksCustomEnabled, preferences.bookmarksZenEnabled, session) {
@@ -260,7 +232,6 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // The source the standalone bookmarks sheet shows. With two sources on it
     // starts on the one opened last; its chips switch between them.
     var sheetSourceChoice by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingPage by rememberSaveable(stateSaver = PendingPageSaver) { mutableStateOf<PendingPage?>(null) }
     val sessionNotice by viewModel.sessionNotice.collectAsState()
     val context = LocalContext.current
     val onboardingStore = remember { OnboardingStore(context.applicationContext) }
@@ -311,13 +282,12 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // coming in after the start: the spaces open, or the page is showing. A
     // link from another app is the page this launch is for, so it keeps the
     // usual way in. A launch into the onboarding opens nothing until it is
-    // done, so no keyboard and no question comes up over it.
+    // done, so no keyboard comes up over it.
     val launchedIntoOnboarding = remember { showOnboarding }
     val launchDeferred = incomingLink != null || showSettings || launchedIntoOnboarding
     val launchDestination = remember { preferences.launchDestination }
-    // A new tab with the field focused. The blocker's question goes first, so
-    // it is not opened here before the answer.
-    val launchIntoSearch = !launchDeferred && blockingAsked &&
+    // A new tab with the field focused.
+    val launchIntoSearch = !launchDeferred &&
         launchDestination == LaunchDestination.SEARCH
     // The page on screen when the app last left, when one stayed.
     val launchIntoLastPage = !launchDeferred &&
@@ -412,31 +382,17 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             !DefaultBrowser.isDefault(context)
         ) {
             openURLExternally(context, url)
-        } else if (url != null && openedFromSpace && preferences.peekSpaceTabs && blockingAsked) {
+        } else if (url != null && openedFromSpace && preferences.peekSpaceTabs) {
             // "Preview tabs from spaces": the tab floats over the spaces
             // instead of opening, until the reader opens or closes it.
             pages.updateSpaces(spaces, currentSpace.id)
             pages.startPeek(url, title)
-        } else if (!blockingAsked) {
-            // The first browser waits for the content-blocking answer, so its
-            // first page already loads with the reader's choice.
-            pendingPage = PendingPage(url, title, openedFromSpace)
         } else {
             // A preview left behind another way (a link from another app, a
             // sent tab) goes too: the browser is what is wanted.
             pages.endPeek()
             openPage(url, title, openedFromSpace)
         }
-    }
-
-    // The answer came: the pages that waited load, and the page held for the
-    // answer opens now, with the choice made.
-    LaunchedEffect(blockingAsked) {
-        if (!blockingAsked) return@LaunchedEffect
-        pages.blockingAnswerGiven()
-        val page = pendingPage ?: return@LaunchedEffect
-        pendingPage = null
-        openPage(page.url, page.title, page.openedFromSpace)
     }
 
     // Showing the spaces leaves the browser, as going home did: the pages that
@@ -497,7 +453,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             when (destination) {
                 // A new tab with the address field focused and the keyboard
                 // up: the browser opened it on its first frame. Only when it
-                // could not (the blocker's question goes first) it opens here.
+                // could not (the onboarding was up) it opens here.
                 LaunchDestination.SEARCH -> if (pages.active == null) openBrowser(null, null)
                 // The tab switcher is where the browser starts already.
                 LaunchDestination.TABS -> Unit
@@ -714,9 +670,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 onOpenChangelog = { openURLExternally(context, Legal.changelogURL) },
                 onFinish = { choices ->
                     viewModel.saveOnboarding(choices, onboardingStart)
-                    // The blocker's own setup question counts as answered
-                    // either way: the onboarding asked it.
-                    ContentBlocking.answerSetup(choices.blocking(ContentBlocking.settings.value, onboardingStart))
+                    ContentBlocking.update(choices.blocking(ContentBlocking.settings.value, onboardingStart))
                     if (!onboardingFromSettings) onboardingStore.markCompleted()
                     onboardingFromSettings = false
                     showOnboarding = false
@@ -1004,24 +958,6 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                     )
                 }
             }
-        }
-    }
-
-    // Asked once, in front of the first browser page the reader opens, however
-    // it opens — signed in or not, from the spaces or from the browser's own
-    // New Page. Back does nothing: Continue is the answer. The page that
-    // waited opens as soon as it is given.
-    if (!blockingAsked && !showOnboarding && (pendingPage != null || pages.waitsForBlockingAnswer)) {
-        Dialog(
-            onDismissRequest = {},
-            properties = DialogProperties(
-                dismissOnBackPress = false,
-                dismissOnClickOutside = false,
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false,
-            ),
-        ) {
-            ContentBlockingSetupScreen()
         }
     }
 }

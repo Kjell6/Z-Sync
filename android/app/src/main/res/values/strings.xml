@@ -390,10 +390,6 @@
     <string name="blocking_cosmetic_detail">Hides the empty boxes left where ads were blocked.</string>
     <string name="blocking_off_in_settings">Off in Settings</string>
     <string name="site_settings_footer">Only for %s. To change blocking everywhere, open Settings.</string>
-    <string name="blocking_setup_title">Block ads and trackers?</string>
-    <string name="blocking_setup_body">Pages you open in Z-Sync load without ads and trackers, and cookie banners are answered for you.</string>
-    <string name="blocking_setup_continue">Continue</string>
-    <string name="blocking_setup_note">You can change this in Settings, or for a single site from the browser menu.</string>
 
     <!-- Page requests -->
     <string name="browser_dialog_this_page">This page</string>

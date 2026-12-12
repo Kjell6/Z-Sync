@@ -24,8 +24,8 @@ struct SpacesBrowserView: View {
     /// The hidden demo unlock behind the card's app mark and title.
     var onDemoTap: () -> Void = {}
     /// The onboarding is up over this screen: nothing opens by itself until
-    /// it is gone (the launch page, a link, a sent tab), so no keyboard and
-    /// no question comes up over it.
+    /// it is gone (the launch page, a link, a sent tab), so no keyboard comes
+    /// up over it.
     var isCovered = false
     /// Settings › About asked for the onboarding again. It comes up after the
     /// sheet is gone, in the same presentation the first launch uses.
@@ -68,12 +68,6 @@ struct SpacesBrowserView: View {
     /// A pin inside the mini-browser (or a delete from it) fired while a sheet
     /// was up; refresh once the last sheet is gone.
     @State private var pendingStaleReload = false
-    /// The content-blocking question is up. It is asked the first time the
-    /// browser opens, however it opens, not at the first launch.
-    @State private var isAskingBlocker = false
-    /// The page that waits for the content-blocking answer, so it already
-    /// loads with the reader's choice.
-    @State private var pageWaitingForBlocker: PendingPage?
     /// The spaces behind the browser. With no page open the app starts on
     /// them; otherwise on the open pages' overview.
     @State private var drawer: SpacesDrawer
@@ -111,15 +105,6 @@ struct SpacesBrowserView: View {
         model.bookmarkSources.count > 1
             ? BookmarkDestinationNames.sourceTitle(source)
             : String(localized: "bookmarks.title")
-    }
-
-    /// A page to open once the content-blocking question is answered.
-    private struct PendingPage {
-        let url: URL?
-        let title: String?
-        let openedFromSpace: Bool
-        /// The launch opens without a move, even through the question.
-        var animated = true
     }
 
     init(
@@ -644,31 +629,6 @@ struct SpacesBrowserView: View {
                 .presentationDragIndicator(.visible)
             }
         }
-        // Asked once, in front of the first browser the reader opens.
-        .fullScreenCover(isPresented: $isAskingBlocker, onDismiss: {
-            // The cover is gone: the page that waited for the answer opens.
-            guard let page = pageWaitingForBlocker else { return }
-            pageWaitingForBlocker = nil
-            if ContentBlocker.shared.asked {
-                openPage(
-                    url: page.url,
-                    title: page.title,
-                    openedFromSpace: page.openedFromSpace,
-                    animated: page.animated
-                )
-            }
-        }) {
-            ContentBlockingSetupView(scheme: effectiveScheme)
-        }
-        .onChange(of: ContentBlocker.shared.asked) { _, asked in
-            if asked { isAskingBlocker = false }
-        }
-        .onChange(of: openPages.pages.count) { old, count in
-            // A page opened inside the browser (its "+") is asked about too,
-            // before anything is typed into it.
-            guard count > old, !ContentBlocker.shared.asked, !isAskingBlocker else { return }
-            isAskingBlocker = true
-        }
         .task(id: model.isSignedIn) { await model.initialLoad() }
         .task { await receiveSendTabs() }
         .onChange(of: account?.uid) { _, _ in
@@ -795,9 +755,8 @@ struct SpacesBrowserView: View {
             return
         }
         // With previews on, a tap on a tab leaves the spaces open and floats
-        // the page over them instead. The first page still waits behind the
-        // content-blocking question, like every other way in.
-        if peekSpaceTabs, ContentBlocker.shared.asked {
+        // the page over them instead.
+        if peekSpaceTabs {
             prepareOpenPages()
             openPages.startPeek(url: url, title: tab.displayTitle)
             return
@@ -871,8 +830,7 @@ struct SpacesBrowserView: View {
         }
     }
 
-    /// Opens the link another app handed over, exactly once. The very first
-    /// page waits behind the content-blocking question, like every other.
+    /// Opens the link another app handed over, exactly once.
     private func takeIncomingLink() {
         guard !isCovered, let url = incomingLink else { return }
         onConsumeIncomingLink()
@@ -880,8 +838,7 @@ struct SpacesBrowserView: View {
     }
 
     /// Opens a page in the browser and brings the browser back over the
-    /// spaces. A sheet that is up goes first. The very first page waits for
-    /// the content-blocking question, so it loads with the reader's answer.
+    /// spaces. A sheet that is up goes first.
     /// The launch alone passes `animated: false`: nothing moves, the page is
     /// there. Any preview still up ends first, so no live preview is left
     /// hidden behind the browser; the preview's own "Open as page" has already
@@ -892,23 +849,7 @@ struct SpacesBrowserView: View {
         openPages.endPeek()
         // The card's own fade state starts from nothing for the next peek.
         resetPeekChrome()
-        let sheetWasUp = activeSheet != nil
-        if sheetWasUp { activeSheet = nil }
-        guard ContentBlocker.shared.asked else {
-            pageWaitingForBlocker = PendingPage(
-                url: url, title: title, openedFromSpace: openedFromSpace, animated: animated
-            )
-            guard sheetWasUp else {
-                isAskingBlocker = true
-                return
-            }
-            Task { @MainActor in
-                // SwiftUI presents the cover only once the sheet has begun to go.
-                try? await Task.sleep(for: .milliseconds(250))
-                isAskingBlocker = true
-            }
-            return
-        }
+        activeSheet = nil
         openPage(url: url, title: title, openedFromSpace: openedFromSpace, animated: animated)
     }
 

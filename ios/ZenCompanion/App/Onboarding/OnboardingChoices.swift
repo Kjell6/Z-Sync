@@ -1,14 +1,13 @@
 import Foundation
 
-/// What the content blocker offers the onboarding: its current switches, and
-/// the answer that also settles its one-time setup question.
+/// What the onboarding needs of the content blocker: its switches.
 @MainActor
-protocol ContentBlockingSetupAnswering: AnyObject {
+protocol ContentBlockingStoring: AnyObject {
     var settings: ContentBlockingSettings { get }
-    func answerSetup(_ settings: ContentBlockingSettings)
+    func update(_ settings: ContentBlockingSettings)
 }
 
-extension ContentBlocker: ContentBlockingSetupAnswering {}
+extension ContentBlocker: ContentBlockingStoring {}
 
 /// The settings the onboarding asks about. It starts from what is saved, so
 /// a replay from Settings shows the reader's own choices, and only what the
@@ -25,7 +24,7 @@ struct OnboardingChoices: Equatable {
     static func current(
         searchEngine: SearchEngineProviding,
         preferences: PreferencesStoring,
-        blocker: ContentBlockingSetupAnswering
+        blocker: ContentBlockingStoring
     ) -> OnboardingChoices {
         let blocking = blocker.settings
         return OnboardingChoices(
@@ -44,14 +43,13 @@ struct OnboardingChoices: Equatable {
         !signedIn && launchDestination == .spaces ? .tabs : launchDestination
     }
 
-    /// Writes what differs from `initial`. The blocker's setup question
-    /// counts as answered either way: the onboarding asked it.
+    /// Writes what differs from `initial`.
     @MainActor
     func save(
         over initial: OnboardingChoices,
         searchEngine: SearchEngineProviding,
         preferences: PreferencesStoring,
-        blocker: ContentBlockingSetupAnswering
+        blocker: ContentBlockingStoring
     ) {
         if searchEngineID != initial.searchEngineID,
            let engine = (SearchEngines.builtIn + searchEngine.custom).first(where: { $0.id == searchEngineID }) {
@@ -66,7 +64,7 @@ struct OnboardingChoices: Equatable {
         if cookieBannerMode != initial.cookieBannerMode {
             blocking = blocking.withCookieBannerMode(cookieBannerMode)
         }
-        blocker.answerSetup(blocking)
+        if blocking != blocker.settings { blocker.update(blocking) }
         if keptPageLifetime != initial.keptPageLifetime {
             keptPageLifetime.store(in: preferences)
         }

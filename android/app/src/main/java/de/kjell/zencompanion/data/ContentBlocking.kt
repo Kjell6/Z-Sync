@@ -134,11 +134,6 @@ internal class ContentBlockingStore(context: Context) {
         }.apply()
     }
 
-    /** Whether the setup question was answered. */
-    var asked: Boolean
-        get() = prefs.getBoolean(KEY_ASKED, false)
-        set(value) = prefs.edit().putBoolean(KEY_ASKED, value).apply()
-
     /** What the last check of one list left behind. */
     fun listState(id: String): FilterListState = FilterListState(
         validators = FilterListValidators(
@@ -162,7 +157,6 @@ internal class ContentBlockingStore(context: Context) {
 
     private companion object {
         const val PREFS = "content_blocking"
-        const val KEY_ASKED = "setup_asked"
         const val KEY_COSMETIC = "cosmetic"
         const val KEY_COOKIE_MODE = "cookie_banner_mode"
     }
@@ -327,10 +321,6 @@ object ContentBlocking {
     private val _settings = MutableStateFlow(ContentBlockingSettings())
     val settings: StateFlow<ContentBlockingSettings> = _settings.asStateFlow()
 
-    private val _asked = MutableStateFlow(true)
-    /** False until the setup question was answered. */
-    val asked: StateFlow<Boolean> = _asked.asStateFlow()
-
     /** One parsed list per filter list id: a category can hold several lists. */
     @Volatile
     private var lists: Map<String, BlockList> = emptyMap()
@@ -366,7 +356,6 @@ object ContentBlocking {
         val app = context.applicationContext
         val store = ContentBlockingStore(app).also { store = it }
         _settings.value = store.load()
-        _asked.value = store.asked
         scope.launch {
             var superseded = false
             try {
@@ -386,13 +375,6 @@ object ContentBlocking {
     fun update(settings: ContentBlockingSettings) {
         _settings.value = settings
         store?.save(settings)
-    }
-
-    /** The answer to the setup question: the three switches, saved at once. */
-    fun answerSetup(settings: ContentBlockingSettings) {
-        update(settings)
-        store?.asked = true
-        _asked.value = true
     }
 
     /** The category that blocks [requestHost] on a page from [pageHost], if any. */

@@ -105,6 +105,18 @@ enum KeptPageLifetime: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The archive's note under its lifetime row: what lands there, and when.
+    var archiveFooter: String {
+        switch self {
+        case .twelveHours: return String(localized: "archive.footer.twelve_hours")
+        case .day: return String(localized: "archive.footer.twenty_four_hours")
+        case .threeDays: return String(localized: "archive.footer.three_days")
+        case .week: return String(localized: "archive.footer.week")
+        case .month: return String(localized: "archive.footer.month")
+        case .never: return String(localized: "archive.footer.never")
+        }
+    }
+
     @MainActor
     static func stored(in preferences: PreferencesStoring) -> KeptPageLifetime {
         preferences.string(PreferenceKeys.keptPageLifetime, scope: .standard)

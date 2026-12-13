@@ -1,6 +1,7 @@
 package de.kjell.zencompanion.ui.screens
 
 import androidx.compose.material3.FilledTonalIconButton
+import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.SearchEssential
 import de.kjell.zencompanion.data.SearchEssentialsStore
 import de.kjell.zencompanion.ui.browser.PictureInPicture
@@ -318,6 +319,9 @@ fun MiniBrowserScreen(
     onOpenSettings: (() -> Unit)? = null,
     /** The Zen archive, its content handed to the history sheet; nil signed out. */
     zenArchive: (@Composable (onOpenUrl: (String) -> Unit) -> Unit)? = null,
+    /** When unused tabs are archived, shown and changed at the archive's top. */
+    keptPageLifetime: KeptPageLifetime = KeptPageLifetime.MONTH,
+    onSetKeptPageLifetime: (KeptPageLifetime) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1307,6 +1311,8 @@ fun MiniBrowserScreen(
                 historyVisible = false
                 if (showOverview && reopened != null) closeOverview(reopened)
             },
+            keptPageLifetime = keptPageLifetime,
+            onSetKeptPageLifetime = onSetKeptPageLifetime,
             onClose = { historyVisible = false },
         )
     }

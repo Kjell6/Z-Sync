@@ -655,6 +655,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 onDismiss = {},
                 onOpenSettings = { showSettings = true },
                 zenArchive = zenArchive,
+                keptPageLifetime = preferences.keptPageLifetime,
+                onSetKeptPageLifetime = { viewModel.setKeptPageLifetime(it) },
                 modifier = Modifier
                     .fillMaxSize()
                     .drawerCard(drawer, rememberDisplayCornerRadius())

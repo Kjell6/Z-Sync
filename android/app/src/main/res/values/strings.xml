@@ -163,7 +163,7 @@
     <string name="settings_request_desktop_site_subtitle">Loads the desktop version of a site when it has one.</string>
     <string name="settings_link_previews">Link previews</string>
     <string name="settings_link_previews_subtitle">Long-press a link to preview the page.</string>
-    <string name="settings_archive_inactive">Archive inactive tabs after</string>
+    <string name="settings_archive_inactive">Archive inactive tabs</string>
     <string name="settings_kept_lifetime_never">Never</string>
     <string name="settings_kept_lifetime_twelve_hours">After 12 hours</string>
     <string name="settings_kept_lifetime_twenty_four_hours">After 24 hours</string>
@@ -481,10 +481,16 @@
 
     <!-- The browser's archive: this phone's closed tabs, history behind a menu -->
     <string name="archive_title">Archive</string>
-    <string name="archive_closed_tabs">Closed Tabs</string>
     <string name="archive_history">History</string>
-    <string name="archive_empty_closed">No closed tabs</string>
-    <string name="archive_closed_automatically">Closed automatically</string>
+    <string name="archive_empty_title">No archived tabs yet</string>
+    <string name="archive_empty_text">Tabs you close, and tabs you leave unused, show up here.</string>
+    <string name="archive_closed_automatically">Archived</string>
+    <string name="archive_footer_twelve_hours">Tabs you haven’t used for 12 hours are archived here.</string>
+    <string name="archive_footer_twenty_four_hours">Tabs you haven’t used for 24 hours are archived here.</string>
+    <string name="archive_footer_three_days">Tabs you haven’t used for 3 days are archived here.</string>
+    <string name="archive_footer_week">Tabs you haven’t used for a week are archived here.</string>
+    <string name="archive_footer_month">Tabs you haven’t used for a month are archived here.</string>
+    <string name="archive_footer_never">Tabs stay open until you close them.</string>
 
     <!-- Essentials in the search layer -->
     <string name="essentials_title">Essentials</string>

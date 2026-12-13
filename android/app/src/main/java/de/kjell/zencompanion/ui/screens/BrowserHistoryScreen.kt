@@ -2,6 +2,7 @@ package de.kjell.zencompanion.ui.screens
 
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,10 +29,13 @@ import de.kjell.zencompanion.data.BrowserVisit
 import de.kjell.zencompanion.data.ClosedPage
 import de.kjell.zencompanion.data.ClosedPageReason
 import de.kjell.zencompanion.data.ClosedPages
+import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.searchVisits
 import de.kjell.zencompanion.ui.components.Favicon
+import de.kjell.zencompanion.ui.sheets.SettingsKeptLifetimeRow
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenEmptyState
+import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenListSectionLabel
 import de.kjell.zencompanion.ui.theme.ZenSearchField
@@ -165,12 +169,17 @@ internal fun BrowserHistoryContent(
 }
 
 /**
- * Every page this browser closed, newest first: the archive sheet's first
- * screen, grouped by the day a page closed, with the same day labels the
- * history uses.
+ * The archive's first page: when unused tabs are archived, then every page this
+ * phone closed, newest first and grouped under the day it closed.
+ *
+ * The lifetime row on top is the same choice as Settings → Tabs, so the page
+ * says what it holds and where that comes from; it stays in reach when the
+ * list is empty.
  */
 @Composable
 internal fun ClosedTabsContent(
+    lifetime: KeptPageLifetime,
+    onSetLifetime: (KeptPageLifetime) -> Unit,
     onOpen: (ClosedPage) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -188,43 +197,65 @@ internal fun ClosedTabsContent(
     }
     val deleteLabel = stringResource(R.string.history_delete)
 
-    if (entries.isEmpty()) {
-        // The empty state says what is missing; the sheet's bar names the page.
-        Column(
-            modifier = modifier
-                .fillMaxSize()
-                .background(zen.grouped)
-                .padding(horizontal = 16.dp),
-        ) {
-            ZenEmptyState(
-                title = stringResource(R.string.archive_empty_closed),
-                icon = Icons.Outlined.Inventory2,
-            )
-        }
-    } else {
-        LazyColumn(
-            modifier = modifier
-                .fillMaxSize()
-                .background(zen.grouped),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
-        ) {
-            days.forEachIndexed { dayIndex, (day, group) ->
-                item(key = DAY_KEY + day) {
-                    ZenListSectionLabel(text = dayHeader.textFor(day), spaced = dayIndex > 0)
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(zen.grouped),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+    ) {
+        item(key = LIFETIME_KEY) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ZenListGroup {
+                    SettingsKeptLifetimeRow(lifetime = lifetime, onSetKeptPageLifetime = onSetLifetime)
                 }
-                itemsIndexed(group, key = { _, page -> page.id }) { index, page ->
-                    ZenSwipeToDelete(
-                        deleteLabel = deleteLabel,
-                        onDelete = { ClosedPages.remove(page.id) },
-                        modifier = Modifier.zenLazySegment(index, group.size),
-                    ) {
-                        ClosedPageItem(page = page, onOpen = { onOpen(page) })
-                    }
+                Text(
+                    text = lifetime.archiveFooter(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
+        if (entries.isEmpty()) {
+            item(key = EMPTY_KEY) {
+                ZenEmptyState(
+                    title = stringResource(R.string.archive_empty_title),
+                    message = stringResource(R.string.archive_empty_text),
+                    icon = Icons.Outlined.Inventory2,
+                    fillHeight = false,
+                    modifier = Modifier.padding(top = 48.dp),
+                )
+            }
+        }
+        days.forEach { (day, group) ->
+            item(key = DAY_KEY + day) {
+                ZenListSectionLabel(text = dayHeader.textFor(day), spaced = true)
+            }
+            itemsIndexed(group, key = { _, page -> page.id }) { index, page ->
+                ZenSwipeToDelete(
+                    deleteLabel = deleteLabel,
+                    onDelete = { ClosedPages.remove(page.id) },
+                    modifier = Modifier.zenLazySegment(index, group.size),
+                ) {
+                    ClosedPageItem(page = page, onOpen = { onOpen(page) })
                 }
             }
         }
     }
 }
+
+/** The archive's note under its lifetime row: what lands there, and when. */
+@Composable
+private fun KeptPageLifetime.archiveFooter(): String = stringResource(
+    when (this) {
+        KeptPageLifetime.TWELVE_HOURS -> R.string.archive_footer_twelve_hours
+        KeptPageLifetime.DAY -> R.string.archive_footer_twenty_four_hours
+        KeptPageLifetime.THREE_DAYS -> R.string.archive_footer_three_days
+        KeptPageLifetime.WEEK -> R.string.archive_footer_week
+        KeptPageLifetime.MONTH -> R.string.archive_footer_month
+        KeptPageLifetime.NEVER -> R.string.archive_footer_never
+    },
+)
 
 /**
  * One page in "Closed Tabs": when it closed at the end and, for a page the
@@ -276,4 +307,6 @@ private fun VisitItem(visit: BrowserVisit, time: String, onOpen: () -> Unit) {
 /** Day headers are keyed by their day value, which no URL can equal. */
 private const val DAY_KEY = "history-day-"
 
-/** The "Closed Tabs" heading is one list item, keyed apart from any day. */
+/** The archive's lifetime row and its empty state, keyed apart from any page. */
+private const val LIFETIME_KEY = "archive-lifetime"
+private const val EMPTY_KEY = "archive-empty"

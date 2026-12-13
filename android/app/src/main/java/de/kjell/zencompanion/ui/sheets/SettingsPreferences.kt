@@ -572,9 +572,12 @@ private fun SettingsPageZoomRow(
     }
 }
 
-/** How long an unused page stays open, chosen from the lifetime options. */
+/**
+ * How long an unused page stays open, chosen from the lifetime options. Also
+ * the archive's top row, so both places change the one stored value.
+ */
 @Composable
-private fun SettingsKeptLifetimeRow(
+internal fun SettingsKeptLifetimeRow(
     lifetime: KeptPageLifetime,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
 ) {
@@ -926,7 +929,7 @@ private fun SettingsActionRow(
     )
 }
 
-/** "Automatic", or the bare number of essentials per row. */
+/** The lifetime as the menu offers it: "After 24 hours", "Never". */
 @Composable
 private fun KeptPageLifetime.label(): String = stringResource(
     when (this) {

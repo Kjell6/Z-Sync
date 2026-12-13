@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.ClosedPage
+import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenSheetTopBar
@@ -47,6 +48,9 @@ internal fun BrowserArchiveSheet(
     onOpenUrl: (String) -> Unit,
     /** A page from "Closed Tabs", reopened as a page of its own. */
     onOpenClosed: (ClosedPage) -> Unit,
+    /** When unused tabs are archived: the archive's top row, as in Settings. */
+    keptPageLifetime: KeptPageLifetime,
+    onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
     onClose: () -> Unit,
 ) {
     val zen = LocalZenColors.current
@@ -95,7 +99,11 @@ internal fun BrowserArchiveSheet(
                 if (showsHistory) {
                     BrowserHistoryContent(onOpen = onOpenUrl)
                 } else {
-                    ClosedTabsContent(onOpen = onOpenClosed)
+                    ClosedTabsContent(
+                        lifetime = keptPageLifetime,
+                        onSetLifetime = onSetKeptPageLifetime,
+                        onOpen = onOpenClosed,
+                    )
                 }
             }
         }

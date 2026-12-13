@@ -49,6 +49,9 @@ final class PrivateTabLock {
     /// The app already locked on its way out; the scene and the app each
     /// say so, and one lock is enough.
     @ObservationIgnored private var lockedOnResign = false
+    /// Counts the app coming back to active, to tell the prompt's own late
+    /// resign (always followed by one) from the person leaving (never).
+    @ObservationIgnored private var activations = 0
     /// The prompt that is up is for opening a page, not for the setting:
     /// leaving that page calls it off.
     @ObservationIgnored private var promptOpensPage = false
@@ -70,7 +73,10 @@ final class PrivateTabLock {
             MainActor.assumeIsolated { self?.appDidEnterBackground() }
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.lockedOnResign = false }
+            MainActor.assumeIsolated {
+                self?.lockedOnResign = false
+                self?.activations += 1
+            }
         }
     }
 
@@ -80,6 +86,15 @@ final class PrivateTabLock {
         if isAuthenticating || lockedOnResign { return }
         if Date() < promptResignUntil {
             promptResignUntil = .distantPast
+            // Likely the prompt's own; if the app does not come straight
+            // back, it was the person leaving after all.
+            let seen = activations
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, self.activations == seen,
+                      UIApplication.shared.applicationState != .active else { return }
+                self.lockedOnResign = true
+                self.lock()
+            }
             return
         }
         lockedOnResign = true
@@ -277,3 +292,38 @@ struct PrivateLockEvents: ViewModifier {
     }
 }
 
+
+/// A locked private page: its card's cover grown to the page, eyes and name
+/// exactly where the card has them, and below them the button that asks for
+/// Face ID: after a cancelled prompt, and always with "Unlock manually".
+struct LockedPageCover: View {
+    let method: String
+    /// False while the page flies to or from its card.
+    var showsButton = true
+    let onUnlock: () -> Void
+
+    var body: some View {
+        PrivatePageCover()
+            .accessibilityHidden(true)
+            .overlay {
+                GeometryReader { geometry in
+                    // The cover's eyes and name are drawn at a card's width
+                    // and scaled up; the button sits just below them.
+                    let scale = geometry.size.width / 276
+                    Button(action: onUnlock) {
+                        Text("private_lock.unlock \(method)")
+                            .zenFont(16, weight: .semibold, design: .rounded)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 11)
+                            .background(Color.white.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .position(x: geometry.size.width / 2, y: geometry.size.height / 2 + 34 * scale + 44)
+                    .opacity(showsButton ? 1 : 0)
+                    .allowsHitTesting(showsButton)
+                }
+            }
+            .environment(\.colorScheme, .dark)
+    }
+}

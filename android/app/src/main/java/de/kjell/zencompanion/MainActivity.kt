@@ -211,14 +211,18 @@ class MainActivity : FragmentActivity() {
         if (!isTopResumedActivity && !isChangingConfigurations) PrivateTabLock.lock()
     }
 
-    /** Gone from the screen: locked even if a prompt was up as it went. */
+    /** Gone from the screen; a prompt's own PIN screen is not leaving. */
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) PrivateTabLock.lock(left = true)
+        if (!isChangingConfigurations) PrivateTabLock.lock()
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // The person left (Home, Recents): locked even if a prompt was up.
+        // Not in onStop, which also runs when the system's own PIN screen
+        // opens over the app on older Android, and that is no leaving.
+        PrivateTabLock.lock(left = true)
         // Android 12 and later enter on their own, from the params below.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
         if (!PictureInPicture.fullscreenVideoActive || isInPictureInPictureMode) return

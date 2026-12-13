@@ -1715,6 +1715,9 @@ private fun BrowserPageScreen(
         if (viewModel.state.value.findVisible) viewModel.closeFind()
         hitMenu = null
         pages.endPeek()
+        // The page under the cover lets go of the keyboard it may have had.
+        session.webView?.clearFocus()
+        focusManager.clearFocus(force = true)
     }
 
     // A translation that could not happen says why once, then the menu goes
@@ -2423,6 +2426,15 @@ private fun BrowserPageScreen(
                             )
                         }
                         PrivatePageCover(
+                            // Nothing reaches the page under the cover: no
+                            // scroll, no tap, no long press on a link.
+                            Modifier.pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent().changes.forEach { it.consume() }
+                                    }
+                                }
+                            },
                             contentPadding = coverPadding,
                             onUnlock = unlockPage,
                         )

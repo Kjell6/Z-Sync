@@ -18,7 +18,9 @@ struct PeekingPage {
 /// page is already exactly where it belongs and nothing has to be swapped.
 struct MiniBrowserRepresentable: UIViewRepresentable {
     var model: MiniBrowserModel
-    /// The page is private and locked: its site stays hidden.
+    /// The page is private and locked. Not read here: the host asks the lock
+    /// itself (`isLocked`), the moment it locks. Passed so SwiftUI updates
+    /// the host when the page is unlocked, which shows the site again.
     var locked = false
     /// Height of the floating chrome over the bottom of the page. The page's
     /// layout viewport is pushed up by this much, so its bottom-most content

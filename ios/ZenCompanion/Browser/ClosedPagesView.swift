@@ -106,19 +106,23 @@ struct ClosedPagesView: View {
         .background(Palette.groupedBackground(scheme).ignoresSafeArea())
     }
 
-    /// When unused tabs close by themselves, and a sentence on what lands here.
+    /// When unused tabs close by themselves, and a sentence on what lands
+    /// here: Settings' own card and note style, not a list row of its own.
     private var lifetimeSection: some View {
         Section {
-            Picker(selection: lifetimeBinding) {
-                ForEach(KeptPageLifetime.allCases) { option in
-                    Text(verbatim: option.title).tag(option)
-                }
-            } label: {
-                Label("settings.archive_after", systemImage: "clock")
+            VStack(alignment: .leading, spacing: 8) {
+                KeptPageLifetimeCard(lifetime: lifetimeBinding, scheme: scheme)
+                Text(verbatim: lifetimeBinding.wrappedValue.archiveFooter)
+                    .zenFont(12, design: .rounded)
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+                    .fixedSize(horizontal: false, vertical: true)
+                    // In line with the day headers below; the row's own
+                    // rounded mask clips text set closer to its edge.
+                    .padding(.horizontal, 16)
             }
-            .pickerStyle(.menu)
-        } footer: {
-            Text(verbatim: lifetimeBinding.wrappedValue.archiveFooter)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 

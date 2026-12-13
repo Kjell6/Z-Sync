@@ -561,6 +561,7 @@ private fun SettingsZenSyncBody(
         ZenListGroup(modifier = Modifier.padding(top = 2.dp)) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .semantics(mergeDescendants = true) {}

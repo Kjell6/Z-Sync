@@ -213,6 +213,8 @@ final class SupporterStore {
             transaction = verified
             if Self.tipProductIDs.contains(transaction.productID), transaction.revocationDate == nil {
                 hasTipped = true
+                // An Ask to Buy tip that was approved later lands here.
+                if notice == .awaitingApproval { notice = nil }
             }
         case .unverified(let unverified, _):
             transaction = unverified

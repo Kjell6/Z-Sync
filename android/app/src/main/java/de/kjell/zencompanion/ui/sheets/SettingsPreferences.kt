@@ -775,7 +775,7 @@ internal fun SettingsBookmarksBody(
         }
         // Only while Zen's bookmarks are actually in use.
         if (signedIn && preferences.bookmarksZenEnabled) {
-            SettingsFootnote(stringResource(R.string.zen_disclaimer))
+            SettingsFootnote(stringResource(R.string.affiliation_disclaimer, stringResource(R.string.app_name)))
         }
     }
 }

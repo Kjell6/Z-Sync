@@ -178,7 +178,7 @@ internal fun SettingsEssentialsBody(
                 }
                 // Only while the essentials come from Zen.
                 if (signedIn && source == SearchEssentialsSource.ZEN) {
-                    Footnote(stringResource(R.string.zen_disclaimer))
+                    Footnote(stringResource(R.string.affiliation_disclaimer, stringResource(R.string.app_name)))
                 }
             }
         }

@@ -263,7 +263,7 @@ private fun SignInPrompt(
         // The first screen names Zen, so it says up front that the app is
         // not Zen's own.
         Text(
-            text = stringResource(R.string.home_disclaimer),
+            text = stringResource(R.string.affiliation_disclaimer, stringResource(R.string.app_name)),
             style = MaterialTheme.typography.labelSmall,
             color = zen.ink.copy(alpha = 0.4f),
             textAlign = TextAlign.Center,

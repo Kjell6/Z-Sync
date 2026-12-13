@@ -1977,16 +1977,6 @@
         }
       }
     },
-    "home.disclaimer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not affiliated with Mozilla or Zen Browser."
-          }
-        }
-      }
-    },
     "home.refresh_failed": {
       "extractionState": "manual",
       "localizations": {
@@ -2380,7 +2370,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Toolbar and interface icons from the Zen Browser project. Z-Sync is not affiliated with Zen Browser."
+            "value": "Toolbar and interface icons from the Zen Browser project."
           }
         }
       }
@@ -4525,22 +4515,12 @@
         }
       }
     },
-    "zen.disclaimer": {
+    "affiliation.disclaimer %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Z-Sync is an independent app and is not affiliated with Zen Browser."
-          }
-        }
-      }
-    },
-    "zen_sync.disclaimer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Z-Sync is an independent app. It is not affiliated with, endorsed by, or made by Mozilla or Zen Browser."
+            "value": "%@ is not affiliated with Mozilla or Zen."
           }
         }
       }

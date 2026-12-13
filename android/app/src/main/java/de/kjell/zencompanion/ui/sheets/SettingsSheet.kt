@@ -572,7 +572,7 @@ private fun SettingsZenSyncBody(
                     modifier = Modifier.size(24.dp),
                 )
                 Text(
-                    text = stringResource(R.string.zen_sync_disclaimer),
+                    text = stringResource(R.string.affiliation_disclaimer, stringResource(R.string.app_name)),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

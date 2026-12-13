@@ -10,7 +10,6 @@
     <string name="home_sign_out">Sign out</string>
     <string name="affiliation_disclaimer">%1$s is not affiliated with Mozilla or Zen.</string>
 
-    <string name="demo_banner">Sample data — not connected to a Mozilla account</string>
     <string name="demo_account_name">Sample data</string>
     <string name="demo_account_caption">Demonstration mode</string>
     <string name="demo_exit">Exit sample data</string>

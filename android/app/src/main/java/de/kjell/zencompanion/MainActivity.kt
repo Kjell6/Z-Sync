@@ -560,7 +560,6 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
 
         SpacesBrowserScreen(
             signedIn = signedIn,
-            isDemo = session?.isDemo == true,
             state = browser,
             essentialsColumns = preferences.essentialsColumns,
             sessionNotice = sessionNotice,

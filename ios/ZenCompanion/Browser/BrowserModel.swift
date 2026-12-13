@@ -408,6 +408,10 @@ final class BrowserModel {
         }
         considerLaunchDestination()
         await reload()
+        // A screen rebuilt for another session meanwhile (the sample data
+        // switched on or off) left this model behind: the launch is the new
+        // model's to open, so this one must not spend it.
+        guard !Task.isCancelled else { return }
         // A first launch waits for its spaces (see `considerLaunchDestination`);
         // this second look is the one that runs once they are in.
         considerLaunchDestination()
@@ -568,7 +572,8 @@ final class BrowserModel {
     /// spaces, or the page used last (which needs no spaces). Waits while
     /// signed in and the spaces are not in yet (scenePhase can fire before the
     /// cache loads). Signed out there are no spaces, so that choice falls back
-    /// to the overview.
+    /// to the overview and stays open for a session that arrives later in
+    /// this launch (a keychain read that failed for a moment, a quick sign-in).
     func considerLaunchDestination(waitsForSpaces: Bool = true) {
         guard !launchConsidered else { return }
         let destination = LaunchDestination.stored(in: preferences)
@@ -577,6 +582,7 @@ final class BrowserModel {
             return
         }
         if waitsForSpaces, isSignedIn, snapshot.spaces.isEmpty, destination != .lastTab { return }
+        if destination == .spaces, !isSignedIn { return }
         launchConsidered = true
         switch destination {
         case .search:
@@ -757,5 +763,6 @@ final class LaunchDestinationGate {
     static let process = LaunchDestinationGate()
     var considered = false
 
+    /// Default arguments are built outside the main actor.
     nonisolated init() {}
 }

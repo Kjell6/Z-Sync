@@ -204,6 +204,18 @@ a { color: inherit; }
   text-wrap: balance;
 }
 
+.rename-pill {
+  display: inline-block;
+  margin: 0 0 18px;
+  padding: 6px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  font-size: .875rem;
+  color: var(--muted);
+}
+.rename-pill strong { color: var(--ink); font-weight: 600; }
+
 .hero-sub {
   margin: 20px auto 0;
   max-width: 40ch;

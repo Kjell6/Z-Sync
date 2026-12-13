@@ -1,6 +1,6 @@
-# Tara Browser
+# Tara Browser (formerly Z-Sync)
 
-Formerly Z-Sync.
+> **Z-Sync is now Tara Browser.** Same app, same developer, same accounts and data: only the name changed. Existing installs update normally.
 
 > Tara Browser is not affiliated with, endorsed by, or an official product of Zen Browser.
 
@@ -43,8 +43,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Community
 
-Questions, ideas and general chat belong in [Discussions](https://github.com/Kjell6/Z-Sync/discussions).
-Use [Issues](https://github.com/Kjell6/Z-Sync/issues) for concrete bugs and feature requests.
+Questions, ideas and general chat belong in [Discussions](https://github.com/Kjell6/Tara-Browser/discussions).
+Use [Issues](https://github.com/Kjell6/Tara-Browser/issues) for concrete bugs and feature requests.
 
 ## Support
 

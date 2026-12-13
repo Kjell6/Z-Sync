@@ -3,11 +3,11 @@ import UIKit
 
 enum Legal {
     static let supportEmail = "Support@Kjell.cc"
-    static let publicPolicyURL = URL(string: "https://github.com/Kjell6/Z-Sync/blob/main/docs/privacy.md")!
+    static let publicPolicyURL = URL(string: "https://github.com/Kjell6/Tara-Browser/blob/main/docs/privacy.md")!
     static var supportURL: URL { URL(string: "mailto:\(supportEmail)")! }
     /// Every version's release notes.
-    static let changelogURL = URL(string: "https://github.com/Kjell6/Z-Sync/releases")!
-    static let feedbackURL = URL(string: "https://github.com/Kjell6/Z-Sync/issues")!
+    static let changelogURL = URL(string: "https://github.com/Kjell6/Tara-Browser/releases")!
+    static let feedbackURL = URL(string: "https://github.com/Kjell6/Tara-Browser/issues")!
     /// Direct App Store deep link to the "Write a Review" page.
     static let writeReviewURL = URL(string: "https://apps.apple.com/app/id6804470330?action=write-review")!
 }

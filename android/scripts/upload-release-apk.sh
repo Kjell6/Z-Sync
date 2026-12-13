@@ -35,9 +35,9 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ANDROID="$ROOT/android"
 APK_OUT="$ANDROID/app/build/outputs/apk/release"
 STAGE="$APK_OUT/upload"
-ASSET="Z-Sync-$VERSION.apk"
-# The Z-Sync upload key, from the certificate in android/zencompanion-release.jks.
-# The uploaded APK must carry it or it is not a legitimate Z-Sync build.
+ASSET="Tara-Browser-$VERSION.apk"
+# The app's upload key (unchanged by the rename from Z-Sync), from the certificate in android/zencompanion-release.jks.
+# The uploaded APK must carry it or it is not a legitimate Tara Browser build.
 EXPECTED_SIGNER="a939fff118b414c2defe2840655cce5b8c125cfc162b272972b84596efbb6d1d"
 
 REPO="$(git -C "$ROOT" remote get-url origin | sed -E 's#.*github\.com[:/]##; s#\.git$##')"
@@ -110,7 +110,7 @@ if ! CERTS="$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK" 2>&1)"; then
   die "$APK is not a valid signed APK."
 fi
 print -- "$CERTS" | grep -qi "$EXPECTED_SIGNER" || die \
-  "$APK is not signed with the Z-Sync release key. Refusing to upload it."
+  "$APK is not signed with the app's release key. Refusing to upload it."
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE"

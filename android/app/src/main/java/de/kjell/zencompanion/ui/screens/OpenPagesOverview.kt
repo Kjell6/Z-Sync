@@ -48,9 +48,11 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1551,6 +1553,8 @@ internal fun PrivatePageCover(
     modifier: Modifier = Modifier,
     /** Around the part a card shows: the flying page centers its eyes where the card will. */
     contentPadding: PaddingValues = PaddingValues(),
+    /** A locked page: the button below the name that brings up the prompt. */
+    onUnlock: (() -> Unit)? = null,
 ) {
     // Laid out at a card's size and only scaled to the size it is shown at, so
     // the name does not shift as the card takes over from the flying page.
@@ -1580,6 +1584,23 @@ internal fun PrivatePageCover(
                 maxLines = 1,
                 softWrap = false,
             )
+        }
+        if (onUnlock != null) {
+            // Below the eyes and name, which keep the card's place.
+            TextButton(
+                onClick = onUnlock,
+                modifier = Modifier.offset(y = 39.dp * factor + 40.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    containerColor = Color.White.copy(alpha = 0.14f),
+                    contentColor = Color.White,
+                ),
+            ) {
+                Text(
+                    text = stringResource(R.string.private_lock_unlock),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
         }
     }
 }

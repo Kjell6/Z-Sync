@@ -103,6 +103,7 @@
 		3DDBF0EAB3BFDF5F84C460CA /* PageTitle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 827188806D099B9F7AF2BEDB /* PageTitle.swift */; };
 		3E5DED947C378656FDE0782A /* BrowserErrorPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D92EA7707307871E9728FD7 /* BrowserErrorPanel.swift */; };
 		3F63F1DC8A257023ADEE0E42 /* OpenPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55952BAF53B8CBCF9FA71385 /* OpenPages.swift */; };
+		A7C3F11E2D9B4E6F80A1C001 /* PrivateTabLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C3F11E2D9B4E6F80A1C002 /* PrivateTabLock.swift */; };
 		40950451FC9481AFD14A93B5 /* bookmarks-write-add.json in Resources */ = {isa = PBXBuildFile; fileRef = 204B7E91A5865811A278C251 /* bookmarks-write-add.json */; };
 		40D2CB8598940B5135AF17A1 /* SyncClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55EC7A1C85AEE633291565D0 /* SyncClient.swift */; };
 		40DA19F1E6628FE6C7632FCF /* DeviceHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544D61A0C22AF3A6A2CC3310 /* DeviceHistory.swift */; };
@@ -491,6 +492,7 @@
 		507FC1BF70120CEA3A004B08 /* OnboardingComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingComponents.swift; sourceTree = "<group>"; };
 		544D61A0C22AF3A6A2CC3310 /* DeviceHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceHistory.swift; sourceTree = "<group>"; };
 		55952BAF53B8CBCF9FA71385 /* OpenPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenPages.swift; sourceTree = "<group>"; };
+		A7C3F11E2D9B4E6F80A1C002 /* PrivateTabLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateTabLock.swift; sourceTree = "<group>"; };
 		55EC7A1C85AEE633291565D0 /* SyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncClient.swift; sourceTree = "<group>"; };
 		56885ABE226FF5D9C5CF2D3D /* BlockList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockList.swift; sourceTree = "<group>"; };
 		577FD018BCB75D5CA4F40D94 /* ContractFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContractFixtureTests.swift; sourceTree = "<group>"; };
@@ -827,6 +829,7 @@
 				64F1D8367C0B85E2075F184B /* MiniBrowserWebView.swift */,
 				0570559932E91B74AF408BDE /* NativeAddressField.swift */,
 				55952BAF53B8CBCF9FA71385 /* OpenPages.swift */,
+				A7C3F11E2D9B4E6F80A1C002 /* PrivateTabLock.swift */,
 				C056CE59766CCA095FBAF28B /* OpenPagesOverview.swift */,
 				2E4D313AEB97480C7FAC8F1F /* PopupBlocking.swift */,
 				7F2781FC926A297F91FE8E90 /* SearchEssentialsGrid.swift */,
@@ -1496,6 +1499,7 @@
 				0F00479F996426DE1318563E /* OnboardingWelcome.swift in Sources */,
 				A9B93B85D26264D337B12F4B /* OnboardingZenPages.swift in Sources */,
 				3F63F1DC8A257023ADEE0E42 /* OpenPages.swift in Sources */,
+				A7C3F11E2D9B4E6F80A1C001 /* PrivateTabLock.swift in Sources */,
 				0C2D375F1229B9087E2E4598 /* OpenPagesOverview.swift in Sources */,
 				3DDBF0EAB3BFDF5F84C460CA /* PageTitle.swift in Sources */,
 				073389D6E67C03EF52DD52A3 /* PageTitleLoader.swift in Sources */,

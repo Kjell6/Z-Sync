@@ -18,6 +18,10 @@ struct PeekingPage {
 /// page is already exactly where it belongs and nothing has to be swapped.
 struct MiniBrowserRepresentable: UIViewRepresentable {
     var model: MiniBrowserModel
+    /// The page is private and locked. Not read here: the host asks the lock
+    /// itself (`isLocked`), the moment it locks. Passed so SwiftUI updates
+    /// the host when the page is unlocked, which shows the site again.
+    var locked = false
     /// Height of the floating chrome over the bottom of the page. The page's
     /// layout viewport is pushed up by this much, so its bottom-most content
     /// and fixed banners stay clear of the glass. Zero while the bar is away.
@@ -47,6 +51,10 @@ struct MiniBrowserRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ host: PageHostView, context: Context) {
+        // Read again on every lock, without waiting for SwiftUI.
+        host.isLocked = { [weak model] in
+            PrivateTabLock.shared.isLocked(page: model?.privateLockID)
+        }
         host.show(
             current: model.webView,
             previous: previous,
@@ -89,6 +97,7 @@ struct MiniBrowserRepresentable: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ host: PageHostView, coordinator: ()) {
+        host.isLocked = nil
         host.show(current: nil, previous: nil, next: nil, slidingColor: nil, topOverflow: 0)
         host.setCornerRadius(0)
         host.setTopClip(nil)
@@ -120,10 +129,26 @@ final class PageHostView: UIView {
     /// rotation or a resize asks the model for it again.
     var pageWidthDidChange: ((CGFloat) -> Void)?
     private var laidOutWidth: CGFloat = 0
+    /// Whether the page shown is a locked private one.
+    var isLocked: (() -> Bool)?
+    /// Over the page's own place only, never the rest of the browser: the
+    /// dark of its cover, laid the moment the page locks. SwiftUI draws the
+    /// cover itself on its next pass; this one is already there when the
+    /// system takes the app switcher's picture as the app leaves.
+    private let lockCover = UIView()
+    private var lockObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         clipsToBounds = false
+        lockCover.backgroundColor = UIColor(Palette.background(.dark))
+        lockCover.isHidden = true
+        lockCover.isUserInteractionEnabled = false
+        lockObserver = NotificationCenter.default.addObserver(
+            forName: PrivateTabLock.didLock, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyLock() }
+        }
         for backing in [currentBacking, previousBacking, nextBacking] {
             backing.isHidden = true
             addSubview(backing)
@@ -139,6 +164,22 @@ final class PageHostView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    deinit {
+        if let lockObserver { NotificationCenter.default.removeObserver(lockObserver) }
+    }
+
+    /// Hides the site of a locked page, or shows it again once unlocked.
+    private func applyLock() {
+        let locked = current != nil && (isLocked?() ?? false)
+        current?.isHidden = locked
+        lockCover.isHidden = !locked
+        if locked {
+            if lockCover.superview !== self { addSubview(lockCover) }
+            bringSubviewToFront(lockCover)
+            lockCover.frame = Self.screen(bounds, overflow: currentTopOverflow)
+        }
+    }
+
     func show(
         current: WKWebView?,
         previous: PeekingPage?,
@@ -150,6 +191,8 @@ final class PageHostView: UIView {
         var released: [WKWebView] = []
         for case let view as WKWebView in subviews where !wanted.contains(where: { $0 === view }) {
             view.removeFromSuperview()
+            // Hidden only while this host covered it; the next host decides.
+            view.isHidden = false
             released.append(view)
         }
         for view in wanted where view.superview !== self {
@@ -181,6 +224,11 @@ final class PageHostView: UIView {
         nextShot.image = next?.shot
         previousShot.isHidden = previous?.shot == nil
         nextShot.isHidden = next?.shot == nil
+        // A web view that was hidden for a lock and moved on shows again.
+        for case let view as WKWebView in subviews where view !== current && view.isHidden {
+            view.isHidden = false
+        }
+        applyLock()
         setNeedsLayout()
         layoutIfNeeded()
     }
@@ -195,6 +243,8 @@ final class PageHostView: UIView {
     private func reattach(_ view: WKWebView) {
         view.autoresizingMask = []
         addSubview(view)
+        // A page locked meanwhile keeps its site hidden here too.
+        applyLock()
         setNeedsLayout()
         layoutIfNeeded()
     }
@@ -205,6 +255,8 @@ final class PageHostView: UIView {
     func setCornerRadius(_ radius: CGFloat) {
         currentBacking.layer.cornerRadius = radius
         currentBacking.layer.cornerCurve = .continuous
+        lockCover.layer.cornerRadius = radius
+        lockCover.layer.cornerCurve = .continuous
         current?.layer.cornerCurve = .continuous
         current?.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         current?.layer.masksToBounds = true
@@ -226,6 +278,7 @@ final class PageHostView: UIView {
         guard overflow != currentTopOverflow else { return }
         currentTopOverflow = overflow
         currentBacking.frame = Self.screen(bounds, overflow: overflow)
+        lockCover.frame = currentBacking.frame
     }
 
     private static func screen(_ bounds: CGRect, overflow: CGFloat) -> CGRect {
@@ -253,6 +306,7 @@ final class PageHostView: UIView {
         }
         let screen = Self.screen(bounds, overflow: topOverflow)
         currentBacking.frame = Self.screen(bounds, overflow: currentTopOverflow)
+        lockCover.frame = currentBacking.frame
         previousBacking.frame = screen.offsetBy(dx: -step, dy: 0)
         nextBacking.frame = screen.offsetBy(dx: step, dy: 0)
         // Under the live page, which paints over it once it has loaded. Sized

@@ -135,6 +135,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.security:security-crypto:1.1.0")
+    // The system's face / fingerprint / screen-lock prompt for locked private tabs.
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("com.google.android.play:review-ktx:2.0.2")
     implementation("com.caverock:androidsvg-aar:1.4")
     // Adds the cookie banner script before a page's own scripts run.

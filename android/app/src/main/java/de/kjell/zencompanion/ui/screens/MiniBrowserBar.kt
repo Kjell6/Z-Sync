@@ -315,6 +315,11 @@ internal fun MiniBrowserBar(
      * controls move into the menu; only the dock stays.
      */
     hidesTopBar: Boolean = false,
+    /**
+     * Runs before the page menu opens: a locked private page opens it only
+     * once the system prompt has opened the page.
+     */
+    beforeMenu: (open: () -> Unit) -> Unit = { it() },
     /** Open pages on this phone; the dock's button shows the count. */
     pageCount: Int,
     onOpenPages: () -> Unit,
@@ -834,7 +839,11 @@ internal fun MiniBrowserBar(
                             leavesToSpaces = leavesToSpaces,
                             menuOpen = state.menuExpanded,
                             onToggleMenu = {
-                                if (state.menuExpanded) viewModel.collapseMenu() else viewModel.toggleMenu()
+                                if (state.menuExpanded) {
+                                    viewModel.collapseMenu()
+                                } else {
+                                    beforeMenu { viewModel.toggleMenu() }
+                                }
                             },
                         )
                     }

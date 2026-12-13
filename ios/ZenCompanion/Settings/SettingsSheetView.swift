@@ -1009,6 +1009,11 @@ private struct TabsSettingsPage: View {
             SettingsSection(title: "settings.archive", scheme: scheme) {
                 KeptPageLifetimeCard(lifetime: $model.keptPageLifetime, scheme: scheme)
             }
+
+            SettingsSection(title: "settings.private_tabs", scheme: scheme) {
+                PrivateTabLockRows(scheme: scheme)
+                    .groupedCard(scheme)
+            }
         }
     }
 }
@@ -1041,6 +1046,69 @@ struct KeptPageLifetimeCard: View {
         }
         .buttonStyle(.plain)
         .groupedCard(scheme)
+    }
+}
+
+/// "Lock with Face ID". Off until turned on here: only that tap lets the
+/// system ask whether Tara Browser may use Face ID, and the switch moves once the
+/// check has passed. Turning it off asks again.
+private struct PrivateTabLockRows: View {
+    let scheme: ColorScheme
+    @State private var lock = PrivateTabLock.shared
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PrivateTabLockRow(scheme: scheme)
+            // Only with the lock on: whether Face ID comes up by itself.
+            if lock.isEnabled {
+                SettingsHairline(scheme: scheme)
+                SettingsToggleRow(
+                    title: "settings.unlock_private_tabs_manually",
+                    systemImage: "hand.tap",
+                    scheme: scheme,
+                    subtitle: "settings.unlock_private_tabs_manually.subtitle \(lock.methodName)",
+                    isOn: Binding(
+                        get: { lock.unlocksManually },
+                        set: { lock.setUnlocksManually($0) }
+                    )
+                )
+            }
+        }
+    }
+}
+
+private struct PrivateTabLockRow: View {
+    let scheme: ColorScheme
+    @State private var lock = PrivateTabLock.shared
+    /// The switch as shown, ahead of the check while it runs.
+    @State private var pending: Bool?
+
+    var body: some View {
+        let method = lock.methodName
+        // Without a passcode it cannot be turned on; turned on before the
+        // passcode was removed, it can still be turned off.
+        let canCheck = lock.isAvailable
+        let available = canCheck || lock.isEnabled
+        SettingsToggleRow(
+            title: "settings.lock_private_tabs \(method)",
+            systemImage: "lock",
+            scheme: scheme,
+            subtitle: canCheck
+                ? "settings.lock_private_tabs.subtitle \(method)"
+                : "settings.lock_private_tabs.unavailable",
+            isOn: Binding(
+                get: { pending ?? lock.isEnabled },
+                set: { on in
+                    guard pending == nil else { return }
+                    pending = on
+                    Task {
+                        await lock.setEnabled(on)
+                        pending = nil
+                    }
+                }
+            )
+        )
+        .disabled(!available)
     }
 }
 

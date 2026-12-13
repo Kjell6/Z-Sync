@@ -664,6 +664,10 @@ final class MiniBrowserModel {
     /// is still new, before anything has loaded in it; it stays like any other.
     private(set) var privateDataID: UUID?
     var isPrivate: Bool { privateDataID != nil }
+    /// What the private tab lock opens: this page alone, even when a popup
+    /// shares its opener's website data.
+    var privateLockID: UUID? { isPrivate ? lockKey : nil }
+    private let lockKey = UUID()
 
     /// A preview card's model, not a page yet: it leaves no history while it
     /// is only being looked at. Becomes false when the preview opens as a page,
@@ -754,6 +758,21 @@ final class MiniBrowserModel {
     var pinNotice: String?
     /// The page's open questions, oldest first. The view shows the first.
     private(set) var dialogs: [BrowserDialog] = []
+
+    /// A locked private page asks nothing: its questions are answered as
+    /// dismissed, the way a page going to sleep answers them.
+    func dropDialogs() {
+        dialogs = []
+    }
+
+    /// A locked private page shows nothing of itself: the find bar goes,
+    /// and with it the hidden dock comes back.
+    func endFindOnPage() {
+        guard findBarShown else { return }
+        webView?.findInteraction?.dismissFindNavigator()
+        findBarShown = false
+        translation.findInPageClosed()
+    }
     /// SF Symbol shown with `pinNotice`.
     private(set) var pinNoticeSymbol = "pin.slash.fill"
     /// A notice with a button, for something the page tried on its own.
@@ -1010,6 +1029,8 @@ final class MiniBrowserModel {
         guard isPrivate != on, opensWithSearch else { return }
         let previous = privateDataID
         makePrivate(on ? UUID() : nil)
+        // Made private by the one holding the phone: it opens without Face ID.
+        if let id = privateLockID { PrivateTabLock.shared.didOpenPrivately(id) }
         if webView != nil {
             sleep()
             wake()
@@ -1023,6 +1044,9 @@ final class MiniBrowserModel {
     func inheritPrivacy(from opener: MiniBrowserModel?, sharingData: Bool) {
         guard let id = opener?.privateDataID else { return }
         makePrivate(sharingData ? id : UUID())
+        if let own = privateLockID, let openerLock = opener?.privateLockID {
+            PrivateTabLock.shared.didOpenPrivately(own, from: openerLock)
+        }
     }
 
     /// A private page read back as the app starts, or made private now. Its

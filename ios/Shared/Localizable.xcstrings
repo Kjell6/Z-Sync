@@ -4152,6 +4152,56 @@
         }
       }
     },
+    "settings.kept_lifetime_short.twelve_hours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "12 hours"
+          }
+        }
+      }
+    },
+    "settings.kept_lifetime_short.twenty_four_hours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 hours"
+          }
+        }
+      }
+    },
+    "settings.kept_lifetime_short.three_days": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 days"
+          }
+        }
+      }
+    },
+    "settings.kept_lifetime_short.week": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 week"
+          }
+        }
+      }
+    },
+    "settings.kept_lifetime_short.month": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 month"
+          }
+        }
+      }
+    },
     "browser.page_count %lld": {
       "localizations": {
         "en": {

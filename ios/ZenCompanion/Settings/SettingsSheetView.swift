@@ -1025,7 +1025,7 @@ struct KeptPageLifetimeCard: View {
                     }
                 }
             } label: {
-                SettingsMenuValue(text: lifetime.title, scheme: scheme)
+                SettingsMenuValue(text: lifetime.shortTitle, scheme: scheme)
             }
         }
         .groupedCard(scheme)

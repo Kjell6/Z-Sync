@@ -170,6 +170,12 @@
     <string name="settings_kept_lifetime_three_days">After 3 days</string>
     <string name="settings_kept_lifetime_week">After a week</string>
     <string name="settings_kept_lifetime_month">After a month</string>
+    <!-- The value beside "Archive inactive tabs", without the menu's "After" -->
+    <string name="settings_kept_lifetime_short_twelve_hours">12 hours</string>
+    <string name="settings_kept_lifetime_short_twenty_four_hours">24 hours</string>
+    <string name="settings_kept_lifetime_short_three_days">3 days</string>
+    <string name="settings_kept_lifetime_short_week">1 week</string>
+    <string name="settings_kept_lifetime_short_month">1 month</string>
     <string name="settings_peek_space_tabs">Preview tabs from spaces</string>
     <string name="settings_peek_space_tabs_subtitle">Tabs you open from a space float above it. Open them as a page only when you need them.</string>
     <string name="settings_open_space_links_externally">Open space links in default browser</string>

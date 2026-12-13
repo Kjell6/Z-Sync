@@ -105,6 +105,19 @@ enum KeptPageLifetime: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The value beside "Archive inactive tabs": the menu's choice without its
+    /// "After", so the row stays on one line at every width.
+    var shortTitle: String {
+        switch self {
+        case .twelveHours: return String(localized: "settings.kept_lifetime_short.twelve_hours")
+        case .day: return String(localized: "settings.kept_lifetime_short.twenty_four_hours")
+        case .threeDays: return String(localized: "settings.kept_lifetime_short.three_days")
+        case .week: return String(localized: "settings.kept_lifetime_short.week")
+        case .month: return String(localized: "settings.kept_lifetime_short.month")
+        case .never: return String(localized: "settings.kept_lifetime.never")
+        }
+    }
+
     /// The archive's note under its lifetime row: what lands there, and when.
     var archiveFooter: String {
         switch self {

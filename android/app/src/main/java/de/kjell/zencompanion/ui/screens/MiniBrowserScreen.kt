@@ -271,6 +271,15 @@ private val PageGap = 12.dp
 internal fun showsPageOnFirstFrame(overviewShowing: Boolean): Boolean = !overviewShowing
 
 /**
+ * The drawer asked for a page the browser has not shown yet. [seen] is the
+ * count the screen read while it composed, so a request that arrived before
+ * the collector started still counts: the link a launch carries opens from an
+ * effect that runs first, and its overview has to go for the page all the
+ * same.
+ */
+internal fun pageRequestedSince(requests: Int, seen: Int): Boolean = requests > seen
+
+/**
  * The browser: the page on screen with its chrome, and the overview of the open pages over it.
  * The pages themselves live in [pages]; closing this screen does not end them.
  */
@@ -936,12 +945,15 @@ fun MiniBrowserScreen(
     }
 
     // A page chosen in the spaces: the drawer closes over it, so the overview
-    // goes at once. The first value is the one it already had.
+    // goes at once. The count from composition is the one it already had: a
+    // request that arrived before this collector started — the launch's own
+    // link, whose effect runs first — takes the overview away too.
+    val pageRequestsAtStart = remember(drawer) { drawer?.pageRequests ?: 0 }
     LaunchedEffect(drawer) {
         val spaces = drawer ?: return@LaunchedEffect
-        var seen = spaces.pageRequests
+        var seen = pageRequestsAtStart
         snapshotFlow { spaces.pageRequests }.collect { requests ->
-            if (requests == seen) return@collect
+            if (!pageRequestedSince(requests, seen)) return@collect
             seen = requests
             leaveOverviewAtOnce()
         }

@@ -1,6 +1,6 @@
 # Tara Browser (formerly Z-Sync)
 
-> **Z-Sync is now Tara Browser.** Same app, same developer, same accounts and data: only the name changed. Existing installs update normally.
+> **Z-Sync is now Tara Browser.**
 
 > Tara Browser is not affiliated with, endorsed by, or an official product of Zen Browser.
 

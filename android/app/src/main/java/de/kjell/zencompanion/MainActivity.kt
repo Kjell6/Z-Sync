@@ -7,8 +7,9 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.fragment.app.FragmentActivity
+import de.kjell.zencompanion.ui.browser.PrivateTabLock
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -114,12 +115,17 @@ private const val PENDING_LINK_KEY = "pendingIncomingLink"
 /**
  * Entry point: the spaces browser, signed in or not (port of `HomeView`).
  */
-class MainActivity : ComponentActivity() {
+/**
+ * A `FragmentActivity`, not a plain `ComponentActivity`: the system's
+ * biometric prompt for locked private tabs lives on a fragment.
+ */
+class MainActivity : FragmentActivity() {
     /** One instance for the activity's lifetime, shared with the composition. */
     private lateinit var appViewModel: AppViewModel
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PrivateTabLock.load(applicationContext)
         appViewModel = ViewModelProvider(this, AppViewModel.Factory(applicationContext))
             .get(AppViewModel::class.java)
         enableEdgeToEdge()
@@ -179,9 +185,36 @@ class MainActivity : ComponentActivity() {
      */
     override fun onResume() {
         super.onResume()
+        PrivateTabLock.setInFront(true)
         // A playback service the system refused to start in the background
         // gets its second chance now that the app is in front.
         BackgroundPlayback.appResumed()
+    }
+
+    /**
+     * Leaving the screen, even for Recents, locks the private tabs again; a
+     * rotation does not, nor does the system's own unlock prompt.
+     */
+    override fun onPause() {
+        super.onPause()
+        PrivateTabLock.setInFront(false)
+        if (!isChangingConfigurations) PrivateTabLock.lock()
+    }
+
+    /**
+     * Recents, or another app over this one in split screen: the app stays
+     * resumed there, so this is where it leaves the front.
+     */
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        PrivateTabLock.setInFront(isTopResumedActivity)
+        if (!isTopResumedActivity && !isChangingConfigurations) PrivateTabLock.lock()
+    }
+
+    /** Gone from the screen: locked even if a prompt was up as it went. */
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) PrivateTabLock.lock(left = true)
     }
 
     override fun onUserLeaveHint() {

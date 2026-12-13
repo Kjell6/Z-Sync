@@ -575,6 +575,10 @@ final class OpenPagesStore: MiniBrowserPageHost {
         guard page.model.webView == nil else { return }
         page.model.wake(history: page.history ?? storedHistory(of: page), onScreen: onScreen)
         page.history = nil
+        // A locked private page loads behind its cover, without a sound.
+        if PrivateTabLock.shared.isLocked(privateDataID: page.model.privateDataID) {
+            page.model.webView?.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+        }
     }
 
     /// Wakes the pages either side of the active one, so they can follow the
@@ -587,6 +591,41 @@ final class OpenPagesStore: MiniBrowserPageHost {
             Task { await loadShot(of: page) }
             wake(page, onScreen: false)
         }
+    }
+
+    /// The private tabs locked: their sound and video stop and cannot start
+    /// again until Face ID opens the tab. One that had any media goes to
+    /// sleep, so the system's media controls forget the site as well.
+    private func silenceLockedPrivatePages() {
+        let lock = PrivateTabLock.shared
+        for page in pages where lock.isLocked(privateDataID: page.model.privateDataID) {
+            guard let webView = page.model.webView else { continue }
+            Self.silence(webView)
+            Task { @MainActor [weak self] in
+                // Paused or suspended still reads as media: any at all put
+                // the site into the system's media controls.
+                let state = await webView.requestMediaPlaybackState()
+                guard let self, state != .none, page.model.webView === webView,
+                      lock.isLocked(privateDataID: page.model.privateDataID) else { return }
+                self.putToSleep(page)
+            }
+        }
+        // A link's preview over a private page shares its data, and its sound.
+        if let peek, lock.isLocked(privateDataID: peek.privateDataID), let webView = peek.webView {
+            Self.silence(webView)
+        }
+    }
+
+    private static func silence(_ webView: WKWebView) {
+        webView.pauseAllMediaPlayback(completionHandler: nil)
+        webView.closeAllMediaPresentations(completionHandler: nil)
+        webView.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+    }
+
+    /// Face ID opened this private tab: asleep, it wakes; its media may play.
+    func privatePageUnlocked(_ page: OpenPage) {
+        wake(page, onScreen: page.id == activeID)
+        page.model.webView?.setAllMediaPlaybackSuspended(false, completionHandler: nil)
     }
 
     private func putToSleep(_ page: OpenPage) {
@@ -1032,6 +1071,13 @@ final class OpenPagesStore: MiniBrowserPageHost {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.didEnterBackground() }
+        })
+        observers.append(center.addObserver(
+            forName: PrivateTabLock.didLock,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.silenceLockedPrivatePages() }
         })
         observers.append(center.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,

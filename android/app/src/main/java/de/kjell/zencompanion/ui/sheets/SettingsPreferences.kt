@@ -1,5 +1,8 @@
 package de.kjell.zencompanion.ui.sheets
 
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +31,8 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
@@ -54,9 +59,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +93,8 @@ import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.data.TranslationSettings
 import de.kjell.zencompanion.ui.PreferencesState
 import de.kjell.zencompanion.ui.browser.BrowserDefaults
+import de.kjell.zencompanion.ui.browser.PrivateTabLock
+import de.kjell.zencompanion.ui.browser.fragmentActivity
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageEnglishName
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.ui.components.BookmarkSourceIcon
@@ -98,8 +107,9 @@ import de.kjell.zencompanion.ui.theme.ZenMenuCheck
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
-import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
 import de.kjell.zencompanion.ui.theme.ZenType
+import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
+import kotlinx.coroutines.launch
 
 /** Small label above a card: 13.5 semibold rounded, iOS `SettingsSection`. */
 @Composable
@@ -347,7 +357,62 @@ internal fun SettingsTabsBody(
                 )
             }
         }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionLabel(stringResource(R.string.settings_private_tabs_section))
+
+            ZenListGroup {
+                PrivateTabLockRow()
+                // Only with the lock on: whether the prompt comes up by itself.
+                val lock by PrivateTabLock.state.collectAsState()
+                if (lock.enabled) {
+                    val context = LocalContext.current
+                    ZenSwitchListItem(
+                        headline = stringResource(R.string.settings_unlock_private_tabs_manually),
+                        supportingText = stringResource(R.string.settings_unlock_private_tabs_manually_subtitle),
+                        icon = Icons.Outlined.TouchApp,
+                        checked = lock.manual,
+                        onCheckedChange = { PrivateTabLock.setUnlocksManually(context, it) },
+                    )
+                }
+            }
+        }
     }
+}
+
+/**
+ * "Lock with biometrics". Off until turned on here, and the switch moves
+ * only once the system prompt has passed; turning it off asks again.
+ */
+@Composable
+private fun PrivateTabLockRow() {
+    val context = LocalContext.current
+    val activity = remember(context) { context.fragmentActivity() }
+    val lock by PrivateTabLock.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var pending by remember { mutableStateOf<Boolean?>(null) }
+    // Without a screen lock it cannot be turned on; turned on before the
+    // screen lock was removed, it can still be turned off.
+    val canCheck = PrivateTabLock.isAvailable(context)
+    val available = lock.enabled || canCheck
+    ZenSwitchListItem(
+        headline = stringResource(R.string.settings_lock_private_tabs),
+        supportingText = stringResource(
+            if (canCheck) R.string.settings_lock_private_tabs_subtitle
+            else R.string.settings_lock_private_tabs_unavailable,
+        ),
+        icon = Icons.Outlined.Lock,
+        checked = pending ?: lock.enabled,
+        enabled = available && activity != null,
+        onCheckedChange = { on ->
+            if (pending != null || activity == null) return@ZenSwitchListItem
+            pending = on
+            scope.launch {
+                PrivateTabLock.setEnabled(activity, on)
+                pending = null
+            }
+        },
+    )
 }
 
 /**

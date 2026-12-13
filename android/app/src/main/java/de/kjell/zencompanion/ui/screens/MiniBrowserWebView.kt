@@ -448,7 +448,7 @@ internal fun MiniBrowserWebView(
                 // A page keeps believing it is on screen, so its own player does
                 // not pause when the reader leaves the app, and it says whether
                 // it still has sound (see BackgroundPlayback).
-                addJavascriptInterface(MediaBridge(ctx.applicationContext, this, isPrivate), MEDIA_BRIDGE_NAME)
+                addJavascriptInterface(MediaBridge(ctx.applicationContext, this, isPrivate, privateProfile), MEDIA_BRIDGE_NAME)
                 if (mediaAtDocumentStart) {
                     WebViewCompat.addDocumentStartJavaScript(this, MEDIA_BACKGROUND_SCRIPT, setOf("*"))
                 }

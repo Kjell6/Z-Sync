@@ -149,6 +149,8 @@ object BrowserSettings {
     /** Where the earlier "open into search" switch left its answer; read, never written. */
     private const val KEY_LEGACY_OPEN_INTO_SEARCH = "open_into_search"
     const val KEY_PEEK_SPACE_TABS = "peek_space_tabs"
+    const val KEY_LOCK_PRIVATE_TABS = "lock_private_tabs"
+    const val KEY_UNLOCK_PRIVATE_TABS_MANUALLY = "unlock_private_tabs_manually"
     const val KEY_KEPT_PAGE_LIFETIME = "kept_page_lifetime"
     const val KEY_FORCE_DARK = "force_dark"
     const val KEY_FORCE_DARK_SCHEDULE = "force_dark_schedule"
@@ -420,6 +422,29 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_PEEK_SPACE_TABS, enabled)
+            .apply()
+    }
+
+    /** Private tabs open only after biometrics or the screen lock. Off by default. */
+    fun getLockPrivateTabs(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LOCK_PRIVATE_TABS, false)
+
+    fun getUnlockPrivateTabsManually(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_UNLOCK_PRIVATE_TABS_MANUALLY, false)
+
+    fun setUnlockPrivateTabsManually(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_UNLOCK_PRIVATE_TABS_MANUALLY, on)
+            .apply()
+    }
+
+    fun setLockPrivateTabs(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LOCK_PRIVATE_TABS, enabled)
             .apply()
     }
 

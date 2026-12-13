@@ -408,6 +408,7 @@ class BrowserPages(
     var onPageLeft: ((String) -> Unit)? = null
 
     init {
+        PrivateTabLock.onLock = ::silenceLockedPrivatePages
         // Read once, here, so a page made during the first composition (the
         // overview's cards) already carries the stored choices; the settings
         // effect only has to follow them from then on.
@@ -534,8 +535,14 @@ class BrowserPages(
         if (activates) leaveScreen(store.activeId.value)
         // A page opened from a private one is private too, with data of its
         // own. A popup shares its opener's: its sign-in is for that page.
-        val privateProfile = profile ?: openerId?.let(store::page)?.privateProfile?.let {
+        val openerProfile = openerId?.let(store::page)?.privateProfile
+        val privateProfile = profile ?: openerProfile?.let {
             if (popup != null) it else PrivateBrowsing.newProfile()
+        }
+        // A page opened from an open private one, or a preview kept as a page:
+        // what was on screen stays open.
+        if (privateProfile != null && privateProfile != openerProfile) {
+            PrivateTabLock.didOpenPrivately(privateProfile, opener = openerProfile)
         }
         val page = store.open(
             url.orEmpty(),
@@ -613,6 +620,18 @@ class BrowserPages(
      * The private profiles still needed: the pages' own and the preview's, so
      * a preview outliving the page it came from keeps that page's sign-ins.
      */
+    /**
+     * The private tabs locked: whatever plays in them stops now. The page's
+     * own report then ends the playback notification, and a locked page
+     * that starts again is paused at once (see `MediaBridge`).
+     */
+    private fun silenceLockedPrivatePages() {
+        val lock = PrivateTabLock.state.value
+        live.filter { lock.isLocked(it.privateProfile) }.forEach { session ->
+            runCatching { session.webView?.evaluateJavascript(PAUSE_ALL_SCRIPT, null) }
+        }
+    }
+
     private fun profilesInUse(): Set<String> =
         store.privateProfiles() + listOfNotNull(peek?.privateProfile)
 
@@ -828,6 +847,8 @@ class BrowserPages(
     fun setPrivate(session: PageSession, isPrivate: Boolean) {
         if (session.isPrivate == isPrivate || !PrivateBrowsing.isSupported) return
         val profile = if (isPrivate) PrivateBrowsing.newProfile() else null
+        // Made private by the one holding the phone: it opens without a prompt.
+        profile?.let(PrivateTabLock::didOpenPrivately)
         session.makePrivate(profile)
         store.setPrivate(session.id, profile)
         session.webViewGeneration++

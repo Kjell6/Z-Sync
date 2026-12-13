@@ -754,6 +754,21 @@ final class MiniBrowserModel {
     var pinNotice: String?
     /// The page's open questions, oldest first. The view shows the first.
     private(set) var dialogs: [BrowserDialog] = []
+
+    /// A locked private page asks nothing: its questions are answered as
+    /// dismissed, the way a page going to sleep answers them.
+    func dropDialogs() {
+        dialogs = []
+    }
+
+    /// A locked private page shows nothing of itself: the find bar goes,
+    /// and with it the hidden dock comes back.
+    func endFindOnPage() {
+        guard findBarShown else { return }
+        webView?.findInteraction?.dismissFindNavigator()
+        findBarShown = false
+        translation.findInPageClosed()
+    }
     /// SF Symbol shown with `pinNotice`.
     private(set) var pinNoticeSymbol = "pin.slash.fill"
     /// A notice with a button, for something the page tried on its own.
@@ -1010,6 +1025,8 @@ final class MiniBrowserModel {
         guard isPrivate != on, opensWithSearch else { return }
         let previous = privateDataID
         makePrivate(on ? UUID() : nil)
+        // Made private by the one holding the phone: it opens without Face ID.
+        if let id = privateDataID { PrivateTabLock.shared.didOpenPrivately(id) }
         if webView != nil {
             sleep()
             wake()
@@ -1023,6 +1040,7 @@ final class MiniBrowserModel {
     func inheritPrivacy(from opener: MiniBrowserModel?, sharingData: Bool) {
         guard let id = opener?.privateDataID else { return }
         makePrivate(sharingData ? id : UUID())
+        if let own = privateDataID, own != id { PrivateTabLock.shared.didOpenPrivately(own, from: id) }
     }
 
     /// A private page read back as the app starts, or made private now. Its

@@ -2456,7 +2456,9 @@ struct MiniBrowserTopBar: View {
     /// when the swipe ends, the real bar takes over without a visible change.
     private func peekBar(_ page: OpenPage) -> some View {
         let peek = page.model
-        let url = page.url
+        // A locked private page keeps its address to itself as it slides in.
+        let locked = PrivateTabLock.shared.isLocked(privateDataID: peek.privateDataID)
+        let url = locked ? nil : page.url
         let back = peek.canGoBack || page.openerID != nil
         return HStack(spacing: Self.glyphSpacing) {
             if back {
@@ -2472,7 +2474,8 @@ struct MiniBrowserTopBar: View {
         .frame(width: barWidth, height: barHeight)
         .overlay(alignment: .leading) {
             AddressLabel(
-                text: url.map(Self.domain(of:)) ?? String(localized: "browser.search_placeholder"),
+                text: locked ? String(localized: "kept.private_tab")
+                    : url.map(Self.domain(of:)) ?? String(localized: "browser.search_placeholder"),
                 symbol: Self.symbol(for: url, notSecure: peek.loadedUnderCertificateException),
                 barWidth: barWidth,
                 leadingInset: Self.leadingInset(back: back, forward: peek.canGoForward),

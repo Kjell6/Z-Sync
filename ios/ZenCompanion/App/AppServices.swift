@@ -19,6 +19,9 @@ enum PreferenceKeys {
     static let openSpaceLinksExternally = "open_space_links_externally"
     /// A tab tapped inside a space floats as a preview card over the spaces.
     static let peekSpaceTabs = "peek_space_tabs"
+    /// Private tabs open only after Face ID (or the device passcode).
+    static let lockPrivateTabs = "lock_private_tabs"
+    static let unlockPrivateTabsManually = "unlock_private_tabs_manually"
     static let saveKind = "save_kind"
     /// Which bookmarks the page shows: this app's own or Zen's. Written to
     /// both stores so the Share Extension sees the same choice.

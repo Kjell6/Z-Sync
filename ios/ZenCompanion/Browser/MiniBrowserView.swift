@@ -30,6 +30,11 @@ struct MiniBrowserView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.spacesDrawer) private var spacesDrawer
+    @Environment(\.scenePhase) private var scenePhase
+    /// Private tabs behind Face ID, when that is on in Settings.
+    @State private var privateLock = PrivateTabLock.shared
+    /// The locked page and lock that last asked for Face ID by itself.
+    @State private var autoUnlockAsked: String?
     /// The controls mode: `.minimal` keeps only the dock, with the navigation
     /// row moved into the page menu. Live: toggling it in Settings applies to
     /// the browser that is on screen. Nothing stored yet, the migrated older
@@ -158,7 +163,8 @@ struct MiniBrowserView: View {
         self.essentials = essentials
         self.onOpenSettings = onOpenSettings
         self.onDismiss = onDismiss
-        _startsInSearch = State(initialValue: pages.active?.model.opensWithSearch ?? false)
+        let locked = PrivateTabLock.shared.isLocked(privateDataID: pages.active?.model.privateDataID)
+        _startsInSearch = State(initialValue: !locked && (pages.active?.model.opensWithSearch ?? false))
         _showOverview = State(initialValue: startsInOverview)
         // From home it comes up with the cover, like the browser does.
         _overviewControls = State(initialValue: startsInOverview)
@@ -167,6 +173,24 @@ struct MiniBrowserView: View {
 
     /// The page on screen.
     private var model: MiniBrowserModel { pages.active?.model ?? placeholder }
+
+    /// The page on screen is private and waits for Face ID: it shows its
+    /// card's cover, grown to the page, and the controls to unlock it.
+    private var privateLocked: Bool {
+        pages.active != nil && privateLock.isLocked(privateDataID: model.privateDataID)
+    }
+
+    /// The locked page is in front, with only the dock over it.
+    private var showsLockControls: Bool {
+        privateLocked && !overviewControls && !showOverview
+    }
+
+    /// Once per lock and page, a locked page in front asks by itself.
+    private var autoUnlockKey: String? {
+        guard showsLockControls, !pageFloats, scenePhase == .active,
+              !privateLock.unlocksManually, let id = model.privateDataID else { return nil }
+        return "\(id)-\(privateLock.lockCount)"
+    }
 
     /// A loaded page steps back behind the address sheet while it is edited.
     /// A new page has nothing to step back. "Loaded" is not `pageURL != nil`:
@@ -197,7 +221,122 @@ struct MiniBrowserView: View {
     /// is normally: the field, the suggestions, and no dock. With no page
     /// nothing changes.
     private var hidesTopBar: Bool {
-        minimalMode && pages.active != nil && !addressEditing
+        guard pages.active != nil else { return false }
+        return privateLocked || (minimalMode && !addressEditing)
+    }
+
+    /// The page in front just locked: nothing of it may stay above its
+    /// cover. The menu folds, an address edit ends (keeping the page), a
+    /// link's preview goes and the page's questions are dropped.
+    private func pageDidLock() {
+        model.collapseMenu()
+        model.dropDialogs()
+        model.endFindOnPage()
+        // The dock stays over the cover, however far the page was scrolled.
+        model.setScrollHidesBar(false)
+        pages.endLinkPeek()
+        if addressEditing {
+            addressEnding = .submitted
+            isAddressFocused = false
+            finishAddressEditing()
+        }
+    }
+
+    /// Face ID for the page in front. Opened, it wakes if its sound had put
+    /// it to sleep, and its media may play again.
+    @discardableResult
+    private func unlockFrontPage() async -> Bool {
+        guard let page = pages.active, scenePhase == .active else { return false }
+        guard await privateLock.unlock(page.model.privateDataID) else { return false }
+        // Another page came to the front while Face ID was up: the one it
+        // was asked for does not stay open behind it.
+        guard pages.activeID == page.id, !showOverview else {
+            privateLock.lock()
+            return false
+        }
+        pages.privatePageUnlocked(page)
+        return true
+    }
+
+    /// Behind everything: the app's ground, the page stepping back, and
+    /// the dark of a private page's cover reaching under the status bar.
+    private var browserBackdrop: some View {
+        ZStack {
+            baseBackdrop
+            // Shows around the page while it steps back.
+            recededBackdrop
+                .opacity(pageRecedes ? 1 : 0)
+            // The status bar goes dark with the private page's cover.
+            if model.isPrivate, pageFloats || privateCoverHolds {
+                Palette.background(.dark).opacity(privateCoverFade)
+            }
+            if privateLocked, !pageFloats, !showOverview {
+                Palette.background(.dark)
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    /// Back in the app with no finger on the screen, a page still caught
+    /// between itself and its card goes back to being the page, so it can
+    /// never stay floating over the tab switcher.
+    private func returnStrandedPage() {
+        guard pageFloats, !committingPull, expandingCardID == nil else { return }
+        returnPage()
+    }
+
+    private func browserAppeared() {
+        safeBottom = Self.windowSafeBottom()
+        // Opened straight into the tab switcher: what ran out of time
+        // goes before the list shows it.
+        if showOverview { pages.closeExpired() }
+        // Tabs that arrived before this page was on screen join the
+        // open pages now, rather than waiting for a later arrival.
+        inbox.consume(into: pages)
+        // Opened from home for the overview, no page has asked for this.
+        if pages.active != nil, model.opensWithSearch, !privateLocked {
+            isAddressFocused = true
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            animateAddressChrome = true
+        }
+    }
+
+    /// The lock's reactions to this browser, kept out of `body`: the
+    /// compiler cannot check it in time with them in it.
+    private var lockEvents: PrivateLockEvents {
+        PrivateLockEvents(
+            autoUnlockKey: autoUnlockKey,
+            overviewSettled: showOverview && !pageFloats,
+            showOverview: showOverview,
+            onAutoUnlock: { key in
+                guard key != autoUnlockAsked else { return }
+                autoUnlockAsked = key
+                await unlockFrontPage()
+            },
+            activePageID: pages.activeID,
+            lockedAtRest: privateLocked && !pageFloats,
+            dialogCount: model.dialogs.count,
+            onLocked: pageDidLock,
+            frontPrivateDataID: { pages.active?.model.privateDataID },
+            scenePhase: scenePhase,
+            onBecameActive: returnStrandedPage
+        )
+    }
+
+    /// The page menu belongs to the page: a locked one opens it only once
+    /// Face ID has opened the page.
+    private func toggleMenu() {
+        guard privateLocked, !model.menuExpanded else {
+            model.toggleMenu()
+            return
+        }
+        Task {
+            let page = pages.active
+            guard await unlockFrontPage(), pages.active === page else { return }
+            model.toggleMenu()
+        }
     }
 
     /// The bar rides above the keyboard while the address is edited, so the
@@ -400,7 +539,7 @@ struct MiniBrowserView: View {
                 onOpenHistory: openHistory,
                 onOpenDownloads: openDownloads,
                 onCloseAll: { confirmCloseAll = true },
-                onToggleMenu: { model.toggleMenu() },
+                onToggleMenu: toggleMenu,
                 hidesTopBar: hidesTopBar,
                 minimized: barMinimized,
                 expandsFromTap: expandingFromTap || expandingAfterPeek,
@@ -426,7 +565,7 @@ struct MiniBrowserView: View {
                         minimized: barMinimized,
                         onExpand: expandFromPill,
                         expandsFromTap: expandingFromTap || expandingAfterPeek,
-                        onToggleMenu: { model.toggleMenu() },
+                        onToggleMenu: toggleMenu,
                         isAddressFocused: $isAddressFocused,
                         swipeOffset: $pageSwipe,
                         pageSpan: paneWidth + PageHostView.pageGap,
@@ -524,6 +663,9 @@ struct MiniBrowserView: View {
             // A grid cell is shorter than the page: on its way there the page
             // loses its bottom, the way the cell crops its picture.
             .clipShape(PageBottomCut(cut: pagePose.cut, radius: pagePose.corner))
+            // VoiceOver reads nothing of a locked page: the site, its reader
+            // article and its error panel all stay under the cover.
+            .accessibilityHidden(privateLocked)
             .overlay {
                 // On its way to its card the page already is the
                 // card: the site never shows in the move, nor does
@@ -536,6 +678,28 @@ struct MiniBrowserView: View {
                         .opacity(privateCoverFade)
                         .allowsHitTesting(false)
                 }
+            }
+            .overlay {
+                // Locked: the card's cover stays on the page, eyes and name
+                // where they were on the card, until Face ID opens it.
+                // Under the tab switcher the deck's own card is the cover;
+                // this one is the page's only while it is in front or flies.
+                ZStack {
+                    if privateLocked, !showOverview || pageFloats {
+                        LockedPageCover(
+                            method: privateLock.methodName,
+                            // On its way to or from its card it is a
+                            // picture, not a button.
+                            showsButton: !pageFloats
+                        ) {
+                            Task { await unlockFrontPage() }
+                        }
+                        .clipShape(floatingPageShape)
+                    }
+                }
+                // Locking and unlocking are cuts: no frame of the site is
+                // left for the app switcher's picture, and no fade lingers.
+                .animation(nil, value: privateLocked)
             }
             .background(pageBackdrop)
             .background { floatingPageShadow }
@@ -687,19 +851,7 @@ struct MiniBrowserView: View {
                     .zIndex(pages.peekOpening ? 5.5 : 7)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .background {
-                ZStack {
-                    baseBackdrop
-                    // Shows around the page while it steps back.
-                    recededBackdrop
-                        .opacity(pageRecedes ? 1 : 0)
-                    // The status bar goes dark with the private page's cover.
-                    if model.isPrivate, pageFloats || privateCoverHolds {
-                        Palette.background(.dark).opacity(privateCoverFade)
-                    }
-                }
-                .ignoresSafeArea()
-            }
+            .background { browserBackdrop }
             .onChange(of: pages.peekOpening) { _, opening in
                 guard opening else { return }
                 // Unfolded at once, unseen, then faded in: the bar does not
@@ -718,6 +870,7 @@ struct MiniBrowserView: View {
                     }
                 }
             }
+            .modifier(lockEvents)
             .onChange(of: pageFloats) { _, floats in
                 guard !floats, !privateCoverHolds else { return }
                 var transaction = Transaction()
@@ -824,23 +977,7 @@ struct MiniBrowserView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
             .tint(Palette.ink(scheme))
-            .onAppear {
-                safeBottom = Self.windowSafeBottom()
-                // Opened straight into the tab switcher: what ran out of time
-                // goes before the list shows it.
-                if showOverview { pages.closeExpired() }
-                // Tabs that arrived before this page was on screen join the
-                // open pages now, rather than waiting for a later arrival.
-                inbox.consume(into: pages)
-                // Opened from home for the overview, no page has asked for this.
-                if pages.active != nil, model.opensWithSearch {
-                    isAddressFocused = true
-                }
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(450))
-                    animateAddressChrome = true
-                }
-            }
+            .onAppear(perform: browserAppeared)
             .onChange(of: model.currentURL) { _, newURL in
                 model.currentURLDidChange(newURL, isAddressFocused: isAddressFocused)
             }
@@ -982,6 +1119,7 @@ struct MiniBrowserView: View {
         let neighbours = pages.neighbours
         return MiniBrowserRepresentable(
             model: model,
+            locked: privateLocked,
             bottomClearance: pageBottomClearance,
             pullToRefreshAllowed: pullToRefreshAllowed,
             previous: peeking ? neighbours.previous.map(peek) : nil,
@@ -1031,7 +1169,12 @@ struct MiniBrowserView: View {
     }
 
     private func peek(_ page: OpenPage) -> PeekingPage {
-        PeekingPage(webView: page.model.webView, shot: page.shot, color: UIColor(pageColor(of: page.model)))
+        // A locked private page beside this one shows nothing of its site
+        // while it slides in: only its dark surface, until it is unlocked.
+        if privateLock.isLocked(privateDataID: page.model.privateDataID) {
+            return PeekingPage(webView: nil, shot: nil, color: UIColor(Palette.background(.dark)))
+        }
+        return PeekingPage(webView: page.model.webView, shot: page.shot, color: UIColor(pageColor(of: page.model)))
     }
 
     private static func windowSafeBottom() -> CGFloat {
@@ -1121,7 +1264,7 @@ private extension MiniBrowserView {
             model.restoreAddressDisplay()
             return
         }
-        guard !holdsNewPageSearch else { return }
+        guard !holdsNewPageSearch, !privateLocked else { return }
         startNewPageSearch()
     }
 

@@ -19,8 +19,10 @@ release APKs are `Tara-Browser-<version>.apk`, signed with the same key.
 - Platform parity: a feature change lands on iOS and Android in the same piece
   of work.
 - English only, no localizations.
-- Releases are maintainer-only: no uploads, no version bumps, no keystores,
-  Team IDs, `.p8` files or store credentials in git.
+- Store releases only on the maintainer's explicit go for that release, with
+  the scripts in `docs/release.md` (they upload the build and What's New,
+  nothing else). Never keystores, Team IDs, `.p8` files or store credentials
+  in git.
 - `ios/ZenCompanion.xcodeproj` is hand-maintained: `xcodegen` only when files or
   targets change.
 

@@ -1,19 +1,20 @@
 # Releases
 
-Store releases are maintainer-only: nothing here bumps a version, a build
-number, or uploads anything on its own. This file records **what is currently
-shipped and how to check it**, so any agent can answer "what does TestFlight
-have?" without guessing.
+Store releases happen only when the maintainer says "go" for that release.
+This file records **what is currently shipped, how to check it, and how a
+release is shipped**, so any agent can answer "what does TestFlight have?"
+without guessing.
 
 ## Current state
 
-| Platform | Channel    | Version | Last build |
-| -------- | ---------- | ------- | ---------- |
-| iOS      | App Store  | 1.5     | released   |
-| iOS      | TestFlight | 1.6     | 11         |
+| Platform | Channel     | Version | Last build |
+| -------- | ----------- | ------- | ---------- |
+| iOS      | App Store   | 1.7     | released   |
+| iOS      | TestFlight  | 2.0     | 3          |
+| Android  | Google Play | 1.7.2   | 15         |
 
 Keep this table current when a build ships. iOS is the only platform using
-TestFlight; Android releases go through Google Play, shipped by the maintainer.
+TestFlight; Android goes straight to Google Play production.
 
 ## Where the version lives
 
@@ -27,6 +28,64 @@ passes both values to `xcodebuild` as overrides, so a stale committed build
 number cannot collide. A stale marketing version, though, silently proposes the
 wrong release: if a dry run offers a version other than the one in the table
 above, fix the repo instead of passing an override.
+
+## Shipping a store release
+
+The rules, set by the maintainer: a release uploads **only the build and the
+What's New text**, nothing else (no name, description, keywords, URLs,
+screenshots or review details). It is submitted for review at once and goes to
+**100 % of users right after approval**: no phased release, no staged rollout,
+no testing-track detour. Store-listing changes stay manual, in the consoles.
+
+The scripts live outside the repo, next to the credentials, like
+`testflight.sh`:
+
+| Script | Credentials |
+| ------ | ----------- |
+| `~/.appstoreconnect/appstore_release.py` | `~/.appstoreconnect/` (API key, role App Manager) |
+| `~/.play-publisher/play_release.py` | `~/.play-publisher/service-account.json` (Play release rights only, no store presence) |
+
+Both take a snapshot of the store metadata before and after their writes and
+stop before submitting if anything besides the build, What's New and the
+release settings changed. Every write is appended to `release-log.txt` next to
+each script. Run every step with `--dry-run` first.
+
+Steps, from the main checkout (it has `ios/Config/Team.local.xcconfig` and
+`android/keystore.properties`), on a clean, tagged `main`:
+
+1. Write the notes: App Store What's New (at most 4000 characters) and Play
+   release notes (at most 500), English only.
+2. iOS: upload the build, then attach, set What's New and submit:
+
+   ```sh
+   cd ios && ~/.appstoreconnect/testflight.sh          # prints the build number
+   ~/.appstoreconnect/appstore_release.py submit de.kjell.zencompanion <version> \
+       --build <number> --whats-new <notes-file> --dry-run
+   ~/.appstoreconnect/appstore_release.py submit de.kjell.zencompanion <version> \
+       --build <number> --whats-new <notes-file>
+   ```
+
+3. Android: build the signed bundle and release it to production:
+
+   ```sh
+   cd android && ./gradlew bundleRelease
+   ~/.play-publisher/play_release.py release --aab app/build/outputs/bundle/release/app-release.aab \
+       --notes <notes-file> --name <version> --dry-run
+   ~/.play-publisher/play_release.py release --aab app/build/outputs/bundle/release/app-release.aab \
+       --notes <notes-file> --name <version>
+   ```
+
+4. GitHub: create the release with its notes, then attach the APK:
+
+   ```sh
+   gh release create v<version> --title <version> --notes-file <github-notes>
+   android/scripts/upload-release-apk.sh v<version>
+   ```
+
+5. Update the table above.
+
+Check without changing anything: `appstore_release.py status de.kjell.zencompanion <version>`
+and `play_release.py status`.
 
 ## Shipping an iOS build to TestFlight
 
@@ -47,29 +106,25 @@ state on a device).
 ## Demo access for App Review and Play
 
 Reviewers cannot sign in with a Mozilla account that holds Zen data, so the app
-has a hidden sample-data mode. iOS and Android work the same way:
+has a hidden sample-data mode. Checked on a fresh install on both platforms
+before 2.0:
 
-1. Open the app while signed out. Below the grey placeholder tiles and rows
-   there is a line of bold text, **"Your Zen spaces appear here"**, with the
-   "Sign in with Mozilla" button under it.
-2. Tap exactly on the words "Your Zen spaces appear here" five times in a row,
-   with less than two seconds between taps. Taps anywhere else (the button, the
-   placeholders, empty space around the text) do not count.
-3. The phone vibrates briefly and the home fills with sample spaces under the
+1. Go through the welcome screens; on "Do you use Zen on your computer?" tap
+   "I don't use Zen".
+2. Open the spaces panel. iOS: open the tab overview, then tap the laptop
+   icon at the bottom right. Android: the panel
+   opens by itself after "Start browsing"; otherwise tap the handle on the
+   right edge of the tab overview ("Show spaces").
+3. Tap the bold text **"Your Zen spaces appear here"** five times within two
+   seconds. Taps anywhere else do not count. Sample spaces appear under the
    banner "Sample data — not connected to a Mozilla account".
-4. To leave, open Settings and tap "Exit sample data".
+4. To leave: gear icon → Settings → Zen Sync → the red icon right of "Sample
+   data" (no text label) → "Exit sample data".
 
 Before each store submission, check that the review notes in App Store Connect
 (App Review Information → Notes) and the Play Console app-access instructions
-still say this. Notes written before the signed-out home was redesigned may
-point at the old sign-in card and its app mark, which no longer exist. Text to
-paste:
-
-> Tara Browser shows the Zen browser data of a Mozilla account. For review without
-> an account, there is a sample-data mode: on the first screen, tap the bold
-> text "Your Zen spaces appear here" (above the "Sign in with Mozilla" button)
-> five times quickly. Sample spaces then appear. To leave it, open Settings
-> and tap "Exit sample data".
+still match these steps. The App Store notes also explain sign-in under
+Guideline 4.8 and the trademark disclaimer; keep those parts.
 
 ## Checking what is actually live
 

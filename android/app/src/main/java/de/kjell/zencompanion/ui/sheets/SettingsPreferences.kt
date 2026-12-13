@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.webkit.WebViewFeature
 import com.google.mlkit.nl.translate.TranslateLanguage
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.ui.components.appShortName
 import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
@@ -775,7 +776,7 @@ internal fun SettingsBookmarksBody(
         }
         // Only while Zen's bookmarks are actually in use.
         if (signedIn && preferences.bookmarksZenEnabled) {
-            SettingsFootnote(stringResource(R.string.affiliation_disclaimer, stringResource(R.string.app_name)))
+            SettingsFootnote(stringResource(R.string.affiliation_disclaimer, appShortName()))
         }
     }
 }

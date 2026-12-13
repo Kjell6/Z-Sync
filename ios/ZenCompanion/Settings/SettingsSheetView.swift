@@ -248,7 +248,7 @@ struct SettingsSheet: View {
                 .foregroundStyle(Palette.ink(scheme).opacity(0.6))
                 .frame(width: ListRowMetrics.iconWidth, alignment: .center)
 
-            Text("affiliation.disclaimer \(AppBrand.name)")
+            Text("affiliation.disclaimer \(AppBrand.shortName)")
                 .zenFont(15, design: .rounded)
                 .foregroundStyle(Palette.ink(scheme).opacity(0.75))
                 .fixedSize(horizontal: false, vertical: true)
@@ -798,7 +798,7 @@ private struct EssentialsSettingsPage: View {
                         sourceCard
                         // Only while the essentials come from Zen.
                         if isSignedIn && source == .zen {
-                            footnote("affiliation.disclaimer \(AppBrand.name)")
+                            footnote("affiliation.disclaimer \(AppBrand.shortName)")
                         }
                     }
                 }
@@ -1452,7 +1452,7 @@ private struct BookmarksSettingsPage: View {
 
                 // Only while Zen's bookmarks are actually in use.
                 if isSignedIn && model.bookmarksZenEnabled {
-                    note("affiliation.disclaimer \(AppBrand.name)")
+                    note("affiliation.disclaimer \(AppBrand.shortName)")
                 }
             }
         }

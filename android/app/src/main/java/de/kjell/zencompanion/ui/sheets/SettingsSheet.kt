@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.ui.components.appShortName
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.EssentialsColumns
@@ -572,7 +573,7 @@ private fun SettingsZenSyncBody(
                     modifier = Modifier.size(24.dp),
                 )
                 Text(
-                    text = stringResource(R.string.affiliation_disclaimer, stringResource(R.string.app_name)),
+                    text = stringResource(R.string.affiliation_disclaimer, appShortName()),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

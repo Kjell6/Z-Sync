@@ -2708,7 +2708,8 @@ private fun BrowserPageScreen(
                             openAddressTarget(target)
                             finishAddressEdit()
                         },
-                        essentials = essentials,
+                        // A private page shows none: they belong to the normal profile.
+                        essentials = if (session.isPrivate) emptyList() else essentials,
                         onOpenEssential = { url ->
                             val target = viewModel.submitAddress(url)
                             addressSubmitted = target.isNotEmpty()

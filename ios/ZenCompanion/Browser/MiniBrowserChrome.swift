@@ -347,9 +347,10 @@ struct MiniBrowserChrome<NavBar: View>: View {
 
     /// The essentials take the place of the suggestions while nothing has been
     /// typed: the field is empty, or still holds the page's own address. The
-    /// first keystroke hands the space to the suggestions.
+    /// first keystroke hands the space to the suggestions. A private page
+    /// shows none: they belong to the normal profile.
     private var showsEssentials: Bool {
-        addressEditing && !essentials.isEmpty && addressUntyped
+        addressEditing && !essentials.isEmpty && !model.isPrivate && addressUntyped
     }
 
     private var addressUntyped: Bool {

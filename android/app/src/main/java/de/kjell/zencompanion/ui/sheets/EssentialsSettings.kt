@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.ui.components.appShortName
 import de.kjell.zencompanion.data.SearchEssential
 import de.kjell.zencompanion.data.SearchEssentialsSource
 import de.kjell.zencompanion.data.SearchEssentialsStore
@@ -176,13 +177,10 @@ internal fun SettingsEssentialsBody(
                         )
                     }
                 }
-                Footnote(
-                    when {
-                        !signedIn -> stringResource(R.string.essentials_source_footer_signed_out)
-                        source == SearchEssentialsSource.CUSTOM -> stringResource(R.string.essentials_source_footer_custom)
-                        else -> stringResource(R.string.essentials_source_footer_zen, stringResource(R.string.app_name))
-                    },
-                )
+                // Only while the essentials come from Zen.
+                if (signedIn && source == SearchEssentialsSource.ZEN) {
+                    Footnote(stringResource(R.string.affiliation_disclaimer, appShortName()))
+                }
             }
         }
     }

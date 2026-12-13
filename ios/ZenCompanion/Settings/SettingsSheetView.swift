@@ -242,10 +242,13 @@ struct SettingsSheet: View {
                 .foregroundStyle(Palette.ink(scheme).opacity(0.6))
                 .frame(width: ListRowMetrics.iconWidth, alignment: .center)
 
+            // One line on purpose: a touch smaller and heavier than body text,
+            // and it shrinks a little rather than wrap.
             Text("affiliation.disclaimer \(AppBrand.shortName)")
-                .zenFont(15, design: .rounded)
+                .zenFont(14, weight: .medium, design: .rounded)
                 .foregroundStyle(Palette.ink(scheme).opacity(0.75))
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, ListRowMetrics.horizontalInset)

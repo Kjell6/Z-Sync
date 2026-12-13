@@ -576,7 +576,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
         page.model.wake(history: page.history ?? storedHistory(of: page), onScreen: onScreen)
         page.history = nil
         // A locked private page loads behind its cover, without a sound.
-        if PrivateTabLock.shared.isLocked(privateDataID: page.model.privateDataID) {
+        if PrivateTabLock.shared.isLocked(page: page.model.privateLockID) {
             page.model.webView?.setAllMediaPlaybackSuspended(true, completionHandler: nil)
         }
     }
@@ -598,7 +598,7 @@ final class OpenPagesStore: MiniBrowserPageHost {
     /// sleep, so the system's media controls forget the site as well.
     private func silenceLockedPrivatePages() {
         let lock = PrivateTabLock.shared
-        for page in pages where lock.isLocked(privateDataID: page.model.privateDataID) {
+        for page in pages where lock.isLocked(page: page.model.privateLockID) {
             guard let webView = page.model.webView else { continue }
             Self.silence(webView)
             Task { @MainActor [weak self] in
@@ -606,12 +606,12 @@ final class OpenPagesStore: MiniBrowserPageHost {
                 // the site into the system's media controls.
                 let state = await webView.requestMediaPlaybackState()
                 guard let self, state != .none, page.model.webView === webView,
-                      lock.isLocked(privateDataID: page.model.privateDataID) else { return }
+                      lock.isLocked(page: page.model.privateLockID) else { return }
                 self.putToSleep(page)
             }
         }
         // A link's preview over a private page shares its data, and its sound.
-        if let peek, lock.isLocked(privateDataID: peek.privateDataID), let webView = peek.webView {
+        if let peek, lock.isLocked(page: peek.privateLockID), let webView = peek.webView {
             Self.silence(webView)
         }
     }

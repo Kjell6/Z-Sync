@@ -1399,12 +1399,20 @@ internal fun liveBookmarkStore(appContext: Context): BookmarkStore = object : Bo
 
 /** The bookmark sheet for a page's open draft: save or move, then close. */
 @Composable
-internal fun BrowserBookmarkSheetHost(viewModel: MiniBrowserViewModel) {
+internal fun BrowserBookmarkSheetHost(viewModel: MiniBrowserViewModel, locked: Boolean = false) {
     val bookmarkDraft by viewModel.bookmarkDraft.collectAsState()
     var bookmarkSaving by remember { mutableStateOf(false) }
     var bookmarkError by remember { mutableStateOf<String?>(null) }
     val bookmarkScope = rememberCoroutineScope()
-    bookmarkDraft?.let { open ->
+    // A private page that locks takes its sheet along, and a draft that is
+    // ready only after the lock is dropped: its title stays under the cover.
+    LaunchedEffect(locked, bookmarkDraft) {
+        if (locked && bookmarkDraft != null) {
+            bookmarkError = null
+            viewModel.dismissBookmarkSheet()
+        }
+    }
+    bookmarkDraft?.takeUnless { locked }?.let { open ->
         BookmarkSaveSheet(
             draft = open,
             isSaving = bookmarkSaving,
@@ -1569,7 +1577,7 @@ private fun BrowserPageScreen(
     val scope = rememberCoroutineScope()
     // Locked: the card's cover stays on the page and only the dock is over it.
     val lock by PrivateTabLock.state.collectAsState()
-    val locked = lock.isLocked(session.privateProfile)
+    val locked = lock.isLocked(session.privateLockId)
     val unlockPage: () -> Unit = {
         context.fragmentActivity()?.let { activity ->
             scope.launch { unlockFront(activity, pages, session) }
@@ -2020,11 +2028,12 @@ private fun BrowserPageScreen(
     // screen asks: a background page's question would cover another page, and
     // the tab overview covers this one until the reader comes back. The reader
     // covers this page too, and so does a fullscreen video, so the question
-    // waits until it closes.
+    // waits until it closes. A locked private page asks once it is open again.
     if (pageVisible &&
         session === pages.active &&
         state.readerArticle == null &&
-        !requests.isFullscreen
+        !requests.isFullscreen &&
+        !locked
     ) {
         (translation as? PageTranslationState.NeedsDownload)?.let { download ->
             // The reader may have marked the site "Never translate" in another
@@ -2971,7 +2980,7 @@ private fun BrowserPageScreen(
     }
 
     // The page's title, where it goes, and one check to save or move it.
-    BrowserBookmarkSheetHost(viewModel)
+    BrowserBookmarkSheetHost(viewModel, locked)
 
     sendTarget?.let { target ->
         SendToDeviceSheet(
@@ -3023,7 +3032,7 @@ private fun peekBar(
     privateTitle: String,
 ): PeekBar {
     // A locked private page keeps its address to itself as it slides in.
-    if (lock.isLocked(page.privateProfile)) return PeekBar(url = "", title = privateTitle)
+    if (lock.isLocked(page.privateProfile?.let { page.id })) return PeekBar(url = "", title = privateTitle)
     val state = pages.session(page.id)?.viewModel?.state?.value
     return PeekBar(
         url = page.url,
@@ -3068,7 +3077,7 @@ private fun PageStack(
     val nextId = next?.id
     val currentActive by rememberUpdatedState(active)
     // A locked page's questions wait until it is open again.
-    BrowserPromptDialogs(active.takeUnless { lock.isLocked(it.privateProfile) }, requests)
+    BrowserPromptDialogs(active.takeUnless { lock.isLocked(it.privateLockId) }, requests)
     // A video on the whole display takes Back first. Composed here, inside the
     // screen's later part, so it outranks the browser's own back handling.
     // While the spaces are open, Back is theirs.
@@ -3149,10 +3158,11 @@ private fun PageStack(
                 }
                 // A locked private page beside this one shows nothing of its
                 // site while it slides in: only its dark surface.
-                val neighbourLocked = session !== active && lock.isLocked(session.privateProfile)
+                val neighbourLocked = session !== active && lock.isLocked(session.privateLockId)
                 key(session.webViewGeneration) {
                     MiniBrowserWebView(
                         privateProfile = session.privateProfile,
+                        privateLockId = session.privateLockId,
                         certificateExceptions = session.permissions,
                         // After a crash it waits for Reload instead.
                         initialUrl = if (state.pageError == BrowserPageError.CRASHED) {
@@ -3867,7 +3877,10 @@ private fun PrivateLockEvents(
     val lock by PrivateTabLock.state.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
-    val profile = session?.privateProfile
+    val lockId = session?.privateLockId
+    // The prompt outlives the effect that starts it: up to Android 10 its PIN
+    // screen pauses the app, and that must not throw the answer away.
+    val promptScope = rememberCoroutineScope()
 
     // Landed in the tab switcher: the private page locks. Not while it is
     // still on its way there, so a lock never cuts into that move.
@@ -3879,18 +3892,18 @@ private fun PrivateLockEvents(
     LaunchedEffect(overviewSettled) {
         if (overviewSettled) PrivateTabLock.lock()
     }
-    LaunchedEffect(session?.id, profile) {
-        PrivateTabLock.frontPageChanged(profile)
+    LaunchedEffect(session?.id, lockId) {
+        PrivateTabLock.frontPageChanged(lockId)
     }
 
     // Each lock asks once. Leaving the app locks again, so coming back asks
     // anew; a prompt that only took the app from the front does not.
     var asked by remember { mutableStateOf<String?>(null) }
     val askKey = if (
-        lock.isLocked(profile) && !lock.manual && !showOverview && !pageFloats &&
+        lock.isLocked(lockId) && !lock.manual && !showOverview && !pageFloats &&
         lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     ) {
-        "$profile-${lock.lockCount}"
+        "$lockId-${lock.lockCount}"
     } else {
         null
     }
@@ -3904,7 +3917,8 @@ private fun PrivateLockEvents(
         asked = key
         // The card has just grown into the page: the prompt comes after.
         delay(250)
-        session?.let { unlockFront(activity, pages, it) }
+        // Leaving the page or the app calls it off (`cancelUnlockPrompt`).
+        session?.let { promptScope.launch { unlockFront(activity, pages, it) } }
     }
 
     // No picture of a private page in Recents while the lock is on.
@@ -3925,7 +3939,7 @@ private fun PrivateLockEvents(
  * front while it was up does not leave this one open behind it.
  */
 private suspend fun unlockFront(activity: FragmentActivity, pages: BrowserPages, session: PageSession): Boolean {
-    if (!PrivateTabLock.unlock(activity, session.privateProfile)) return false
+    if (!PrivateTabLock.unlock(activity, session.privateLockId)) return false
     if (pages.active !== session) {
         PrivateTabLock.lock()
         return false

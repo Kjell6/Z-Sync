@@ -112,6 +112,8 @@ internal fun MiniBrowserWebView(
     initialUrl: String?,
     /** A private page's WebView runs on its own profile. */
     privateProfile: String? = null,
+    /** What the private tab lock knows this page by: see `PageSession.privateLockId`. */
+    privateLockId: String? = null,
     /**
      * The page's site answers, its certificate exceptions among them: a host
      * the reader chose to go past loads instead of stopping at the error.
@@ -448,7 +450,7 @@ internal fun MiniBrowserWebView(
                 // A page keeps believing it is on screen, so its own player does
                 // not pause when the reader leaves the app, and it says whether
                 // it still has sound (see BackgroundPlayback).
-                addJavascriptInterface(MediaBridge(ctx.applicationContext, this, isPrivate, privateProfile), MEDIA_BRIDGE_NAME)
+                addJavascriptInterface(MediaBridge(ctx.applicationContext, this, isPrivate, privateLockId), MEDIA_BRIDGE_NAME)
                 if (mediaAtDocumentStart) {
                     WebViewCompat.addDocumentStartJavaScript(this, MEDIA_BACKGROUND_SCRIPT, setOf("*"))
                 }

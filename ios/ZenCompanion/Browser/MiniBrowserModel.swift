@@ -664,6 +664,10 @@ final class MiniBrowserModel {
     /// is still new, before anything has loaded in it; it stays like any other.
     private(set) var privateDataID: UUID?
     var isPrivate: Bool { privateDataID != nil }
+    /// What the private tab lock opens: this page alone, even when a popup
+    /// shares its opener's website data.
+    var privateLockID: UUID? { isPrivate ? lockKey : nil }
+    private let lockKey = UUID()
 
     /// A preview card's model, not a page yet: it leaves no history while it
     /// is only being looked at. Becomes false when the preview opens as a page,
@@ -1026,7 +1030,7 @@ final class MiniBrowserModel {
         let previous = privateDataID
         makePrivate(on ? UUID() : nil)
         // Made private by the one holding the phone: it opens without Face ID.
-        if let id = privateDataID { PrivateTabLock.shared.didOpenPrivately(id) }
+        if let id = privateLockID { PrivateTabLock.shared.didOpenPrivately(id) }
         if webView != nil {
             sleep()
             wake()
@@ -1040,7 +1044,9 @@ final class MiniBrowserModel {
     func inheritPrivacy(from opener: MiniBrowserModel?, sharingData: Bool) {
         guard let id = opener?.privateDataID else { return }
         makePrivate(sharingData ? id : UUID())
-        if let own = privateDataID, own != id { PrivateTabLock.shared.didOpenPrivately(own, from: id) }
+        if let own = privateLockID, let openerLock = opener?.privateLockID {
+            PrivateTabLock.shared.didOpenPrivately(own, from: openerLock)
+        }
     }
 
     /// A private page read back as the app starts, or made private now. Its

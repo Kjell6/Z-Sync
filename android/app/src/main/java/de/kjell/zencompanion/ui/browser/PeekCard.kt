@@ -539,6 +539,7 @@ fun SpacePeekOverlay(
                         // reader had got to, not the link the peek began with.
                         initialUrl = state.currentUrl.ifEmpty { peek.startUrl },
                         privateProfile = peek.privateProfile,
+                        privateLockId = peek.privateLockId,
                         certificateExceptions = peek.permissions,
                         isAddressFocused = false,
                         // A preview is a page too: the desktop default and

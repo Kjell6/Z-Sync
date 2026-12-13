@@ -163,7 +163,7 @@ struct MiniBrowserView: View {
         self.essentials = essentials
         self.onOpenSettings = onOpenSettings
         self.onDismiss = onDismiss
-        let locked = PrivateTabLock.shared.isLocked(privateDataID: pages.active?.model.privateDataID)
+        let locked = PrivateTabLock.shared.isLocked(page: pages.active?.model.privateLockID)
         _startsInSearch = State(initialValue: !locked && (pages.active?.model.opensWithSearch ?? false))
         _showOverview = State(initialValue: startsInOverview)
         // From home it comes up with the cover, like the browser does.
@@ -177,7 +177,7 @@ struct MiniBrowserView: View {
     /// The page on screen is private and waits for Face ID: it shows its
     /// card's cover, grown to the page, and the controls to unlock it.
     private var privateLocked: Bool {
-        pages.active != nil && privateLock.isLocked(privateDataID: model.privateDataID)
+        pages.active != nil && privateLock.isLocked(page: model.privateLockID)
     }
 
     /// The locked page is in front, with only the dock over it.
@@ -188,7 +188,7 @@ struct MiniBrowserView: View {
     /// Once per lock and page, a locked page in front asks by itself.
     private var autoUnlockKey: String? {
         guard showsLockControls, !pageFloats, scenePhase == .active,
-              !privateLock.unlocksManually, let id = model.privateDataID else { return nil }
+              !privateLock.unlocksManually, let id = model.privateLockID else { return nil }
         return "\(id)-\(privateLock.lockCount)"
     }
 
@@ -247,7 +247,7 @@ struct MiniBrowserView: View {
     @discardableResult
     private func unlockFrontPage() async -> Bool {
         guard let page = pages.active, scenePhase == .active else { return false }
-        guard await privateLock.unlock(page.model.privateDataID) else { return false }
+        guard await privateLock.unlock(page.model.privateLockID) else { return false }
         // Another page came to the front while Face ID was up: the one it
         // was asked for does not stay open behind it.
         guard pages.activeID == page.id, !showOverview else {
@@ -319,7 +319,7 @@ struct MiniBrowserView: View {
             lockedAtRest: privateLocked && !pageFloats,
             dialogCount: model.dialogs.count,
             onLocked: pageDidLock,
-            frontPrivateDataID: { pages.active?.model.privateDataID },
+            frontPageLockID: { pages.active?.model.privateLockID },
             scenePhase: scenePhase,
             onBecameActive: returnStrandedPage
         )
@@ -1172,7 +1172,7 @@ struct MiniBrowserView: View {
     private func peek(_ page: OpenPage) -> PeekingPage {
         // A locked private page beside this one shows nothing of its site
         // while it slides in: only its dark surface, until it is unlocked.
-        if privateLock.isLocked(privateDataID: page.model.privateDataID) {
+        if privateLock.isLocked(page: page.model.privateLockID) {
             return PeekingPage(webView: nil, shot: nil, color: UIColor(Palette.background(.dark)))
         }
         return PeekingPage(webView: page.model.webView, shot: page.shot, color: UIColor(pageColor(of: page.model)))

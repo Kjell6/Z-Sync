@@ -31,7 +31,7 @@ import kotlin.coroutines.resume
 object PrivateTabLock {
     data class State(
         val enabled: Boolean = false,
-        /** The profile of the tab open now, and of one opened from it. */
+        /** The tab open now, and one opened from it, by lock ID (see `PageSession.privateLockId`). */
         val unlocked: Set<String> = emptySet(),
         /** Counts the locks, so a page asks by itself once each time it comes to the front. */
         val lockCount: Int = 0,
@@ -47,8 +47,8 @@ object PrivateTabLock {
          */
         val inFront: Boolean = true,
     ) {
-        fun isLocked(profile: String?): Boolean =
-            enabled && profile != null && profile !in unlocked
+        fun isLocked(page: String?): Boolean =
+            enabled && page != null && page !in unlocked
     }
 
     private val _state = MutableStateFlow(State())
@@ -81,20 +81,20 @@ object PrivateTabLock {
     }
 
     /** A tab was made private here, or opened from the open one. */
-    fun didOpenPrivately(profile: String, opener: String? = null) {
+    fun didOpenPrivately(page: String, opener: String? = null) {
         val current = _state.value
         if (!current.enabled || (opener != null && current.isLocked(opener))) return
-        _state.value = current.copy(unlocked = current.unlocked + profile)
+        _state.value = current.copy(unlocked = current.unlocked + page)
     }
 
     /** Another page came to the front: the open one locks, unless it is that page. */
-    fun frontPageChanged(profile: String?) {
+    fun frontPageChanged(page: String?) {
         // Another page in front: a prompt for the one before goes.
         cancelUnlockPrompt()
         val current = _state.value
         if (!current.enabled || current.unlocked.isEmpty()) return
-        if (profile != null && profile in current.unlocked) {
-            _state.value = current.copy(unlocked = setOf(profile))
+        if (page != null && page in current.unlocked) {
+            _state.value = current.copy(unlocked = setOf(page))
             // The page left behind locked: whatever it plays stops too.
             onLock?.invoke()
         } else {
@@ -122,14 +122,14 @@ object PrivateTabLock {
     fun isAvailable(context: Context): Boolean =
         BiometricManager.from(context).canAuthenticate(AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
 
-    suspend fun unlock(activity: FragmentActivity, profile: String?): Boolean {
+    suspend fun unlock(activity: FragmentActivity, page: String?): Boolean {
         val current = _state.value
-        if (!current.enabled || profile == null || profile in current.unlocked) return true
+        if (!current.enabled || page == null || page in current.unlocked) return true
         val generation = current.lockCount
         val ok = authenticate(activity, activity.getString(R.string.private_lock_reason_unlock), opensPage = true)
         // The app left while the prompt was up: that lock stands.
         if (!ok || _state.value.lockCount != generation) return false
-        _state.value = _state.value.copy(unlocked = setOf(profile))
+        _state.value = _state.value.copy(unlocked = setOf(page))
         return true
     }
 

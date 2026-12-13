@@ -214,6 +214,13 @@ class PageSession(
     var privateProfile by mutableStateOf<String?>(null)
         private set
     val isPrivate: Boolean get() = privateProfile != null
+    /**
+     * Whose lock this page goes by: its own, even when a popup shares its
+     * opener's profile. A preview goes by the page it came from.
+     */
+    var lockOwner: String = id
+    /** What the private tab lock opens for this page; null when not private. */
+    val privateLockId: String? get() = if (isPrivate) lockOwner else null
     /** A private page's answers: its own, in memory only. */
     private var privateAnswers: SitePermissionStore? = null
     /** The same for the page's translation rules. */
@@ -539,11 +546,6 @@ class BrowserPages(
         val privateProfile = profile ?: openerProfile?.let {
             if (popup != null) it else PrivateBrowsing.newProfile()
         }
-        // A page opened from an open private one, or a preview kept as a page:
-        // what was on screen stays open.
-        if (privateProfile != null && privateProfile != openerProfile) {
-            PrivateTabLock.didOpenPrivately(privateProfile, opener = openerProfile)
-        }
         val page = store.open(
             url.orEmpty(),
             title.orEmpty(),
@@ -552,6 +554,11 @@ class BrowserPages(
             privateProfile,
             activates,
         )
+        // A page opened from an open private one, or a preview kept as a page:
+        // what was on screen stays open.
+        if (privateProfile != null) {
+            PrivateTabLock.didOpenPrivately(page.id, opener = openerProfile?.let { openerId })
+        }
         val session = makeSession(page)
         session.pendingPopup = popup
         session.opensWithSearch = url.isNullOrEmpty() && popup == null
@@ -594,7 +601,10 @@ class BrowserPages(
         session.opensWithSearch = false
         // A link from a private page is previewed privately, in that page's
         // own profile, so it sees the same sign-ins and leaves nothing behind.
-        (origin as? PeekOrigin.Link)?.let { session.makePrivate(it.session.privateProfile) }
+        (origin as? PeekOrigin.Link)?.let {
+            session.makePrivate(it.session.privateProfile)
+            session.lockOwner = it.session.id
+        }
         peek = session
         peekOrigin = origin
         peekAnchor = anchor
@@ -627,7 +637,7 @@ class BrowserPages(
      */
     private fun silenceLockedPrivatePages() {
         val lock = PrivateTabLock.state.value
-        live.filter { lock.isLocked(it.privateProfile) }.forEach { session ->
+        live.filter { lock.isLocked(it.privateLockId) }.forEach { session ->
             runCatching { session.webView?.evaluateJavascript(PAUSE_ALL_SCRIPT, null) }
         }
     }
@@ -848,8 +858,8 @@ class BrowserPages(
         if (session.isPrivate == isPrivate || !PrivateBrowsing.isSupported) return
         val profile = if (isPrivate) PrivateBrowsing.newProfile() else null
         // Made private by the one holding the phone: it opens without a prompt.
-        profile?.let(PrivateTabLock::didOpenPrivately)
         session.makePrivate(profile)
+        session.privateLockId?.let(PrivateTabLock::didOpenPrivately)
         store.setPrivate(session.id, profile)
         session.webViewGeneration++
         if (!isPrivate) PrivateBrowsing.releaseAllExcept(profilesInUse())

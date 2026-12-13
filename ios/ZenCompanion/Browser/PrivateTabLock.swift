@@ -115,9 +115,9 @@ final class PrivateTabLock {
         preferences.setBool(on, PreferenceKeys.unlockPrivateTabsManually, scope: .standard)
     }
 
-    /// Whether a page with this private data must stay covered.
-    func isLocked(privateDataID: UUID?) -> Bool {
-        guard isEnabled, let id = privateDataID else { return false }
+    /// Whether the private page with this lock ID must stay covered.
+    func isLocked(page lockID: UUID?) -> Bool {
+        guard isEnabled, let id = lockID else { return false }
         return !unlockedIDs.contains(id)
     }
 
@@ -125,7 +125,7 @@ final class PrivateTabLock {
     /// the front open.
     func didOpenPrivately(_ id: UUID, from opener: UUID? = nil) {
         guard isEnabled else { return }
-        if let opener, isLocked(privateDataID: opener) { return }
+        if let opener, isLocked(page: opener) { return }
         unlockedIDs.insert(id)
     }
 
@@ -261,7 +261,7 @@ struct PrivateLockEvents: ViewModifier {
     let lockedAtRest: Bool
     let dialogCount: Int
     let onLocked: () -> Void
-    let frontPrivateDataID: () -> UUID?
+    let frontPageLockID: () -> UUID?
     let scenePhase: ScenePhase
     /// Back in the app, for anything left half done on the way out.
     let onBecameActive: () -> Void
@@ -287,7 +287,7 @@ struct PrivateLockEvents: ViewModifier {
                 if settled { PrivateTabLock.shared.lock() }
             }
             .onChange(of: activePageID) { _, _ in
-                PrivateTabLock.shared.frontPageChanged(to: frontPrivateDataID())
+                PrivateTabLock.shared.frontPageChanged(to: frontPageLockID())
             }
             .onChange(of: lockedAtRest, initial: true) { _, locked in
                 if locked { onLocked() }

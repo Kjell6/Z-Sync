@@ -53,7 +53,7 @@ struct MiniBrowserRepresentable: UIViewRepresentable {
     func updateUIView(_ host: PageHostView, context: Context) {
         // Read again on every lock, without waiting for SwiftUI.
         host.isLocked = { [weak model] in
-            PrivateTabLock.shared.isLocked(privateDataID: model?.privateDataID)
+            PrivateTabLock.shared.isLocked(page: model?.privateLockID)
         }
         host.show(
             current: model.webView,

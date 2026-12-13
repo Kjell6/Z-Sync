@@ -380,8 +380,8 @@ internal fun WelcomeIntro(
                 Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 36.dp).then(text),
             )
         }
-        // For a reader who had the app before: what it is called now, and that
-        // nothing they used is gone. The mark takes what the text leaves free,
+        // For a reader who had the app before: what it is called now, and where
+        // to read what changed. The mark takes what the text leaves free,
         // so a long name or large type only makes it smaller.
         OnboardingOpening.UPDATE -> PictureOverText(
             minPictureHeight = 120.dp,
@@ -396,15 +396,8 @@ internal fun WelcomeIntro(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 WelcomeTitle(stringResource(R.string.onboarding_update_title, AppRename.NEW_NAME))
-                Text(
-                    stringResource(R.string.onboarding_update_body),
-                    color = WelcomeInk.copy(alpha = 0.85f),
-                    fontSize = 17.sp,
-                    lineHeight = 23.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-                )
                 TextButton(
+                    modifier = Modifier.padding(top = 8.dp),
                     onClick = onOpenChangelog,
                     enabled = settled,
                     colors = ButtonDefaults.textButtonColors(contentColor = WelcomeInk, disabledContentColor = WelcomeInk),

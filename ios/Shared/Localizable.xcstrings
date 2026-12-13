@@ -2478,16 +2478,6 @@
         }
       }
     },
-    "onboarding.update.body": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "It’s now a browser first, and everything you used before is still here."
-          }
-        }
-      }
-    },
     "onboarding.update.changelog": {
       "localizations": {
         "en": {

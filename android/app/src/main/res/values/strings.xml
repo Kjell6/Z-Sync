@@ -502,7 +502,6 @@
     <string name="onboarding_welcome_title">Welcome to Z‑Sync</string>
     <string name="onboarding_welcome_start">Let’s go</string>
     <string name="onboarding_update_title">Z‑Sync is now\n%1$s</string>
-    <string name="onboarding_update_body">It’s now a browser first, and everything you used before is still here.</string>
     <string name="onboarding_update_changelog">See everything that’s new</string>
     <string name="onboarding_update_start">Let’s get started</string>
     <string name="onboarding_search_title">Pick your search engine</string>

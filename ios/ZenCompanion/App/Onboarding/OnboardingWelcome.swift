@@ -107,7 +107,7 @@ let welcomeFade = Animation.easeInOut(duration: 0.8)
 /// the mark draws it again.
 ///
 /// For a reader who had the app before, the same page says what the app is
-/// called now and that nothing they used is gone.
+/// called now and where to read what changed.
 struct WelcomeIntro: View {
     var opening: OnboardingOpening = .welcome
     let animated: Bool
@@ -207,9 +207,6 @@ struct WelcomeIntro: View {
                 Text("onboarding.update.title \(AppRename.newName)")
                     .zenFont(36, weight: .bold, design: .rounded)
                     .accessibilityAddTraits(.isHeader)
-                Text("onboarding.update.body")
-                    .zenFont(17, design: .rounded)
-                    .opacity(0.85)
                 Link(destination: Legal.changelogURL) {
                     HStack(spacing: 5) {
                         Text("onboarding.update.changelog")
@@ -260,18 +257,20 @@ private struct DrawnMark: View {
     var body: some View {
         // One ring each way round: both start together and close together.
         let shape = MarkShape(left: markEase(progress), right: markEase(progress))
-        // Plain white: the glass lets the green fog through, which already
-        // warms it about as much as the title.
-        let tint = Color.white.opacity(scheme == .dark ? 0.5 : 0.7)
-        // Glass clearly tinted, but still letting the fog through.
+        // Seen through, the glass takes on the green fog and reads darker and
+        // greener than the title. The title's colour lies over it, nearly
+        // solid: the mark then looks like the text and the button, and only
+        // its rim still catches the light like glass.
+        let ink = welcomeInk(scheme)
         if #available(iOS 26.0, *) {
             Color.clear
-                .glassEffect(.regular.tint(tint), in: shape)
+                .glassEffect(.regular.tint(ink.opacity(0.7)), in: shape)
+                .overlay(shape.fill(ink.opacity(0.88)))
                 .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
         } else {
             Color.clear
                 .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.fill(welcomeInk(scheme).opacity(0.6)))
+                .overlay(shape.fill(ink.opacity(0.88)))
                 .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
         }
     }

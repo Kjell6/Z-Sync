@@ -12,10 +12,10 @@ import java.util.Base64
 sealed class SendTabException(message: String) : Exception(message) {
     object NotSignedIn : SendTabException("Sign in with your Mozilla account to send tabs.")
     object NoDevices : SendTabException(
-        "No other device can receive tabs yet. Open Firefox or Z-Sync on it once, then try again.",
+        "No other device can receive tabs yet. Open Firefox or Tara Browser on it once, then try again.",
     )
     object DeviceNeedsReconnect : SendTabException(
-        "That device's keys can't be read. Open Firefox or Z-Sync on it once, then try again.",
+        "That device's keys can't be read. Open Firefox or Tara Browser on it once, then try again.",
     )
     object Storage : SendTabException("Send Tab couldn't save its state on this device.")
     class Server(message: String) : SendTabException(message)

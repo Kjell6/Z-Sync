@@ -260,7 +260,7 @@ object BrowserSettings {
     }
 
     /**
-     * Whether links opened from the synced spaces drawer leave Z-Sync. Before
+     * Whether links opened from the synced spaces drawer leave Tara Browser. Before
      * this scoped option, a global switch carried the same answer; its value is
      * read until the new one is stored, so nobody loses the behaviour.
      */

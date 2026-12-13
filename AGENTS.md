@@ -1,8 +1,18 @@
 # AGENTS.md
 
-Z-Sync syncs Zen Browser spaces, tabs and essentials: SwiftUI in `ios/`,
+Tara Browser syncs Zen Browser spaces, tabs and essentials: SwiftUI in `ios/`,
 Kotlin/Compose in `android/`. `shared/contract/` is the sync contract — spec and
 golden JSON only, never code.
+
+The app is called Tara Browser (formerly Z-Sync). The rename is visual only:
+user-facing text says Tara Browser (home-screen/launcher label: just "Tara"),
+but everything that could change behavior keeps the old name: the
+`zencompanion` bundle/package ids, `CFBundleName`, the `Z-Sync/1.0` User-Agent
+sent to Mozilla, the `zsync://` link scheme (shipped; `tara://` is accepted
+alongside it), `ZSYNC_*` env vars, the `zsync-` content-rule-list ids and
+build tooling. The GitHub repo is `Kjell6/Tara-Browser` (renamed from
+`Kjell6/Z-Sync`, which redirects; never create a new repo of that name) and
+release APKs are `Tara-Browser-<version>.apk`, signed with the same key.
 
 ## Rules
 

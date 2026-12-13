@@ -10,12 +10,12 @@ import WebKit
 /// scripts can see neither of them.
 enum BlockedResourceReport {
     @MainActor static var world: WKContentWorld { .defaultClient }
-    static let handlerName = "zsyncResources"
+    static let handlerName = "taraResources"
 
     static let script = """
     (function () {
-      if (window.__zsyncResources) return;
-      Object.defineProperty(window, '__zsyncResources', { value: true });
+      if (window.__taraResources) return;
+      Object.defineProperty(window, '__taraResources', { value: true });
       var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(handlerName);
       if (!handler) return;
       var selector = 'script[src],img[src],iframe[src],source[src],video[src],audio[src],embed[src],' +

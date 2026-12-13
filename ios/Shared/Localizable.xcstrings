@@ -1151,7 +1151,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Camera access is off for Z-Sync"
+            "value": "Camera access is off for Tara Browser"
           }
         }
       }
@@ -1181,7 +1181,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Location access is off for Z-Sync"
+            "value": "Location access is off for Tara Browser"
           }
         }
       }
@@ -1191,7 +1191,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Z-Sync only asks iOS for access if you allow this. You can change it in the site's settings."
+            "value": "Tara Browser only asks iOS for access if you allow this. You can change it in the site's settings."
           }
         }
       }
@@ -1211,7 +1211,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Microphone access is off for Z-Sync"
+            "value": "Microphone access is off for Tara Browser"
           }
         }
       }
@@ -1507,7 +1507,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Z-Sync couldn't read all of your Zen data, so it didn't change anything. Pull to refresh and try again."
+            "value": "Tara Browser couldn't read all of your Zen data, so it didn't change anything. Pull to refresh and try again."
           }
         }
       }
@@ -1540,7 +1540,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sign in to Z-Sync first."
+            "value": "Sign in to Tara Browser first."
           }
         }
       }
@@ -1562,7 +1562,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Mozilla account sign-in ended. Open Z-Sync and sign in again."
+            "value": "Your Mozilla account sign-in ended. Open Tara Browser and sign in again."
           }
         }
       }
@@ -1606,7 +1606,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zen changed how it syncs spaces. Update Z-Sync before making changes from your phone."
+            "value": "Zen changed how it syncs spaces. Update Tara Browser before making changes from your phone."
           }
         }
       }
@@ -2768,7 +2768,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Mozilla account sign-in ended, so Z-Sync signed out. Sign in again to keep syncing."
+            "value": "Your Mozilla account sign-in ended, so Tara Browser signed out. Sign in again to keep syncing."
           }
         }
       }
@@ -3020,7 +3020,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sign out of Z-Sync?"
+            "value": "Sign out of Tara Browser?"
           }
         }
       }
@@ -3482,7 +3482,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sign in to Z-Sync"
+            "value": "Sign in to Tara Browser"
           }
         }
       }
@@ -3849,7 +3849,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Z-Sync shows what your desktop browser syncs through its sidebar — your workspaces, pinned tabs, and essentials. Two things need to be set up first:"
+            "value": "Tara Browser shows what your desktop browser syncs through its sidebar — your workspaces, pinned tabs, and essentials. Two things need to be set up first:"
           }
         }
       }
@@ -4948,7 +4948,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Links you open from the synced spaces drawer leave Z-Sync."
+            "value": "Links you open from the synced spaces drawer leave Tara Browser."
           }
         }
       }
@@ -4959,7 +4959,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Z-Sync v%@ (%@)"
+            "value": "Tara Browser v%@ (%@)"
           }
         }
       }

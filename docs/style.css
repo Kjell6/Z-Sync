@@ -1,4 +1,4 @@
-/* Z-Sync landing page
+/* Tara Browser landing page
    Palette and grain are taken from the app itself (Shared/ZenTheme.swift,
    ui/theme/Palette.kt): paper #F3ECE6, ink #2E2E2E, brand green #264540.
    Light mode only, no web fonts: the app is set in
@@ -203,6 +203,18 @@ a { color: inherit; }
   line-height: 1.04;
   text-wrap: balance;
 }
+
+.rename-pill {
+  display: inline-block;
+  margin: 0 0 18px;
+  padding: 6px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  font-size: .875rem;
+  color: var(--muted);
+}
+.rename-pill strong { color: var(--ink); font-weight: 600; }
 
 .hero-sub {
   margin: 20px auto 0;
@@ -446,7 +458,7 @@ a { color: inherit; }
   to { opacity: 1; transform: none; }
 }
 
-/* ---------- bridge: how Z-Sync and Zen Browser relate ---------- */
+/* ---------- bridge: how Tara Browser and Zen Browser relate ---------- */
 
 .bridge {
   position: relative;

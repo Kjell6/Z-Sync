@@ -35,14 +35,14 @@ enum ExternalBrowser {
     }
 
     /// Remembers a web address the app is about to send out. Only those can
-    /// come back to Z-Sync once it holds the browser role.
+    /// come back to Tara Browser once it holds the browser role.
     static func recordHandOff(_ url: URL, at date: Date = Date()) {
         guard BrowserInput.isWebAddress(url) else { return }
         lastHandOff = (url, date)
     }
 
     /// True when [url] is the very address this app just handed to the system
-    /// and iOS is handing it back, because Z-Sync is the default browser. The
+    /// and iOS is handing it back, because Tara Browser is the default browser. The
     /// caller opens it in the in-app browser instead of sending it out again,
     /// so the two can never keep passing one link back and forth.
     static func consumeOwnHandOff(_ url: URL, now: Date = Date()) -> Bool {

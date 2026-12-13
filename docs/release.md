@@ -65,7 +65,7 @@ still say this. Notes written before the signed-out home was redesigned may
 point at the old sign-in card and its app mark, which no longer exist. Text to
 paste:
 
-> Z-Sync shows the Zen browser data of a Mozilla account. For review without
+> Tara Browser shows the Zen browser data of a Mozilla account. For review without
 > an account, there is a sample-data mode: on the first screen, tap the bold
 > text "Your Zen spaces appear here" (above the "Sign in with Mozilla" button)
 > five times quickly. Sample spaces then appear. To leave it, open Settings
@@ -78,7 +78,7 @@ paste:
 ~/.appstoreconnect/asc.py testers fa681e68-7a0f-4743-a085-7de203781a66   # group Internal
 ```
 
-`6804470330` is the App Store Connect app id of Z-Sync
+`6804470330` is the App Store Connect app id of Tara Browser
 (`de.kjell.zencompanion`). Use `asc.py apps` when it is unknown.
 
 ## Default browser on iOS
@@ -90,11 +90,13 @@ URL types has no effect and the app is not offered as a browser. The code for
 receiving a link is already in place, so the remaining work is configuration
 and review.
 
-Z-Sync's own link form works today, without the entitlement:
-`zsync://open?url=<percent-encoded address>`, e.g.
-`zsync://open?url=https%3A%2F%2Fexample.com%2Fpage`. In Shortcuts, use an
-"Open URLs" action whose URL is `zsync://open?url=` followed by the
-URL-encoded address. Nothing else is accepted: another host or path, a missing
+Tara Browser's own link form works today, without the entitlement:
+`tara://open?url=<percent-encoded address>`, e.g.
+`tara://open?url=https%3A%2F%2Fexample.com%2Fpage`. In Shortcuts, use an
+"Open URLs" action whose URL is `tara://open?url=` followed by the
+URL-encoded address. The older `zsync://open?url=` form shipped in v1.6 and
+must keep working for existing Shortcuts; both schemes are listed in
+`ownLinkSchemes` (iOS) and `OWN_LINK_SCHEMES` (Android). Nothing else is accepted: another host or path, a missing
 or extra parameter, and any target that is not `http`/`https` with a host are
 ignored silently.
 
@@ -127,8 +129,8 @@ Remaining maintainer steps, in order:
 5. Add a Settings row that opens the app's page in the Settings app, where the
    reader can pick the default browser (`UIApplication.openSettingsURLString`).
 
-Until steps 1 and 2 are done, Z-Sync is not a selectable browser on iOS; only its
-own `zsync://open?url=` links reach it.
+Until steps 1 and 2 are done, Tara Browser is not a selectable browser on iOS; only its
+own `tara://open?url=` (and `zsync://open?url=`) links reach it.
 
 ## Password manager and passkeys in the browser
 

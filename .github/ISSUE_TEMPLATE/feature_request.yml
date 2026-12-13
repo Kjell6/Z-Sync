@@ -13,6 +13,6 @@ body:
     id: idea
     attributes:
       label: Your idea
-      description: What would you like Z-Sync to do? A few sentences are enough — and feel free to say what you need it for.
+      description: What would you like Tara Browser to do? A few sentences are enough — and feel free to say what you need it for.
     validations:
       required: true

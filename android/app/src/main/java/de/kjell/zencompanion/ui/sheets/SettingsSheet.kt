@@ -514,9 +514,9 @@ private fun SettingsAccountCard(
 }
 
 /**
- * The first group on the root: make Z-Sync the system's browser (see
+ * The first group on the root: make Tara Browser the system's browser (see
  * [rememberDefaultBrowserRequest] for how a tap works across Android versions
- * and makers). Once Z-Sync is the default the group is gone, as if the
+ * and makers). Once Tara Browser is the default the group is gone, as if the
  * setting did not exist; it comes back if another browser takes the role.
  */
 @Composable

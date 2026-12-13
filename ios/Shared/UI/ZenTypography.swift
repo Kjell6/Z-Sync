@@ -3,7 +3,7 @@ import SwiftUI
 /// The app's design type, expressed so that it follows the system text size.
 ///
 /// `Font.system(size:)` is deliberately fixed: it ignores Dynamic Type. Every
-/// label in Z-Sync used it, so the system text-size setting did nothing (issue
+/// label in Tara Browser used it, so the system text-size setting did nothing (issue
 /// #58). `ZenScaledFont` keeps the design's point size at the default text size
 /// — "Large" renders exactly as before — and scales it from there.
 ///

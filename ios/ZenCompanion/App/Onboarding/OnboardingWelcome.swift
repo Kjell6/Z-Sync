@@ -101,7 +101,7 @@ let welcomeSettle = Animation.spring(duration: 0.9, bounce: 0.25)
 /// pages, and back.
 let welcomeFade = Animation.easeInOut(duration: 0.8)
 
-/// The welcome: the two rings of the Z-Sync mark draw themselves in white
+/// The welcome: the two rings of the app's mark draw themselves in white
 /// Liquid Glass, both at once, one each way round. Then the title, dots and button come
 /// in together. Coming back to the page skips straight to the end. A tap on
 /// the mark draws it again.
@@ -248,7 +248,7 @@ private func markEase(_ t: CGFloat) -> CGFloat {
     t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
 }
 
-/// The Z-Sync mark, drawn in white Liquid Glass. Over `progress` 0...1 (1.6 s)
+/// The app's mark, drawn in white Liquid Glass. Over `progress` 0...1 (1.6 s)
 /// both rings draw together, one each way round, eased in and out.
 private struct DrawnMark: View {
     var progress: CGFloat

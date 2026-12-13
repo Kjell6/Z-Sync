@@ -423,7 +423,7 @@ class SendTabService internal constructor(
     }
 
     companion object {
-        const val DEVICE_NAME = "Z-Sync on Android"
+        const val DEVICE_NAME = "Tara Browser on Android"
         private const val REGISTER_INTERVAL_MS = 24L * 60 * 60 * 1000
         private const val MAX_POLL_PAGES = 10
 

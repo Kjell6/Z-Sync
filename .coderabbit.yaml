@@ -1,4 +1,4 @@
-# CodeRabbit configuration for Z-Sync.
+# CodeRabbit configuration for Tara Browser.
 # Reference: https://docs.coderabbit.ai/reference/configuration
 # The app is English-only, so reviews and chat stay in English too.
 language: "en-US"

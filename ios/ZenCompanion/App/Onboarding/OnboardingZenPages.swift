@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Like the picture on the website: Zen's sidebar on a laptop, the same space
-/// in Z-Sync on a phone in front of it. A tab opened on the computer shows up
+/// in Tara Browser on a phone in front of it. A tab opened on the computer shows up
 /// on the phone a moment later.
 struct ZenDevicesIllustration: View {
     @State private var newTab = false

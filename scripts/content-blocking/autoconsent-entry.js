@@ -4,8 +4,8 @@
 import AutoConsent, { filterCompactRules } from '@duckduckgo/autoconsent';
 import compactRules from '@duckduckgo/autoconsent/rules/compact-rules.json';
 
-if (!window.__zsyncAutoconsent) {
-    Object.defineProperty(window, '__zsyncAutoconsent', { value: true });
+if (!window.__taraAutoconsent) {
+    Object.defineProperty(window, '__taraAutoconsent', { value: true });
     const consent = new AutoConsent(async () => {}, null, null);
     consent.initialize(
         {

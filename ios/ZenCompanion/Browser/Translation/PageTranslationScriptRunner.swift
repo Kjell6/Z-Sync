@@ -1,4 +1,4 @@
-// Adapted from Leo9481's Z-Sync fork (MIT).
+// Adapted from Leo9481's Tara Browser fork (MIT).
 import WebKit
 
 /// Runs the shared page-translation script with a JavaScript namespace of its

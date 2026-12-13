@@ -4,7 +4,7 @@ import android.content.Context
 
 /** The page the onboarding starts on. Everything after it is the same. */
 enum class OnboardingOpening {
-    /** A fresh install: "Welcome to Z-Sync". */
+    /** A fresh install: "Welcome to Tara Browser". */
     WELCOME,
 
     /** A reader who had the app before: its new name, and what changed. */

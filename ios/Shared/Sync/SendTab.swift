@@ -254,7 +254,7 @@ enum SendTabProtocol {
     }
 
     static func defaultDeviceName() -> String {
-        "Z-Sync on \(UIDevice.current.model)"
+        "Tara Browser on \(UIDevice.current.model)"
     }
 
     static func publicKey(for state: SendTabState) throws -> Data {

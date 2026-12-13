@@ -33,11 +33,12 @@ targets:
     info:
       path: ZenCompanion/Info.plist
       properties:
-        CFBundleDisplayName: Z-Sync
+        CFBundleDisplayName: Tara
         CFBundleName: Z-Sync
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        # The app's own link form, zsync://open?url=<address>, works without
+        # The app's own link form, tara://open?url=<address> (zsync:// is the
+        # older name and keeps working), works without
         # the browser entitlement: a Shortcut can open a page here today.
         # http/https are declared for the default-browser entitlement request;
         # iOS ignores them until Apple grants it (see docs/release.md).
@@ -45,6 +46,7 @@ targets:
           - CFBundleTypeRole: Viewer
             CFBundleURLName: de.kjell.zencompanion.zsync
             CFBundleURLSchemes:
+              - tara
               - zsync
           - CFBundleTypeRole: Viewer
             CFBundleURLName: de.kjell.zencompanion.web
@@ -84,7 +86,7 @@ targets:
           # Google result clicks 302 from https://www.google.com/goto to cleartext
           # http hosts. WKWebView drops that hop unless web content is exempt.
           NSAllowsArbitraryLoadsInWebContent: true
-        NSLocalNetworkUsageDescription: Z-Sync loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
+        NSLocalNetworkUsageDescription: Tara Browser loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
         # Asked only after a website in the browser wants them and the reader allows it.
         NSCameraUsageDescription: Websites you allow in the browser can use your camera.
         NSMicrophoneUsageDescription: Websites you allow in the browser can use your microphone.
@@ -151,7 +153,7 @@ targets:
     info:
       path: ShareExtension/Info.plist
       properties:
-        CFBundleDisplayName: Z-Sync
+        CFBundleDisplayName: Tara
         CFBundleName: Z-Sync
         CFBundlePackageType: XPC!
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
@@ -159,7 +161,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Z-Sync loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
+        NSLocalNetworkUsageDescription: Tara Browser loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController

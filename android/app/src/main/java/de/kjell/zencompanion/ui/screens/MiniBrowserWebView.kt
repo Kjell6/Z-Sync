@@ -95,7 +95,7 @@ import java.util.Locale
 
 /** Chrome-like desktop user agent for the "Request Desktop Site" toggle. */
 /**
- * Off until Google Password Manager approves Z-Sync as a privileged browser.
+ * Off until Google Password Manager approves Tara Browser as a privileged browser.
  * Before that, sites would see passkey support and offer it, and every attempt
  * would fail, which reads as "broken, try again" rather than "not supported".
  * Turn on once approved (see docs/release.md).

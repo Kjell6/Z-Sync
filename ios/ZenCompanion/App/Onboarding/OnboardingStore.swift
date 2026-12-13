@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The page the onboarding starts on. Everything after it is the same.
 enum OnboardingOpening {
-    /// A fresh install: "Welcome to Z-Sync".
+    /// A fresh install: "Welcome to Tara Browser".
     case welcome
     /// A reader who had the app before: its new name, and what changed.
     case update

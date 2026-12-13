@@ -159,7 +159,7 @@ class MainActivity : ComponentActivity() {
         openIncomingLink(intent)
     }
 
-    /** Only `VIEW` intents with an `http`/`https` or `zsync` data URI carry a web link. */
+    /** Only `VIEW` intents with an `http`/`https`, `tara` or `zsync` data URI carry a web link. */
     private fun openIncomingLink(intent: Intent?) {
         // Reopening the app from Recents can replay the launch intent that
         // brought it there, with no saved instance state, so the old link
@@ -371,9 +371,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         // "Open space links in default browser" is about the spaces drawer: only
         // a tab opened there leaves. A link another app handed over opens here
         // instead, since sending it out again would hand it straight back once
-        // Z-Sync is the default browser, and so does a tab sent from another
-        // device. While Z-Sync holds the browser role the option has no effect
-        // (the system would only return the link to Z-Sync), so it is ignored
+        // Tara Browser is the default browser, and so does a tab sent from another
+        // device. While Tara Browser holds the browser role the option has no effect
+        // (the system would only return the link to Tara Browser), so it is ignored
         // then; the Settings row stays as it is and applies again once it doesn't.
         if (
             openedFromSpace &&
@@ -483,7 +483,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         viewModel.consumeLaunchDestination()
     }
 
-    // A web link from another app: the reader chose Z-Sync for it, so it opens
+    // A web link from another app: the reader chose Tara Browser for it, so it opens
     // on top of the spaces screen — signed out included. Consumed first, so
     // recomposition cannot open it twice.
     LaunchedEffect(incomingLink, showOnboarding) {

@@ -44,7 +44,7 @@ final class SendTabTests: XCTestCase {
             lock: lock,
             account: { snapshot },
             freshAccount: { snapshot },
-            deviceName: { "Z-Sync on iPhone" },
+            deviceName: { "Tara Browser on iPhone" },
             now: { Date() }
         )
     }
@@ -296,7 +296,7 @@ final class SendTabTests: XCTestCase {
         XCTAssertEqual(transport.requests[0].method, "POST")
         XCTAssertEqual(transport.requests[0].url.path, "/v1/account/device")
         let device = try body(of: transport.requests[0])
-        XCTAssertEqual(device["name"] as? String, "Z-Sync on iPhone")
+        XCTAssertEqual(device["name"] as? String, "Tara Browser on iPhone")
         XCTAssertEqual(device["type"] as? String, "mobile")
         XCTAssertNil(device["id"], "a create must not carry an id")
         let commands = try XCTUnwrap(device["availableCommands"] as? [String: Any])
@@ -618,7 +618,7 @@ final class SendTabTests: XCTestCase {
             lock: lens,
             account: { accountBox.snapshot },
             freshAccount: { accountBox.snapshot },
-            deviceName: { "Z-Sync on iPhone" }
+            deviceName: { "Tara Browser on iPhone" }
         )
         transport.responder = { _, _ in
             // The other process signs out while the POST is out.
@@ -757,7 +757,7 @@ final class SendTabTests: XCTestCase {
             store: store,
             account: { accountBox.snapshot },
             freshAccount: { accountBox.snapshot },
-            deviceName: { "Z-Sync on iPhone" }
+            deviceName: { "Tara Browser on iPhone" }
         )
         transport.stubs = [.init(status: 200, body: try json(["id": "self-id"]))]
         try await service.registerIfNeeded()
@@ -787,7 +787,7 @@ final class SendTabTests: XCTestCase {
             store: MemorySendTabStateStore(),
             account: { nil },
             freshAccount: { nil },
-            deviceName: { "Z-Sync on iPhone" }
+            deviceName: { "Tara Browser on iPhone" }
         )
         do {
             try await service.registerIfNeeded()
@@ -823,7 +823,7 @@ final class SendTabTests: XCTestCase {
         _ = try await register(service, transport: transport, store: store)
         transport.stubs = [.init(status: 200, body: try json([
             [
-                "id": "self-id", "name": "Z-Sync on iPhone", "isCurrentDevice": true,
+                "id": "self-id", "name": "Tara Browser on iPhone", "isCurrentDevice": true,
                 "availableCommands": [SendTabProtocol.command: "self-blob"]
             ],
             [
@@ -971,7 +971,7 @@ final class SendTabTests: XCTestCase {
         transport.stubs = [
             .init(status: 200, body: try json(["index": 3, "last": true, "messages": messages])),
             .init(status: 200, body: try json([
-                ["id": "self-id", "name": "Z-Sync on iPhone", "isCurrentDevice": true],
+                ["id": "self-id", "name": "Tara Browser on iPhone", "isCurrentDevice": true],
                 ["id": "mac", "name": "Zen on MacBook Pro", "isCurrentDevice": false]
             ]))
         ]
@@ -1102,7 +1102,7 @@ final class SendTabTests: XCTestCase {
             store: store,
             account: { accountBox.snapshot },
             freshAccount: { accountBox.snapshot },
-            deviceName: { "Z-Sync on iPhone" }
+            deviceName: { "Tara Browser on iPhone" }
         )
         let keys = (
             try P256.KeyAgreement.PrivateKey(rawRepresentation: state.privateKey),
@@ -1205,7 +1205,7 @@ final class SendTabTests: XCTestCase {
             store: store,
             account: { nil },
             freshAccount: { nil },
-            deviceName: { "Z-Sync on iPhone" }
+            deviceName: { "Tara Browser on iPhone" }
         )
 
         let tabs = await service.drainInbox()
@@ -1257,7 +1257,7 @@ final class SendTabTests: XCTestCase {
             store: store,
             account: { self.accountSnapshot },
             freshAccount: { throw SyncError.storageUnavailable },
-            deviceName: { "Z-Sync on iPhone" }
+            deviceName: { "Tara Browser on iPhone" }
         )
 
         let tabs = await service.drainInbox()

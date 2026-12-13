@@ -265,7 +265,7 @@ class SendTabTests {
         assertTrue(request.headers.getValue("Authorization").startsWith("Hawk "))
 
         val body = JSONObject(String(request.body!!, Charsets.UTF_8))
-        assertEquals("Z-Sync on Android", body.getString("name"))
+        assertEquals("Tara Browser on Android", body.getString("name"))
         assertEquals("mobile", body.getString("type"))
         assertTrue(body.getJSONObject("availableCommands").has(command))
         assertFalse(body.has("id"))
@@ -834,7 +834,7 @@ class SendTabTests {
             ok(
                 JSONArray()
                     .put(JSONObject().put("id", "sender-1").put("name", "Zen on MacBook"))
-                    .put(JSONObject().put("id", "dev-1").put("name", "Z-Sync on Android").put("isCurrentDevice", true)),
+                    .put(JSONObject().put("id", "dev-1").put("name", "Tara Browser on Android").put("isCurrentDevice", true)),
             ),
         )
         val service = service(http)

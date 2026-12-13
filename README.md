@@ -1,15 +1,17 @@
-# Z-Sync
+# Tara Browser (formerly Z-Sync)
 
-> Z-Sync is not affiliated with, endorsed by, or an official product of Zen Browser.
+> **Z-Sync is now Tara Browser.** Same app, same developer, same accounts and data: only the name changed. Existing installs update normally.
+
+> Tara Browser is not affiliated with, endorsed by, or an official product of Zen Browser.
 
 <p align="center">
   <a href="https://apps.apple.com/app/id6804470330"><img alt="Download on the App Store" src="docs/images/app-store.svg" height="40"></a>
   <a href="https://play.google.com/store/apps/details?id=de.kjell.zencompanion"><img alt="Get it on Google Play" src="docs/images/google-play.svg" height="40"></a>
 </p>
 
-Z-Sync is a native iOS and Android app. It syncs your spaces, tabs, and essentials with Zen Browser over Firefox Sync.
+Tara Browser is a native iOS and Android app. It syncs your spaces, tabs, and essentials with Zen Browser over Firefox Sync.
 
-<img src=".github/assets/spaces.png" alt="Z-Sync on iOS and Android" width="512">
+<img src=".github/assets/spaces.png" alt="Tara Browser on iOS and Android" width="512">
 
 ## Share into a space
 
@@ -19,7 +21,7 @@ Share a link from another app and save it into a space as a pinned tab or a norm
 
 ## Quick browser
 
-Look something up in a small in-app browser without leaving Z-Sync.
+Look something up in a small in-app browser without leaving Tara Browser.
 
 <img src=".github/assets/quick-browser.png" alt="Quick browser" width="360">
 
@@ -41,19 +43,19 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Community
 
-Questions, ideas and general chat belong in [Discussions](https://github.com/Kjell6/Z-Sync/discussions).
-Use [Issues](https://github.com/Kjell6/Z-Sync/issues) for concrete bugs and feature requests.
+Questions, ideas and general chat belong in [Discussions](https://github.com/Kjell6/Tara-Browser/discussions).
+Use [Issues](https://github.com/Kjell6/Tara-Browser/issues) for concrete bugs and feature requests.
 
 ## Support
 
-Z-Sync is free and ad-free. If you'd like to say thanks:
+Tara Browser is free and ad-free. If you'd like to say thanks:
 
 - [GitHub Sponsors](https://github.com/sponsors/Kjell6)
 - [Buy Me a Coffee](https://buymeacoffee.com/kjell6)
 
 ## License
 
-Copyright (c) 2026 Kjell Behrends. [GNU GPL v3](LICENSE). The Z-Sync name, logo and app icon are not covered by the license; forks must ship under their own name and icon. Details, and the MIT License of versions before 2 December 2026, are in [NOTICE.md](NOTICE.md).
+Copyright (c) 2026 Kjell Behrends. [GNU GPL v3](LICENSE). The Tara Browser name, logo and app icon are not covered by the license; forks must ship under their own name and icon. Details, and the MIT License of versions before 2 December 2026, are in [NOTICE.md](NOTICE.md).
 
 Icons from Zen Browser are [MPL 2.0](https://www.mozilla.org/MPL/2.0/).
 

@@ -319,7 +319,7 @@ internal fun WelcomeBackdrop(modifier: Modifier, flowing: Boolean) {
 // region Welcome
 
 /**
- * The welcome: the two rings of the Z-Sync mark draw themselves, both at
+ * The welcome: the two rings of the app's mark draw themselves, both at
  * once, one each way round. Then the title, the progress and the button
  * come in. A tap on the mark draws it again.
  */

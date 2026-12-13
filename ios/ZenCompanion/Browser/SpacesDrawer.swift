@@ -193,6 +193,8 @@ final class SpacesDrawer {
 
     func open() { settle(open: true) }
     func close() { settle(open: false) }
+    /// Put away at once, with no page asked for: what is under it shows.
+    func closeQuietly() { settle(open: false, animated: false) }
 
     /// A page opened from the spaces: the browser shows it, and the drawer
     /// closes over the change. The cold start closes without the glide and

@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.ui.components.appShortName
 import de.kjell.zencompanion.data.EssentialsColumns
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.util.Haptics
@@ -258,5 +259,15 @@ private fun SignInPrompt(
                 color = zen.ink.copy(alpha = 0.55f),
             )
         }
+
+        // The first screen names Zen, so it says up front that the app is
+        // not Zen's own.
+        Text(
+            text = stringResource(R.string.affiliation_disclaimer, appShortName()),
+            style = MaterialTheme.typography.labelSmall,
+            color = zen.ink.copy(alpha = 0.4f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 2.dp),
+        )
     }
 }

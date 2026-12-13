@@ -88,6 +88,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import de.kjell.zencompanion.ui.sheets.title
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
@@ -517,7 +518,7 @@ private fun SiteSettingsPage(
                 value = stringResource(
                     when {
                         !cookieBannersEnabled -> R.string.blocking_off_in_settings
-                        cookieBannersOn -> R.string.browser_cookie_mode_decline
+                        cookieBannersOn -> settings.cookieBannerMode.title
                         else -> R.string.browser_cookie_mode_off
                     },
                 ),
@@ -525,7 +526,7 @@ private fun SiteSettingsPage(
                 options = listOf(true, false),
                 optionTitle = {
                     stringResource(
-                        if (it) R.string.browser_cookie_mode_decline else R.string.browser_cookie_mode_off,
+                        if (it) settings.cookieBannerMode.title else R.string.browser_cookie_mode_off,
                     )
                 },
                 selected = cookieBannersOn,

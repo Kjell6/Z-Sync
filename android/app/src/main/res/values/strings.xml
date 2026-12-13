@@ -6,7 +6,7 @@
     <string name="signed_out_title">Your Zen spaces appear here</string>
     <string name="signed_out_sign_in">Sign in with Mozilla</string>
     <string name="home_sign_out">Sign out</string>
-    <string name="home_disclaimer">Not affiliated with Mozilla or Zen Browser.</string>
+    <string name="affiliation_disclaimer">%1$s is not affiliated with Mozilla or Zen.</string>
 
     <string name="demo_banner">Sample data — not connected to a Mozilla account</string>
     <string name="demo_account_name">Sample data</string>
@@ -224,7 +224,7 @@
     <string name="settings_made_by">Made by Kjell Behrens</string>
     <string name="licenses_intro">Open-source components this app is built with.</string>
     <string name="licenses_zen_icons">Zen Browser icons</string>
-    <string name="licenses_zen_icons_detail">MPL 2.0 · Toolbar and interface icons.</string>
+    <string name="licenses_zen_icons_detail">MPL 2.0 · Toolbar and interface icons from the Zen Browser project.</string>
     <string name="licenses_filter_lists">EasyList and EasyPrivacy</string>
     <string name="licenses_filter_lists_detail">CC BY-SA 3.0 · Ad and tracker filter lists.</string>
     <string name="licenses_autoconsent">DuckDuckGo autoconsent</string>
@@ -362,8 +362,6 @@
     <string name="settings_bookmarks_custom_detail">Kept on this phone</string>
     <string name="settings_bookmarks_zen">Zen Bookmarks</string>
     <string name="settings_bookmarks_zen_detail">Synced with Zen through Firefox Sync</string>
-    <string name="settings_bookmarks_zen_signed_out">Sign in to Zen Sync to use Zen bookmarks.</string>
-    <string name="settings_bookmarks_footer">Each bookmark source you turn on gets its own page before your first space.</string>
 
     <!-- Bookmark sources and destinations. The local source is named after the
          app itself (R.string.app_name), never spelled out here. -->
@@ -372,24 +370,6 @@
     <string name="bookmarks_zen_short">Zen</string>
     <string name="bookmarks_destination_in_folder">%1$s · %2$s</string>
 
-    <string name="onboarding_skip">Skip</string>
-    <string name="onboarding_continue">Continue</string>
-    <string name="onboarding_start">Get started</string>
-    <string name="onboarding_spaces_title">Your tabs &amp; spaces,\nnow on your phone</string>
-    <string name="onboarding_share_title">Save links from any app\ninto a space</string>
-    <string name="onboarding_browser_title">With a browser\nbuilt right in</string>
-    <string name="onboarding_page">Page %1$d of %2$d</string>
-    <string name="whats_new_headline">Meet the new Quick Browser</string>
-    <string name="whats_new_subtitle">Rebuilt from the ground up, with real tabs that stay open.</string>
-    <string name="whats_new_done">Done</string>
-    <string name="whats_new_hero_description">Three phones showing the new browser: the open pages as cards, a page with the new bottom bar, and search suggestions</string>
-    <string name="whats_new_features_heading">WITH EVERYTHING A BROWSER NEEDS</string>
-    <string name="whats_new_item_history">History</string>
-    <string name="whats_new_item_ad_blocking">Ad blocking</string>
-    <string name="whats_new_item_suggestions">Search suggestions</string>
-    <string name="whats_new_item_downloads">Downloads</string>
-    <string name="whats_new_item_bottom_bar">New bottom bar</string>
-    <string name="whats_new_item_more">and more</string>
 
     <!-- Content blocking -->
     <string name="browser_site_settings">Site Settings</string>
@@ -397,6 +377,7 @@
     <string name="site_settings_blocked">%1$d blocked on this page</string>
     <string name="browser_cookie_banners">Cookie banners</string>
     <string name="browser_cookie_mode_decline">Decline</string>
+    <string name="browser_cookie_mode_accept">Accept</string>
     <string name="browser_cookie_mode_off">Off</string>
     <string name="site_settings_this_site">This Site</string>
     <string name="site_settings_permissions">Permissions</string>
@@ -405,16 +386,14 @@
     <string name="site_settings_certificate_forget">Forget</string>
     <string name="blocking_ads">Block ads</string>
     <string name="blocking_trackers">Block trackers</string>
-    <string name="blocking_cookie_banners">Block cookie banners</string>
-    <string name="blocking_cookie_banners_detail">Answers \"Reject all\" for you</string>
+    <string name="blocking_cookie_banners">Cookie banners</string>
+    <string name="blocking_cookie_mode_decline_detail">Answers “Reject all” for you</string>
+    <string name="blocking_cookie_mode_accept_detail">Answers “Accept all” for you</string>
+    <string name="blocking_cookie_mode_off_detail">Leaves banners alone</string>
     <string name="blocking_cosmetic">Hide ad spaces</string>
     <string name="blocking_cosmetic_detail">Hides the empty boxes left where ads were blocked.</string>
     <string name="blocking_off_in_settings">Off in Settings</string>
     <string name="site_settings_footer">Only for %s. To change blocking everywhere, open Settings.</string>
-    <string name="blocking_setup_title">Block ads and trackers?</string>
-    <string name="blocking_setup_body">Pages you open in Z-Sync load without ads and trackers, and cookie banners are refused for you.</string>
-    <string name="blocking_setup_continue">Continue</string>
-    <string name="blocking_setup_note">You can change this in Settings, or for a single site from the browser menu.</string>
 
     <!-- Page requests -->
     <string name="browser_dialog_this_page">This page</string>
@@ -508,9 +487,6 @@
     <string name="essentials_source_zen">Synced from Zen</string>
     <string name="essentials_container">Container</string>
     <string name="essentials_container_default">Default</string>
-    <string name="essentials_source_footer_custom">These are the essentials you pick yourself. They stay on this phone. Tap + above, or open a page\'s menu, tap Save and choose Add to Essentials. Long-press a tile to rename, move or remove it.</string>
-    <string name="essentials_source_footer_zen">Shows the essentials from your Zen sidebar. Pick %1$s to choose your own instead.</string>
-    <string name="essentials_source_footer_signed_out">These are the essentials you pick yourself. They stay on this phone. Tap + above, or open a page\'s menu, tap Save and choose Add to Essentials. Sign in to Zen Sync to show your Zen essentials instead.</string>
     <string name="essentials_zen_empty">No essentials in Zen yet.</string>
     <string name="essentials_add">Add Essential</string>
     <string name="essentials_add_title">Add Essential</string>
@@ -526,4 +502,60 @@
     <string name="essentials_move_right">Move Right</string>
     <string name="essentials_remove">Remove from Essentials</string>
     <string name="essentials_add_page">Add to Essentials</string>
+    <!-- Onboarding -->
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_welcome_title">Welcome to Tara Browser</string>
+    <string name="onboarding_welcome_start">Let’s go</string>
+    <string name="onboarding_update_title">Z‑Sync is now\n%1$s</string>
+    <string name="onboarding_update_changelog">See everything that’s new</string>
+    <string name="onboarding_update_start">Let’s get started</string>
+    <string name="onboarding_search_title">Pick your search engine</string>
+    <string name="onboarding_search_subtitle">You can change it any time in Settings, and add your own search engine there too.</string>
+    <string name="onboarding_search_detail_duckduckgo">Private and never tracks you</string>
+    <string name="onboarding_search_detail_google">The biggest index on the web</string>
+    <string name="onboarding_search_detail_ecosia">Plants trees with its profits</string>
+    <string name="onboarding_search_detail_brave">Its own independent index</string>
+    <string name="onboarding_search_detail_bing">Microsoft’s search engine</string>
+    <string name="onboarding_search_detail_own">Your own search engine</string>
+    <string name="onboarding_privacy_title">Fewer ads, no trackers</string>
+    <string name="onboarding_privacy_subtitle">And no more cookie pop-ups. Change it any time, for every site or just one.</string>
+    <string name="onboarding_privacy_block">Block ads and trackers</string>
+    <string name="onboarding_privacy_cookie_banners">Cookie banners</string>
+    <string name="onboarding_archive_title">Tabs tidy up on their own</string>
+    <string name="onboarding_archive_subtitle">Tabs you haven’t looked at in a while move to the Archive. The Archive keeps the latest 100 for up to 30 days.</string>
+    <string name="onboarding_archive_open_tabs">Open tabs</string>
+    <string name="onboarding_archive_archive">Archive</string>
+    <string name="onboarding_archive_empty">Nothing here yet</string>
+    <string name="onboarding_archive_twelve_hours">12 hours</string>
+    <string name="onboarding_archive_twenty_four_hours">24 hours</string>
+    <string name="onboarding_archive_three_days">3 days</string>
+    <string name="onboarding_archive_week">1 week</string>
+    <string name="onboarding_archive_month">1 month</string>
+    <string name="onboarding_archive_never">Never</string>
+    <string name="onboarding_zen_title">Do you use Zen on your computer?</string>
+    <string name="onboarding_zen_subtitle">Tara Browser can bring over your spaces, tabs and bookmarks from Zen.</string>
+    <string name="onboarding_zen_disclaimer">Not affiliated with Mozilla or Zen Browser.</string>
+    <string name="onboarding_zen_yes">Yes, I use Zen</string>
+    <string name="onboarding_zen_no">I don’t use Zen</string>
+    <string name="onboarding_zen_sign_in">Sign in with Mozilla</string>
+    <string name="onboarding_zen_later">Later</string>
+    <string name="onboarding_zen_sign_in_help">Need help signing in?</string>
+    <string name="onboarding_sync_title">Everything in sync with Zen</string>
+    <string name="onboarding_sync_subtitle">Your spaces, pinned tabs, essentials and bookmarks. Tabs you pin here show up in Zen too.</string>
+    <string name="onboarding_start_title">Where should Tara Browser start?</string>
+    <string name="onboarding_start_subtitle">Choose what you see first when the app starts up.</string>
+    <string name="onboarding_start_zen_spaces">Zen Spaces</string>
+    <string name="onboarding_more_title">More to discover</string>
+    <string name="onboarding_more_finish">Start browsing</string>
+    <string name="onboarding_more_peek">Link previews</string>
+    <string name="onboarding_more_peek_hint">Long-press a link</string>
+    <string name="onboarding_more_bookmarks">Bookmarks</string>
+    <string name="onboarding_more_bookmarks_hint">In the side drawer</string>
+    <string name="onboarding_more_essentials">Essentials</string>
+    <string name="onboarding_more_essentials_hint">Top sites, one tap away</string>
+    <string name="onboarding_more_gestures">Familiar gestures</string>
+    <string name="onboarding_more_gestures_hint">Swipe the bar</string>
+    <string name="onboarding_progress">Step %1$d of %2$d</string>
 </resources>

@@ -96,14 +96,18 @@ final class BrowserModel {
     /// True once this process has read the launch destination. Only a cold
     /// start applies it; returning from the background changes nothing.
     private var launchConsidered = false
+    /// The onboarding ran at this launch: the review waits for a later one.
+    private let onboardingShownThisLaunch: Bool
 
     init(
         account: AccountSnapshot?,
         repository: SpacesRepository = AppServices.spaces,
         preferences: PreferencesStoring = AppServices.preferences,
         favicons: FaviconPrefetching = AppServices.favicons,
-        haptics: HapticsPlaying = AppServices.haptics
+        haptics: HapticsPlaying = AppServices.haptics,
+        onboardingShownThisLaunch: Bool? = nil
     ) {
+        self.onboardingShownThisLaunch = onboardingShownThisLaunch ?? OnboardingStore.shownThisLaunch
         self.isDemo = account?.isDemo ?? false
         self.isSignedIn = account != nil
         self.repository = repository
@@ -556,14 +560,14 @@ final class BrowserModel {
     /// signed in and the spaces are not in yet (scenePhase can fire before the
     /// cache loads). Signed out there are no spaces, so that choice falls back
     /// to the overview.
-    func considerLaunchDestination() {
+    func considerLaunchDestination(waitsForSpaces: Bool = true) {
         guard !launchConsidered else { return }
         let destination = LaunchDestination.stored(in: preferences)
         guard destination != .tabs else {
             launchConsidered = true
             return
         }
-        if isSignedIn, snapshot.spaces.isEmpty, destination != .lastTab { return }
+        if waitsForSpaces, isSignedIn, snapshot.spaces.isEmpty, destination != .lastTab { return }
         launchConsidered = true
         switch destination {
         case .search:
@@ -581,6 +585,22 @@ final class BrowserModel {
         launchPending = nil
     }
 
+    /// The first onboarding is done: the launch it held back follows what was
+    /// just chosen there, not what was saved when the app started.
+    func reconsiderLaunchDestination() {
+        launchPending = nil
+        launchConsidered = false
+        // Chosen just now: a new search does not wait for the spaces, which
+        // an account may never have.
+        considerLaunchDestination(waitsForSpaces: false)
+    }
+
+    /// This launch opened something else, such as a link.
+    func skipLaunchDestination() {
+        launchPending = nil
+        launchConsidered = true
+    }
+
     // MARK: - In-app review
 
     /// Native StoreKit stars dialog. Apple decides whether it actually
@@ -593,10 +613,13 @@ final class BrowserModel {
         static let nextOpenDelay: Duration = .seconds(1.5)
     }
 
-    /// Start the wait the first time tabs are on screen. If the app was
+    /// Start the wait the first time tabs are on screen, at the earliest on
+    /// the launch after the onboarding. If the app was
     /// closed before that, the next launch asks after a short settle.
     func considerReviewPrompt() {
         guard !isDemo else { return }
+        // Not on the launch that showed the onboarding: a later launch arms it.
+        guard !onboardingShownThisLaunch else { return }
         guard !preferences.bool(PreferenceKeys.didRequestReview, scope: .standard) else { return }
         guard snapshot.hasSyncedTabs else { return }
         let alreadyArmed = preferences.bool(PreferenceKeys.didArmReviewPrompt, scope: .standard)

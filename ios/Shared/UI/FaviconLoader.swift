@@ -161,6 +161,13 @@ final class FaviconLoader: @unchecked Sendable {
         if let dir = Self.storeDir { try? FileManager.default.removeItem(at: dir) }
     }
 
+    /// Puts a bundled icon in the memory cache for a page, so a view that
+    /// must not wait for the network (the onboarding) paints it at once.
+    func seed(_ image: UIImage, pageURL: String) {
+        guard let key = FaviconResolver.cacheKey(pageURL: pageURL, directURL: nil, dataURL: nil) else { return }
+        cache.setObject(image, forKey: key as NSString)
+    }
+
     func cached(pageURL: String, directURL: String?, dataURL: String? = nil) -> UIImage? {
         guard let key = FaviconResolver.cacheKey(pageURL: pageURL, directURL: directURL, dataURL: dataURL) else { return nil }
         return cache.object(forKey: key as NSString)

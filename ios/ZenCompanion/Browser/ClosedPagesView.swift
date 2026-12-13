@@ -38,18 +38,22 @@ struct ClosedPageRow: View {
     }
 }
 
-/// The archive's first screen: every page this phone closed, newest first and
-/// grouped under the day it closed.
+/// The archive's first screen: when unused tabs are archived, then every page
+/// this phone closed, newest first and grouped under the day it closed.
 ///
-/// It is the archive sheet's root, so it builds no navigation stack of its
-/// own and leaves the title to the sheet; the history is pushed on top of it.
-/// The rows are the platform's own inset-grouped list rows, so the swipe to
-/// delete and the row spacing are the system's, not this screen's.
+/// The lifetime row on top is the same choice as Settings → Tabs, so the page
+/// says what it holds and where that comes from. It is the archive sheet's
+/// root, so it builds no navigation stack of its own and leaves the title to
+/// the sheet; the history is pushed on top of it. The rows are the platform's
+/// own inset-grouped list rows, so the swipe to delete and the row spacing are
+/// the system's, not this screen's.
 struct ClosedPagesView: View {
     /// Opens a page as a new one, out of the list.
     var onOpen: (ClosedPage) -> Void
+    var preferences: PreferencesStoring = AppServices.preferences
 
     @Environment(\.colorScheme) private var scheme
+    @State private var lifetime: KeptPageLifetime?
 
     private var store: ClosedPagesStore { .shared }
 
@@ -63,17 +67,24 @@ struct ClosedPagesView: View {
         return grouped.keys.sorted(by: >).map { ($0, grouped[$0] ?? []) }
     }
 
-    var body: some View {
-        content
-            .background(Palette.groupedBackground(scheme).ignoresSafeArea())
+    /// The stored lifetime, read when the sheet opens; a choice made here is
+    /// written straight back, where the browser and Settings read it.
+    private var lifetimeBinding: Binding<KeptPageLifetime> {
+        Binding(
+            get: { lifetime ?? KeptPageLifetime.stored(in: preferences) },
+            set: { newValue in
+                lifetime = newValue
+                preferences.setString(newValue.rawValue, PreferenceKeys.keptPageLifetime, scope: .standard)
+            }
+        )
     }
 
-    @ViewBuilder
-    private var content: some View {
-        if store.entries.isEmpty {
-            emptyState
-        } else {
-            List {
+    var body: some View {
+        List {
+            lifetimeSection
+            if store.entries.isEmpty {
+                emptyState
+            } else {
                 ForEach(days, id: \.day) { group in
                     Section {
                         ForEach(group.pages) { page in
@@ -89,8 +100,29 @@ struct ClosedPagesView: View {
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Palette.groupedBackground(scheme).ignoresSafeArea())
+    }
+
+    /// When unused tabs close by themselves, and a sentence on what lands
+    /// here: Settings' own card and note style, not a list row of its own.
+    private var lifetimeSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                KeptPageLifetimeCard(lifetime: lifetimeBinding, scheme: scheme)
+                Text(verbatim: lifetimeBinding.wrappedValue.archiveFooter)
+                    .zenFont(12, design: .rounded)
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.45))
+                    .fixedSize(horizontal: false, vertical: true)
+                    // In line with the day headers below; the row's own
+                    // rounded mask clips text set closer to its edge.
+                    .padding(.horizontal, 16)
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 
@@ -109,17 +141,24 @@ struct ClosedPagesView: View {
         }
     }
 
+    /// Below the lifetime row, so the choice stays in reach on an empty list.
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "archivebox")
-                .font(.system(size: 30, weight: .medium))
-                .foregroundStyle(Palette.ink(scheme).opacity(0.3))
-            Text(verbatim: "No closed tabs")
-                .zenFont(15, weight: .medium, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.55))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
+        Section {
+            VStack(spacing: 8) {
+                Image(systemName: "archivebox")
+                    .font(.system(size: 30, weight: .medium))
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.3))
+                Text("archive.empty_title")
+                    .zenFont(15, weight: .semibold, design: .rounded)
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.75))
+                Text("archive.empty_text")
+                    .zenFont(13, design: .rounded)
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.5))
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 32)
+            .listRowBackground(Color.clear)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

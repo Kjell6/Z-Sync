@@ -38,7 +38,6 @@ struct SettingsSheet: View {
     @Environment(\.colorScheme) private var scheme
     @State private var model = SettingsModel()
     @State private var isShowingSignOutConfirm: Bool = false
-    @State private var isShowingWhatsNew: Bool = false
 
     private var access: SettingsAccess {
         SettingsAccess(isSignedIn: account != nil)
@@ -81,11 +80,6 @@ struct SettingsSheet: View {
                         dismiss()
                     }
                 }
-            }
-            .sheet(isPresented: $isShowingWhatsNew) {
-                WhatsNewSheet(release: WhatsNewRelease.latest, scheme: scheme)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
             }
         }
     }
@@ -239,6 +233,30 @@ struct SettingsSheet: View {
         .groupedCard(scheme)
     }
 
+    /// The not-affiliated note as a card of its own under the account, so it
+    /// reads as part of the page rather than as fine print.
+    private var disclaimerCard: some View {
+        HStack(alignment: .firstTextBaseline, spacing: ListRowMetrics.iconSpacing) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.ink(scheme).opacity(0.6))
+                .frame(width: ListRowMetrics.iconWidth, alignment: .center)
+
+            // One line on purpose: a touch smaller and heavier than body text,
+            // and it shrinks a little rather than wrap.
+            Text("affiliation.disclaimer \(AppBrand.shortName)")
+                .zenFont(14, weight: .medium, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.75))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, ListRowMetrics.horizontalInset)
+        .padding(.vertical, 16)
+        .groupedCard(scheme)
+        .accessibilityElement(children: .combine)
+    }
+
     /// Signed out the page shows the existing sign-in entry where the account
     /// card sits; the synced rows stay away, so the account is the only thing
     /// to act on.
@@ -246,12 +264,7 @@ struct SettingsSheet: View {
         SettingsSubpage(title: "settings.zen_sync", scheme: scheme) {
             VStack(alignment: .leading, spacing: 8) {
                 accountCard
-
-                Text("home.disclaimer")
-                    .zenFont(12, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.5))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
+                disclaimerCard
             }
 
             if access.showsSaveKind, normalTabsCapability != .absent {
@@ -601,14 +614,12 @@ struct SettingsSheet: View {
     private var aboutSection: some View {
         SettingsSection(title: "settings.about", scheme: scheme) {
             VStack(spacing: 0) {
-                Button {
-                    isShowingWhatsNew = true
-                } label: {
+                // The release notes of every version, on GitHub.
+                Link(destination: Legal.changelogURL) {
                     SettingsRow(title: "settings.whats_new", systemImage: "sparkles", scheme: scheme) {
-                        SettingsChevron(scheme: scheme)
+                        SettingsExternalMark(scheme: scheme)
                     }
                 }
-                .buttonStyle(PressedButtonStyle())
 
                 SettingsHairline(scheme: scheme)
 
@@ -812,7 +823,10 @@ private struct EssentialsSettingsPage: View {
                 SettingsSection(title: "essentials.source", scheme: scheme) {
                     VStack(alignment: .leading, spacing: 8) {
                         sourceCard
-                        footnote(sourceFooter)
+                        // Only while the essentials come from Zen.
+                        if isSignedIn && source == .zen {
+                            footnote("affiliation.disclaimer \(AppBrand.shortName)")
+                        }
                     }
                 }
             }
@@ -964,11 +978,6 @@ private struct EssentialsSettingsPage: View {
         }
     }
 
-    private var sourceFooter: LocalizedStringKey {
-        if !isSignedIn { return "essentials.source.footer_signed_out" }
-        return source == .custom ? "essentials.source.footer_custom" : "essentials.source.footer_zen \(AppBrand.name)"
-    }
-
     private func footnote(_ text: LocalizedStringKey) -> some View {
         Text(text)
             .zenFont(12, design: .rounded)
@@ -998,26 +1007,40 @@ private struct TabsSettingsPage: View {
             }
 
             SettingsSection(title: "settings.archive", scheme: scheme) {
-                SettingsRow(title: "settings.archive_after", systemImage: "clock", scheme: scheme) {
-                    Menu {
-                        ForEach(KeptPageLifetime.allCases) { lifetime in
-                            Button {
-                                model.keptPageLifetime = lifetime
-                            } label: {
-                                if model.keptPageLifetime == lifetime {
-                                    Label(lifetime.title, systemImage: "checkmark")
-                                } else {
-                                    Text(lifetime.title)
-                                }
-                            }
-                        }
-                    } label: {
-                        SettingsMenuValue(text: model.keptPageLifetime.title, scheme: scheme)
-                    }
-                }
-                .groupedCard(scheme)
+                KeptPageLifetimeCard(lifetime: $model.keptPageLifetime, scheme: scheme)
             }
         }
+    }
+}
+
+/// "Archive inactive tabs" with its menu, in its card: Settings → Tabs and the
+/// top of the archive show this one view, so both look and read the same.
+struct KeptPageLifetimeCard: View {
+    @Binding var lifetime: KeptPageLifetime
+    let scheme: ColorScheme
+
+    var body: some View {
+        // The whole row opens the menu, as on Android, not only its value.
+        Menu {
+            ForEach(KeptPageLifetime.allCases) { option in
+                Button {
+                    lifetime = option
+                } label: {
+                    if lifetime == option {
+                        Label(option.title, systemImage: "checkmark")
+                    } else {
+                        Text(option.title)
+                    }
+                }
+            }
+        } label: {
+            SettingsRow(title: "settings.archive_after", systemImage: "clock", scheme: scheme) {
+                SettingsMenuValue(text: lifetime.shortTitle, scheme: scheme)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .groupedCard(scheme)
     }
 }
 
@@ -1468,10 +1491,10 @@ private struct BookmarksSettingsPage: View {
                 }
                 .groupedCard(scheme)
 
-                if !isSignedIn {
-                    note("bookmarks.zen_signed_out")
+                // Only while Zen's bookmarks are actually in use.
+                if isSignedIn && model.bookmarksZenEnabled {
+                    note("affiliation.disclaimer \(AppBrand.shortName)")
                 }
-                note("bookmarks.sources_footer")
             }
         }
     }

@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.webkit.WebViewFeature
 import com.google.mlkit.nl.translate.TranslateLanguage
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.ui.components.appShortName
 import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
@@ -572,9 +573,12 @@ private fun SettingsPageZoomRow(
     }
 }
 
-/** How long an unused page stays open, chosen from the lifetime options. */
+/**
+ * How long an unused page stays open, chosen from the lifetime options. Also
+ * the archive's top row, so both places change the one stored value.
+ */
 @Composable
-private fun SettingsKeptLifetimeRow(
+internal fun SettingsKeptLifetimeRow(
     lifetime: KeptPageLifetime,
     onSetKeptPageLifetime: (KeptPageLifetime) -> Unit,
 ) {
@@ -582,7 +586,7 @@ private fun SettingsKeptLifetimeRow(
     Box(modifier = Modifier.fillMaxWidth()) {
         SettingsMenuRow(
             title = stringResource(R.string.settings_archive_inactive),
-            value = lifetime.label(),
+            value = lifetime.shortLabel(),
             icon = Icons.Outlined.Schedule,
             onClick = { lifetimeExpanded = true },
         )
@@ -741,17 +745,21 @@ internal fun SettingsBookmarksBody(
                 headline = stringResource(R.string.settings_bookmarks_zen),
                 supportingText = stringResource(R.string.settings_bookmarks_zen_detail),
                 leadingContent = {
-                    BookmarkSourceIcon(source = BookmarksSource.ZEN, size = 22.dp)
+                    // A 24dp slot like the Material icon above, so both
+                    // headlines start at the same x.
+                    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        BookmarkSourceIcon(source = BookmarksSource.ZEN, size = 22.dp)
+                    }
                 },
                 checked = preferences.bookmarksZenEnabled && signedIn,
                 enabled = signedIn,
                 onCheckedChange = { onSetEnabled(BookmarksSource.ZEN, it) },
             )
         }
-        if (!signedIn) {
-            SettingsFootnote(stringResource(R.string.settings_bookmarks_zen_signed_out))
+        // Only while Zen's bookmarks are actually in use.
+        if (signedIn && preferences.bookmarksZenEnabled) {
+            SettingsFootnote(stringResource(R.string.affiliation_disclaimer, appShortName()))
         }
-        SettingsFootnote(stringResource(R.string.settings_bookmarks_footer))
     }
 }
 
@@ -926,7 +934,7 @@ private fun SettingsActionRow(
     )
 }
 
-/** "Automatic", or the bare number of essentials per row. */
+/** The lifetime as the menu offers it: "After 24 hours", "Never". */
 @Composable
 private fun KeptPageLifetime.label(): String = stringResource(
     when (this) {
@@ -936,6 +944,19 @@ private fun KeptPageLifetime.label(): String = stringResource(
         KeptPageLifetime.NEVER -> R.string.settings_kept_lifetime_never
         KeptPageLifetime.WEEK -> R.string.settings_kept_lifetime_week
         KeptPageLifetime.MONTH -> R.string.settings_kept_lifetime_month
+    },
+)
+
+/** The row's value: the choice without "After", so the row keeps one line. */
+@Composable
+private fun KeptPageLifetime.shortLabel(): String = stringResource(
+    when (this) {
+        KeptPageLifetime.TWELVE_HOURS -> R.string.settings_kept_lifetime_short_twelve_hours
+        KeptPageLifetime.DAY -> R.string.settings_kept_lifetime_short_twenty_four_hours
+        KeptPageLifetime.THREE_DAYS -> R.string.settings_kept_lifetime_short_three_days
+        KeptPageLifetime.NEVER -> R.string.settings_kept_lifetime_never
+        KeptPageLifetime.WEEK -> R.string.settings_kept_lifetime_short_week
+        KeptPageLifetime.MONTH -> R.string.settings_kept_lifetime_short_month
     },
 )
 

@@ -19,14 +19,16 @@ final class BrowserModelTests: XCTestCase {
     private func makeModel(
         _ repository: FakeSpacesRepository,
         preferences: FakePreferences = FakePreferences(),
-        haptics: HapticsPlaying = AppServices.haptics
+        haptics: HapticsPlaying = AppServices.haptics,
+        onboardingShownThisLaunch: Bool = false
     ) -> BrowserModel {
         BrowserModel(
             account: account(),
             repository: repository,
             preferences: preferences,
             favicons: FakeFaviconPrefetcher(),
-            haptics: haptics
+            haptics: haptics,
+            onboardingShownThisLaunch: onboardingShownThisLaunch
         )
     }
 
@@ -433,6 +435,23 @@ final class BrowserModelTests: XCTestCase {
         XCTAssertFalse(model.reviewPromptPending)
         XCTAssertFalse(prefs.bool(PreferenceKeys.didRequestReview, scope: .standard))
     }
+
+    func testConsiderReviewPromptWaitsForTheLaunchAfterTheOnboarding() {
+        let prefs = FakePreferences()
+        let model = makeModel(FakeSpacesRepository(), preferences: prefs, onboardingShownThisLaunch: true)
+        model.snapshot = snapshotWithPinnedTab()
+
+        model.considerReviewPrompt()
+        XCTAssertFalse(prefs.bool(PreferenceKeys.didArmReviewPrompt, scope: .standard))
+        XCTAssertFalse(model.reviewPromptPending)
+
+        // The next launch arms it as usual.
+        let nextLaunch = makeModel(FakeSpacesRepository(), preferences: prefs)
+        nextLaunch.snapshot = snapshotWithPinnedTab()
+        nextLaunch.considerReviewPrompt()
+        XCTAssertTrue(prefs.bool(PreferenceKeys.didArmReviewPrompt, scope: .standard))
+    }
+
     // MARK: - Toolbar placement
 
     // MARK: - Launch destination
@@ -531,6 +550,32 @@ final class BrowserModelTests: XCTestCase {
         await model.initialLoad()
 
         XCTAssertEqual(model.launchPending, .search, "a search needs no account")
+    }
+
+    func testTheFirstOnboardingsChoiceOpensEvenWhenTheStartHadNone() async {
+        let repo = FakeSpacesRepository()
+        repo.cached = snapshot(["a"])
+        repo.refreshResult = .success(snapshot(["a"]))
+        let prefs = FakePreferences()
+        let model = makeModel(repo, preferences: prefs)
+        await model.initialLoad()
+        XCTAssertNil(model.launchPending)
+
+        prefs.setString(LaunchDestination.search.rawValue, PreferenceKeys.launchDestination, scope: .standard)
+        model.reconsiderLaunchDestination()
+
+        XCTAssertEqual(model.launchPending, .search)
+    }
+
+    func testALaunchThatOpenedALinkOpensNothingElse() async {
+        let repo = FakeSpacesRepository()
+        repo.refreshResult = .success(snapshot(["a"]))
+        let model = makeModel(repo, preferences: launchPreferences(.search))
+
+        model.skipLaunchDestination()
+        await model.initialLoad()
+
+        XCTAssertNil(model.launchPending)
     }
 
     func testTheLaunchChoiceIsSpentForTheProcess() async {

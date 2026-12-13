@@ -59,39 +59,80 @@ enum Nebelwald {
     }
 }
 
-/// The Nebelwald backdrop: the base, the fog over it, the sand grain on top.
+/// The Nebelwald backdrop: the base, soft green, sage and sand fog drifting
+/// slowly over it, the sand grain on top. The same backdrop as the onboarding's
+/// later pages, a touch quieter.
 ///
 /// Lay it out as a background, `NebelwaldBackground().ignoresSafeArea()` on a
 /// screen that runs under the status bar. It draws no controls and takes no
 /// touches: the screen's own content stays the only thing readable by touch or
 /// VoiceOver.
+///
+/// The drift is read off the clock, not started per view: every copy on screen
+/// shows the same moment, so a backdrop handing over to another one in a
+/// transition never jumps. Pass `drifts: false` while the backdrop is hidden,
+/// so it stops redrawing.
 struct NebelwaldBackground: View {
+    var drifts = true
+
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let sage = Color(.sRGB, red: 0xA9 / 255, green: 0xC9 / 255, blue: 0xB8 / 255, opacity: 1)
+    private static let sand = Color(.sRGB, red: 0xE8 / 255, green: 0xD5 / 255, blue: 0xBF / 255, opacity: 1)
+
+    /// One drift there and back, in seconds.
+    private static let period: TimeInterval = 18
+
+    /// Where the drift stands at `date`, 0 to 1 and back, eased at both ends.
+    static func drift(at date: Date) -> CGFloat {
+        let half = period / 2
+        let t = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / half
+        let tri = t <= 1 ? t : 2 - t
+        return CGFloat(tri * tri * (3 - 2 * tri))
+    }
 
     var body: some View {
-        GeometryReader { proxy in
-            let size = proxy.size
+        let still = reduceMotion || !drifts
+        GeometryReader { geo in
+            let size = geo.size
             ZStack {
                 Nebelwald.base(scheme)
                 if size.width > 0, size.height > 0 {
-                    NebelwaldFog(size: size)
-                        // A defocused photo, not flat blobs: the fog layer is
-                        // blurred on its own, and the base underneath stays
-                        // crisp.
-                        .blur(radius: Self.blurRadius)
-                        .opacity(scheme == .dark ? 0.08 : 0.18)
+                    TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
+                        fog(size: size, drift: reduceMotion ? 0 : Self.drift(at: context.date))
+                    }
                     grain
                 }
             }
+            .frame(width: size.width, height: size.height)
             .clipped()
         }
         .allowsHitTesting(false)
     }
 
-    /// A strong, even defocus. The fog is padded before it is blurred, so the
-    /// visible edge never fades into the base.
-    private static let blurRadius: CGFloat = 40
+    private func fog(size: CGSize, drift d: CGFloat) -> some View {
+        let w = size.width
+        func lerp(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * d }
+        return ZStack {
+            blob(Nebelwald.fog, size: w * 1.15, x: lerp(0.12, -0.05), y: lerp(0.0, 0.08), in: size)
+            blob(Self.sage, size: w * 1.0, x: lerp(0.85, 1.0), y: lerp(0.42, 0.30), in: size)
+            blob(Self.sand, size: w * 0.9, x: lerp(0.3, 0.15), y: lerp(0.62, 0.70), in: size)
+            blob(Nebelwald.fog, size: w * 1.1, x: lerp(0.75, 0.95), y: lerp(0.92, 1.02), in: size)
+            blob(.white, size: w * 0.8, x: 0.5, y: lerp(0.5, 0.42), in: size)
+        }
+        .frame(width: size.width, height: size.height)
+        .blur(radius: 60)
+        .opacity(scheme == .dark ? 0.19 : 0.48)
+    }
+
+    private func blob(_ color: Color, size: CGFloat, x: CGFloat, y: CGFloat, in canvas: CGSize) -> some View {
+        Circle()
+            .fill(color)
+            .frame(width: size, height: size)
+            .position(x: canvas.width * x, y: canvas.height * y)
+    }
 
     @ViewBuilder
     private var grain: some View {
@@ -99,70 +140,9 @@ struct NebelwaldBackground: View {
             // One noise pixel per device pixel: sharp and fine, never 3 × 3 blocks.
             Image(decorative: tile, scale: displayScale)
                 .resizable(resizingMode: .tile)
-                .opacity(scheme == .dark ? 0.03 : 0.05)
+                .opacity(scheme == .dark ? 0.03 : 0.06)
                 .blendMode(scheme == .dark ? .screen : .multiply)
         }
-    }
-}
-
-/// The fog alone, at the colour and shape the design fixes: green fill, a
-/// wide white core a little above the middle, and green only at the edges.
-///
-/// It is drawn `bleed` points past the visible rect on every side so the blur
-/// has fog to sample instead of the base. The gradients themselves are
-/// measured from the visible rect, so the padding changes nothing on screen.
-private struct NebelwaldFog: View {
-    let size: CGSize
-
-    private let bleed: CGFloat = 120
-
-    private var canvas: CGSize {
-        CGSize(width: size.width + bleed * 2, height: size.height + bleed * 2)
-    }
-
-    private var visible: CGRect {
-        CGRect(x: bleed, y: bleed, width: size.width, height: size.height)
-    }
-
-    var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(Nebelwald.fog)
-            Rectangle()
-                .fill(
-                    RadialGradient(
-                        stops: [
-                            .init(color: .white, location: 0),
-                            .init(color: .white, location: 0.5),
-                            .init(color: Color(red: 0xEE / 255, green: 0xF5 / 255, blue: 0xEF / 255), location: 0.75),
-                            .init(color: Nebelwald.light, location: 0.9),
-                            .init(color: Nebelwald.fog, location: 1)
-                        ],
-                        center: unit(x: visible.midX, y: visible.minY + visible.height * 0.42),
-                        startRadius: 0,
-                        endRadius: 0.95 * max(size.width, size.height)
-                    )
-                )
-            // "Hauch an den Rändern": white middle, green only as a frame,
-            // with a little more of it at the top. No corner deepening.
-            Rectangle()
-                .fill(
-                    LinearGradient(
-                        stops: [
-                            .init(color: Nebelwald.light.opacity(0.35), location: 0),
-                            .init(color: Nebelwald.light.opacity(0), location: 1)
-                        ],
-                        startPoint: unit(x: visible.midX, y: visible.minY),
-                        endPoint: unit(x: visible.midX, y: visible.minY + visible.height * 0.22)
-                    )
-                )
-        }
-        .frame(width: canvas.width, height: canvas.height)
-    }
-
-
-    private func unit(x: CGFloat, y: CGFloat) -> UnitPoint {
-        UnitPoint(x: x / canvas.width, y: y / canvas.height)
     }
 }
 
@@ -192,3 +172,4 @@ private struct NebelwaldPreview: View {
         .background { NebelwaldBackground().ignoresSafeArea() }
     }
 }
+

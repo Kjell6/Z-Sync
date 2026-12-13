@@ -674,28 +674,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 onPickSuggestion(row.text)
             }
         } label: {
-            HStack(spacing: 10) {
-                Group {
-                    if let visit = row.visit {
-                        Favicon(urlString: visit.url, size: 18)
-                    } else {
-                        Image(systemName: row.symbol ?? "magnifyingglass")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(ink.opacity(0.45))
-                    }
-                }
-                .frame(width: 22, height: 22)
-                suggestionText(row.text)
-                    .zenFont(16, design: .rounded)
-                    .foregroundStyle(ink)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // The arrow's slot.
-                Color.clear.frame(width: 44)
-            }
-            .padding(.leading, 14)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            AddressSuggestionRowLabel(row: row, typed: model.addressText, ink: ink)
         }
         .buttonStyle(SuggestionPressStyle())
         // On top of the row, so its own tap wins.
@@ -713,28 +692,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
             .accessibilityLabel(Text("browser.complete_suggestion"))
         }
         .overlay(alignment: .bottom) {
-            if !last {
-                Rectangle()
-                    .fill(Color.primary.opacity(0.08))
-                    .frame(height: 0.5)
-                    .padding(.leading, 46)
-                    .padding(.trailing, 14)
-            }
+            if !last { AddressSuggestionDivider() }
         }
-    }
-
-    /// What is already typed stays regular; the rest of the suggestion is
-    /// bold, so the new part is what the eye lands on.
-    private func suggestionText(_ text: String) -> Text {
-        let typed = model.addressText.trimmingCharacters(in: .whitespaces)
-        guard !typed.isEmpty,
-              let range = text.range(of: typed, options: [.caseInsensitive, .anchored]),
-              range.upperBound < text.endIndex
-        else {
-            return Text(verbatim: text).fontWeight(.medium)
-        }
-        return Text(verbatim: String(text[..<range.upperBound])).fontWeight(.regular)
-            + Text(verbatim: String(text[range.upperBound...])).fontWeight(.bold)
     }
 
     /// The open pages, or the archive once the overview is up. One piece of

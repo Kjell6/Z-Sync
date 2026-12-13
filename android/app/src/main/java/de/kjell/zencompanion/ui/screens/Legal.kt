@@ -7,6 +7,8 @@ object Legal {
         "https://github.com/Kjell6/Z-Sync/blob/main/docs/privacy.md"
     const val supportURL = "mailto:$supportEmail"
     const val feedbackURL = "https://github.com/Kjell6/Z-Sync/issues"
+    /** Every version's release notes. */
+    const val changelogURL = "https://github.com/Kjell6/Z-Sync/releases"
     const val writeReviewURL =
         "https://play.google.com/store/apps/details?id=de.kjell.zencompanion&showAllReviews=true"
     const val mplLicenseURL = "https://www.mozilla.org/MPL/2.0/"

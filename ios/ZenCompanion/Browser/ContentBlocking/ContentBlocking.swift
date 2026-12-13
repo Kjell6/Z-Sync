@@ -306,8 +306,6 @@ final class ContentBlocker {
     static let shared = ContentBlocker()
 
     private(set) var settings = ContentBlockingSettings()
-    /// False until the setup question was answered.
-    private(set) var asked = true
 
     @ObservationIgnored private var lists: [String: BlockList] = [:]
     /// One compiled rule list per filter list, by list id: a category can have
@@ -336,7 +334,6 @@ final class ContentBlocker {
         guard !started else { return }
         started = true
         settings = loadSettings()
-        asked = preferences.bool(Keys.asked, scope: .standard)
         consentBundle = Bundle.main.url(forResource: "autoconsent", withExtension: "js")
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         Task {
@@ -413,13 +410,6 @@ final class ContentBlocker {
     func update(_ settings: ContentBlockingSettings) {
         self.settings = settings
         saveSettings(settings)
-    }
-
-    /// The answer to the setup question: the three switches, saved at once.
-    func answerSetup(_ settings: ContentBlockingSettings) {
-        update(settings)
-        preferences.setBool(true, Keys.asked, scope: .standard)
-        asked = true
     }
 
     /// True when a resource the page loaded is on an active list. Used for the
@@ -784,7 +774,6 @@ final class ContentBlocker {
     // MARK: - Settings storage
 
     private enum Keys {
-        static let asked = "content_blocking_setup_asked"
         /// The compiled list in use, one identifier per list, so the next
         /// launch can protect the first page without compiling again.
         static func compiled(_ id: String) -> String { "content_blocking_compiled_list_\(id)" }

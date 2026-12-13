@@ -6,6 +6,7 @@ import android.webkit.WebResourceResponse
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.ContentBlockingSettings
+import de.kjell.zencompanion.data.CookieBannerMode
 import de.kjell.zencompanion.data.blockingSiteKey
 import java.io.IOException
 import java.io.InputStream
@@ -106,7 +107,7 @@ class PageBlocker(
     fun consentScript(bundle: String?, settings: ContentBlockingSettings): String? {
         if (bundle == null || !settings.isOn(BlockCategory.COOKIE_BANNERS)) return null
         val skip = settings.cookieBannerSitesOff() + listOfNotNull(originalHost?.let(::blockingSiteKey))
-        return consentScriptSource(bundle, skip)
+        return consentScriptSource(bundle, skip, settings.cookieBannerMode)
     }
 
     /**
@@ -235,8 +236,14 @@ internal val COSMETIC_SCRIPT = """
 /**
  * Wraps the autoconsent bundle so it does nothing on the sites in [skip]. The
  * check uses the top page's host, which frames read from `ancestorOrigins`.
+ * [mode] selects the banner answer: accept switches the bundle's auto action
+ * to opt-in, and teaches its heuristic detector how to take that path.
  */
-internal fun consentScriptSource(bundle: String, skip: Set<String>): String {
+internal fun consentScriptSource(
+    bundle: String,
+    skip: Set<String>,
+    mode: CookieBannerMode = CookieBannerMode.DECLINE,
+): String {
     val sites = skip.sorted().joinToString(",") { "\"" + it.replace("\\", "").replace("\"", "") + "\"" }
     return """
         (function () {
@@ -248,5 +255,23 @@ internal fun consentScriptSource(bundle: String, skip: Set<String>): String {
           } catch (e) {}
           host = host.toLowerCase().replace(/^www\./, '');
           if (skip.indexOf(host) !== -1) return;
-    """.trimIndent() + "\n" + bundle + "\n})();"
+    """.trimIndent() + "\n" + acceptingSource(bundle, mode) + "\n})();"
+}
+
+/**
+ * The bundle with its auto action on opt-in. Known consent managers already
+ * implement opt-in; the heuristic detector only implements opt-out, so its own
+ * method is replaced to click the button it classified as "accept". Should a
+ * later bundle no longer contain those exact strings, it runs unchanged; a test
+ * checks the bundled one. The iOS app does the same.
+ */
+private fun acceptingSource(bundle: String, mode: CookieBannerMode): String {
+    if (mode != CookieBannerMode.ACCEPT) return bundle
+    val rest = """openCmp(){throw new Error("Not Implemented")}async test(){let e=this.getTargetButton()"""
+    return bundle
+        .replace("""autoAction:"optOut",isMainWorld""", """autoAction:"optIn",isMainWorld""")
+        .replace(
+            """optIn(){throw new Error("Not Implemented")}$rest""",
+            """optIn(){let e=this.popups[0],t=e&&e.buttons.find(function(i){return i.regexClassification==="accept"});return t?this.clickElement(t.element):Promise.resolve(!1)}$rest""",
+        )
 }

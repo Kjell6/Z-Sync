@@ -193,7 +193,7 @@ data class PreferencesState(
     val searchEngine: SearchEngine = SearchEngine.DUCKDUCKGO,
     /** User-defined engines shown after the built-ins in the picker. */
     val customSearchEngines: List<SearchEngine> = emptyList(),
-    /** Links opened from the synced spaces drawer leave Z-Sync for the default browser. */
+    /** Links opened from the synced spaces drawer leave Tara Browser for the default browser. */
     val openSpaceLinksExternally: Boolean = false,
     /** How many essentials share one grid row: adaptive (default) or a fixed 1-5. */
     val essentialsColumns: EssentialsColumns = EssentialsColumns.AUTOMATIC,
@@ -439,7 +439,7 @@ class AppViewModel(
     private val _launchPending = MutableStateFlow<LaunchDestination?>(null)
     val launchPending: StateFlow<LaunchDestination?> = _launchPending
 
-    // A web link another app handed to Z-Sync, opened by the spaces screen as
+    // A web link another app handed to Tara Browser, opened by the spaces screen as
     // soon as it is up — signed in or not. Never kept for a later sign-in.
     private val _incomingLink = MutableStateFlow<String?>(null)
     val incomingLink: StateFlow<String?> = _incomingLink

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Z-Sync</string>
+    <string name="app_name">Tara Browser</string>
+    <!-- Home screen and system label (launcher, app settings, permission dialogs). Short on purpose; the UI says app_name. -->
+    <string name="launcher_label">Tara</string>
 
     <string name="home_sign_in">Sign in with Mozilla account</string>
     <string name="signed_out_title">Your Zen spaces appear here</string>
@@ -47,7 +49,7 @@
     <string name="sync_setup_hint_body">Turn on sidebar sync on your desktop to get your pinned tabs and essentials here.</string>
     <string name="sync_setup_open">Show me how</string>
     <string name="sync_setup_title">Get your tabs syncing</string>
-    <string name="sync_setup_intro">Z-Sync shows what your desktop browser syncs through its sidebar — your workspaces, pinned tabs, and essentials. Two things need to be set up first:</string>
+    <string name="sync_setup_intro">Tara Browser shows what your desktop browser syncs through its sidebar — your workspaces, pinned tabs, and essentials. Two things need to be set up first:</string>
     <string name="sync_setup_step1_title">Sign in with the same account</string>
     <string name="sync_setup_step1_body">Open your desktop browser on your computer and sign in with the same Mozilla account you used here.</string>
     <string name="sync_setup_step2_title">Turn on sidebar sync</string>
@@ -83,21 +85,21 @@
 
     <string name="error_offline">You appear to be offline. Check your connection and try again.</string>
     <string name="error_auth">Couldn\'t sign in to your Mozilla account. Try again in a moment.</string>
-    <string name="error_session_expired">Your Mozilla account sign-in ended. Open Z-Sync and sign in again.</string>
+    <string name="error_session_expired">Your Mozilla account sign-in ended. Open Tara Browser and sign in again.</string>
     <string name="error_crypto">Your sync data couldn\'t be decrypted. Sign out and back in to refresh your keys.</string>
     <string name="error_network">Network problem while contacting Mozilla sync.</string>
     <string name="home_refresh_failed">Couldn\'t refresh. Tap to try again.</string>
     <string name="home_delete_failed">Couldn\'t delete this tab.</string>
     <string name="error_conflict">Another device changed this data at the same time. Please try again.</string>
     <string name="error_target_missing">This space isn\'t in Zen anymore. Pull to refresh and pick another one.</string>
-    <string name="error_incomplete_read">Z-Sync couldn\'t read all of your Zen data, so it didn\'t change anything. Pull to refresh and try again.</string>
-    <string name="error_unsupported_sync_version">Zen changed how it syncs spaces. Update Z-Sync before making changes from your phone.</string>
-    <string name="error_not_signed_in">Sign in to Z-Sync first.</string>
+    <string name="error_incomplete_read">Tara Browser couldn\'t read all of your Zen data, so it didn\'t change anything. Pull to refresh and try again.</string>
+    <string name="error_unsupported_sync_version">Zen changed how it syncs spaces. Update Tara Browser before making changes from your phone.</string>
+    <string name="error_not_signed_in">Sign in to Tara Browser first.</string>
     <string name="error_totp">A confirmation code is required.</string>
     <string name="error_storage_unavailable">Couldn\'t save your sign-in securely on this device. Please try again.</string>
     <string name="error_interrupted">Connection interrupted. Retrying…</string>
     <string name="error_generic">Something went wrong. Please try again.</string>
-    <string name="session_expired">Your Mozilla account sign-in ended, so Z-Sync signed out. Sign in again to keep syncing.</string>
+    <string name="session_expired">Your Mozilla account sign-in ended, so Tara Browser signed out. Sign in again to keep syncing.</string>
 
     <string name="share_save">Pin Tab</string>
     <string name="share_save_normal">Save Tab</string>
@@ -110,7 +112,7 @@
     <string name="share_saved_detail">Tab saved in %1$s</string>
     <string name="browser_pin_failed">Couldn\'t save this tab.</string>
     <string name="save_fallback_normal_off">Saved as pinned tab — turn on “Include unpinned tabs” in Zen’s Settings → Sync to pin as normal tabs.</string>
-    <string name="share_signed_out_title">Sign in to Z-Sync</string>
+    <string name="share_signed_out_title">Sign in to Tara Browser</string>
     <string name="share_signed_out_detail">Open the app once and sign in with your Mozilla account.</string>
     <string name="share_failed_title">Not saved</string>
     <string name="share_no_spaces">No spaces to pin into yet. Turn on “Sync your sidebar across devices” on your desktop, then try again.</string>
@@ -173,11 +175,11 @@
     <string name="settings_peek_space_tabs">Preview tabs from spaces</string>
     <string name="settings_peek_space_tabs_subtitle">Tabs you open from a space float above it. Open them as a page only when you need them.</string>
     <string name="settings_open_space_links_externally">Open space links in default browser</string>
-    <string name="settings_open_space_links_externally_subtitle">Links you open from the synced spaces drawer leave Z-Sync.</string>
+    <string name="settings_open_space_links_externally_subtitle">Links you open from the synced spaces drawer leave Tara Browser.</string>
     <string name="settings_ask_before_apps">Ask before opening apps</string>
     <string name="settings_ask_before_apps_subtitle">When off, a tapped link to an app like YouTube opens that app right away.</string>
     <string name="settings_set_default_browser">Set as default browser</string>
-    <string name="settings_default_browser_subtitle">Open links from other apps in Z-Sync</string>
+    <string name="settings_default_browser_subtitle">Open links from other apps in Tara Browser</string>
     <string name="settings_tab_layout">Tab layout</string>
     <string name="settings_tab_layout_subtitle">How open tabs are arranged</string>
     <string name="settings_tab_layout_app_switcher">App Switcher</string>
@@ -214,7 +216,7 @@
     <string name="settings_website_data_section">Website data</string>
     <string name="settings_layout_section">Layout</string>
     <string name="settings_feedback_section">Feedback</string>
-    <string name="settings_version_footer">Z-Sync v%1$s (%2$d)</string>
+    <string name="settings_version_footer">Tara Browser v%1$s (%2$d)</string>
     <string name="settings_made_by">Made by Kjell Behrens</string>
     <string name="licenses_intro">Open-source components this app is built with.</string>
     <string name="licenses_zen_icons">Zen Browser icons</string>
@@ -309,7 +311,7 @@
     <string name="browser_translate_unsupported">This language can\'t be translated on this device</string>
     <string name="browser_translate_failed">Couldn\'t translate this page</string>
     <string name="browser_translate_download_title">Download language pack?</string>
-    <string name="browser_translate_download_text">To translate on this device, Z-Sync downloads a language pack for %1$s and %2$s (each about 30 MB). Page text never leaves your phone.</string>
+    <string name="browser_translate_download_text">To translate on this device, Tara Browser downloads a language pack for %1$s and %2$s (each about 30 MB). Page text never leaves your phone.</string>
     <string name="browser_translate_download_confirm">Download</string>
     <string name="browser_translate_site">Translate this site</string>
     <string name="browser_translate_site_default">Default</string>
@@ -406,7 +408,7 @@
     <string name="blocking_off_in_settings">Off in Settings</string>
     <string name="site_settings_footer">Only for %s. To change blocking everywhere, open Settings.</string>
     <string name="blocking_setup_title">Block ads and trackers?</string>
-    <string name="blocking_setup_body">Pages you open in Z-Sync load without ads and trackers, and cookie banners are refused for you.</string>
+    <string name="blocking_setup_body">Pages you open in Tara Browser load without ads and trackers, and cookie banners are refused for you.</string>
     <string name="blocking_setup_continue">Continue</string>
     <string name="blocking_setup_note">You can change this in Settings, or for a single site from the browser menu.</string>
 
@@ -420,12 +422,12 @@
     <string name="browser_permission_microphone">%1$s wants to use your microphone</string>
     <string name="browser_permission_camera_microphone">%1$s wants to use your camera and microphone</string>
     <string name="browser_permission_location">%1$s wants to know your location</string>
-    <string name="browser_permission_message">Z-Sync only asks Android for access if you allow this. You can change it in the site\'s settings.</string>
+    <string name="browser_permission_message">Tara Browser only asks Android for access if you allow this. You can change it in the site\'s settings.</string>
     <string name="browser_permission_allow">Allow</string>
     <string name="browser_permission_deny">Don\'t Allow</string>
-    <string name="browser_permission_camera_off">Camera access is off for Z-Sync</string>
-    <string name="browser_permission_microphone_off">Microphone access is off for Z-Sync</string>
-    <string name="browser_permission_location_off">Location access is off for Z-Sync</string>
+    <string name="browser_permission_camera_off">Camera access is off for Tara Browser</string>
+    <string name="browser_permission_microphone_off">Microphone access is off for Tara Browser</string>
+    <string name="browser_permission_location_off">Location access is off for Tara Browser</string>
     <string name="browser_permission_off_message">Turn it on in Settings to use it on this site.</string>
     <string name="browser_permission_open_settings">Open Settings</string>
     <string name="browser_download_started">Downloading %1$s</string>

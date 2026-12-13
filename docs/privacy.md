@@ -1,20 +1,20 @@
-# Z-Sync — Privacy Policy
+# Tara Browser — Privacy Policy
 
 **Controller:** Kjell Behrends, Dorfstraße 7, 23701 Eutin, Germany  
 **Contact:** [Support@Kjell.cc](mailto:Support@Kjell.cc)  
 **Last updated:** 10 December 2026
 
-Z-Sync ("the app") is an independent mobile app. It lets you view the spaces and tabs of your own Mozilla account Sync and send links into them. This policy explains which data the app processes, where it goes, and what rights you have.
+Tara Browser ("the app") is an independent mobile app. It lets you view the spaces and tabs of your own Mozilla account Sync and send links into them. This policy explains which data the app processes, where it goes, and what rights you have.
 
 ---
 
 ## 1. Summary
 
-- Z-Sync has **no servers of its own**. The developer operates no backend, receives no analytics, and collects nothing for himself.
+- Tara Browser has **no servers of its own**. The developer operates no backend, receives no analytics, and collects nothing for himself.
 - Your Mozilla sign-in happens **directly on Mozilla's website** inside the app. Credentials go to Mozilla only.
 - Sync content is **encrypted on your device** before it ever leaves it; Mozilla's servers store only ciphertext.
 - To display favicon previews, the app asks **the website of the synced tab** for its own icon, sending the address without its query string. Only when a site offers no reachable icon does the bare domain go to Google's public favicon service (see section 5.2).
-- While you type in the mini-browser address field, that text is sent to the **suggestion service of the search engine you chose** (DuckDuckGo, Google, Ecosia, Brave, or Bing). An engine you added yourself has no suggestion service, so nothing is sent until you submit. Z-Sync does not run a suggestion server.
+- While you type in the mini-browser address field, that text is sent to the **suggestion service of the search engine you chose** (DuckDuckGo, Google, Ecosia, Brave, or Bing). An engine you added yourself has no suggestion service, so nothing is sent until you submit. Tara Browser does not run a suggestion server.
 - **Page translation runs on your device.** iPhone uses Apple's Translation, Android uses Google ML Kit. Only the language packs are downloaded from Apple or Google; the page's text stays on the phone (see section 5.7).
 - The mini-browser's ad and tracker lists are **checked once a day** with the **EasyList project** and two more list projects. The check names the copy the app already holds, so a new copy is downloaded only when the list changed; on first use it asks for the full list. The system web view checks pages against a list of unsafe sites (see sections 5.4 and 5.5).
 - All remaining data stays **on your device**: Keychain / Android Keystore and local app storage.
@@ -73,9 +73,9 @@ The app stores information on your device only as far as a feature you use needs
 
 ### Camera, microphone and location
 
-Z-Sync uses these only for websites you open in the mini-browser, and never by itself. When a site asks, the browser first shows its own question, which you can refuse. Only if you allow it does the system ask for the app's permission, the first time. What the camera, microphone or location provide goes to that website, under that website's own privacy policy. It does not go to the developer and is not stored by the app.
+Tara Browser uses these only for websites you open in the mini-browser, and never by itself. When a site asks, the browser first shows its own question, which you can refuse. Only if you allow it does the system ask for the app's permission, the first time. What the camera, microphone or location provide goes to that website, under that website's own privacy policy. It does not go to the developer and is not stored by the app.
 
-On iOS, saving an image from a website to your photo library asks for permission to add to Photos. Z-Sync can only add that image; it cannot read your library.
+On iOS, saving an image from a website to your photo library asks for permission to add to Photos. Tara Browser can only add that image; it cannot read your library.
 
 ## 4. Signing in via Mozilla
 
@@ -96,7 +96,7 @@ To do anything useful, the app must talk to the same infrastructure your Firefox
 - Mozilla Sync storage nodes — the collection records behind the features you use:
   - **read:** your spaces and tabs, the newest records of your synced history, the bookmark tree, the `prefs` record, `meta/global`, `info/collections` and the `crypto/keys` record
   - **written:** your spaces and tabs; bookmarks, when you add, rename or delete one; the account's `crypto/keys` record, created the first time it is missing
-  - **device:** this phone is registered on the account as a Firefox device named "Z-Sync on <device model>" (Android: "Z-Sync on Android"), with its Send Tab keys. The app reads the account's device list, sends a link to one of those devices, and polls the account for links other devices sent here
+  - **device:** this phone is registered on the account as a Firefox device named "Tara Browser on <device model>" (Android: "Tara Browser on Android"; a phone set up with an earlier version may still show the old name "Z-Sync on …"), with its Send Tab keys. The app reads the account's device list, sends a link to one of those devices, and polls the account for links other devices sent here
 
 Record payloads are encrypted. The only exceptions are the small `meta/global` and `info/collections` records, which Firefox Sync keeps in plain text.
 
@@ -128,7 +128,7 @@ The synced tab address is enough. The tab is not opened in a browser inside the 
 
 ### 5.3 Search suggestions
 
-The mini-browser address field shows suggestions while you type, for a built-in search engine only. The text is sent **directly from the app** to that engine's public suggestion endpoint. There is no Z-Sync server in between.
+The mini-browser address field shows suggestions while you type, for a built-in search engine only. The text is sent **directly from the app** to that engine's public suggestion endpoint. There is no Tara Browser server in between.
 
 - DuckDuckGo — `https://duckduckgo.com/ac/`
 - Google — `https://suggestqueries.google.com/complete/search`
@@ -164,15 +164,15 @@ The two latter lists are not shipped with the app; they are only ever fetched th
 
 ### 5.5 Websites you open, and unsafe-site checks
 
-A page you open in the mini-browser is loaded from that website like in any browser: the site receives the request, your IP address and the cookies it set earlier, under its own privacy policy. The page also loads images, scripts and other parts from other hosts that the page itself chooses, and each of those hosts receives that request and your IP address. A link another app hands to Z-Sync is opened like any page you open yourself (but see section 5.6 for what happens before you open it), and Z-Sync passes nothing to the other app about what you do with it; a site that app operates still sees the visit, as it would from any other link. Nothing about any of this goes to the developer.
+A page you open in the mini-browser is loaded from that website like in any browser: the site receives the request, your IP address and the cookies it set earlier, under its own privacy policy. The page also loads images, scripts and other parts from other hosts that the page itself chooses, and each of those hosts receives that request and your IP address. A link another app hands to Tara Browser is opened like any page you open yourself (but see section 5.6 for what happens before you open it), and Tara Browser passes nothing to the other app about what you do with it; a site that app operates still sees the visit, as it would from any other link. Nothing about any of this goes to the developer.
 
-The system web view that shows the page also checks addresses against a list of known phishing and malware sites, where the web view on your device supports it and has it turned on. On Android this is Google Safe Browsing, built into the Android System WebView, and depends on the WebView version and the Google settings of the device; on iOS it is the fraudulent website warning built into WebKit, which uses Safe Browsing data provided through Apple and depends on the "Fraudulent Website Warning" setting. These checks are run by the operating system component, not by Z-Sync, and are designed so the full address is normally not sent: the web view compares a short hash prefix of the address against the list. On Android the system web view may also send usage statistics and crash reports to Google when the device's own "Usage & diagnostics" setting allows it; Z-Sync does not turn that on and receives none of it. See the [Google Privacy Policy](https://policies.google.com/privacy) and [Apple's Safari and privacy notice](https://www.apple.com/legal/privacy/data/en/safari/).
+The system web view that shows the page also checks addresses against a list of known phishing and malware sites, where the web view on your device supports it and has it turned on. On Android this is Google Safe Browsing, built into the Android System WebView, and depends on the WebView version and the Google settings of the device; on iOS it is the fraudulent website warning built into WebKit, which uses Safe Browsing data provided through Apple and depends on the "Fraudulent Website Warning" setting. These checks are run by the operating system component, not by Tara Browser, and are designed so the full address is normally not sent: the web view compares a short hash prefix of the address against the list. On Android the system web view may also send usage statistics and crash reports to Google when the device's own "Usage & diagnostics" setting allows it; Tara Browser does not turn that on and receives none of it. See the [Google Privacy Policy](https://policies.google.com/privacy) and [Apple's Safari and privacy notice](https://www.apple.com/legal/privacy/data/en/safari/).
 
 **Legal basis:** performance of the feature you are using — Art. 6(1)(b) GDPR — for loading the page, and legitimate interest — Art. 6(1)(f) GDPR — in protecting you from known harmful sites for the check.
 
-### 5.6 Links shared into Z-Sync
+### 5.6 Links shared into Tara Browser
 
-When another app hands a link to Z-Sync, the app fetches the start of that page before you save or open it. That is how the entry gets the title and the icon a browser would show.
+When another app hands a link to Tara Browser, the app fetches the start of that page before you save or open it. That is how the entry gets the title and the icon a browser would show.
 
 - **Transmitted:** a request for the **full address, including its query string**, with a browser-style `User-Agent`, an `Accept` header, an `Accept-Language` header built from the phone's languages, and your IP address. The site's icon is fetched as described in section 5.2, with the same Google fallback on the same terms.
 - **Not transmitted:** cookies (the request uses no cookie store), your Mozilla account, or anything to the developer. The app takes only an http(s) address from the share; a shared file itself is not copied.
@@ -252,7 +252,7 @@ Questions or objections: Support@Kjell.cc
 
 ## 10. Children
 
-Z-Sync is a general-audience utility and does not knowingly process data of children under 16. It has no user-generated content and no chat. It can send a link to your own Firefox devices, receive links from the system share sheet, and save bookmarks to your own Mozilla account; none of this is public or social.
+Tara Browser is a general-audience utility and does not knowingly process data of children under 16. It has no user-generated content and no chat. It can send a link to your own Firefox devices, receive links from the system share sheet, and save bookmarks to your own Mozilla account; none of this is public or social.
 
 ---
 

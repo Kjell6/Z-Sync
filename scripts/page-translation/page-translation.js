@@ -1,5 +1,5 @@
 /*
- * Shared page translation script for Z-Sync.
+ * Shared page translation script for Tara Browser.
  *
  * Collects sentence-level text and attribute values from a web page, writes
  * translations back in place, restores the originals, and decides on its own

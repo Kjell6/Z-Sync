@@ -12,7 +12,7 @@ struct SpacesBrowserView: View {
     let account: AccountSnapshot?
     /// Why the last session ended, shown in the signed-out card.
     var sessionNotice: String? = nil
-    /// A web link another app handed to Z-Sync before this screen was up. It
+    /// A web link another app handed to Tara Browser before this screen was up. It
     /// opens at once, signed in or out.
     var incomingLink: URL? = nil
     /// The link was taken: it opens once, like a tab tapped here.

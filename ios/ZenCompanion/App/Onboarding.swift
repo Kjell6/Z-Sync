@@ -379,7 +379,7 @@ private struct OnboardingSpacesIllustration: View {
     }
 }
 
-/// Sharing: Z-Sync's own save screen fills the space, and the system share
+/// Sharing: Tara Browser's own save screen fills the space, and the system share
 /// sheet sits over its lower part like the dialog it was picked from. The
 /// whole picture fades out at the bottom.
 private struct OnboardingShareIllustration: View {
@@ -435,7 +435,7 @@ private struct OnboardingShareIllustration: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Z-Sync's save screen as the share extension draws it: the page's
+    /// Tara Browser's save screen as the share extension draws it: the page's
     /// favicon, title and address, and the space it goes into.
     private var saveScreen: some View {
         VStack(spacing: 0) {

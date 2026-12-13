@@ -129,11 +129,24 @@ final class BrowserInputTests: XCTestCase {
         }
     }
 
-    // MARK: - zsync:// links
+    // MARK: - tara:// and zsync:// links
 
-    /// The app's own `zsync://open?url=` form opens a page in Z-Sync before
+    /// Both spellings of the app's own link are accepted: `tara://` is the
+    /// current one, `zsync://` shipped first and existing Shortcuts use it.
+    func testOwnLinkSchemesAreTaraAndZsync() {
+        XCTAssertEqual(BrowserInput.ownLinkSchemes, ["tara", "zsync"])
+    }
+
+    /// Every case below is written with `zsync` and run once per own scheme.
+    private func ownLinkVariants(_ raw: String) -> [String] {
+        BrowserInput.ownLinkSchemes.sorted().map {
+            raw.replacingOccurrences(of: "zsync", with: $0, options: .caseInsensitive)
+        }
+    }
+
+    /// The app's own `tara://open?url=` form opens a page in Tara Browser before
     /// Apple grants the browser role, so a Shortcut can hand one over.
-    func testZsyncOpenLinkNamesItsTargetPage() {
+    func testOwnOpenLinkNamesItsTargetPage() {
         let cases: [(String, String)] = [
             (
                 "zsync://open?url=https%3A%2F%2Fexample.com%2Fa%3Fb%3D1%26c%3D2",
@@ -160,18 +173,20 @@ final class BrowserInputTests: XCTestCase {
                 "https://example.com/"
             ),
         ]
-        for (raw, expected) in cases {
-            XCTAssertEqual(
-                BrowserInput.incomingWebAddress(URL(string: raw)!)?.absoluteString,
-                expected,
-                raw
-            )
+        for (template, expected) in cases {
+            for raw in ownLinkVariants(template) {
+                XCTAssertEqual(
+                    BrowserInput.incomingWebAddress(URL(string: raw)!)?.absoluteString,
+                    expected,
+                    raw
+                )
+            }
         }
     }
 
-    /// A `zsync://` link is ignored silently unless it is exactly
-    /// `zsync://open?url=<http(s) address with a host>`.
-    func testZsyncOpenLinkAcceptsNothingElse() {
+    /// An own link is ignored silently unless it is exactly
+    /// `tara://open?url=<http(s) address with a host>` (or `zsync://`).
+    func testOwnOpenLinkAcceptsNothingElse() {
         for raw in [
             "zsync://other?url=https%3A%2F%2Fexample.com",
             "zsync://open/elsewhere?url=https%3A%2F%2Fexample.com",
@@ -181,7 +196,7 @@ final class BrowserInputTests: XCTestCase {
             "zsync://open?url=https%3A%2F%2Fexample.com&x=1",
             "zsync://open?url=https%3A%2F%2F",
             "zsync:open?url=https%3A%2F%2Fexample.com",
-        ] {
+        ].flatMap(ownLinkVariants) {
             XCTAssertNil(BrowserInput.incomingWebAddress(URL(string: raw)!), raw)
         }
         for encoded in [
@@ -191,8 +206,9 @@ final class BrowserInputTests: XCTestCase {
             "intent%3A%2F%2Fscan%2F%23Intent%3Bscheme%3Dzxing%3Bend",
             "mailto%3Anobody%40example.com",
         ] {
-            let raw = "zsync://open?url=\(encoded)"
-            XCTAssertNil(BrowserInput.incomingWebAddress(URL(string: raw)!), encoded)
+            for raw in ownLinkVariants("zsync://open?url=\(encoded)") {
+                XCTAssertNil(BrowserInput.incomingWebAddress(URL(string: raw)!), raw)
+            }
         }
     }
 

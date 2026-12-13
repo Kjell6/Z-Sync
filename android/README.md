@@ -1,6 +1,6 @@
-# Z-Sync for Android
+# Tara Browser for Android
 
-Native Android port of the iOS Z-Sync app (this repo's `ios/ZenCompanion/`,
+Native Android port of the iOS Tara Browser app (this repo's `ios/ZenCompanion/`,
 `ios/Shared/`, `ios/ShareExtension/` Swift sources). Kotlin + Jetpack Compose, no
 Material-3 default look — a custom paper/ink/coral theme matching the iOS
 app pixel-for-pixel and spring-for-spring.

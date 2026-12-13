@@ -448,7 +448,7 @@ private val ShareWidth = 330.dp
 private const val SHARE_SHEET_RATIO = 1440f / 768f
 
 /**
- * Sharing: Z-Sync's own save screen fills the space, and the system share
+ * Sharing: Tara Browser's own save screen fills the space, and the system share
  * sheet sits over its lower part like the dialog it was picked from. The
  * whole picture fades out at the bottom.
  */
@@ -513,7 +513,7 @@ private fun SharePicture(zen: ZenColors) {
 }
 
 /**
- * Z-Sync's save screen as the share screen draws it: the page's favicon,
+ * Tara Browser's save screen as the share screen draws it: the page's favicon,
  * title and address, and the space it goes into.
  */
 @Composable

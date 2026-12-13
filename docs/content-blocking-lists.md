@@ -42,7 +42,7 @@ each one comes from and under which license.
 - Homepage: <https://pgl.yoyo.org/adservers/>
 - License: the [McRae General Public License](https://pgl.yoyo.org/license/),
   which forbids redistributing or using the work in any way that could be
-  construed as making anybody money. Z-Sync has no revenue and does not ship
+  construed as making anybody money. Tara Browser has no revenue and does not ship
   the list, so it is only ever fetched at runtime, straight from the author's
   server, and kept in the app's own storage on the device.
 - No ETag or version line: the list is downloaded in full when its daily check

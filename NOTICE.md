@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Kjell Behrends
 
-Z-Sync is free software: you can redistribute it and/or modify it under the
+Tara Browser is free software: you can redistribute it and/or modify it under the
 terms of the GNU General Public License, version 3, as published by the Free
 Software Foundation. See [LICENSE](LICENSE). It is distributed WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
@@ -11,20 +11,20 @@ PARTICULAR PURPOSE.
 ## Name, logo and app icon
 
 As allowed by section 7(e) of the GPL, the license does not grant any rights to
-the "Z-Sync" name, the Z-Sync logo or the app icon. All rights reserved. This
+the "Tara Browser" name, the Tara Browser logo or the app icon. All rights reserved. This
 covers, among others, `ios/ZenCompanion/Assets.xcassets/AppIcon.appiconset`,
 `ios/ZenCompanion/Assets.xcassets/AppMark.imageset`,
 `android/app/src/main/res/drawable/ic_launcher_foreground.xml`,
 `android/app/src/main/res/drawable-nodpi/ic_app_mark.png` and the icon files in
 `docs/`. Forks may keep these files in the source, but builds you publish or
 distribute (App Store, TestFlight, Google Play, APKs and the like) must use
-their own name and icon and must not suggest they are the official Z-Sync app.
+their own name and icon and must not suggest they are the official Tara Browser app.
 
 ## Earlier versions
 
 Versions published before 2 December 2026 were released under the MIT License,
 and those copies stay under it. Code from those versions that is still part of
-Z-Sync, including the page translation code adapted from
+Tara Browser, including the page translation code adapted from
 [Leo9481's fork](https://github.com/Leo9481/Z-Sync), is used under this notice:
 
 > Copyright (c) 2026 Kjell Behrends and contributors

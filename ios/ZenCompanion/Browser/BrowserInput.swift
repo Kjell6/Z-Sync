@@ -60,7 +60,7 @@ enum BrowserInput {
         return String(text[matched])
     }
 
-    /// True for an `http` or `https` link another app handed to Z-Sync. Only
+    /// True for an `http` or `https` link another app handed to Tara Browser. Only
     /// these may open: the address then goes through the same input handling
     /// as a typed one, and no other scheme (file, javascript, data) gets that
     /// far.
@@ -71,11 +71,17 @@ enum BrowserInput {
         }
     }
 
+    /// Schemes of Tara Browser's own `<scheme>://open?url=` link. `tara` is the
+    /// current name; `zsync` shipped first (v1.6) and stays so existing
+    /// Shortcuts keep working. Must match `CFBundleURLSchemes` in project.yml.
+    static let ownLinkSchemes: Set<String> = ["tara", "zsync"]
+
     /// The page an incoming link names, or nil when it is not one. Two forms
     /// are accepted, nothing else: a plain `http`/`https` address handed over
-    /// by another app, and Z-Sync's own `zsync://open?url=` link.
+    /// by another app, and Tara Browser's own `tara://open?url=` link (or the
+    /// older `zsync://open?url=`).
     static func incomingWebAddress(_ url: URL) -> URL? {
-        guard url.scheme?.lowercased() == "zsync" else {
+        guard let scheme = url.scheme?.lowercased(), ownLinkSchemes.contains(scheme) else {
             guard isWebAddress(url), url.host?.isEmpty == false else { return nil }
             return url
         }

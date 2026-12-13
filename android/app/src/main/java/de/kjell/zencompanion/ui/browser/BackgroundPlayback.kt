@@ -13,7 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 
 /** The name the page's script knows the media bridge by. */
-internal const val MEDIA_BRIDGE_NAME = "ZSyncMedia"
+internal const val MEDIA_BRIDGE_NAME = "TaraMedia"
 
 /**
  * Makes a page believe it is always on screen, whatever the app is doing, and
@@ -37,8 +37,8 @@ internal const val MEDIA_BRIDGE_NAME = "ZSyncMedia"
  */
 internal val MEDIA_BACKGROUND_SCRIPT = """
     (function () {
-      if (window.__zsyncMedia) return;
-      window.__zsyncMedia = true;
+      if (window.__taraMedia) return;
+      window.__taraMedia = true;
       try {
         var proto = Document.prototype;
         Object.defineProperty(proto, 'hidden', {
@@ -77,8 +77,8 @@ internal val MEDIA_BACKGROUND_SCRIPT = """
       try {
         var nativePlay = HTMLMediaElement.prototype.play;
         HTMLMediaElement.prototype.play = function () {
-          if (!this.__zsyncWatched) {
-            this.__zsyncWatched = true;
+          if (!this.__taraWatched) {
+            this.__taraWatched = true;
             var element = this;
             ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(function (name) {
               element.addEventListener(name, function (event) {
@@ -156,13 +156,13 @@ internal val MEDIA_BACKGROUND_SCRIPT = """
         } catch (e) {}
         try {
           for (var i = 0; i < window.frames.length; i++) {
-            window.frames[i].postMessage('__zsync_pause_all__', '*');
+            window.frames[i].postMessage('__tara_pause_all__', '*');
           }
         } catch (e) {}
       }
-      window.__zsyncPauseAll = pauseHere;
+      window.__taraPauseAll = pauseHere;
       window.addEventListener('message', function (event) {
-        if (event.data === '__zsync_pause_all__') pauseHere();
+        if (event.data === '__tara_pause_all__') pauseHere();
       });
 
       // Media events do not bubble, but their capture phase passes the document.
@@ -483,7 +483,7 @@ internal object BackgroundPlayback {
  * one without it falls back to its top document alone.
  */
 internal const val PAUSE_ALL_SCRIPT =
-    "window.__zsyncPauseAll ? window.__zsyncPauseAll() " +
+    "window.__taraPauseAll ? window.__taraPauseAll() " +
         ": document.querySelectorAll('video,audio').forEach(function (m) { m.pause(); })"
 
 /** The page's side of [BackgroundPlayback]. Called on a WebView thread. */

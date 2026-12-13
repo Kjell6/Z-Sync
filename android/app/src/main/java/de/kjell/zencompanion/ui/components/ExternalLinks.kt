@@ -35,7 +35,7 @@ private fun parseExternalIntent(uri: Uri): Intent? {
 
 /**
  * The app the reader would see take [uri], for a notice that names it.
- * A chooser activity (`android`) is not an app the reader chose, and Z-Sync
+ * A chooser activity (`android`) is not an app the reader chose, and Tara Browser
  * itself would only land back here, so neither is ever the answer.
  */
 internal fun externalAppLabel(context: Context, uri: Uri): String? {
@@ -88,7 +88,7 @@ internal fun nonBrowserAppLabel(context: Context, uri: Uri): String? {
  */
 internal fun openURLInApp(context: Context, uri: Uri): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        // The system picks the app and refuses every browser, Z-Sync
+        // The system picks the app and refuses every browser, Tara Browser
         // included, without this app having to see which apps exist: it
         // only sees the sites named in the manifest's queries.
         val target = Intent(Intent.ACTION_VIEW, uri)
@@ -143,17 +143,17 @@ private fun startExternally(context: Context, intent: Intent): Boolean {
 }
 
 /**
- * How a web link leaves Z-Sync without coming straight back: "open
+ * How a web link leaves Tara Browser without coming straight back: "open
  * externally" must never hand the link to this app again.
  */
 internal sealed interface ExternalLinkRoute {
-    /** Start the intent as it came in: Z-Sync cannot take this link itself. */
+    /** Start the intent as it came in: Tara Browser cannot take this link itself. */
     data object StartAsIs : ExternalLinkRoute
 
-    /** Start it for exactly this package, so the system cannot pick Z-Sync. */
+    /** Start it for exactly this package, so the system cannot pick Tara Browser. */
     data class StartWithPackage(val packageName: String) : ExternalLinkRoute
 
-    /** Ask the reader, with Z-Sync left out of the answers. */
+    /** Ask the reader, with Tara Browser left out of the answers. */
     data object ChooserWithoutUs : ExternalLinkRoute
 
     /** Nothing else on the device can open the link. */
@@ -162,10 +162,10 @@ internal sealed interface ExternalLinkRoute {
 
 /**
  * The route for a web link, from what the system knows about it: the packages
- * that handle the intent, the package the system resolves it to, Z-Sync's
+ * that handle the intent, the package the system resolves it to, Tara Browser's
  * package, and the browser apps the system lists.
  *
- * Z-Sync must never be an answer, because the link would land back in this
+ * Tara Browser must never be an answer, because the link would land back in this
  * app. That is decided by the handler set, not by the resolver: when several
  * apps handle a link and none is the default, `resolveActivity` reports the
  * system's chooser activity (`com.android.internal.app.ResolverActivity`,
@@ -177,7 +177,7 @@ internal fun externalLinkRoute(
     ownPackage: String,
     browserPackages: List<String>,
 ): ExternalLinkRoute {
-    // Z-Sync cannot take the link at all: nothing to keep it away from.
+    // Tara Browser cannot take the link at all: nothing to keep it away from.
     if (ownPackage !in handlerPackages) return ExternalLinkRoute.StartAsIs
     val others = handlerPackages.filter { it != ownPackage }.distinct()
     // The only handler left: handing it out would resolve to us or to nothing.
@@ -198,13 +198,13 @@ internal fun externalLinkRoute(
         return ExternalLinkRoute.StartWithPackage(it)
     }
 
-    // A handler the browser probe did not list: leave Z-Sync out of the
+    // A handler the browser probe did not list: leave Tara Browser out of the
     // chooser instead of offering it as one of the answers.
     return ExternalLinkRoute.ChooserWithoutUs
 }
 
 /**
- * The intent to start for [intent], never Z-Sync's own browser. Once Z-Sync
+ * The intent to start for [intent], never Tara Browser's own browser. Once Tara Browser
  * holds the browser role, a `VIEW http(s)` intent resolves back to this app,
  * so "open externally" would do nothing at all. Web links therefore go to
  * another browser explicitly. Anything else is started as it came in.
@@ -252,7 +252,7 @@ private fun resolveHandler(packageManager: PackageManager, intent: Intent): Stri
         ?.activityInfo
         ?.packageName
 
-/** Browser apps the system offers for a web link, Z-Sync included. */
+/** Browser apps the system offers for a web link, Tara Browser included. */
 @Suppress("DEPRECATION")
 private fun browserPackages(packageManager: PackageManager): List<String> {
     val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))

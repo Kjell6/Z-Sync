@@ -6,7 +6,7 @@ import UIKit
 ///
 /// Android port: `BookmarkDestinationNames` in `ui/bookmarks/BookmarkDestinations.kt`.
 enum BookmarkDestinationNames {
-    /// "Z-Sync Bookmarks" (the app's name, `AppBrand.name`) or "Zen Bookmarks".
+    /// "Tara Browser Bookmarks" (the app's name, `AppBrand.name`) or "Zen Bookmarks".
     static func sourceTitle(_ source: BookmarksSource) -> String {
         switch source {
         case .local: return String(localized: "bookmarks.app_title \(AppBrand.name)")
@@ -83,7 +83,7 @@ enum BookmarkDestinationNames {
         return "\(shortTitle(destination.source)) · \(folder)"
     }
 
-    /// "Z-Sync" (`AppBrand.name`) or "Zen".
+    /// "Tara Browser" (`AppBrand.name`) or "Zen".
     static func shortTitle(_ source: BookmarksSource) -> String {
         switch source {
         case .local: return AppBrand.name

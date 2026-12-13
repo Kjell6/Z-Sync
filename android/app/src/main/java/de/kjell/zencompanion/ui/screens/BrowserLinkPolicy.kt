@@ -122,35 +122,44 @@ private fun webHost(url: String): String? {
 }
 
 /**
- * The address a `VIEW` intent from another app hands to Z-Sync, or null when
- * it is not a link Z-Sync opens. Any app on the device can send the intent, so
+ * The address a `VIEW` intent from another app hands to Tara Browser, or null when
+ * it is not a link Tara Browser opens. Any app on the device can send the intent, so
  * only the data URI counts and nothing else in it is read. Two forms pass:
- * an `http`/`https` link, and Z-Sync's own `zsync://open?url=` link.
+ * an `http`/`https` link, and Tara Browser's own `tara://open?url=` link (or the
+ * older `zsync://open?url=`).
  */
 internal fun incomingWebLink(action: String?, scheme: String?, data: String?): String? {
     if (action != Intent.ACTION_VIEW) return null
     val normalized = scheme?.lowercase()
-    if (normalized == "zsync") return zsyncWebLink(data)
+    if (normalized in OWN_LINK_SCHEMES) return ownWebLink(data)
     if (normalized != "http" && normalized != "https") return null
     return sameTabUrl(data)
 }
 
 /**
- * The page a `zsync://open?url=<percent-encoded address>` link names, or null
+ * Schemes of Tara Browser's own `<scheme>://open?url=` link. `tara` is the
+ * current name; `zsync` shipped first (v1.6) and stays so existing Shortcuts
+ * keep working. Must match the intent filter in AndroidManifest.xml.
+ */
+internal val OWN_LINK_SCHEMES = setOf("tara", "zsync")
+
+/**
+ * The page a `tara://open?url=<percent-encoded address>` link (or the older
+ * `zsync://` one) names, or null
  * when it is anything else: another host or path, a missing or extra
  * parameter, or a target that is not an `http`/`https` address with a host.
- * A Shortcut or a link can open a page in Z-Sync this way before the system
+ * A Shortcut or a link can open a page in Tara Browser this way before the system
  * offers the app as a browser.
  *
  * Parsed as text rather than with `android.net.Uri`, so the query stays raw
  * until its single value is decoded: an encoded `&` inside the target must not
  * split it into parameters (and this stays a pure function for the tests).
  */
-internal fun zsyncWebLink(raw: String?): String? {
+internal fun ownWebLink(raw: String?): String? {
     val link = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     val schemeEnd = link.indexOf(':')
     if (schemeEnd <= 0) return null
-    if (!link.substring(0, schemeEnd).equals("zsync", ignoreCase = true)) return null
+    if (link.substring(0, schemeEnd).lowercase() !in OWN_LINK_SCHEMES) return null
     val rest = link.substring(schemeEnd + 1)
     if (!rest.startsWith("//")) return null
 

@@ -25,12 +25,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 
 /**
- * The system's browser role: whether Z-Sync holds it and how to ask for it.
+ * The system's browser role: whether Tara Browser holds it and how to ask for it.
  * Android 10 and later has a role prompt; 8 and 9 only have a default-apps
  * settings page, where the default browser is the app that resolves web links.
  */
 object DefaultBrowser {
-    /** True while Z-Sync is the system's default browser. */
+    /** True while Tara Browser is the system's default browser. */
     fun isDefault(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roleManager = context.getSystemService(RoleManager::class.java)
@@ -59,7 +59,7 @@ object DefaultBrowser {
 
     /**
      * Where the browser can be picked by hand, best first: the default-apps
-     * page, then Z-Sync's own app info (which carries "Set as default" or
+     * page, then Tara Browser's own app info (which carries "Set as default" or
      * "Open by default" on most makers' builds), then the Settings app itself.
      * Some makers drop or rename the default-apps page, so each is tried in
      * turn until one opens.
@@ -96,10 +96,10 @@ object DefaultBrowser {
 }
 
 /**
- * Whether Z-Sync is the default browser, read again every time the screen
+ * Whether Tara Browser is the default browser, read again every time the screen
  * resumes: the role changes in the role dialog or the Settings app, and the
  * user comes back here from either. While it is true, "open in the default
- * browser" would only come back to Z-Sync, so callers hide that option.
+ * browser" would only come back to Tara Browser, so callers hide that option.
  */
 @Composable
 fun rememberIsDefaultBrowser(): MutableState<Boolean> {

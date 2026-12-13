@@ -1,10 +1,10 @@
-# Z-Sync Cross-Platform Sync Contract
+# Tara Browser Cross-Platform Sync Contract
 
 **Contract-Version: 1**
 
 This document plus the golden JSON fixtures under `shared/contract/fixtures/`
 (`crypto/`, `wire/`, `auth/`, `bookmarks/`) are the canonical, platform-neutral contract for
-Z-Sync's Firefox Sync interoperability: the desktop `spaces` collection wire
+Tara Browser's Firefox Sync interoperability: the desktop `spaces` collection wire
 format (the collection Zen Browser writes), its PICL cryptography, Hawk request
 signing, and the Sync storage API subset both apps use. `ios/` and `android/`
 inherit this contract. Both implementations MUST satisfy every fixture.

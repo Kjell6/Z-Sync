@@ -1,4 +1,4 @@
-// Adapted from Leo9481's Z-Sync fork (MIT).
+// Adapted from Leo9481's Tara Browser fork (MIT).
 package de.kjell.zencompanion.ui.browser.translation
 
 import de.kjell.zencompanion.data.SiteTranslationRule

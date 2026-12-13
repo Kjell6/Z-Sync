@@ -1004,26 +1004,40 @@ private struct TabsSettingsPage: View {
             }
 
             SettingsSection(title: "settings.archive", scheme: scheme) {
-                SettingsRow(title: "settings.archive_after", systemImage: "clock", scheme: scheme) {
-                    Menu {
-                        ForEach(KeptPageLifetime.allCases) { lifetime in
-                            Button {
-                                model.keptPageLifetime = lifetime
-                            } label: {
-                                if model.keptPageLifetime == lifetime {
-                                    Label(lifetime.title, systemImage: "checkmark")
-                                } else {
-                                    Text(lifetime.title)
-                                }
-                            }
-                        }
-                    } label: {
-                        SettingsMenuValue(text: model.keptPageLifetime.title, scheme: scheme)
-                    }
-                }
-                .groupedCard(scheme)
+                KeptPageLifetimeCard(lifetime: $model.keptPageLifetime, scheme: scheme)
             }
         }
+    }
+}
+
+/// "Archive inactive tabs" with its menu, in its card: Settings → Tabs and the
+/// top of the archive show this one view, so both look and read the same.
+struct KeptPageLifetimeCard: View {
+    @Binding var lifetime: KeptPageLifetime
+    let scheme: ColorScheme
+
+    var body: some View {
+        // The whole row opens the menu, as on Android, not only its value.
+        Menu {
+            ForEach(KeptPageLifetime.allCases) { option in
+                Button {
+                    lifetime = option
+                } label: {
+                    if lifetime == option {
+                        Label(option.title, systemImage: "checkmark")
+                    } else {
+                        Text(option.title)
+                    }
+                }
+            }
+        } label: {
+            SettingsRow(title: "settings.archive_after", systemImage: "clock", scheme: scheme) {
+                SettingsMenuValue(text: lifetime.shortTitle, scheme: scheme)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .groupedCard(scheme)
     }
 }
 

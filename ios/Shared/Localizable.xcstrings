@@ -72,17 +72,87 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Closed automatically"
+            "value": "Archived"
           }
         }
       }
     },
-    "archive.empty": {
+    "archive.empty_text": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pages you close will show up here"
+            "value": "Tabs you close, and tabs you leave unused, show up here."
+          }
+        }
+      }
+    },
+    "archive.empty_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No archived tabs yet"
+          }
+        }
+      }
+    },
+    "archive.footer.month": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabs you haven’t used for a month are archived here."
+          }
+        }
+      }
+    },
+    "archive.footer.never": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabs stay open until you close them."
+          }
+        }
+      }
+    },
+    "archive.footer.three_days": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabs you haven’t used for 3 days are archived here."
+          }
+        }
+      }
+    },
+    "archive.footer.twelve_hours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabs you haven’t used for 12 hours are archived here."
+          }
+        }
+      }
+    },
+    "archive.footer.twenty_four_hours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabs you haven’t used for 24 hours are archived here."
+          }
+        }
+      }
+    },
+    "archive.footer.week": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabs you haven’t used for a week are archived here."
           }
         }
       }
@@ -93,26 +163,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "History"
-          }
-        }
-      }
-    },
-    "archive.recently_closed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recently closed"
-          }
-        }
-      }
-    },
-    "archive.show_all": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show all"
           }
         }
       }
@@ -4510,6 +4560,56 @@
         }
       }
     },
+    "settings.kept_lifetime_short.twelve_hours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "12 hours"
+          }
+        }
+      }
+    },
+    "settings.kept_lifetime_short.twenty_four_hours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 hours"
+          }
+        }
+      }
+    },
+    "settings.kept_lifetime_short.three_days": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 days"
+          }
+        }
+      }
+    },
+    "settings.kept_lifetime_short.week": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 week"
+          }
+        }
+      }
+    },
+    "settings.kept_lifetime_short.month": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 month"
+          }
+        }
+      }
+    },
     "browser.page_count %lld": {
       "localizations": {
         "en": {
@@ -4737,7 +4837,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Archive inactive tabs after"
+            "value": "Archive inactive tabs"
           }
         }
       }

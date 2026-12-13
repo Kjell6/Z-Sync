@@ -2970,7 +2970,8 @@ private fun PageStack(
                     shape = pageCorners
                     clip = true
                 }
-                .nebelwaldBackground(),
+                // Drifts only while it is pulled in; hidden, it costs no frames.
+                .nebelwaldBackground(drifts = { offset() < 0f }),
         )
     }
 

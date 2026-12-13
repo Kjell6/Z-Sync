@@ -37,6 +37,8 @@ final class PrivateTabLock {
     /// its site at once (`PageHostView`), before SwiftUI has drawn the cover,
     /// and the open pages stop the private ones' sound.
     static let didLock = Notification.Name("PrivateTabLock.didLock")
+    /// Posted when the setting is turned off: no page is locked any more.
+    static let didTurnOff = Notification.Name("PrivateTabLock.didTurnOff")
 
     private let preferences: PreferencesStoring
     /// The prompt that is up, so leaving the app can call it off: a prompt
@@ -157,9 +159,7 @@ final class PrivateTabLock {
         guard isEnabled, let id else { return true }
         if unlockedIDs.contains(id) { return true }
         let generation = lockCount
-        promptOpensPage = true
-        let ok = await authenticate(reason: String(localized: "private_lock.reason.unlock"))
-        promptOpensPage = false
+        let ok = await authenticate(reason: String(localized: "private_lock.reason.unlock"), opensPage: true)
         // The app left while Face ID was up: that lock stands.
         guard ok, lockCount == generation else { return false }
         unlockedIDs = [id]
@@ -179,6 +179,7 @@ final class PrivateTabLock {
             unlockedIDs = []
             lockCount += 1
             preferences.setBool(false, PreferenceKeys.lockPrivateTabs, scope: .standard)
+            NotificationCenter.default.post(name: Self.didTurnOff, object: self)
             return true
         }
         let reason = String(localized: on ? "private_lock.reason.enable" : "private_lock.reason.disable")
@@ -188,6 +189,9 @@ final class PrivateTabLock {
         // A fresh lock: the page in front asks for Face ID by itself again.
         lockCount += 1
         preferences.setBool(on, PreferenceKeys.lockPrivateTabs, scope: .standard)
+        // On: the private tabs open now lock as any lock does, sound and
+        // all. Off: what the lock held back may play again.
+        NotificationCenter.default.post(name: on ? Self.didLock : Self.didTurnOff, object: self)
         return true
     }
 
@@ -216,13 +220,16 @@ final class PrivateTabLock {
         authentication?.invalidate()
     }
 
-    private func authenticate(reason: String) async -> Bool {
+    private func authenticate(reason: String, opensPage: Bool = false) async -> Bool {
+        // A prompt already up stays the only one, and keeps what it is for.
         guard !isAuthenticating else { return false }
         let context = LAContext()
         authentication = context
         isAuthenticating = true
+        promptOpensPage = opensPage
         defer {
             isAuthenticating = false
+            promptOpensPage = false
             authentication = nil
             promptResignUntil = Date().addingTimeInterval(1)
         }

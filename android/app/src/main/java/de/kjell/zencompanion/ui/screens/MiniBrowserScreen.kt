@@ -1718,6 +1718,10 @@ private fun BrowserPageScreen(
         // The page under the cover lets go of the keyboard it may have had.
         session.webView?.clearFocus()
         focusManager.clearFocus(force = true)
+        // A video in full screen sits above the whole browser: it goes.
+        requests.exitFullscreen()
+        // The dock stays over the cover, however far the page was scrolled.
+        barHidden = false
     }
 
     // A translation that could not happen says why once, then the menu goes
@@ -2509,7 +2513,8 @@ private fun BrowserPageScreen(
                     state.notice?.let { shownNotice = it }
                 }
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = state.notice != null,
+                    // A locked page shows nothing of itself, notices included.
+                    visible = state.notice != null && !locked,
                     enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
                     exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
                     modifier = Modifier
@@ -2537,7 +2542,7 @@ private fun BrowserPageScreen(
                 // height already covers it.
                 val actionNoticeInset = if (barVisible) 0.dp else navigationBarInset
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = state.actionNotice != null,
+                    visible = state.actionNotice != null && !locked,
                     enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                     exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
                     modifier = Modifier

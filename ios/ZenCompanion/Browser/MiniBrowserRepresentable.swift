@@ -191,6 +191,8 @@ final class PageHostView: UIView {
         var released: [WKWebView] = []
         for case let view as WKWebView in subviews where !wanted.contains(where: { $0 === view }) {
             view.removeFromSuperview()
+            // Hidden only while this host covered it; the next host decides.
+            view.isHidden = false
             released.append(view)
         }
         for view in wanted where view.superview !== self {
@@ -226,7 +228,6 @@ final class PageHostView: UIView {
         for case let view as WKWebView in subviews where view !== current && view.isHidden {
             view.isHidden = false
         }
-        for view in released { view.isHidden = false }
         applyLock()
         setNeedsLayout()
         layoutIfNeeded()
@@ -242,6 +243,8 @@ final class PageHostView: UIView {
     private func reattach(_ view: WKWebView) {
         view.autoresizingMask = []
         addSubview(view)
+        // A page locked meanwhile keeps its site hidden here too.
+        applyLock()
         setNeedsLayout()
         layoutIfNeeded()
     }

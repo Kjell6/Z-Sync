@@ -786,7 +786,8 @@ struct MiniBrowserView: View {
                     .animation(.easeOut(duration: 0.3), value: expandingCardID)
                     .zIndex(4)
 
-                if let notice = model.pinNotice {
+                // A locked page shows nothing of itself, its notices included.
+                if let notice = model.pinNotice, !privateLocked {
                     pinNoticeToast(notice)
                         .frame(maxWidth: MiniBrowserChromeMetrics.maxWidth)
                         .padding(.horizontal, 20)
@@ -796,7 +797,7 @@ struct MiniBrowserView: View {
                         .zIndex(5)
                 }
 
-                if let notice = model.actionNotice {
+                if let notice = model.actionNotice, !privateLocked {
                     BrowserActionNoticeView(
                         notice: notice,
                         scheme: barScheme,

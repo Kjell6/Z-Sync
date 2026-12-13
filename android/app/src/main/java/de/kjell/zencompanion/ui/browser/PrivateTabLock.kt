@@ -150,6 +150,8 @@ object PrivateTabLock {
         BrowserSettings.setLockPrivateTabs(activity, on)
         // A fresh lock: the page in front asks by itself again.
         _state.value = _state.value.copy(enabled = on, unlocked = emptySet(), lockCount = _state.value.lockCount + 1)
+        // On: the private tabs open now lock as any lock does, sound and all.
+        if (on) onLock?.invoke()
         return true
     }
 

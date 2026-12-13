@@ -622,6 +622,13 @@ final class OpenPagesStore: MiniBrowserPageHost {
         webView.setAllMediaPlaybackSuspended(true, completionHandler: nil)
     }
 
+    /// The lock was turned off: the media it suspended may play again.
+    private func releasePrivatePages() {
+        for page in pages where page.model.isPrivate {
+            page.model.webView?.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+        }
+    }
+
     /// Face ID opened this private tab: asleep, it wakes; its media may play.
     func privatePageUnlocked(_ page: OpenPage) {
         wake(page, onScreen: page.id == activeID)
@@ -1078,6 +1085,13 @@ final class OpenPagesStore: MiniBrowserPageHost {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.silenceLockedPrivatePages() }
+        })
+        observers.append(center.addObserver(
+            forName: PrivateTabLock.didTurnOff,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releasePrivatePages() }
         })
         observers.append(center.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,

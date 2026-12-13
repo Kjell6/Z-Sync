@@ -2429,16 +2429,22 @@ private fun BrowserPageScreen(
                                 bottom = pageBottomBand(dockNavigationInset(), cardBandMinimal),
                             )
                         }
-                        PrivatePageCover(
-                            // Nothing reaches the page under the cover: no
-                            // scroll, no tap, no long press on a link.
-                            Modifier.pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        awaitPointerEvent().changes.forEach { it.consume() }
+                        // Nothing reaches the page under the cover: no scroll,
+                        // no tap, no long press on a link. A layer of its own
+                        // below the cover, so the Unlock button's taps, drawn
+                        // above it, are never cut short.
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent().changes.forEach { it.consume() }
+                                        }
                                     }
-                                }
-                            },
+                                },
+                        )
+                        PrivatePageCover(
                             contentPadding = coverPadding,
                             onUnlock = unlockPage,
                         )

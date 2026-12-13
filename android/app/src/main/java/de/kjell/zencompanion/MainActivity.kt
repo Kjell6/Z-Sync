@@ -220,9 +220,12 @@ class MainActivity : FragmentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // The person left (Home, Recents): locked even if a prompt was up.
-        // Not in onStop, which also runs when the system's own PIN screen
-        // opens over the app on older Android, and that is no leaving.
-        PrivateTabLock.lock(left = true)
+        // Up to Android 10 the prompt's PIN screen is an activity of its own,
+        // and opening it gives this same hint: that is no leaving. Its prompt
+        // is for a page that is locked already, so nothing stays open.
+        val pinScreenOpening = PrivateTabLock.state.value.authenticating &&
+            Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q
+        if (!pinScreenOpening) PrivateTabLock.lock(left = true)
         // Android 12 and later enter on their own, from the params below.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
         if (!PictureInPicture.fullscreenVideoActive || isInPictureInPictureMode) return

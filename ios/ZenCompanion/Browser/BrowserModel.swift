@@ -93,9 +93,16 @@ final class BrowserModel {
     /// True after the first-look / next-open wait finished. Share-tip dismiss can
     /// then ask without skipping the wait.
     private var reviewWaitElapsed = false
-    /// True once this process has read the launch destination. Only a cold
-    /// start applies it; returning from the background changes nothing.
-    private var launchConsidered = false
+    /// Whether this process has read the launch destination. Only a cold
+    /// start applies it; returning from the background changes nothing, and
+    /// neither does a new model for a new session: entering or leaving the
+    /// sample data rebuilds the home screen, and a search opened again in the
+    /// middle of that rebuild left the screen white.
+    private let launchGate: LaunchDestinationGate
+    private var launchConsidered: Bool {
+        get { launchGate.considered }
+        set { launchGate.considered = newValue }
+    }
     /// The onboarding ran at this launch: the review waits for a later one.
     private let onboardingShownThisLaunch: Bool
 
@@ -105,8 +112,10 @@ final class BrowserModel {
         preferences: PreferencesStoring = AppServices.preferences,
         favicons: FaviconPrefetching = AppServices.favicons,
         haptics: HapticsPlaying = AppServices.haptics,
-        onboardingShownThisLaunch: Bool? = nil
+        onboardingShownThisLaunch: Bool? = nil,
+        launchGate: LaunchDestinationGate? = nil
     ) {
+        self.launchGate = launchGate ?? .process
         self.onboardingShownThisLaunch = onboardingShownThisLaunch ?? OnboardingStore.shownThisLaunch
         self.isDemo = account?.isDemo ?? false
         self.isSignedIn = account != nil
@@ -399,6 +408,10 @@ final class BrowserModel {
         }
         considerLaunchDestination()
         await reload()
+        // A screen rebuilt for another session meanwhile (the sample data
+        // switched on or off) left this model behind: the launch is the new
+        // model's to open, so this one must not spend it.
+        guard !Task.isCancelled else { return }
         // A first launch waits for its spaces (see `considerLaunchDestination`);
         // this second look is the one that runs once they are in.
         considerLaunchDestination()
@@ -559,7 +572,8 @@ final class BrowserModel {
     /// spaces, or the page used last (which needs no spaces). Waits while
     /// signed in and the spaces are not in yet (scenePhase can fire before the
     /// cache loads). Signed out there are no spaces, so that choice falls back
-    /// to the overview.
+    /// to the overview and stays open for a session that arrives later in
+    /// this launch (a keychain read that failed for a moment, a quick sign-in).
     func considerLaunchDestination(waitsForSpaces: Bool = true) {
         guard !launchConsidered else { return }
         let destination = LaunchDestination.stored(in: preferences)
@@ -568,6 +582,7 @@ final class BrowserModel {
             return
         }
         if waitsForSpaces, isSignedIn, snapshot.spaces.isEmpty, destination != .lastTab { return }
+        if destination == .spaces, !isSignedIn { return }
         launchConsidered = true
         switch destination {
         case .search:
@@ -738,4 +753,16 @@ final class BrowserModel {
         let ns = error as NSError
         return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
     }
+}
+
+/// Whether the cold start's destination has been read. One per process: the
+/// home screen builds a new `BrowserModel` for every session, and only the
+/// first one may open what the launch was set to.
+@MainActor
+final class LaunchDestinationGate {
+    static let process = LaunchDestinationGate()
+    var considered = false
+
+    /// Default arguments are built outside the main actor.
+    nonisolated init() {}
 }

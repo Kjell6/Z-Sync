@@ -1011,23 +1011,26 @@ struct KeptPageLifetimeCard: View {
     let scheme: ColorScheme
 
     var body: some View {
-        SettingsRow(title: "settings.archive_after", systemImage: "clock", scheme: scheme) {
-            Menu {
-                ForEach(KeptPageLifetime.allCases) { option in
-                    Button {
-                        lifetime = option
-                    } label: {
-                        if lifetime == option {
-                            Label(option.title, systemImage: "checkmark")
-                        } else {
-                            Text(option.title)
-                        }
+        // The whole row opens the menu, as on Android, not only its value.
+        Menu {
+            ForEach(KeptPageLifetime.allCases) { option in
+                Button {
+                    lifetime = option
+                } label: {
+                    if lifetime == option {
+                        Label(option.title, systemImage: "checkmark")
+                    } else {
+                        Text(option.title)
                     }
                 }
-            } label: {
+            }
+        } label: {
+            SettingsRow(title: "settings.archive_after", systemImage: "clock", scheme: scheme) {
                 SettingsMenuValue(text: lifetime.shortTitle, scheme: scheme)
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .groupedCard(scheme)
     }
 }

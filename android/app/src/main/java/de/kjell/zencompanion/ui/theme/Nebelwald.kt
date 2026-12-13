@@ -2,6 +2,7 @@ package de.kjell.zencompanion.ui.theme
 
 import android.graphics.Bitmap
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -29,10 +37,12 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
 import kotlin.random.Random
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * The "Nebelwald" backdrop of the normal browser view: green fog with a light
@@ -53,8 +63,8 @@ object Nebelwald {
     fun base(dark: Boolean): Color = if (dark) BaseDark else BaseLight
 }
 
-/** How much of the fog shows over the base: a full haze in light, a glow in dark. */
-private const val FogAlphaLight = 0.18f
+/** How much of the fog shows over the base: a light haze in light, a glow in dark. Lighter than iOS, whose blur already pales the green on screen. */
+private const val FogAlphaLight = 0.12f
 private const val FogAlphaDark = 0.08f
 
 /** The sand: a sharp tile, only a hint of it. Dark mode lifts the grain instead. */
@@ -91,16 +101,20 @@ private const val LightRadius = 0.95f
  * The whole Nebelwald backdrop, edge to edge. It paints and touches nothing:
  * every control above it keeps its own gestures.
  *
- * Base, fog and grain are three layers so the fog alone can be blurred (iOS
- * `NebelwaldBackground` blurs its fog view, never the base): the base stays
- * crisp, the fog is defocused by 40, and the grain goes on top sharp.
+ * Base, fog, clouds and grain are separate layers so the fog alone can be
+ * blurred: the base stays crisp, the fog is defocused by 40, sage and sand
+ * clouds drift slowly over it (the onboarding's backdrop, a touch quieter),
+ * and the grain goes on top sharp. [drifts] says when the clouds move; a
+ * hidden backdrop should say no, so it costs no frames.
  */
 @Composable
 fun NebelwaldBackground(
     modifier: Modifier = Modifier,
     dark: Boolean = LocalZenColors.current.isDark,
+    drifts: () -> Boolean = { true },
 ) {
     val grainBrush = rememberGrainBrush(dark)
+    val drift = rememberNebelwaldDrift(drifts)
     Box(modifier.fillMaxSize().clipToBounds()) {
         Box(Modifier.fillMaxSize().background(Nebelwald.base(dark)))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -108,6 +122,8 @@ fun NebelwaldBackground(
         } else {
             Canvas(Modifier.fillMaxSize()) { drawFog(dark, Rect(Offset.Zero, size), soft = true) }
         }
+        // Its own layer: only the drifting clouds repaint, never the blurred fog.
+        Canvas(Modifier.fillMaxSize()) { drawClouds(dark, drift.floatValue) }
         Canvas(Modifier.fillMaxSize()) { drawGrain(dark, grainBrush) }
     }
 }
@@ -148,8 +164,10 @@ private fun BlurredFog(dark: Boolean) {
 fun Modifier.nebelwaldBackground(
     dark: Boolean = LocalZenColors.current.isDark,
     alpha: () -> Float = { 1f },
+    drifts: () -> Boolean = { alpha() > 0f },
 ): Modifier {
     val grainBrush = rememberGrainBrush(dark)
+    val drift = rememberNebelwaldDrift(drifts)
     return drawBehind {
         val opacity = alpha()
         if (opacity <= 0f) return@drawBehind
@@ -159,6 +177,7 @@ fun Modifier.nebelwaldBackground(
         }
         drawRect(Nebelwald.base(dark))
         drawFog(dark, Rect(Offset.Zero, size), soft = true)
+        drawClouds(dark, drift.floatValue)
         drawGrain(dark, grainBrush)
         if (faded) drawContext.canvas.restore()
     }
@@ -216,6 +235,84 @@ private fun DrawScope.drawFog(dark: Boolean, visible: Rect, soft: Boolean) {
         ),
     )
     drawContext.canvas.restore()
+}
+
+/** One drift there and back, in milliseconds (iOS `NebelwaldBackground.period`). */
+private const val DriftPeriodMillis = 18_000L
+
+/** How much of the drifting clouds shows: the onboarding's, a touch quieter. */
+private const val CloudAlphaLight = 0.36f
+private const val CloudAlphaDark = 0.19f
+
+private val Sage = Color(0xFFA9C9B8)
+private val Sand = Color(0xFFE8D5BF)
+
+/**
+ * Where the drift stands at [millis], 0 to 1 and back, eased at both ends.
+ * Read off the wall clock, not started per backdrop: every copy on screen
+ * shows the same moment, so one handing over to another never jumps.
+ */
+internal fun nebelwaldDrift(millis: Long): Float {
+    val half = DriftPeriodMillis / 2f
+    val t = (millis % DriftPeriodMillis) / half
+    val tri = if (t <= 1f) t else 2f - t
+    return tri * tri * (3f - 2f * tri)
+}
+
+/**
+ * The drift as state, written once a frame while [drifts] holds and read in
+ * the draw phase, so it repaints the clouds and recomposes nothing. A hidden
+ * backdrop stops its frames; with animations switched off in the system it
+ * stays still.
+ */
+@Composable
+private fun rememberNebelwaldDrift(drifts: () -> Boolean): FloatState {
+    val context = LocalContext.current
+    val still = remember(context) {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+    val drift = remember { mutableFloatStateOf(if (still) 0f else nebelwaldDrift(System.currentTimeMillis())) }
+    val currentDrifts by rememberUpdatedState(drifts)
+    LaunchedEffect(still) {
+        if (still) return@LaunchedEffect
+        snapshotFlow { currentDrifts() }.collectLatest { on ->
+            while (on) {
+                withFrameMillis { drift.floatValue = nebelwaldDrift(System.currentTimeMillis()) }
+            }
+        }
+    }
+    return drift
+}
+
+/** Fog, sage and sand drifting slowly, with a bright cloud in the middle. */
+private fun DrawScope.drawClouds(dark: Boolean, drift: Float) {
+    val w = size.width
+    fun lerp(a: Float, b: Float) = a + (b - a) * drift
+    drawContext.canvas.saveLayer(
+        Rect(Offset.Zero, size),
+        Paint().apply { alpha = if (dark) CloudAlphaDark else CloudAlphaLight },
+    )
+    cloud(Nebelwald.Fog, w * 0.62f, lerp(0.12f, -0.05f), lerp(0.0f, 0.08f))
+    cloud(Sage, w * 0.55f, lerp(0.85f, 1.0f), lerp(0.42f, 0.30f))
+    cloud(Sand, w * 0.5f, lerp(0.3f, 0.15f), lerp(0.62f, 0.70f))
+    cloud(Nebelwald.Fog, w * 0.6f, lerp(0.75f, 0.95f), lerp(0.92f, 1.02f))
+    cloud(Color.White, w * 0.45f, 0.5f, lerp(0.5f, 0.42f))
+    drawContext.canvas.restore()
+}
+
+private fun DrawScope.cloud(color: Color, radius: Float, x: Float, y: Float) {
+    val center = Offset(size.width * x, size.height * y)
+    drawCircle(
+        Brush.radialGradient(
+            0f to color,
+            0.55f to color.copy(alpha = color.alpha * 0.6f),
+            1f to color.copy(alpha = 0f),
+            center = center,
+            radius = radius,
+        ),
+        radius = radius,
+        center = center,
+    )
 }
 
 private fun DrawScope.drawGrain(dark: Boolean, grainBrush: ShaderBrush) {

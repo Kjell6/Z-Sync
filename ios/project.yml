@@ -30,6 +30,8 @@ targets:
         buildPhase: resources
       - path: AppIcon.icon
         buildPhase: resources
+      - path: AppIcons
+        buildPhase: resources
     info:
       path: ZenCompanion/Info.plist
       properties:
@@ -81,6 +83,9 @@ targets:
           - comgooglemaps
         CFBundleDevelopmentRegion: en
         ITSAppUsesNonExemptEncryption: false
+        # Tips are consumables; this keeps them in the purchase history (iOS 18+),
+        # so the supporter icons can be found again on a new phone.
+        SKIncludeConsumableInAppPurchaseHistory: true
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           # Google result clicks 302 from https://www.google.com/goto to cleartext
@@ -134,6 +139,15 @@ targets:
           - "Translation"
           - "-weak_framework"
           - "_Translation_SwiftUI"
+      configs:
+        # The supporter app icons (AppIconChoice.all). Debug also carries the
+        # placeholder designs; Release ships only the final ones.
+        Debug:
+          ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconMidnight AppIconPaper AppIconClay AppIconOcean AppIconPlum AppIconAurora AppIconEmber AppIconDusk
+        Release:
+          ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconMidnight AppIconPaper AppIconClay AppIconOcean
+          # Keep the placeholder artwork out of the shipped app.
+          EXCLUDED_SOURCE_FILE_NAMES: AppIconPlum.icon AppIconAurora.icon AppIconEmber.icon AppIconDusk.icon PlaceholderIconPreviews.xcassets
     dependencies:
       - target: ShareExtension
         embed: true
@@ -206,6 +220,8 @@ targets:
       - path: ../shared/contract/http
         name: ContractHTTP
         buildPhase: resources
+      - path: Config/Tips.storekit
+        buildPhase: resources
     dependencies:
       - target: ZenCompanion
         embed: false
@@ -229,6 +245,7 @@ schemes:
         ZenCompanionTests: [test]
     run:
       config: Debug
+      storeKitConfiguration: Config/Tips.storekit
     test:
       config: Debug
       targets:

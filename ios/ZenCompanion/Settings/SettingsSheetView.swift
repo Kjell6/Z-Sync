@@ -63,6 +63,9 @@ struct SettingsSheet: View {
                     controlsCard
                     savedSection
                     browsingSection
+                    if SupporterStore.isAvailable {
+                        supportRow
+                    }
                     feedbackSection
                     aboutSection
                     footer
@@ -607,6 +610,27 @@ struct SettingsSheet: View {
             }
             .groupedCard(scheme)
         }
+    }
+
+    // MARK: Support
+
+    /// One row on the main page; tips and the supporter app icons live on
+    /// their own subpage. iOS 18 and later only (`SupporterStore.isAvailable`).
+    private var supportRow: some View {
+        NavigationLink {
+            SupporterPage(scheme: scheme)
+        } label: {
+            SettingsRow(
+                title: "Support \(AppBrand.name)",
+                systemImage: "heart",
+                scheme: scheme,
+                subtitle: "Tips and supporter app icons"
+            ) {
+                SettingsChevron(scheme: scheme)
+            }
+        }
+        .buttonStyle(PressedButtonStyle())
+        .groupedCard(scheme)
     }
 
     // MARK: About

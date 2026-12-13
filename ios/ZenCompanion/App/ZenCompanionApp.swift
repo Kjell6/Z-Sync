@@ -34,6 +34,7 @@ struct ZenCompanionApp: App {
                         // Brings the browser's sign-ins back before any page opens.
                         await BrowserSessionCookies.shared.restore()
                     }
+                    .task { SupporterStore.shared.start() }
             }
         }
     }

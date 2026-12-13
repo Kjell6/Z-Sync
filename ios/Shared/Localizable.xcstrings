@@ -4534,6 +4534,16 @@
           }
         }
       }
+    },
+    "zen_sync.disclaimer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Z-Sync is an independent app. It is not affiliated with, endorsed by, or made by Mozilla or Zen Browser."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

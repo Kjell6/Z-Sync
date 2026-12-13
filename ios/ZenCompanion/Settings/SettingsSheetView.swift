@@ -239,6 +239,27 @@ struct SettingsSheet: View {
         .groupedCard(scheme)
     }
 
+    /// The not-affiliated note as a card of its own under the account, so it
+    /// reads as part of the page rather than as fine print.
+    private var disclaimerCard: some View {
+        HStack(alignment: .firstTextBaseline, spacing: ListRowMetrics.iconSpacing) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.ink(scheme).opacity(0.6))
+                .frame(width: ListRowMetrics.iconWidth, alignment: .center)
+
+            Text("zen_sync.disclaimer")
+                .zenFont(15, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.75))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, ListRowMetrics.horizontalInset)
+        .padding(.vertical, 16)
+        .groupedCard(scheme)
+        .accessibilityElement(children: .combine)
+    }
+
     /// Signed out the page shows the existing sign-in entry where the account
     /// card sits; the synced rows stay away, so the account is the only thing
     /// to act on.
@@ -246,12 +267,7 @@ struct SettingsSheet: View {
         SettingsSubpage(title: "settings.zen_sync", scheme: scheme) {
             VStack(alignment: .leading, spacing: 8) {
                 accountCard
-
-                Text("home.disclaimer")
-                    .zenFont(12, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.5))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
+                disclaimerCard
             }
 
             if access.showsSaveKind, normalTabsCapability != .absent {

@@ -111,10 +111,12 @@ class BookmarksStateTests {
         val open = state.state.value.rows
         assertEquals(listOf("Reading", "Zen", "Top"), open.map { it.title })
         assertTrue(open.first().expanded)
-        // The child sits in the folder's group, not indented in its own row.
+        // The folder opens the card and the child closes it, one level in.
+        assertEquals(listOf(BookmarkGroupEdge(top = true, bottom = false)), open[0].groups)
         assertEquals(1, open[1].depth)
         assertEquals(BookmarkRowKind.BOOKMARK, open[1].kind)
-        assertEquals(listOf(BookmarkGroupEdge(top = true, bottom = true)), open[1].groups)
+        assertEquals(listOf(BookmarkGroupEdge(top = false, bottom = true)), open[1].groups)
+        assertTrue(open[2].groups.isEmpty())
 
         // A second page for the same source starts with the folder still open.
         val again = newState(scope, StandardTestDispatcher(testScheduler))
@@ -128,13 +130,13 @@ class BookmarksStateTests {
     }
 
     @Test
-    fun anOpenEmptyFolderShowsAnEmptyRow() {
+    fun anOpenEmptyFolderShowsOnlyItsOwnRow() {
         val tree = listOf(
             BookmarkNode(id = "f", kind = BookmarkNodeKind.FOLDER, title = "Empty"),
         )
         val rows = BookmarksModel.rows(tree, setOf("f"))
-        assertEquals(listOf(BookmarkRowKind.FOLDER, BookmarkRowKind.EMPTY), rows.map { it.kind })
-        assertEquals("f", rows.last().parentId)
+        assertEquals(listOf(BookmarkRowKind.FOLDER), rows.map { it.kind })
+        assertTrue(rows.single().expanded)
     }
 
     @Test
@@ -332,65 +334,6 @@ class BookmarksStateTests {
         scope.cancel()
     }
 
-    @Test
-    fun anEmptyFolderLineHasItsOwnKey() {
-        // A bookmark id may be spelled like the old placeholder key; the empty
-        // folder's line must still be a different row.
-        val tree = listOf(
-            BookmarkNode(
-                id = "empty:f",
-                kind = BookmarkNodeKind.BOOKMARK,
-                title = "Trick",
-                url = "https://trick.example/",
-            ),
-            BookmarkNode(id = "f", kind = BookmarkNodeKind.FOLDER, title = "Empty"),
-        )
-        val rows = BookmarksModel.rows(tree, setOf("f"))
-        assertEquals(3, rows.size)
-        assertEquals(rows.size, rows.map { it.key }.toSet().size)
-        assertEquals(
-            listOf(BookmarkRowKind.BOOKMARK, BookmarkRowKind.FOLDER, BookmarkRowKind.EMPTY),
-            rows.map { it.kind },
-        )
-        assertEquals("https://trick.example/", rows.first().url)
-    }
-
-    @Test
-    fun aDragKeyNamesTheBookmarkNotTheEmptyLine() {
-        val tree = listOf(
-            BookmarkNode(
-                id = "toolbar",
-                kind = BookmarkNodeKind.FOLDER,
-                title = "Bookmarks Toolbar",
-                isRoot = true,
-                children = listOf(
-                    BookmarkNode(
-                        id = "empty:f",
-                        kind = BookmarkNodeKind.BOOKMARK,
-                        title = "Trick",
-                        url = "https://trick.example/",
-                    ),
-                    BookmarkNode(id = "f", kind = BookmarkNodeKind.FOLDER, title = "Empty"),
-                ),
-            ),
-            BookmarkNode(id = "target", kind = BookmarkNodeKind.FOLDER, title = "Target", isRoot = true),
-        )
-        val rows = BookmarksModel.rows(tree, setOf("toolbar", "f"))
-        val dragged = rows.first { it.key == BookmarkRowKey.Node("empty:f") }
-        val target = rows.first { it.id == "target" }
-
-        val placement = BookmarksModel.dropPlacement(
-            rows,
-            tree,
-            BookmarksSource.ZEN,
-            dragged.key,
-            target,
-            BookmarkDropZone.INTO,
-        )
-
-        assertEquals(BookmarkDropPlacement("target", null), placement)
-    }
-
     /**
      * A failed Zen write rereads the server to restore the truth. That read is
      * slower than the page: a newer read that lands meanwhile must win, so the
@@ -546,10 +489,7 @@ class BookmarksStateTests {
         val keys: List<Any> = rows.map { it.key.listKey }
         assertEquals(rows.size, keys.toSet().size)
         assertEquals(rows.size, keys.count { it is String })
-        // The prefixes keep the kinds apart even when an id is spelled like the
-        // other kind's payload.
-        assertEquals("n:empty:f", BookmarkRowKey.Node("empty:f").listKey)
-        assertEquals("e:f", BookmarkRowKey.Empty("f").listKey)
+        assertEquals("n:empty:f", BookmarkRowKey("empty:f").listKey)
     }
 
     /** The tree marks the records it only appends under `unfiled` (rule 2). */

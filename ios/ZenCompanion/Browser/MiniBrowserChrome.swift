@@ -674,28 +674,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 onPickSuggestion(row.text)
             }
         } label: {
-            HStack(spacing: 10) {
-                Group {
-                    if let visit = row.visit {
-                        Favicon(urlString: visit.url, size: 18)
-                    } else {
-                        Image(systemName: row.symbol ?? "magnifyingglass")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(ink.opacity(0.45))
-                    }
-                }
-                .frame(width: 22, height: 22)
-                suggestionText(row.text)
-                    .zenFont(16, design: .rounded)
-                    .foregroundStyle(ink)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // The arrow's slot.
-                Color.clear.frame(width: 44)
-            }
-            .padding(.leading, 14)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            AddressSuggestionRowLabel(row: row, typed: model.addressText, ink: ink)
         }
         .buttonStyle(SuggestionPressStyle())
         // On top of the row, so its own tap wins.
@@ -713,28 +692,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
             .accessibilityLabel(Text("browser.complete_suggestion"))
         }
         .overlay(alignment: .bottom) {
-            if !last {
-                Rectangle()
-                    .fill(Color.primary.opacity(0.08))
-                    .frame(height: 0.5)
-                    .padding(.leading, 46)
-                    .padding(.trailing, 14)
-            }
+            if !last { AddressSuggestionDivider() }
         }
-    }
-
-    /// What is already typed stays regular; the rest of the suggestion is
-    /// bold, so the new part is what the eye lands on.
-    private func suggestionText(_ text: String) -> Text {
-        let typed = model.addressText.trimmingCharacters(in: .whitespaces)
-        guard !typed.isEmpty,
-              let range = text.range(of: typed, options: [.caseInsensitive, .anchored]),
-              range.upperBound < text.endIndex
-        else {
-            return Text(verbatim: text).fontWeight(.medium)
-        }
-        return Text(verbatim: String(text[..<range.upperBound])).fontWeight(.regular)
-            + Text(verbatim: String(text[range.upperBound...])).fontWeight(.bold)
     }
 
     /// The open pages, or the archive once the overview is up. One piece of
@@ -1114,7 +1073,8 @@ struct MiniBrowserChrome<NavBar: View>: View {
             progress: model.estimatedProgress,
             addressText: MiniBrowserTopBar.addressText(for: model),
             addressSymbol: MiniBrowserTopBar.symbol(
-                for: model.pageError == nil ? model.effectiveURL : nil
+                for: model.pageError == nil ? model.effectiveURL : nil,
+                notSecure: model.loadedUnderCertificateException
             ),
             addressTitle: MiniBrowserTopBar.accessibilityTitle(for: model),
             connectionLabel: MiniBrowserTopBar.connectionLabel(for: model),
@@ -2401,7 +2361,10 @@ struct MiniBrowserTopBar: View {
                 isLoading: model.isLoading,
                 progress: model.estimatedProgress,
                 addressText: addressText,
-                addressSymbol: Self.symbol(for: model.pageError == nil ? model.effectiveURL : nil),
+                addressSymbol: Self.symbol(
+                    for: model.pageError == nil ? model.effectiveURL : nil,
+                    notSecure: model.loadedUnderCertificateException
+                ),
                 addressTitle: accessibilityTitle,
                 connectionLabel: connectionLabel,
                 addressDimmed: model.pageHost.isEmpty,
@@ -2510,7 +2473,7 @@ struct MiniBrowserTopBar: View {
         .overlay(alignment: .leading) {
             AddressLabel(
                 text: url.map(Self.domain(of:)) ?? String(localized: "browser.search_placeholder"),
-                symbol: Self.symbol(for: url),
+                symbol: Self.symbol(for: url, notSecure: peek.loadedUnderCertificateException),
                 barWidth: barWidth,
                 leadingInset: Self.leadingInset(back: back, forward: peek.canGoForward),
                 trailingInset: Self.trailingInset,
@@ -2648,10 +2611,11 @@ struct MiniBrowserTopBar: View {
     }
 
     /// An open padlock for an unencrypted page, the magnifier for an empty one,
-    /// nothing for an encrypted page: the domain alone says enough there.
-    static func symbol(for url: URL?) -> String? {
+    /// nothing for an encrypted page: the domain alone says enough there. A page
+    /// that only loaded past a certificate error says so instead.
+    static func symbol(for url: URL?, notSecure: Bool = false) -> String? {
         switch url?.scheme?.lowercased() {
-        case "https": return nil
+        case "https": return notSecure ? "exclamationmark.triangle.fill" : nil
         case "http": return "lock.open"
         case nil: return "magnifyingglass"
         default: return nil
@@ -2660,13 +2624,17 @@ struct MiniBrowserTopBar: View {
 
     /// Whether the page came over an encrypted connection, for VoiceOver.
     /// An error page (a bad certificate among them) made no connection to
-    /// vouch for, so it says nothing.
+    /// vouch for, so it says nothing. A page that only loaded past the reader's
+    /// certificate exception is not secure, however encrypted it is.
     private var connectionLabel: String? { Self.connectionLabel(for: model) }
 
     static func connectionLabel(for model: MiniBrowserModel) -> String? {
         guard model.pageError == nil else { return nil }
         switch model.effectiveURL?.scheme?.lowercased() {
-        case "https": return String(localized: "browser.connection_secure")
+        case "https":
+            return model.loadedUnderCertificateException
+                ? String(localized: "browser.connection_insecure")
+                : String(localized: "browser.connection_secure")
         case "http": return String(localized: "browser.connection_insecure")
         default: return nil
         }

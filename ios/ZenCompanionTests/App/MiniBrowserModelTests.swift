@@ -278,7 +278,7 @@ final class MiniBrowserModelTests: XCTestCase {
 
         // Back from the cache: the document is the one that went away, its
         // translated text and script state still in it.
-        model.pageDidRestoreFromCache()
+        model.pageDidRestoreFromCache(loadedUnderCertificateException: false)
         guard await waitUntil("the page to go back to its own text", until: { script.restores == 1 }) else { return }
 
         // The rules apply to this address, so the same document starts again.
@@ -1132,7 +1132,7 @@ final class MiniBrowserModelTests: XCTestCase {
         model.loadDidFail(loadError(NSURLErrorTimedOut, failing: URL(string: "https://slow.example")!))
         XCTAssertEqual(model.pageError, .notResponding)
 
-        model.pageDidCommit()
+        model.pageDidCommit(loadedUnderCertificateException: false)
         model.pageErrorDidChange(isAddressFocused: false)
 
         XCTAssertNil(model.pageError)
@@ -1140,7 +1140,7 @@ final class MiniBrowserModelTests: XCTestCase {
         XCTAssertEqual(model.addressText, "previous.example")
     }
 
-    func testRetryAndSearchLoadTheFailedAddress() {
+    func testRetryLoadsTheFailedAddress() {
         let (model, _) = makeModel(initialURL: nil)
         let webView = FakeWebView(frame: .zero, configuration: WKWebViewConfiguration())
         model.webView = webView
@@ -1148,12 +1148,8 @@ final class MiniBrowserModelTests: XCTestCase {
         model.loadDidFail(loadError(NSURLErrorCannotFindHost, failing: typo))
 
         model.retryFailedLoad()
-        model.searchFailedHost()
 
-        XCTAssertEqual(webView.loaded, [
-            typo,
-            SearchEngine.duckDuckGo.searchURL(for: "wikipeida.org")!,
-        ])
+        XCTAssertEqual(webView.loaded, [typo])
     }
 
     func testReloadRetriesTheFailedAddressNotThePageUnderneath() {
@@ -1168,7 +1164,7 @@ final class MiniBrowserModelTests: XCTestCase {
         XCTAssertEqual(webView.loaded, [slow])
         XCTAssertEqual(webView.reloads, 0)
 
-        model.pageDidCommit()
+        model.pageDidCommit(loadedUnderCertificateException: false)
         model.reload()
         XCTAssertEqual(webView.reloads, 1)
     }
@@ -1223,27 +1219,6 @@ final class MiniBrowserModelTests: XCTestCase {
         XCTAssertEqual(webView.loaded, [page])
     }
 
-    func testGoBackRevealsTheOldPageOrClosesTheBrowser() {
-        let (model, _) = makeModel(initialURL: nil)
-        let webView = FakeWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        model.webView = webView
-        let bad = URL(string: "https://expired.example")!
-
-        // The failed load never replaced the page underneath.
-        webView.stubbedURL = URL(string: "https://previous.example")
-        model.loadDidFail(loadError(NSURLErrorServerCertificateHasBadDate, failing: bad))
-        XCTAssertFalse(model.leaveErrorPage())
-        XCTAssertNil(model.pageError)
-
-        // The browser opened straight onto the bad page: nothing to go back to.
-        webView.stubbedURL = bad
-        model.loadDidFail(loadError(NSURLErrorServerCertificateHasBadDate, failing: bad))
-        XCTAssertTrue(model.leaveErrorPage())
-
-        webView.stubbedCanGoBack = true
-        XCTAssertFalse(model.leaveErrorPage())
-        XCTAssertEqual(webView.wentBack, 1)
-    }
 
     // MARK: - History
 

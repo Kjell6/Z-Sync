@@ -262,8 +262,15 @@ internal fun ZenEmptyState(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     message: String? = null,
+    /** An optional way out of the state, under the message. */
+    action: (@Composable () -> Unit)? = null,
+    /** False inside a sheet sized to its content: the state takes only its own height. */
+    fillHeight: Boolean = true,
 ) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        if (fillHeight) modifier.fillMaxSize() else modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
             modifier = Modifier.padding(horizontal = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -291,6 +298,7 @@ internal fun ZenEmptyState(
                     textAlign = TextAlign.Center,
                 )
             }
+            action?.invoke()
         }
     }
 }

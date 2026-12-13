@@ -56,6 +56,9 @@ internal fun SaveKindMenuButton(
     enabled: Boolean = true,
     onMenuWillOpen: () -> Unit = {},
     onMenuDidDismiss: () -> Unit = {},
+    /** Material's medium icon button with its own colours (the share screen),
+     *  instead of the small lift chip the save banner uses. */
+    medium: Boolean = false,
 ) {
     val colors = LocalZenColors.current
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -70,7 +73,29 @@ internal fun SaveKindMenuButton(
     var menuOpen by remember { mutableStateOf(false) }
 
     Box(modifier) {
-        Box(
+        if (medium) {
+            // Material's medium tonal icon button, round, at its own size.
+            FilledTonalIconButton(
+                onClick = {
+                    onMenuWillOpen()
+                    menuOpen = true
+                },
+                enabled = enabled,
+                shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier
+                    .size(IconButtonDefaults.mediumContainerSize())
+                    .semantics {
+                        contentDescription = saveAs
+                        stateDescription = kindLabel
+                    },
+            ) {
+                SaveKindIcon(
+                    kind = selected,
+                    size = IconButtonDefaults.mediumIconSize,
+                    tint = LocalContentColor.current,
+                )
+            }
+        } else Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(48.dp),
         ) {

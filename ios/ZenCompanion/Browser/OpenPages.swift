@@ -74,28 +74,34 @@ final class OpenPage: Identifiable {
 
 /// How long a page stays once the user has left it. A month by default.
 enum KeptPageLifetime: String, CaseIterable, Identifiable {
-    case never
+    case twelveHours = "twelve_hours"
     case day
+    case threeDays = "three_days"
     case week
     case month
+    case never
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .never: return String(localized: "settings.kept_lifetime.never")
-        case .day: return String(localized: "settings.kept_lifetime.day")
+        case .twelveHours: return String(localized: "settings.kept_lifetime.twelve_hours")
+        case .day: return String(localized: "settings.kept_lifetime.twenty_four_hours")
+        case .threeDays: return String(localized: "settings.kept_lifetime.three_days")
         case .week: return String(localized: "settings.kept_lifetime.week")
         case .month: return String(localized: "settings.kept_lifetime.month")
+        case .never: return String(localized: "settings.kept_lifetime.never")
         }
     }
 
     var interval: TimeInterval? {
         switch self {
-        case .never: return nil
+        case .twelveHours: return 43_200
         case .day: return 86_400
+        case .threeDays: return 3 * 86_400
         case .week: return 7 * 86_400
         case .month: return 30 * 86_400
+        case .never: return nil
         }
     }
 
@@ -103,6 +109,11 @@ enum KeptPageLifetime: String, CaseIterable, Identifiable {
     static func stored(in preferences: PreferencesStoring) -> KeptPageLifetime {
         preferences.string(PreferenceKeys.keptPageLifetime, scope: .standard)
             .flatMap(KeptPageLifetime.init(rawValue:)) ?? .month
+    }
+
+    @MainActor
+    func store(in preferences: PreferencesStoring) {
+        preferences.setString(rawValue, PreferenceKeys.keptPageLifetime, scope: .standard)
     }
 }
 
@@ -877,7 +888,16 @@ final class OpenPagesStore: MiniBrowserPageHost {
     func capture(_ page: OpenPage) async -> UIImage? {
         guard let webView = page.model.webView, webView.window != nil,
               webView.bounds.width > 0, webView.bounds.height > 0 else { return nil }
-        guard let image = try? await webView.takeSnapshot(configuration: WKSnapshotConfiguration()) else { return nil }
+        // A web view that runs on under the status bar pictures the page
+        // from where it starts, as the card shows it.
+        let configuration = WKSnapshotConfiguration()
+        let top = (webView as? MiniBrowserWebView)?.topClearance ?? 0
+        if top > 0, webView.bounds.height > top {
+            configuration.rect = CGRect(
+                x: 0, y: top, width: webView.bounds.width, height: webView.bounds.height - top
+            )
+        }
+        guard let image = try? await webView.takeSnapshot(configuration: configuration) else { return nil }
         let small = Self.shrunk(image)
         page.shot = small
         page.shotStored = false

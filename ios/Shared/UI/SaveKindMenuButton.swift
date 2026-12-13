@@ -12,9 +12,10 @@ import UIKit
 /// learns when the menu closes again: the save confirmation's timer stops
 /// while the choice is on screen and only restarts from `onMenuDidDismiss`.
 struct SaveKindMenuButton: UIViewRepresentable {
-    /// A round button of its own in a sheet, or the small raised control the
-    /// save row uses.
-    enum Style { case circle, compact }
+    /// A round button of its own in a sheet, the same as a Liquid Glass
+    /// circle (iOS 26, `circle` before), or the small raised control the save
+    /// row uses.
+    enum Style { case circle, glass, compact }
 
     let kind: SaveKind
     let scheme: ColorScheme
@@ -55,13 +56,20 @@ struct SaveKindMenuButton: UIViewRepresentable {
         }
     }
 
-    /// Both styles are a 44pt touch target, as the SwiftUI label was.
+    /// The drawn styles are a 44pt touch target, as the SwiftUI label was.
+    /// Glass is the system's large button made round: as wide as it is
+    /// high, whatever the glyph.
     func sizeThatFits(
         _ proposal: ProposedViewSize,
         uiView: SaveKindMenuControl,
         context: Context
     ) -> CGSize? {
-        CGSize(width: 44, height: 44)
+        if style == .glass, #available(iOS 26.0, *) {
+            let natural = uiView.intrinsicContentSize
+            let side = max(natural.width, natural.height, 44)
+            return CGSize(width: side, height: side)
+        }
+        return CGSize(width: 44, height: 44)
     }
 
     private func apply(to button: UIButton) {
@@ -69,6 +77,11 @@ struct SaveKindMenuButton: UIViewRepresentable {
         button.isEnabled = isEnabled
         button.tintColor = inked
         button.configuration = configuration(inked: inked)
+        // Glass takes its light or dark from the button's own traits: the
+        // host's scheme (a dark space), not the phone's.
+        if style == .glass {
+            button.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+        }
         button.accessibilityLabel = String(localized: "share.save_as")
         let valueKey: String.LocalizationValue =
             kind == .pinned ? "share.save_kind.pinned" : "share.save_kind.normal"
@@ -77,12 +90,26 @@ struct SaveKindMenuButton: UIViewRepresentable {
     }
 
     private func configuration(inked: UIColor) -> UIButton.Configuration {
+        if #available(iOS 26.0, *), style == .glass {
+            // The system's large glass button, its glyph at the size the
+            // large button gives it.
+            var config = UIButton.Configuration.glass()
+            config.buttonSize = .large
+            config.cornerStyle = .capsule
+            config.image = UIImage(
+                systemName: kind == .pinned ? "pin.fill" : "rectangle.stack",
+                withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .large)
+                    .applying(UIImage.SymbolConfiguration(weight: .semibold))
+            )?.withTintColor(inked, renderingMode: .alwaysOriginal)
+            config.baseForegroundColor = inked
+            return config
+        }
         var config = UIButton.Configuration.plain()
         config.contentInsets = .zero
         config.image = UIImage(
             systemName: kind == .pinned ? "pin.fill" : "rectangle.stack",
             withConfiguration: UIImage.SymbolConfiguration(
-                pointSize: style == .circle ? 15 : 14,
+                pointSize: style == .compact ? 14 : 15,
                 weight: .semibold
             )
         )
@@ -93,7 +120,7 @@ struct SaveKindMenuButton: UIViewRepresentable {
         config.background.strokeColor = UIColor.black.withAlphaComponent(CGFloat(Palette.rimOpacity))
         config.background.strokeWidth = Palette.rimWidth
         switch style {
-        case .circle:
+        case .circle, .glass:
             config.background.cornerRadius = 22
         case .compact:
             // 32pt reads right in the row; the rest is the finger's.

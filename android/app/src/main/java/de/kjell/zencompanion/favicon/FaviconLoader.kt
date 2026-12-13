@@ -200,28 +200,6 @@ object FaviconLoader {
         return null
     }
 
-    /** Loopback, RFC1918/LAN, `.local`/`.internal` and single-label hosts: keep off Google. */
-    private fun isPrivateHost(host: String): Boolean {
-        val h = host.removePrefix("[").removeSuffix("]").lowercase()
-        if (h.isEmpty()) return true
-        if (h == "localhost") return true
-        // Bare IPv4 / IPv6 literal, or a private IPv4 range.
-        if (h.all { it.isDigit() || it == '.' }) {
-            val parts = h.split('.').mapNotNull { it.toIntOrNull() }
-            if (parts.size == 4) {
-                val (a, b) = parts[0] to parts[1]
-                return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b in 16..31) ||
-                    (a == 169 && b == 254) || (a == 100 && b in 64..127) || a == 0
-            }
-            return true
-        }
-        if (h.contains(':')) return true // IPv6 literal
-        // Non-public suffixes / single-label hostnames.
-        val suffixes = listOf(".local", ".internal", ".lan", ".home", ".home.arpa", ".localhost")
-        if (suffixes.any { h.endsWith(it) }) return true
-        return !h.contains('.') // single-label intranet name
-    }
-
     /**
      * Fetch one candidate icon. Tries the disk cache, then one download, and
      * accepts raster bytes or SVG markup — the caller does not have to know
@@ -503,4 +481,32 @@ object FaviconLoader {
         val svg = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull() ?: return null
         return SvgRasterizer.rasterize(svg, size = 128, cacheKey = cacheKey)
     }
+}
+
+/**
+ * Loopback, RFC1918/LAN, `.local`/`.internal` and single-label hosts: keep off Google.
+ *
+ * Top-level (not a [FaviconLoader] member) so the decision table stays under test without
+ * starting the loader. A fully-qualified name can carry the root dot ("printer.local."),
+ * so every trailing dot is dropped first; a name that empties out is private too.
+ */
+internal fun isPrivateHost(host: String): Boolean {
+    val h = host.removePrefix("[").removeSuffix("]").lowercase().trimEnd('.')
+    if (h.isEmpty()) return true
+    if (h == "localhost") return true
+    // Bare IPv4 / IPv6 literal, or a private IPv4 range.
+    if (h.all { it.isDigit() || it == '.' }) {
+        val parts = h.split('.').mapNotNull { it.toIntOrNull() }
+        if (parts.size == 4) {
+            val (a, b) = parts[0] to parts[1]
+            return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b in 16..31) ||
+                (a == 169 && b == 254) || (a == 100 && b in 64..127) || a == 0
+        }
+        return true
+    }
+    if (h.contains(':')) return true // IPv6 literal
+    // Non-public suffixes / single-label hostnames.
+    val suffixes = listOf(".local", ".internal", ".lan", ".home", ".home.arpa", ".localhost")
+    if (suffixes.any { h.endsWith(it) }) return true
+    return !h.contains('.') // single-label intranet name
 }

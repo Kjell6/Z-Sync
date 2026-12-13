@@ -125,6 +125,11 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
@@ -165,6 +170,7 @@ import de.kjell.zencompanion.ui.BrowserRepository
 import de.kjell.zencompanion.ui.browser.BrowserDownload
 import de.kjell.zencompanion.ui.browser.AddressEditClose
 import de.kjell.zencompanion.ui.browser.AddressEditExit
+import de.kjell.zencompanion.ui.browser.submitOnEnter
 import de.kjell.zencompanion.ui.browser.BrowserDownloadCentre
 import de.kjell.zencompanion.ui.browser.BarGlow
 import de.kjell.zencompanion.ui.browser.BarGlowSampler
@@ -209,7 +215,6 @@ import de.kjell.zencompanion.ui.components.SaveKindMenuButton
 import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.components.openURLInApp
-import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.motion.rememberReducedMotion
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
@@ -264,6 +269,15 @@ private val PageGap = 12.dp
  * left the page's chrome invisible until the deck was left and re-entered.
  */
 internal fun showsPageOnFirstFrame(overviewShowing: Boolean): Boolean = !overviewShowing
+
+/**
+ * The drawer asked for a page the browser has not shown yet. [seen] is the
+ * count the screen read while it composed, so a request that arrived before
+ * the collector started still counts: the link a launch carries opens from an
+ * effect that runs first, and its overview has to go for the page all the
+ * same.
+ */
+internal fun pageRequestedSince(requests: Int, seen: Int): Boolean = requests > seen
 
 /**
  * The browser: the page on screen with its chrome, and the overview of the open pages over it.
@@ -534,6 +548,9 @@ fun MiniBrowserScreen(
         if (committingPull) return
         move[0]?.cancel()
         pullPassedPoint = false
+        // A page can pass its lifetime while the browser stays on screen: the
+        // list about to come up must not hold one that has.
+        pages.closeExpired()
         // A card may still be growing into this page, and that deck has its
         // focus and order from before. A page coming back keeps its deck.
         if (!pageFloats) {
@@ -699,6 +716,9 @@ fun MiniBrowserScreen(
      */
     fun fadeOverviewIn() {
         if (showOverview) return
+        // Same as the finger's way in: the list closes what ran out of time
+        // before the reader sees it.
+        pages.closeExpired()
         hiddenCardId = null
         expandingCardId = null
         excludedCardId = null
@@ -925,12 +945,15 @@ fun MiniBrowserScreen(
     }
 
     // A page chosen in the spaces: the drawer closes over it, so the overview
-    // goes at once. The first value is the one it already had.
+    // goes at once. The count from composition is the one it already had: a
+    // request that arrived before this collector started — the launch's own
+    // link, whose effect runs first — takes the overview away too.
+    val pageRequestsAtStart = remember(drawer) { drawer?.pageRequests ?: 0 }
     LaunchedEffect(drawer) {
         val spaces = drawer ?: return@LaunchedEffect
-        var seen = spaces.pageRequests
+        var seen = pageRequestsAtStart
         snapshotFlow { spaces.pageRequests }.collect { requests ->
-            if (requests == seen) return@collect
+            if (!pageRequestedSince(requests, seen)) return@collect
             seen = requests
             leaveOverviewAtOnce()
         }
@@ -1715,7 +1738,7 @@ private fun BrowserPageScreen(
                 // The edit ended: a new page nothing was typed into ends with
                 // it (see the effect below).
                 MiniBrowserViewModel.BackAction.ClearAddressFocus -> focusManager.clearFocus()
-                MiniBrowserViewModel.BackAction.GoBack -> webView?.goBack()
+                MiniBrowserViewModel.BackAction.GoBack -> goBackPastError(webView, state, viewModel)
                 MiniBrowserViewModel.BackAction.Dismiss ->
                     // A page a link opened ends, and its opener comes back.
                     if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onLeave()
@@ -2274,30 +2297,32 @@ private fun BrowserPageScreen(
                     }
 
                     state.pageError?.let { error ->
-                        val isDefaultBrowser by rememberIsDefaultBrowser()
                         BrowserErrorPanel(
                             error = error,
-                            host = addressDisplay(state.failedUrl),
+                            host = pageHost(state.failedUrl) ?: addressDisplay(state.failedUrl),
                             isLoading = state.isLoading,
                             onRetry = {
                                 val target = state.failedUrl
                                 if (error == BrowserPageError.CRASHED) viewModel.clearPageError()
                                 openAddressTarget(target)
                             },
-                            onSearch = { openAddressTarget(viewModel.searchForFailedHost()) },
-                            onOpenExternally = if (isDefaultBrowser) null else {
-                                { openURLExternally(context, state.failedUrl) }
-                            },
-                            onLeave = {
-                                val web = webView
-                                when (browserErrorExit(web?.url, state.failedUrl, web?.canGoBack() == true)) {
-                                    BrowserErrorExit.REVEAL -> viewModel.revealPage(web?.url.orEmpty())
-                                    BrowserErrorExit.GO_BACK -> web?.goBack()
-                                    BrowserErrorExit.DISMISS -> {
-                                        viewModel.commitPendingPinSave()
-                                        if (pages.canReturnToOpener(session.id)) pages.close(session.id) else onLeave()
-                                    }
-                                }
+                            // The reader accepted the site's certificate: this
+                            // host is remembered, so the load below and every
+                            // later one go through without asking again.
+                            onVisitAnyway = {
+                                val target = state.failedUrl
+                                pageHost(target)?.let { session.permissions.trustCertificate(it) }
+                                // The store is the only decision point, but
+                                // Chromium keeps its own table of accepted
+                                // certificates per WebView and would let an
+                                // earlier one - the certificate just replaced
+                                // among them - through without asking again.
+                                // The table names no host, so clearing it is
+                                // the whole view: the next challenge for every
+                                // host comes back to the store, which answers
+                                // for exactly this host and certificate.
+                                session.webView?.clearSslPreferences()
+                                openAddressTarget(target)
                             },
                         )
                     }
@@ -2611,7 +2636,7 @@ private fun BrowserPageScreen(
                         // A page that failed to load has nothing worth pinning.
                         canPin = signedIn && allSpaces.isNotEmpty() && state.pageError == null,
                         pinAvailable = signedIn && allSpaces.isNotEmpty(),
-                        onBack = { webView?.goBack() },
+                        onBack = { goBackPastError(webView, state, viewModel) },
                         onForward = { webView?.goForward() },
                         onReload = { reloadPage() },
                         onStop = { webView?.stopLoading() },
@@ -2945,7 +2970,8 @@ private fun PageStack(
                     shape = pageCorners
                     clip = true
                 }
-                .nebelwaldBackground(),
+                // Drifts only while it is pulled in; hidden, it costs no frames.
+                .nebelwaldBackground(drifts = { offset() < 0f }),
         )
     }
 
@@ -2989,6 +3015,7 @@ private fun PageStack(
                 key(session.webViewGeneration) {
                     MiniBrowserWebView(
                         privateProfile = session.privateProfile,
+                        certificateExceptions = session.permissions,
                         // After a crash it waits for Reload instead.
                         initialUrl = if (state.pageError == BrowserPageError.CRASHED) {
                             null
@@ -3086,7 +3113,10 @@ private fun PageStack(
                             viewModel.clearPageError()
                             if (session === currentActive) onActivePageStarted()
                         },
-                        onDocumentCommitted = {
+                        onDocumentCommitted = { loadedUnderCertificateException ->
+                            // A certificate the reader went past loaded this
+                            // document: the bar keeps saying so only for it.
+                            viewModel.onDocumentCommitted(loadedUnderCertificateException)
                             // A new document took the page: the old translation
                             // went with it. A document of another site ends the
                             // tab's memory of translating the last one too.
@@ -3544,6 +3574,14 @@ private fun MiniBrowserFindBar(
     onClose: () -> Unit,
 ) {
     val zen = LocalZenColors.current
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    // The bar is composed each time Find on page opens: put the cursor in the
+    // field with the keyboard up, as iOS's system find bar does.
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -3570,7 +3608,17 @@ private fun MiniBrowserFindBar(
                 cursorBrush = SolidColor(zen.ink),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onSearch = { onNext() }),
-                modifier = Modifier.weight(1f),
+                // The find bar's Search is the next match, and a hardware
+                // keyboard's Enter is that same key. Answered before the field
+                // so both keyboards step through the page alike.
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester)
+                    .onPreviewKeyEvent { event ->
+                        val next = submitOnEnter(event.key, event.type == KeyEventType.KeyDown)
+                        if (next) onNext()
+                        next
+                    },
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (query.isEmpty()) {
@@ -3643,3 +3691,18 @@ private const val RecededCardDim = 0.42f
 /** The backdrop behind the receded card: a dark ground in either mode, so
  *  the status bar's glyphs go light on it and the address panel stands off it. */
 private fun recededBackdropScrim(dark: Boolean) = if (dark) 0.55f else 0.62f
+
+/**
+ * Back on a page behind the error panel. When the failed load never replaced
+ * the page underneath, back first shows that page again, as on iOS, instead of
+ * stepping history behind a panel that stays painted.
+ */
+private fun goBackPastError(webView: WebView?, state: MiniBrowserViewModel.State, viewModel: MiniBrowserViewModel) {
+    if (state.pageError != null &&
+        browserErrorExit(webView?.url, state.failedUrl, webView?.canGoBack() == true) == BrowserErrorExit.REVEAL
+    ) {
+        viewModel.revealPage(webView?.url.orEmpty())
+        return
+    }
+    webView?.goBack()
+}

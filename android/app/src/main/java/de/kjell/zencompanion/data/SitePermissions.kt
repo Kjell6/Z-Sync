@@ -3,6 +3,7 @@ package de.kjell.zencompanion.data
 import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
+import java.security.MessageDigest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,6 +39,14 @@ internal fun foldedSiteHost(host: String): String {
 }
 
 /**
+ * The host a certificate exception names: only its case is normalized. Unlike
+ * [foldedSiteHost], a leading `www.` stays, because `www.example.com` and
+ * `example.com` are separate TLS hosts: approving one must not approve the
+ * other.
+ */
+internal fun certificateHostKey(host: String): String = host.lowercase()
+
+/**
  * Keys saved before `www.` folded into the bare host keep working: an answer
  * already stored for the bare host wins over the old `www.` one.
  */
@@ -50,6 +59,30 @@ internal fun foldedSitePermissionKeys(
         if (folded[bare] == null || bare == key) folded[bare] = choice
     }
     return folded
+}
+
+/**
+ * The SHA-256 of a certificate's DER bytes, as lowercase hex: the name the
+ * reader's certificate exception is pinned to.
+ */
+internal fun certificateFingerprint(encoded: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(encoded)
+        .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xFF) }
+
+/**
+ * Whether a committed document came in under the reader's certificate
+ * exception: the certificate its own connection used is the one the reader
+ * accepted for that host. Only the page's certificate decides, so a reload
+ * (Chromium remembers the proceed and raises no SSL error) is judged the same
+ * as the load that asked.
+ */
+internal fun documentLoadedUnderCertificateException(
+    host: String?,
+    fingerprint: String?,
+    certificateExceptions: SitePermissionStore,
+): Boolean {
+    if (host.isNullOrEmpty() || fingerprint.isNullOrEmpty()) return false
+    return certificateExceptions.isCertificateTrusted(host, fingerprint)
 }
 
 /**
@@ -86,6 +119,21 @@ open class SitePermissionStore {
      */
     private val _asked = MutableStateFlow<Map<String, Set<SitePermission>>>(emptyMap())
     val asked: StateFlow<Map<String, Set<SitePermission>>> = _asked.asStateFlow()
+
+    /**
+     * The certificate the reader chose to go past for a host, as the SHA-256
+     * fingerprint of its leaf. As in Safari the exception names that one
+     * certificate: the same host presenting another is asked about again. A
+     * private page keeps its own only in memory.
+     */
+    private val _certificateExceptions = MutableStateFlow<Map<String, String>>(emptyMap())
+    val certificateExceptions: StateFlow<Map<String, String>> = _certificateExceptions.asStateFlow()
+
+    /**
+     * The certificate each host last presented, kept for this store alone: the
+     * reader's answer names that one when they go past the insecure page.
+     */
+    private val presentedCertificates = mutableMapOf<String, String>()
 
     /** Kinds whose question went unanswered this run: no until the app restarts. */
     private val unanswered = mutableSetOf<String>()
@@ -137,6 +185,16 @@ open class SitePermissionStore {
             editor.apply()
         }
         _asked.value = storedAsked
+        // The exceptions name the certificate itself: a host saved by an older
+        // version (a bare boolean) grants nothing, so it asks again.
+        _certificateExceptions.value = stored.all.entries.mapNotNull { (key, value) ->
+            val fingerprint = value as? String
+            if (!fingerprint.isNullOrEmpty() && key.startsWith(CERTIFICATE_PREFIX)) {
+                key.removePrefix(CERTIFICATE_PREFIX).takeIf { it.isNotEmpty() }?.let { it to fingerprint }
+            } else {
+                null
+            }
+        }.toMap()
     }
 
     fun decision(kinds: List<SitePermission>, host: String): SitePermissionDecision =
@@ -181,6 +239,66 @@ open class SitePermissionStore {
      */
     fun shouldExplainSystemAccess(host: String): Boolean = explainedSystemAccess.add(foldedSiteHost(host))
 
+    /**
+     * The reader chose to visit a site whose certificate isn't valid: its
+     * server trust is answered with their own exception only while that exact
+     * host presents that same leaf certificate. Another host, `www.` or not,
+     * and another certificate there are not trusted here and get the insecure
+     * page again. A private page's store writes nothing down.
+     */
+    fun isCertificateTrusted(host: String, fingerprint: String): Boolean {
+        val site = certificateHostKey(host)
+        val presented = fingerprint.lowercase()
+        if (site.isEmpty() || presented.isEmpty()) return false
+        return _certificateExceptions.value[site] == presented
+    }
+
+    /** True while the site has a certificate the reader went past, whichever
+     * certificate it is: Site Settings offers the way back on this alone. */
+    fun hasCertificateException(host: String): Boolean =
+        certificateHostKey(host) in _certificateExceptions.value
+
+    /**
+     * The certificate this host presented: kept until the reader answers, so
+     * accepting the insecure page stores that one and not another the same
+     * host might serve later.
+     */
+    fun rememberPresentedCertificate(host: String, fingerprint: String) {
+        val site = certificateHostKey(host)
+        if (site.isEmpty() || fingerprint.isEmpty()) return
+        presentedCertificates[site] = fingerprint.lowercase()
+    }
+
+    /** Remembers the certificate the reader went past on this host, replacing
+     * any earlier one. */
+    fun trustCertificate(host: String, fingerprint: String) {
+        val site = certificateHostKey(host)
+        val accepted = fingerprint.lowercase()
+        if (site.isEmpty() || accepted.isEmpty()) return
+        if (_certificateExceptions.value[site] == accepted) return
+        _certificateExceptions.value = _certificateExceptions.value + (site to accepted)
+        prefs?.edit()?.putString(certificateKey(site), accepted)?.apply()
+    }
+
+    /**
+     * The reader went past this host: the certificate it last presented is the
+     * one remembered. Without one there is nothing to name, so nothing is
+     * trusted and the next load stops at the error again.
+     */
+    fun trustCertificate(host: String) {
+        val fingerprint = presentedCertificates[certificateHostKey(host)] ?: return
+        trustCertificate(host, fingerprint)
+    }
+
+    /** Asks about the site's certificate again: the next visit stops there. */
+    fun forgetCertificate(host: String) {
+        val site = certificateHostKey(host)
+        if (site !in _certificateExceptions.value) return
+        _certificateExceptions.value = _certificateExceptions.value - site
+        presentedCertificates -= site
+        prefs?.edit()?.remove(certificateKey(site))?.apply()
+    }
+
     fun set(choice: SitePermissionChoice?, kinds: List<SitePermission>, host: String) {
         // An answer is also proof the site asked.
         markAsked(kinds, host)
@@ -205,6 +323,8 @@ open class SitePermissionStore {
     fun clear() {
         _choices.value = emptyMap()
         _asked.value = emptyMap()
+        _certificateExceptions.value = emptyMap()
+        presentedCertificates.clear()
         unanswered.clear()
         explainedSystemAccess.clear()
         // A new answer is already folded, so nothing to move over later.
@@ -212,6 +332,9 @@ open class SitePermissionStore {
     }
 
     private fun key(kind: SitePermission, host: String) = "${foldedSiteHost(host)}|${kind.storageValue}"
+
+    /** [site] is already the certificate's key: lowercased, `www.` and all. */
+    private fun certificateKey(site: String) = "$CERTIFICATE_PREFIX$site"
 
     private fun askedKey(kind: SitePermission, host: String) = "$ASKED_PREFIX${key(kind, host)}"
 
@@ -231,6 +354,10 @@ open class SitePermissionStore {
 
         /** Prefix of the boolean keys that record a kind's question arriving. */
         const val ASKED_PREFIX = "asked|"
+
+        /** Prefix of the string keys that pin a host to the certificate the
+         * reader went past, by its SHA-256 fingerprint. */
+        const val CERTIFICATE_PREFIX = "certificate|"
     }
 }
 

@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import WebKit
 
@@ -108,6 +109,9 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// A page load (and its server redirects) is under way. Redirects while
     /// a page loads are part of reaching it, never blocked.
     private var navigationInFlight = false
+    /// Whether the document that committed came in under the reader's
+    /// certificate exception, as its own trust said at the commit.
+    private var committedDocumentUnderCertificateException = false
     /// When the page on screen finished loading.
     private var pageFinishedAt: CFTimeInterval = 0
     private var loadingObservation: NSKeyValueObservation?
@@ -479,14 +483,44 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// HTTP login, as on a router's page. Other challenges, certificates
-    /// among them, keep WebKit's own handling.
+    /// HTTP login, as on a router's page. A certificate the reader chose to go
+    /// past is trusted by their own exception while the host presents that same
+    /// certificate; every other certificate keeps WebKit's own handling.
     func webView(
         _ webView: WKWebView,
         didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
         let method = challenge.protectionSpace.authenticationMethod
+        if method == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust {
+            let host = challenge.protectionSpace.host
+            let fingerprint = leafCertificateFingerprint(trust)
+            let trusted = MainActor.assumeIsolated {
+                guard let model else { return false }
+                return fingerprint.map {
+                    model.sitePermissions.isCertificateTrusted(host: host, fingerprint: $0)
+                } ?? false
+            }
+            guard trusted else {
+                // The insecure page is about to show: keep the certificate it
+                // presented, so accepting it stores that one and not another
+                // the same host might serve later.
+                if let fingerprint {
+                    MainActor.assumeIsolated {
+                        model?.rememberCertificateFingerprint(fingerprint, host: host)
+                    }
+                }
+                completionHandler(.performDefaultHandling, nil)
+                return
+            }
+            // The trust is the reader's exception, not the system's. The
+            // document this loads says so for itself at its own commit, from
+            // the certificate it actually has: WebKit reuses TLS sessions, so
+            // a reload or a later page on this host often asks nothing at all.
+            completionHandler(.useCredential, URLCredential(trust: trust))
+            return
+        }
         let asksForLogin = method == NSURLAuthenticationMethodHTTPBasic
             || method == NSURLAuthenticationMethodHTTPDigest
             || method == NSURLAuthenticationMethodNTLM
@@ -740,7 +774,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             // Reserving or releasing the chrome's space moves the offset
             // without a finger. Those moves must not drive the bar.
             guard (webView as? MiniBrowserWebView)?.scrollClearanceIsChanging != true else { return }
-            let y = scrollView.contentOffset.y
+            let y = Self.pageScrollY(scrollView)
             let viewport = scrollView.bounds.height
             let content = scrollView.contentSize.height
             // Read here: the drag has ended by the time the hop below runs.
@@ -783,7 +817,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func rebaseScrollOrigin() {
         guard let scrollView = webView?.scrollView else { return }
-        lastScrollY = scrollView.contentOffset.y
+        lastScrollY = Self.pageScrollY(scrollView)
         scrollDownRun = 0
     }
 
@@ -837,6 +871,13 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// or the very top of a long one, always keeps the bar. The rule itself
     /// lives in `MiniBrowserBarScroll`; a move without a finger only becomes
     /// the new baseline.
+    /// How far the page is scrolled from its top edge. A top inset (the
+    /// status bar the page runs under on iOS 26) puts that edge below zero
+    /// in the scroll view's own offset.
+    private static func pageScrollY(_ scrollView: UIScrollView) -> CGFloat {
+        scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+    }
+
     private func updateBarVisibility(scrollY: CGFloat, viewport: CGFloat, contentHeight: CGFloat, isUserDriven: Bool) {
         let delta = scrollY - lastScrollY
         let (decision, downRun) = MiniBrowserBarScroll.decision(
@@ -867,7 +908,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard !PageTitle.sameDocument(url, currentDocumentURL) else { return }
         currentDocumentURL = url
         pageGeneration += 1
-        lastScrollY = webView?.scrollView.contentOffset.y ?? 0
+        lastScrollY = webView.map { Self.pageScrollY($0.scrollView) } ?? 0
         scrollDownRun = 0
         model?.setScrollHidesBar(false)
         // The answer replaces the previous page's colour, with the default
@@ -887,13 +928,22 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// known, so the reset is taken even though the URL did not change. A
     /// first show is left to the load callbacks.
     func pageShownAgain(persisted: Bool) {
-        guard persisted else { return }
+        guard persisted, let webView else { return }
         currentDocumentURL = nil
-        startOver(for: webView?.url)
+        startOver(for: webView.url)
+        // The restored document's own trust names the certificate its
+        // connection used, exactly as the commit read it. The flag the page
+        // that replaced it left behind is not this document's, so it is read
+        // again on the way back in: a document held under the reader's
+        // exception comes back still saying so, a secure one comes back secure.
+        let restoredUnderCertificateException = documentCameInUnderCertificateException(webView)
+        committedDocumentUnderCertificateException = restoredUnderCertificateException
         // The document came back translated, with the script state that
         // translated it: the tab starts it over and puts its own text back, and
         // the rules decide whether to translate it again.
-        model?.pageDidRestoreFromCache()
+        model?.pageDidRestoreFromCache(
+            loadedUnderCertificateException: restoredUnderCertificateException
+        )
     }
 
     /// The page gave itself a new address without loading a new document: a
@@ -1026,8 +1076,14 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         // itself before this belongs to the document that is gone.
         lastRouteURL = webView.url
         startOver(for: webView.url)
+        // This document's own trust names the certificate its connection used:
+        // not secure when that is the one the reader accepted. Read here, so a
+        // reload served from the cached TLS session - with no challenge to
+        // watch - says the same as the first load did.
+        let loadedUnderCertificateException = documentCameInUnderCertificateException(webView)
+        committedDocumentUnderCertificateException = loadedUnderCertificateException
         DispatchQueue.main.async {
-            self.model?.pageDidCommit()
+            self.model?.pageDidCommit(loadedUnderCertificateException: loadedUnderCertificateException)
             // A new document starts at 100%: this lands before the page is
             // painted, so the zoom never jumps in front of the reader.
             self.model?.applyPageZoom(force: true)
@@ -1037,6 +1093,15 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         navigationInFlight = false
         pageFinishedAt = CACurrentMediaTime()
+        // The commit may have read the page's trust before WebKit settled it:
+        // the finished document has it now, so its state is read once more.
+        let settled = documentCameInUnderCertificateException(webView)
+        if settled != committedDocumentUnderCertificateException {
+            committedDocumentUnderCertificateException = settled
+            DispatchQueue.main.async {
+                self.model?.documentCertificateDidResolve(loadedUnderCertificateException: settled)
+            }
+        }
         // The reloaded document is laid out, but WebKit may still settle the
         // offset against the chrome's clearance; put the reader back after it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
@@ -1063,6 +1128,19 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             // A page whose own scripts rewrote the root style gets the
             // zoom back once it has settled.
             self.model?.applyPageZoom(force: true)
+        }
+    }
+
+    /// The document in the web view came in under the reader's certificate
+    /// exception: the leaf certificate its connection actually used is the one
+    /// the reader accepted for that host. Read from the page's own server trust
+    /// rather than from the challenge, which a reused TLS session skips.
+    private func documentCameInUnderCertificateException(_ webView: WKWebView) -> Bool {
+        guard let host = webView.url?.host,
+              let trust = webView.serverTrust,
+              let fingerprint = leafCertificateFingerprint(trust) else { return false }
+        return MainActor.assumeIsolated {
+            model?.isPageCertificateTrusted(host: host, fingerprint: fingerprint) ?? false
         }
     }
 
@@ -1158,4 +1236,14 @@ final class CookieBannerClickHandler: NSObject, WKScriptMessageHandler {
             driver?.cookieBannerClicked()
         }
     }
+}
+
+/// The SHA-256 of the leaf certificate a server trust presents, as lowercase
+/// hex: the name the reader's certificate exception is pinned to.
+private func leafCertificateFingerprint(_ trust: SecTrust) -> String? {
+    guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+          let leaf = chain.first else { return nil }
+    return SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
+        .map { String(format: "%02x", $0) }
+        .joined()
 }

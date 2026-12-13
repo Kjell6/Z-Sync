@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -87,6 +88,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import de.kjell.zencompanion.ui.sheets.title
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
@@ -115,6 +117,7 @@ import de.kjell.zencompanion.data.SitePermissionStore
 import de.kjell.zencompanion.data.SiteTranslationRule
 import de.kjell.zencompanion.data.SiteTranslationRules
 import de.kjell.zencompanion.data.blockingSiteKey
+import de.kjell.zencompanion.data.certificateHostKey
 import de.kjell.zencompanion.ui.browser.MiniBrowserViewModel
 import de.kjell.zencompanion.ui.browser.MiniBrowserZoom
 import de.kjell.zencompanion.ui.browser.translation.PageTranslationState
@@ -465,6 +468,10 @@ private fun SiteSettingsPage(
     val askedKinds = remember(asked, host) {
         SitePermission.entries.filter { it in permissions.askedKinds(host) }
     }
+    // A certificate the reader went past, collected so taking it back hides
+    // the row while the sheet is open.
+    val certificates by permissions.certificateExceptions.collectAsState()
+    val certificateTrusted = certificateHostKey(host) in certificates
 
     Column(verticalArrangement = Arrangement.spacedBy(MenuGroupGap)) {
         // Header: back to the menu, the page's title, the site it is for.
@@ -511,7 +518,7 @@ private fun SiteSettingsPage(
                 value = stringResource(
                     when {
                         !cookieBannersEnabled -> R.string.blocking_off_in_settings
-                        cookieBannersOn -> R.string.browser_cookie_mode_decline
+                        cookieBannersOn -> settings.cookieBannerMode.title
                         else -> R.string.browser_cookie_mode_off
                     },
                 ),
@@ -519,7 +526,7 @@ private fun SiteSettingsPage(
                 options = listOf(true, false),
                 optionTitle = {
                     stringResource(
-                        if (it) R.string.browser_cookie_mode_decline else R.string.browser_cookie_mode_off,
+                        if (it) settings.cookieBannerMode.title else R.string.browser_cookie_mode_off,
                     )
                 },
                 selected = cookieBannersOn,
@@ -571,6 +578,22 @@ private fun SiteSettingsPage(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // The certificate exception the reader gave this site, and the way
+        // back: the next visit stops at the error again.
+        if (certificateTrusted) {
+            Column {
+                ZenListSectionLabel(stringResource(R.string.site_settings_security))
+                ZenListGroup {
+                    MenuRow(
+                        icon = Icons.Outlined.GppMaybe,
+                        title = stringResource(R.string.site_settings_certificate_exception),
+                        trailing = { Text(stringResource(R.string.site_settings_certificate_forget)) },
+                        onClick = { permissions.forgetCertificate(host) },
+                    )
                 }
             }
         }

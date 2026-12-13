@@ -38,7 +38,6 @@ struct SettingsSheet: View {
     @Environment(\.colorScheme) private var scheme
     @State private var model = SettingsModel()
     @State private var isShowingSignOutConfirm: Bool = false
-    @State private var isShowingWhatsNew: Bool = false
 
     private var access: SettingsAccess {
         SettingsAccess(isSignedIn: account != nil)
@@ -81,11 +80,6 @@ struct SettingsSheet: View {
                         dismiss()
                     }
                 }
-            }
-            .sheet(isPresented: $isShowingWhatsNew) {
-                WhatsNewSheet(release: WhatsNewRelease.latest, scheme: scheme)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
             }
         }
     }
@@ -287,6 +281,38 @@ struct SettingsSheet: View {
             }
 
             if access.isSignedIn {
+                SettingsSection(title: "settings.from_zen", scheme: scheme) {
+                    VStack(spacing: 0) {
+                        SettingsToggleRow(
+                            title: "bookmarks.zen_title",
+                            systemImage: "bookmark",
+                            scheme: scheme,
+                            subtitle: "settings.from_zen.bookmarks_subtitle",
+                            isOn: $model.bookmarksZenEnabled
+                        )
+
+                        SettingsHairline(scheme: scheme)
+
+                        NavigationLink {
+                            EssentialsSettingsPage(
+                                snapshot: snapshot,
+                                isSignedIn: access.isSignedIn,
+                                scheme: scheme
+                            )
+                        } label: {
+                            SettingsRow(
+                                title: "essentials.title",
+                                systemImage: "square.grid.3x2",
+                                scheme: scheme
+                            ) {
+                                SettingsChevron(scheme: scheme)
+                            }
+                        }
+                        .buttonStyle(PressedButtonStyle())
+                    }
+                    .groupedCard(scheme)
+                }
+
                 SettingsSection(title: "settings.spaces", scheme: scheme) {
                     VStack(spacing: 0) {
                         SettingsToggleRow(
@@ -585,14 +611,12 @@ struct SettingsSheet: View {
     private var aboutSection: some View {
         SettingsSection(title: "settings.about", scheme: scheme) {
             VStack(spacing: 0) {
-                Button {
-                    isShowingWhatsNew = true
-                } label: {
+                // The release notes of every version, on GitHub.
+                Link(destination: Legal.changelogURL) {
                     SettingsRow(title: "settings.whats_new", systemImage: "sparkles", scheme: scheme) {
-                        SettingsChevron(scheme: scheme)
+                        SettingsExternalMark(scheme: scheme)
                     }
                 }
-                .buttonStyle(PressedButtonStyle())
 
                 SettingsHairline(scheme: scheme)
 
@@ -1601,8 +1625,8 @@ private struct ControlsModePicker: View {
     }
 }
 
-/// A phone outline with the standard two bottom bars, or only the lower dock.
-/// Nothing at the top either way.
+/// A phone outline with the real bar's shapes: the address capsule over the
+/// dock (circle, capsule, circle), or only the dock. Nothing at the top.
 private struct PhoneControlsPreview: View {
     let isMinimal: Bool
     let isSelected: Bool
@@ -1616,16 +1640,21 @@ private struct PhoneControlsPreview: View {
 
             VStack(spacing: 3) {
                 if !isMinimal {
-                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    Capsule()
                         .fill(tint)
-                        .frame(height: 9)
+                        .frame(height: 8)
                 }
-                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                    .fill(tint)
-                    .frame(height: 10)
+                HStack(spacing: 0) {
+                    Circle().fill(tint).frame(width: 8, height: 8)
+                    Spacer(minLength: 0)
+                    Capsule().fill(tint).frame(width: 14, height: 8)
+                    Spacer(minLength: 0)
+                    Circle().fill(tint).frame(width: 8, height: 8)
+                }
+                .padding(.horizontal, 1)
             }
-            .padding(.horizontal, 6)
-            .padding(.bottom, 7)
+            .padding(.horizontal, 5)
+            .padding(.bottom, 6)
         }
         .frame(width: 46, height: 72)
         .accessibilityHidden(true)

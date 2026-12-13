@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import de.kjell.zencompanion.data.BrowserHistory
 import de.kjell.zencompanion.data.BrowserSettings
-import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.InMemorySiteTranslationRules
 import de.kjell.zencompanion.data.KeptPageLifetime
 import de.kjell.zencompanion.data.OpenPage
@@ -98,7 +97,7 @@ class PageSession(
     val id: String,
     val viewModel: MiniBrowserViewModel,
     /** The address a page without history loads when it first gets a WebView. */
-    var startUrl: String,
+    val startUrl: String,
     translationFactory: PageTranslationFactory,
     /** The pages' scope: a translation outlives a rotation, like the page. */
     translationScope: CoroutineScope,
@@ -203,11 +202,6 @@ class PageSession(
      * returns to the page the reader left), not in place of it.
      */
     var wakeLoad: String? = null
-    /**
-     * The page's first address, held until the content-blocking question is
-     * answered, so the page never loads before the reader's choice is known.
-     */
-    var deferredStartUrl: String? = null
     /** A new page goes straight into the address field, once. */
     var opensWithSearch = false
     /**
@@ -381,14 +375,6 @@ class BrowserPages(
         private set
 
     /**
-     * A page was opened before the content-blocking question was answered.
-     * The question belongs in front of it, and its first address waits for the
-     * answer (see [open] and [blockingAnswerGiven]).
-     */
-    var waitsForBlockingAnswer by mutableStateOf(false)
-        private set
-
-    /**
      * A tab from a space, floating over the spaces as a preview instead of
      * opening. It is not an open page: it never enters [store], never appears
      * in the tab switcher and is never saved, so it either goes or becomes a
@@ -551,12 +537,8 @@ class BrowserPages(
         val privateProfile = profile ?: openerId?.let(store::page)?.privateProfile?.let {
             if (popup != null) it else PrivateBrowsing.newProfile()
         }
-        // The first page waits for the blocking answer before it loads, however
-        // it was opened: from the browser's own "+", a history entry, a sent
-        // tab. Its card can still come in, so the question stands over it.
-        val waitsForAnswer = !ContentBlocking.asked.value
         val page = store.open(
-            if (waitsForAnswer) "" else url.orEmpty(),
+            url.orEmpty(),
             title.orEmpty(),
             openedFromSpace,
             openerId,
@@ -566,10 +548,6 @@ class BrowserPages(
         val session = makeSession(page)
         session.pendingPopup = popup
         session.opensWithSearch = url.isNullOrEmpty() && popup == null
-        if (waitsForAnswer) {
-            waitsForBlockingAnswer = true
-            if (!url.isNullOrEmpty()) session.deferredStartUrl = url
-        }
         sessions[page.id] = session
         // The app was offered on the page that opened this one, where the
         // reader could no longer see it: offer it here instead.
@@ -581,28 +559,6 @@ class BrowserPages(
         bringLive(session)
         syncActive()
         return session
-    }
-
-    /**
-     * The blocking question is answered. The first address of every page that
-     * waited for it loads now, with the reader's choice already in place.
-     */
-    fun blockingAnswerGiven() {
-        if (!waitsForBlockingAnswer) return
-        waitsForBlockingAnswer = false
-        sessions.values.toList().forEach { session ->
-            val url = session.deferredStartUrl ?: return@forEach
-            session.deferredStartUrl = null
-            val view = session.webView
-            if (view != null) {
-                AppLoadClock.mark(view)
-                view.loadUrl(url)
-            } else {
-                // Its WebView is not built yet; it reads [PageSession.startUrl]
-                // when it is.
-                session.startUrl = url
-            }
-        }
     }
 
     /**

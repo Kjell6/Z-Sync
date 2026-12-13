@@ -11,8 +11,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -78,12 +82,12 @@ internal fun ShareCapsulePicker(
                 onSpaceMenuOpenChange(true)
             },
             enabled = enabled,
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = colors.lift,
-                contentColor = colors.ink,
-            ),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
-            modifier = Modifier.padding(top = 28.dp),
+            // Material's own medium tonal button: its height, padding and
+            // colours, nothing hand-made.
+            contentPadding = ButtonDefaults.MediumContentPadding,
+            modifier = Modifier
+                .padding(top = 28.dp)
+                .heightIn(min = ButtonDefaults.MediumContainerHeight),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Changing destinations animates with spring (+ CLOCK_TICK haptic).
@@ -106,19 +110,19 @@ internal fun ShareCapsulePicker(
                         when {
                             target?.hasFolder == true -> {
                                 Box(
-                                    Modifier.size(18.dp),
+                                    Modifier.size(ButtonDefaults.MediumIconSize),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Image(
                                         painter = painterResource(R.drawable.ic_folder),
                                         contentDescription = null,
                                         colorFilter = ColorFilter.tint(colors.ink),
-                                        modifier = Modifier.size(14.dp),
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                             }
                             !current?.icon.isNullOrEmpty() -> {
-                                ZenIconView(icon = current?.icon, size = 18.dp)
+                                ZenIconView(icon = current?.icon, size = ButtonDefaults.MediumIconSize)
                             }
                             else -> {
                                 Box(
@@ -128,20 +132,19 @@ internal fun ShareCapsulePicker(
                                 )
                             }
                         }
-                        Spacer(Modifier.width(9.dp))
+                        Spacer(Modifier.width(ButtonDefaults.MediumIconSpacing))
                         Text(
                             text = label,
                             style = MaterialTheme.typography.titleMedium,
-                            color = colors.ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(Modifier.width(9.dp))
-                        Image(
-                            painter = painterResource(R.drawable.ic_chevron_up_down),
+                        Spacer(Modifier.width(ButtonDefaults.MediumIconSpacing))
+                        // Material's own drop-down mark for a menu button.
+                        Icon(
+                            imageVector = Icons.Filled.ArrowDropDown,
                             contentDescription = null,
-                            colorFilter = ColorFilter.tint(colors.ink.copy(alpha = 0.5f)),
-                            modifier = Modifier.size(12.dp),
+                            modifier = Modifier.size(ButtonDefaults.MediumIconSize),
                         )
                     }
                 }

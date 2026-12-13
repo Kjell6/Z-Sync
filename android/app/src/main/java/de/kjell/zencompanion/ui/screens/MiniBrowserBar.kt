@@ -84,6 +84,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -125,6 +126,11 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import de.kjell.zencompanion.ui.browser.submitOnEnter
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -757,6 +763,7 @@ internal fun MiniBrowserBar(
                                 canGoForward = state.canGoForward,
                                 effectiveUrl = effectiveUrl,
                                 pageFailed = state.pageError != null,
+                                certificateException = state.loadedUnderCertificateException,
                                 title = state.currentTitle,
                                 isLoading = state.isLoading,
                                 progress = state.progress,
@@ -1398,6 +1405,8 @@ private fun NavBar(
     effectiveUrl: String,
     /** An error page is shown: no connection to vouch for. */
     pageFailed: Boolean = false,
+    /** The document loaded under the reader's certificate exception: not secure. */
+    certificateException: Boolean = false,
     title: String,
     isLoading: Boolean,
     progress: Float,
@@ -1495,6 +1504,7 @@ private fun NavBar(
             canGoForward = canGoForward,
             effectiveUrl = effectiveUrl,
             pageFailed = pageFailed,
+            certificateException = certificateException,
             title = title,
             isLoading = isLoading,
             onBack = onBack,
@@ -1545,6 +1555,7 @@ private fun NavControls(
     canGoForward: Boolean,
     effectiveUrl: String,
     pageFailed: Boolean,
+    certificateException: Boolean,
     title: String,
     isLoading: Boolean,
     onBack: () -> Unit,
@@ -1609,7 +1620,7 @@ private fun NavControls(
             }
 
             // The tap target. What it says is drawn over the whole bar below.
-            val connection = connectionDescription(effectiveUrl, pageFailed)
+            val connection = connectionDescription(effectiveUrl, pageFailed, certificateException)
             val name = when {
                 title.isNotBlank() -> title
                 effectiveUrl.isNotEmpty() -> addressDisplay(effectiveUrl)
@@ -1654,7 +1665,7 @@ private fun NavControls(
                 effectiveUrl.isNotEmpty() -> addressDisplay(effectiveUrl)
                 else -> stringResource(R.string.browser_search_placeholder)
             },
-            symbol = domainSymbol(effectiveUrl, pageFailed),
+            symbol = domainSymbol(effectiveUrl, pageFailed, certificateException),
             dimmed = effectiveUrl.isEmpty(),
             leadingInset = leading,
             // The reload is the bar's only trailing glyph: the menu lives in
@@ -1767,17 +1778,32 @@ private fun DomainLabel(
     }
 }
 
-/** An open padlock for an unencrypted page, the magnifier for an empty one, nothing otherwise. */
-private fun domainSymbol(effectiveUrl: String, pageFailed: Boolean): ImageVector? = when {
+/**
+ * An open padlock for an unencrypted page, a warning for one that only loaded
+ * past a certificate error, the magnifier for an empty one, nothing otherwise.
+ */
+private fun domainSymbol(
+    effectiveUrl: String,
+    pageFailed: Boolean,
+    certificateException: Boolean,
+): ImageVector? = when {
     effectiveUrl.isEmpty() -> Icons.Outlined.Search
+    certificateException && effectiveUrl.startsWith("https://") && !pageFailed ->
+        Icons.Outlined.WarningAmber
     effectiveUrl.startsWith("http://") && !pageFailed -> Icons.Outlined.LockOpen
     else -> null
 }
 
 /** What the connection is, for TalkBack. A search or an error page says nothing. */
 @Composable
-private fun connectionDescription(effectiveUrl: String, pageFailed: Boolean): String? = when {
+private fun connectionDescription(
+    effectiveUrl: String,
+    pageFailed: Boolean,
+    certificateException: Boolean,
+): String? = when {
     pageFailed -> null
+    effectiveUrl.startsWith("https://") && certificateException ->
+        stringResource(R.string.browser_connection_insecure)
     effectiveUrl.startsWith("https://") -> stringResource(R.string.browser_connection_secure)
     effectiveUrl.startsWith("http://") -> stringResource(R.string.browser_connection_insecure)
     else -> null
@@ -2406,6 +2432,16 @@ private fun ComposerBar(
             modifier = Modifier
                 .weight(1f)
                 .focusRequester(focusRequester)
+                // Enter on a hardware keyboard means the same Go a soft
+                // keyboard sends. It arrives as a key, so it is answered here
+                // before the field sees it: an Enter the field takes as the
+                // end of the edit closes the composer with the address still
+                // unopened. The press counts, never the release.
+                .onPreviewKeyEvent { event ->
+                    val submit = submitOnEnter(event.key, event.type == KeyEventType.KeyDown)
+                    if (submit) onSubmitAddress(addressText.text)
+                    submit
+                }
                 // Only a focus *gain* is reported: the composer is composed by
                 // the address state, so its first attach reports `false` and
                 // would close the field again on the same frame. Closing is

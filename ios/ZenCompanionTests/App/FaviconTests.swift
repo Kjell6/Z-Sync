@@ -199,3 +199,22 @@ final class FaviconDecoderTests: XCTestCase {
         XCTAssertNil(FaviconDecoder.image(from: Data("nope".utf8)))
     }
 }
+
+final class FaviconPrivateHostTests: XCTestCase {
+    /// A trailing root dot ("printer.local.") must not sneak a LAN name past the check.
+    func testTrailingRootDotStillCountsAsPrivate() {
+        XCTAssertTrue(FaviconLoader.isPrivateHost("localhost."))
+        XCTAssertTrue(FaviconLoader.isPrivateHost("LOCALHOST.."))
+        XCTAssertTrue(FaviconLoader.isPrivateHost("printer.local."))
+        XCTAssertTrue(FaviconLoader.isPrivateHost("nas.internal."))
+        XCTAssertTrue(FaviconLoader.isPrivateHost("router."))
+        XCTAssertTrue(FaviconLoader.isPrivateHost("."))
+        XCTAssertTrue(FaviconLoader.isPrivateHost("192.168.1.10."))
+        XCTAssertFalse(FaviconLoader.isPrivateHost("example.com."))
+    }
+
+    func testPublicHostsWithoutTrailingDotAreNotPrivate() {
+        XCTAssertFalse(FaviconLoader.isPrivateHost("example.com"))
+        XCTAssertFalse(FaviconLoader.isPrivateHost("news.ycombinator.com"))
+    }
+}

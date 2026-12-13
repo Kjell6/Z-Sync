@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -104,6 +105,10 @@ internal fun BrowserDownloadsScreen(
                     title = stringResource(R.string.downloads_empty),
                     message = stringResource(R.string.downloads_empty_message),
                     icon = Icons.Outlined.Download,
+                    // Sized to itself near the top, so the half-open sheet
+                    // shows it whole instead of centring it in the full height.
+                    fillHeight = false,
+                    modifier = Modifier.padding(top = 72.dp),
                 )
             } else {
                 LazyColumn(

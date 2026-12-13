@@ -1,7 +1,5 @@
 package de.kjell.zencompanion.ui.sheets
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,8 +89,6 @@ import de.kjell.zencompanion.ui.browser.BrowserDefaults
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageEnglishName
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.ui.components.BookmarkSourceIcon
-import de.kjell.zencompanion.ui.components.DefaultBrowser
-import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
@@ -399,16 +395,6 @@ internal fun SettingsGlobalBody(
         )
     }
 
-    // Asked in the role dialog or in the Settings app, so the rows update as
-    // soon as the screen comes back.
-    var isDefaultBrowser by rememberIsDefaultBrowser()
-    val browserRoleLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) {
-        // The system granted or kept the role; read it back once it is gone.
-        isDefaultBrowser = DefaultBrowser.isDefault(context)
-    }
-
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsSectionLabel(stringResource(R.string.settings_display_section))
@@ -479,13 +465,6 @@ internal fun SettingsGlobalBody(
                     icon = Icons.Outlined.Visibility,
                     checked = preferences.linkPreviews,
                     onCheckedChange = onSetLinkPreviews,
-                )
-
-                DefaultBrowserRow(
-                    isDefault = isDefaultBrowser,
-                    onRequestDefault = {
-                        browserRoleLauncher.launch(DefaultBrowser.requestIntent(context))
-                    },
                 )
             }
         }
@@ -933,34 +912,6 @@ private fun SettingsMenuRow(
     )
 }
 
-/** "Default browser": the system's browser role, or the way to ask for it. */
-@Composable
-private fun DefaultBrowserRow(isDefault: Boolean, onRequestDefault: () -> Unit) {
-    ZenListItem(
-        headline = stringResource(R.string.settings_default_browser),
-        supportingText = stringResource(R.string.settings_default_browser_subtitle),
-        // Once held, the system decides; the row is a statement, not a button.
-        onClick = if (isDefault) null else onRequestDefault,
-        leadingContent = {
-            Icon(
-                imageVector = Icons.Outlined.Public,
-                contentDescription = null,
-            )
-        },
-        trailingContent = {
-            if (isDefault) {
-                ZenListValue(stringResource(R.string.settings_default_browser_value))
-            } else {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        },
-    )
-}
-
 /** Row that acts at once: icon, title, no value. */
 @Composable
 private fun SettingsActionRow(
@@ -984,8 +935,10 @@ private fun SettingsActionRow(
 @Composable
 private fun KeptPageLifetime.label(): String = stringResource(
     when (this) {
+        KeptPageLifetime.TWELVE_HOURS -> R.string.settings_kept_lifetime_twelve_hours
+        KeptPageLifetime.DAY -> R.string.settings_kept_lifetime_twenty_four_hours
+        KeptPageLifetime.THREE_DAYS -> R.string.settings_kept_lifetime_three_days
         KeptPageLifetime.NEVER -> R.string.settings_kept_lifetime_never
-        KeptPageLifetime.DAY -> R.string.settings_kept_lifetime_day
         KeptPageLifetime.WEEK -> R.string.settings_kept_lifetime_week
         KeptPageLifetime.MONTH -> R.string.settings_kept_lifetime_month
     },

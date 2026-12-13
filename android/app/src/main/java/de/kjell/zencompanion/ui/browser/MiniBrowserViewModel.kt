@@ -39,7 +39,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.URI
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -218,6 +217,13 @@ class MiniBrowserViewModel(
         val pageError: BrowserPageError? = null,
         /** The address that failed; the address bar and the panel act on it. */
         val failedUrl: String = "",
+        /**
+         * The document on screen came in under the reader's certificate
+         * exception: its connection is not secure, whatever its address says.
+         * Set at the commit of the document the exception loaded, and cleared
+         * by the next document's commit.
+         */
+        val loadedUnderCertificateException: Boolean = false,
         /** Expanded page menu on the bottom bar. */
         val menuExpanded: Boolean = false,
         /** Reading view of the current page, or null for the page itself. */
@@ -649,6 +655,15 @@ class MiniBrowserViewModel(
         }
     }
 
+    /**
+     * A new document is in the page: whether it loaded under the reader's
+     * certificate exception, which only that document knows.
+     */
+    fun onDocumentCommitted(loadedUnderCertificateException: Boolean) {
+        if (_state.value.loadedUnderCertificateException == loadedUnderCertificateException) return
+        _state.update { it.copy(loadedUnderCertificateException = loadedUnderCertificateException) }
+    }
+
     /** A new load started, or the page underneath is shown again. */
     fun clearPageError() {
         if (_state.value.pageError == null) return
@@ -667,13 +682,6 @@ class MiniBrowserViewModel(
         }
     }
 
-    /** Search for the host that couldn't be found, usually a typo. */
-    fun searchForFailedHost(): String {
-        val failed = _state.value.failedUrl
-        if (failed.isEmpty()) return ""
-        val host = runCatching { URI(failed).host }.getOrNull()
-        return SearchEngines.current.formatQuery(if (host.isNullOrEmpty()) failed else host)
-    }
 
     /**
      * Resolves raw address input to a fully-qualified URL (or search URL).

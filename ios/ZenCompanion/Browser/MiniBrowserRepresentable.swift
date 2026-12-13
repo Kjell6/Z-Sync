@@ -232,12 +232,25 @@ final class PageHostView: UIView {
         CGRect(x: 0, y: -overflow, width: bounds.width, height: bounds.height + overflow)
     }
 
+    /// How far each web view reaches up past the host: on iOS 26 a page runs
+    /// on under the status bar, as in Safari, with its layout viewport kept
+    /// below it. Earlier systems have no inset for that, so the page stops
+    /// at the host's top and only its color goes on up.
+    private var webViewOverflow: CGFloat {
+        if #available(iOS 26.0, *) { return topOverflow }
+        return 0
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        current?.frame = bounds
+        let page = Self.screen(bounds, overflow: webViewOverflow)
+        current?.frame = page
         let step = bounds.width + Self.pageGap
-        previousPeek?.webView?.frame = bounds.offsetBy(dx: -step, dy: 0)
-        nextPeek?.webView?.frame = bounds.offsetBy(dx: step, dy: 0)
+        previousPeek?.webView?.frame = page.offsetBy(dx: -step, dy: 0)
+        nextPeek?.webView?.frame = page.offsetBy(dx: step, dy: 0)
+        for view in [current, previousPeek?.webView, nextPeek?.webView] {
+            (view as? MiniBrowserWebView)?.setTopClearance(webViewOverflow)
+        }
         let screen = Self.screen(bounds, overflow: topOverflow)
         currentBacking.frame = Self.screen(bounds, overflow: currentTopOverflow)
         previousBacking.frame = screen.offsetBy(dx: -step, dy: 0)

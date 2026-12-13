@@ -1,12 +1,13 @@
 package de.kjell.zencompanion.ui.components
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,20 +19,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,9 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,12 +43,9 @@ import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BookmarkDestination
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.sync.BookmarkNode
-import de.kjell.zencompanion.ui.bookmarks.BookmarkDestinationNames
 import de.kjell.zencompanion.ui.sheets.SheetContentTopSpacing
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.LocalZenColors
-import de.kjell.zencompanion.ui.theme.ZenListGroup
-import de.kjell.zencompanion.ui.theme.zenListItemColors
 
 /**
  * What the save sheet starts from: the page's title and address, where it is
@@ -74,14 +62,11 @@ data class BookmarkDraft(
     val trees: Map<BookmarksSource, List<BookmarkNode>>,
 )
 /**
- * Where a bookmark goes, as one small native sheet: a top bar with close and
- * confirm, then grouped list rows for the page's title, the source (a segmented
- * control when both are on) and every place of that source, folders stepped in
- * by depth. No nested menus: each place is one tap. ✓ saves.
- *
- * Styled exactly like the browser's downloads sheet: the app's plain sheet
- * container, its grouped page and its native list rows. Used by the browser's
- * Save tile and by the share screen.
+ * Where a bookmark goes: the app's sheet with its own top bar (close, title,
+ * confirm), then the page as a card, the sources as [BookmarkSourceSwitcher]
+ * and the source's folders as [BookmarkFolderPicker], drawn like the drawer's
+ * bookmarks page. ✓ saves. Used by the browser's Save tile; the share screen
+ * shows the same switcher and picker under its own page header.
  *
  * iOS: `BookmarkSaveSheet` in `Shared/UI/BookmarkSaveSheet.swift`.
  */
@@ -173,44 +158,45 @@ internal fun BookmarkSaveSheet(
 
             LazyColumn(
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 32.dp),
             ) {
                 item(key = "title") {
                     Column {
-                        ZenListGroup {
-                            ListItem(
-                                colors = ListItemDefaults.colors(containerColor = zen.cell),
-                                leadingContent = {
-                                    Favicon(urlString = draft.url, size = 28.dp)
-                                },
-                                content = {
-                                    Column {
-                                        TitleField(
-                                            title = title,
-                                            onTitleChange = { title = it },
-                                            enabled = titleEditable && !isSaving,
-                                        )
-                                        val link = shownUrl(draft.url)
-                                        if (link.isNotEmpty()) {
-                                            Text(
-                                                text = link,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.MiddleEllipsis,
-                                            )
-                                        }
-                                    }
-                                },
-                            )
+                        // The page as a card in the folders' own fill.
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(BookmarkCardCorner))
+                                .background(bookmarkCardFill())
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                        ) {
+                            Favicon(urlString = draft.url, size = 30.dp)
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                TitleField(
+                                    title = title,
+                                    onTitleChange = { title = it },
+                                    enabled = titleEditable && !isSaving,
+                                )
+                                val link = shownUrl(draft.url)
+                                if (link.isNotEmpty()) {
+                                    Text(
+                                        text = link,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = zen.ink.copy(alpha = 0.5f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.MiddleEllipsis,
+                                    )
+                                }
+                            }
                         }
                         if (error != null) {
                             Text(
                                 text = error,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = zen.ink60,
-                                modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(start = 14.dp, top = 10.dp),
                             )
                         }
                     }
@@ -218,25 +204,23 @@ internal fun BookmarkSaveSheet(
 
                 if (draft.sources.size > 1) {
                     item(key = "sources") {
-                        SourcePicker(
+                        BookmarkSourceSwitcher(
                             sources = draft.sources,
                             selected = destination.source,
                             enabled = !isSaving,
-                            onSelect = { source ->
-                                if (source != destination.source) {
-                                    destination = BookmarkDestination(source)
-                                }
-                            },
+                            onSelect = { destination = BookmarkDestination(it) },
+                            modifier = Modifier.padding(top = 22.dp),
                         )
                     }
                 }
 
                 item(key = "places") {
-                    PlacesCard(
+                    BookmarkFolderPicker(
                         destination = destination,
                         trees = draft.trees,
                         enabled = !isSaving,
                         onSelect = { destination = it },
+                        modifier = Modifier.padding(top = if (draft.sources.size > 1) 14.dp else 22.dp),
                     )
                 }
             }
@@ -251,13 +235,13 @@ private fun TitleField(
     onTitleChange: (String) -> Unit,
     enabled: Boolean,
 ) {
-    val ink = MaterialTheme.colorScheme.onSurface
+    val ink = LocalZenColors.current.ink
     BasicTextField(
         value = title,
         onValueChange = onTitleChange,
         enabled = enabled,
         singleLine = true,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink, fontWeight = FontWeight.SemiBold),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         modifier = Modifier.fillMaxWidth(),
@@ -287,138 +271,4 @@ private fun shownUrl(url: String): String {
         }
     }
     return text.removeSuffix("/")
-}
-
-/** The source as the Expressive connected button group, when there is a choice. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun SourcePicker(
-    sources: List<BookmarksSource>,
-    selected: BookmarksSource,
-    enabled: Boolean,
-    onSelect: (BookmarksSource) -> Unit,
-) {
-    // The app's own neutral lift keeps the control in the sheet's palette;
-    // the chosen source goes to ink, the way the browser's toggles do.
-    val zen = LocalZenColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-    ) {
-        sources.forEachIndexed { index, source ->
-            ToggleButton(
-                checked = source == selected,
-                onCheckedChange = { onSelect(source) },
-                enabled = enabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics { role = Role.RadioButton },
-                shapes = when {
-                    index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    index == sources.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                },
-                colors = ToggleButtonDefaults.colors(
-                    containerColor = zen.lift,
-                    contentColor = zen.ink,
-                    disabledContainerColor = zen.lift,
-                    disabledContentColor = zen.ink38,
-                    checkedContainerColor = zen.ink,
-                    checkedContentColor = zen.paper,
-                ),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    BookmarkSourceIcon(
-                        source = source,
-                        size = 18.dp,
-                        tint = LocalContentColor.current,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(BookmarkDestinationNames.shortTitle(source))
-                }
-            }
-        }
-    }
-}
-
-/** Every place of the chosen source; the selected one carries a checkmark. */
-@Composable
-private fun PlacesCard(
-    destination: BookmarkDestination,
-    trees: Map<BookmarksSource, List<BookmarkNode>>,
-    enabled: Boolean,
-    onSelect: (BookmarkDestination) -> Unit,
-) {
-    val source = destination.source
-    val folderFallback = stringResource(R.string.bookmarks_folder_fallback)
-    val folders = BookmarkDestinationNames.folders(trees[source].orEmpty(), source, folderFallback)
-    ZenListGroup {
-        PlaceRow(
-            title = stringResource(R.string.bookmarks_title),
-            depth = 0,
-            selected = destination.folderId == null,
-            enabled = enabled,
-            leading = { BookmarkSourceIcon(source = source, size = 20.dp) },
-            onClick = { onSelect(BookmarkDestination(source)) },
-        )
-        folders.forEach { folder ->
-            PlaceRow(
-                title = folder.name,
-                depth = folder.depth + 1,
-                selected = destination.folderId == folder.id,
-                enabled = enabled,
-                leading = { FolderGlyph() },
-                onClick = { onSelect(BookmarkDestination(source, folder.id)) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun FolderGlyph() {
-    Icon(
-        painter = androidx.compose.ui.res.painterResource(R.drawable.ic_folder),
-        contentDescription = null,
-        modifier = Modifier.size(20.dp),
-    )
-}
-
-@Composable
-private fun PlaceRow(
-    title: String,
-    depth: Int,
-    selected: Boolean,
-    enabled: Boolean,
-    leading: @Composable () -> Unit,
-    onClick: () -> Unit,
-) {
-    ListItem(
-        onClick = onClick,
-        enabled = enabled,
-        // 48dp like the iOS list rows: a one-line ListItem's 56dp reads airy
-        // in a half-height sheet.
-        modifier = Modifier
-            .padding(start = (depth * 18).dp)
-            .height(48.dp),
-        colors = zenListItemColors(),
-        leadingContent = leading,
-        trailingContent = if (selected) {
-            {
-                Icon(
-                    imageVector = Icons.Outlined.Check,
-                    contentDescription = null,
-                )
-            }
-        } else {
-            null
-        },
-        content = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-    )
 }

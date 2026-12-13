@@ -42,8 +42,8 @@ private struct BlockingSwitches: View {
     let isOn: (BlockCategory) -> Bool
     let onChange: (BlockCategory, Bool) -> Void
     var isEnabled: (BlockCategory) -> Bool = { _ in true }
-    /// The three-way banner choice replaces its switch in Settings and in the
-    /// setup question; Site Settings keeps a switch, which is its off list.
+    /// The three-way banner choice replaces its switch in Settings; Site
+    /// Settings keeps a switch, which is its off list.
     var showsCookieModePicker = false
     var cookieMode = CookieBannerMode.decline
     var onCookieModeChange: (CookieBannerMode) -> Void = { _ in }
@@ -225,6 +225,11 @@ struct SiteSettingsControls: View {
             }
             if !askedKinds.isEmpty {
                 SitePermissionCard(host: host, kinds: askedKinds, scheme: scheme, store: permissions)
+            }
+            // A certificate the reader went past can be taken back here: the
+            // next visit to the site stops at the error again.
+            if permissions.hasCertificateException(host: host) {
+                SiteCertificateCard(host: host, scheme: scheme, store: permissions)
             }
             footer
         }
@@ -454,6 +459,36 @@ private struct SiteTranslationRow: View {
     }
 }
 
+/// The certificate exception the reader gave this site, and the way back: the
+/// next visit stops at the certificate error again.
+private struct SiteCertificateCard: View {
+    let host: String
+    let scheme: ColorScheme
+    let store: SitePermissionStore
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.shield")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 24)
+            Text("site_settings.certificate_exception")
+                .zenFont(16, weight: .medium, design: .rounded)
+                .menuRowText()
+            Spacer(minLength: 8)
+            Button("site_settings.certificate_forget") {
+                store.forgetCertificate(host: host)
+            }
+            .buttonStyle(.plain)
+            .zenFont(15, design: .rounded)
+            .foregroundStyle(Color.primary.opacity(0.6))
+        }
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 16)
+        .frame(minHeight: MiniBrowserChromeMetrics.menuRowMinHeight)
+        .menuCard(scheme)
+    }
+}
+
 /// What the site may ask for, in one card, showing only the kinds it asked for.
 /// A remembered answer can be changed, and Ask lets the question come back.
 private struct SitePermissionCard: View {
@@ -525,69 +560,5 @@ private struct SitePermissionRow: View {
         case .block: "site_permission.block"
         case nil: "site_permission.ask"
         }
-    }
-}
-
-/// The setup question: asked once, in front of the first browser the reader
-/// opens. Every switch starts on; Continue saves them.
-struct ContentBlockingSetupView: View {
-    let scheme: ColorScheme
-    @State private var choice = ContentBlockingSettings()
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    // No badge at the top: the title carries the screen, the
-                    // same way the What's New sheet opens on its title.
-                    Text("blocking.setup.title")
-                        .zenFont(30, weight: .bold, design: .rounded)
-                        .foregroundStyle(Palette.ink(scheme))
-                        .padding(.bottom, 10)
-                    Text("blocking.setup.body")
-                        .zenFont(17, design: .rounded)
-                        .foregroundStyle(Palette.ink(scheme).opacity(0.6))
-                        .padding(.bottom, 24)
-                    BlockingSwitches(
-                        scheme: scheme,
-                        isOn: { choice.isOn($0) },
-                        onChange: { category, on in choice = choice.with(category, on: on) },
-                        showsCookieModePicker: true,
-                        cookieMode: choice.cookieBannerMode,
-                        onCookieModeChange: { choice = choice.withCookieBannerMode($0) },
-                        fill: Palette.cell(scheme)
-                    )
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 28)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-
-            Button {
-                ContentBlocker.shared.answerSetup(choice)
-            } label: {
-                Text("blocking.setup.continue")
-                    .zenFont(17, weight: .semibold, design: .rounded)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 56)
-                    .foregroundStyle(Palette.onAccent(scheme))
-                    .background(Palette.accent(scheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
-            .buttonStyle(.plain)
-
-            Text("blocking.setup.note")
-                .zenFont(13, design: .rounded)
-                .foregroundStyle(Palette.ink(scheme).opacity(0.6))
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 14)
-        }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 16)
-        // The same centred column as the spaces screen on a wide display.
-        .frame(maxWidth: SpacesLayout.maxWidth)
-        .frame(maxWidth: .infinity)
-        .background(Palette.groupedBackground(scheme).ignoresSafeArea())
-        .interactiveDismissDisabled()
     }
 }

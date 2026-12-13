@@ -38,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
@@ -137,6 +138,7 @@ import de.kjell.zencompanion.ui.components.BookmarkSourceIcon
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
+import de.kjell.zencompanion.ui.theme.ZenEmptyState
 import de.kjell.zencompanion.ui.theme.ZenMenu
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
@@ -153,6 +155,16 @@ private val RowPadding = 12.dp
 private val LevelIndent = 14.dp
 private val OuterCardCorner = 18.dp
 private val InnerCardCorner = 14.dp
+/** How far each nested card stays in from its parent card's right edge. */
+private val CardTrailingStep = 8.dp
+/** Air under a card's last row, so an outer card always reaches past the card inside it. */
+private val CardBottom = 6.dp
+
+/**
+ * How far a card of [level] reaches above its folder's row; twice that is
+ * left free under it, so the next card has room to reach up.
+ */
+private fun cardMargin(level: Int) = if (level == 0) 4.dp else 2.dp
 
 private val RowHeight = 46.dp
 private val RowCorner = 14.dp
@@ -363,15 +375,14 @@ internal fun BookmarksPage(
                         // A scrollable, not a fixed Box: Material3's
                         // pull-to-refresh drives itself through nested-scroll
                         // events, so the empty state must scroll too.
-                        Column(
+                        ZenEmptyState(
+                            title = stringResource(R.string.bookmarks_empty_title),
+                            message = stringResource(R.string.bookmarks_empty_detail),
+                            icon = Icons.Outlined.BookmarkBorder,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState()),
-                        ) {
-                            Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-                                BookmarksEmptyState()
-                            }
-                        }
+                        )
                     }
                 } else {
                     LazyColumn(
@@ -380,7 +391,9 @@ internal fun BookmarksPage(
                         contentPadding = PaddingValues(
                             start = SideMargin,
                             end = SideMargin,
-                            top = 2.dp,
+                            // Room for a top-level card, which reaches a
+                            // little above its row, when the first folder is open.
+                            top = 4.dp,
                             bottom = 16.dp,
                         ),
                         userScrollEnabled = draggedKey == null,
@@ -625,29 +638,6 @@ private fun BookmarksHeader(
     }
 }
 
-@Composable
-private fun BookmarksEmptyState() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = SideMargin),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = stringResource(R.string.bookmarks_empty_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = stringResource(R.string.bookmarks_empty_detail),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-    }
-}
-
 /**
  * One flattened row of the list. An open folder's card is drawn behind the
  * whole run of its children from each row's [BookmarkRow.groups] edges, so a
@@ -693,7 +683,6 @@ private fun BookmarkListRow(
     val isBookmark = row.kind == BookmarkRowKind.BOOKMARK
     val isFolder = row.kind == BookmarkRowKind.FOLDER
     val isSeparator = row.kind == BookmarkRowKind.SEPARATOR
-    val interactive = row.kind != BookmarkRowKind.EMPTY
     val canRename = state.canRename(row)
     val canMove = state.canMove(row)
     val canDelete = state.canDelete(row)
@@ -725,11 +714,20 @@ private fun BookmarkListRow(
         label = "rowHoldScale",
     )
     val rowShape = RoundedCornerShape(RowCorner)
-    // The group a row sits in steps in from the row's own left edge; the
-    // innermost one bounds the drop highlight and the separator line.
+    // Where the row's content starts and ends: the separator line and the
+    // drop lines run between these.
     val innerInset = with(density) { (RowPadding + LevelIndent * row.depth).toPx() }
-    val topPad = if (row.groups.any { it.top }) 4.dp else 0.dp
-    val bottomPad = if (row.groups.any { it.bottom }) 4.dp else 0.dp
+    val innerEndInset = with(density) { (RowPadding + CardTrailingStep * row.depth).toPx() }
+    // The card the row sits on (its own while it is an open folder) bounds
+    // its press, drop and focus highlight; a top-level row spans the list.
+    val cardLevel = if (isFolder && row.expanded) row.depth else row.depth - 1
+    val highlightStart = if (cardLevel < 0) 0.dp else LevelIndent * cardLevel
+    val highlightEnd = if (cardLevel < 0) 0.dp else CardTrailingStep * cardLevel
+    // Under a card's last row: its air, then room outside it, for every card
+    // that ends here.
+    val bottomPad = row.groups.foldIndexed(0.dp) { level, sum, edge ->
+        if (edge.bottom) sum + CardBottom + cardMargin(level) * 2 else sum
+    }
     val separatorLabel = stringResource(R.string.bookmarks_separator)
 
     DisposableEffect(row.key) {
@@ -752,20 +750,33 @@ private fun BookmarkListRow(
                 scaleX = heldScale
                 scaleY = heldScale
             }
-            .clip(rowShape)
             .drawBehind {
-                // Each open folder around the row, outermost first: a card
-                // that rounds only at its first and last row.
+                // Each card the row sits on, outermost first, rounded only at
+                // its folder's row and its last row. A card reaches a little
+                // above its folder's row, so the row stays put as it opens.
+                var outside = 0.dp
                 row.groups.forEachIndexed { level, edge ->
-                    val inset = (RowPadding + LevelIndent * level).toPx()
                     val radius = CornerRadius(
                         (if (level == 0) OuterCardCorner else InnerCardCorner).toPx(),
                     )
                     val square = CornerRadius.Zero
+                    val top = if (edge.top) -cardMargin(level).toPx() else 0f
+                    // Outer cards ending here sit below this one.
+                    val bottom = if (edge.bottom) {
+                        size.height - (outside + cardMargin(level) * 2).toPx()
+                    } else {
+                        size.height
+                    }
+                    if (edge.bottom) outside += CardBottom + cardMargin(level) * 2
                     val path = Path().apply {
                         addRoundRect(
                             RoundRect(
-                                rect = Rect(inset, 0f, size.width - inset, size.height),
+                                rect = Rect(
+                                    (LevelIndent * level).toPx(),
+                                    top,
+                                    size.width - (CardTrailingStep * level).toPx(),
+                                    bottom,
+                                ),
                                 topLeft = if (edge.top) radius else square,
                                 topRight = if (edge.top) radius else square,
                                 bottomRight = if (edge.bottom) radius else square,
@@ -780,30 +791,30 @@ private fun BookmarkListRow(
                     drawLine(
                         color = hairline,
                         start = Offset(innerInset + IconSize.toPx() + IconGap.toPx(), y),
-                        end = Offset(size.width - innerInset, y),
+                        end = Offset(size.width - innerEndInset, y),
                         strokeWidth = 1f,
                     )
                 }
                 when (dropZone) {
                     BookmarkDropZone.INTO -> drawRoundRect(
                         color = accent.copy(alpha = 0.16f),
-                        topLeft = Offset(innerInset + 2.dp.toPx(), topPad.toPx()),
+                        topLeft = Offset(highlightStart.toPx(), 0f),
                         size = Size(
-                            size.width - 2 * (innerInset + 2.dp.toPx()),
-                            size.height - topPad.toPx() - bottomPad.toPx(),
+                            size.width - (highlightStart + highlightEnd).toPx(),
+                            size.height - bottomPad.toPx(),
                         ),
                         cornerRadius = CornerRadius(RowCorner.toPx()),
                     )
                     BookmarkDropZone.BEFORE, BookmarkDropZone.AFTER -> {
                         val y = if (dropZone == BookmarkDropZone.BEFORE) {
-                            topPad.toPx() + 1.dp.toPx()
+                            1.dp.toPx()
                         } else {
                             size.height - bottomPad.toPx() - 1.dp.toPx()
                         }
                         drawLine(
                             color = accent,
                             start = Offset(innerInset, y),
-                            end = Offset(size.width - innerInset, y),
+                            end = Offset(size.width - innerEndInset, y),
                             strokeWidth = 2.5.dp.toPx(),
                         )
                     }
@@ -812,105 +823,95 @@ private fun BookmarkListRow(
                 if (focused) {
                     drawRoundRect(
                         color = accent,
-                        topLeft = Offset(innerInset + 1.dp.toPx(), topPad.toPx() + 1.dp.toPx()),
+                        topLeft = Offset((highlightStart + 1.dp).toPx(), 1.dp.toPx()),
                         size = Size(
-                            size.width - 2 * (innerInset + 1.dp.toPx()),
-                            size.height - topPad.toPx() - bottomPad.toPx() - 2.dp.toPx(),
+                            size.width - (highlightStart + highlightEnd + 2.dp).toPx(),
+                            size.height - bottomPad.toPx() - 2.dp.toPx(),
                         ),
                         cornerRadius = CornerRadius(RowCorner.toPx()),
                         style = Stroke(width = 1.5.dp.toPx()),
                     )
                 }
             }
-            .indication(interaction, ripple(color = ink))
             .alpha(if (isDragged) 0.35f else 1f)
-            .then(
-                if (!interactive) {
-                    Modifier
-                } else {
-                    Modifier
-                        .onKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                            // The Menu key and Shift+F10 open the row's menu,
-                            // the keyboard's long press.
-                            if ((event.key == Key.Menu || (event.key == Key.F10 && event.isShiftPressed))) {
-                                if (currentMenuCount == 0) return@onKeyEvent false
-                                menuOpen = true
-                                return@onKeyEvent true
-                            }
-                            when (event.key) {
-                                Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
-                                    // A separator has no tap of its own: its
-                                    // actions are the menu.
-                                    if (isSeparator && currentMenuCount > 0) {
-                                        menuOpen = true
-                                    } else {
-                                        currentOnTap()
-                                    }
-                                    true
-                                }
-                                else -> false
-                            }
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                // The Menu key and Shift+F10 open the row's menu,
+                // the keyboard's long press.
+                if ((event.key == Key.Menu || (event.key == Key.F10 && event.isShiftPressed))) {
+                    if (currentMenuCount == 0) return@onKeyEvent false
+                    menuOpen = true
+                    return@onKeyEvent true
+                }
+                when (event.key) {
+                    Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
+                        // A separator has no tap of its own: its
+                        // actions are the menu.
+                        if (isSeparator && currentMenuCount > 0) {
+                            menuOpen = true
+                        } else {
+                            currentOnTap()
                         }
-                        .focusable(interactionSource = interaction)
-                        .pointerInput(row.key) {
-                            val dragStart = with(density) { DragStartDistance.toPx() }
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val press = PressInteraction.Press(down.position)
-                                interaction.tryEmit(press)
-                                val held = awaitLongPressOrCancellation(down.id)
-                                if (held == null) {
-                                    val up = currentEvent.changes.firstOrNull { it.id == down.id }
-                                    val tapped = up != null && up.changedToUp() && !up.isConsumed
-                                    interaction.tryEmit(
-                                        if (tapped) PressInteraction.Release(press) else PressInteraction.Cancel(press),
-                                    )
-                                    if (tapped) {
-                                        up?.consume()
-                                        currentOnTap()
-                                    }
-                                    return@awaitEachGesture
-                                }
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                currentOnHeldStart()
-                                var travelled = Offset.Zero
-                                var dragging = false
-                                val finished = drag(held.id) { change ->
-                                    travelled += change.positionChange()
-                                    val rootY = coordinates[0]?.localToRoot(change.position)?.y
-                                    if (!dragging && currentCanMove &&
-                                        travelled.getDistance() > dragStart && rootY != null
-                                    ) {
-                                        dragging = true
-                                        interaction.tryEmit(PressInteraction.Cancel(press))
-                                        currentOnHeldEnd()
-                                        currentOnDragStart(rootY)
-                                    } else if (dragging && rootY != null) {
-                                        currentOnDrag(rootY)
-                                    }
-                                    change.consume()
-                                }
-                                if (dragging) {
-                                    if (finished) currentOnDragEnd() else currentOnDragCancel()
-                                } else {
-                                    currentOnHeldEnd()
-                                    interaction.tryEmit(PressInteraction.Release(press))
-                                    if (finished && currentMenuCount > 0) menuOpen = true
-                                }
-                            }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .focusable(interactionSource = interaction)
+            .pointerInput(row.key) {
+                val dragStart = with(density) { DragStartDistance.toPx() }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val press = PressInteraction.Press(down.position)
+                    interaction.tryEmit(press)
+                    val held = awaitLongPressOrCancellation(down.id)
+                    if (held == null) {
+                        val up = currentEvent.changes.firstOrNull { it.id == down.id }
+                        val tapped = up != null && up.changedToUp() && !up.isConsumed
+                        interaction.tryEmit(
+                            if (tapped) PressInteraction.Release(press) else PressInteraction.Cancel(press),
+                        )
+                        if (tapped) {
+                            up?.consume()
+                            currentOnTap()
                         }
-                },
-            )
+                        return@awaitEachGesture
+                    }
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    currentOnHeldStart()
+                    var travelled = Offset.Zero
+                    var dragging = false
+                    val finished = drag(held.id) { change ->
+                        travelled += change.positionChange()
+                        val rootY = coordinates[0]?.localToRoot(change.position)?.y
+                        if (!dragging && currentCanMove &&
+                            travelled.getDistance() > dragStart && rootY != null
+                        ) {
+                            dragging = true
+                            interaction.tryEmit(PressInteraction.Cancel(press))
+                            currentOnHeldEnd()
+                            currentOnDragStart(rootY)
+                        } else if (dragging && rootY != null) {
+                            currentOnDrag(rootY)
+                        }
+                        change.consume()
+                    }
+                    if (dragging) {
+                        if (finished) currentOnDragEnd() else currentOnDragCancel()
+                    } else {
+                        currentOnHeldEnd()
+                        interaction.tryEmit(PressInteraction.Release(press))
+                        if (finished && currentMenuCount > 0) menuOpen = true
+                    }
+                }
+            }
             // The gesture above is raw pointer input: tell TalkBack
             // (and UI automation) that the row taps and long-presses.
             .semantics(mergeDescendants = true) {
-                if (interactive) {
-                    role = Role.Button
-                    if (isSeparator) contentDescription = separatorLabel
-                    onClick { currentOnTap(); true }
-                    if (menuCount > 0) onLongClick { menuOpen = true; true }
-                }
+                role = Role.Button
+                if (isSeparator) contentDescription = separatorLabel
+                onClick { currentOnTap(); true }
+                if (menuCount > 0) onLongClick { menuOpen = true; true }
             },
     ) {
         if (dropZone == BookmarkDropZone.BEFORE) {
@@ -923,11 +924,21 @@ private fun BookmarkListRow(
         Box(
             Modifier
                 .onGloballyPositioned { onPositioned(it.boundsInRoot()) }
-                .padding(top = topPad, bottom = bottomPad),
+                .padding(bottom = bottomPad),
         ) {
+            // The press ripple covers only the row itself, on the card it
+            // sits on. A folder has none: its card answers the tap.
+            if (!isFolder) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .padding(start = highlightStart, end = highlightEnd)
+                        .clip(rowShape)
+                        .indication(interaction, ripple(color = ink)),
+                )
+            }
             when (row.kind) {
                 BookmarkRowKind.SEPARATOR -> SeparatorRow(row.depth)
-                BookmarkRowKind.EMPTY -> EmptyFolderLine(row.depth)
                 else -> BookmarkRowContent(
                     row = row,
                     folderFallback = folderFallback,
@@ -1056,7 +1067,7 @@ private fun DropGap(depth: Int, onGone: () -> Unit, onBounds: (Rect) -> Unit) {
             .onGloballyPositioned { onBounds(it.boundsInRoot()) }
             .padding(
                 start = RowPadding + LevelIndent * depth,
-                end = RowPadding,
+                end = RowPadding + CardTrailingStep * depth,
             )
             .padding(vertical = 3.dp),
     ) {
@@ -1068,24 +1079,6 @@ private fun DropGap(depth: Int, onGone: () -> Unit, onBounds: (Rect) -> Unit) {
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
                     shape = RoundedCornerShape(RowCorner),
                 ),
-        )
-    }
-}
-
-/** The line an open folder with nothing in it shows, inside its card. */
-@Composable
-private fun EmptyFolderLine(depth: Int) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(36.dp)
-            .padding(start = RowPadding + IconSize + IconGap + LevelIndent * depth),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text(
-            text = stringResource(R.string.bookmarks_folder_empty),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -1117,7 +1110,7 @@ private fun BookmarkRowContent(
             .height(RowHeight)
             .padding(
                 start = RowPadding + LevelIndent * depth,
-                end = RowPadding + 4.dp,
+                end = RowPadding + 4.dp + CardTrailingStep * depth,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {

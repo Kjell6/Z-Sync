@@ -161,6 +161,13 @@ final class FaviconLoader: @unchecked Sendable {
         if let dir = Self.storeDir { try? FileManager.default.removeItem(at: dir) }
     }
 
+    /// Puts a bundled icon in the memory cache for a page, so a view that
+    /// must not wait for the network (the onboarding) paints it at once.
+    func seed(_ image: UIImage, pageURL: String) {
+        guard let key = FaviconResolver.cacheKey(pageURL: pageURL, directURL: nil, dataURL: nil) else { return }
+        cache.setObject(image, forKey: key as NSString)
+    }
+
     func cached(pageURL: String, directURL: String?, dataURL: String? = nil) -> UIImage? {
         guard let key = FaviconResolver.cacheKey(pageURL: pageURL, directURL: directURL, dataURL: dataURL) else { return nil }
         return cache.object(forKey: key as NSString)
@@ -358,8 +365,11 @@ final class FaviconLoader: @unchecked Sendable {
     }
 
     /// Loopback, RFC1918/LAN, `.local`/`.internal` and single-label hosts: keep off Google.
-    private static func isPrivateHost(_ host: String) -> Bool {
-        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+    static func isPrivateHost(_ host: String) -> Bool {
+        var h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        // A fully-qualified name can carry the root dot ("printer.local."), so drop
+        // every trailing dot before the checks below; a name that empties out is private.
+        while h.hasSuffix(".") { h.removeLast() }
         if h.isEmpty || h == "localhost" { return true }
         if h.allSatisfy({ $0.isNumber || $0 == "." }) {
             let parts = h.split(separator: ".").compactMap { Int($0) }

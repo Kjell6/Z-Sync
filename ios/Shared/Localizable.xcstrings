@@ -1404,16 +1404,6 @@
         }
       }
     },
-    "demo.banner": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sample data — not connected to a Mozilla account"
-          }
-        }
-      }
-    },
     "demo.exit": {
       "extractionState": "stale",
       "localizations": {

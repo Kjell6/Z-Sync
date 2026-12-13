@@ -33,6 +33,11 @@ Run the full test suite only once a piece of work is complete:
     cd ios && xcodebuild test -scheme ZenCompanion -destination 'platform=iOS Simulator,name=iPhone 17'
     cd android && ./gradlew testDebugUnitTest
 
+Runs on one simulator kill each other's test host (signal term/kill in a random
+test), so when another session may be testing, use a simulator of your own:
+`xcrun simctl create <name> "iPhone 17"`, then
+`-destination 'platform=iOS Simulator,id=<udid>'`, and delete it afterwards.
+
 ## Elsewhere
 
 Versions, upload flow and demo access: `docs/release.md`.

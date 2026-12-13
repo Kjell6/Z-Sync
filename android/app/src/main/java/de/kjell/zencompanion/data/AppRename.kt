@@ -5,5 +5,5 @@ package de.kjell.zencompanion.data
  * as Z-Sync. iOS has its own `AppRename`; keep both the same.
  */
 object AppRename {
-    const val NEW_NAME = "Tara"
+    const val NEW_NAME = "Tara Browser"
 }

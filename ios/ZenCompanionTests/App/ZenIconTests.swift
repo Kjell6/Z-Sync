@@ -98,6 +98,28 @@ final class ZenIconAssetTests: XCTestCase {
         XCTAssertEqual(ZenIconView.assetName(for: "baseball.png"), "zen-baseball")
         XCTAssertNil(ZenIconView.assetName(for: "   "))
     }
+
+    private static let names = """
+        airplane american-football baseball basket bed bell book
+        bookmark briefcase brush bug build cafe call card chat
+        checkbox circle cloud code coins construct cutlery egg
+        extension-puzzle eye fast-food fish flag flame flask folder
+        game-controller globe globe-1 grid-2x2 grid-3x3 heart
+        ice-cream image inbox key layers leaf lightning location
+        lock-closed logo-github logo-rss logo-usd mail map megaphone
+        moon music navigate nuclear page palette paw people pizza
+        planet present rocket school shapes shirt skull square squares
+        star star-1 stats-chart sun tada terminal ticket time trash
+        triangle video volume-high wallet warning water weight
+        """.split(whereSeparator: \.isWhitespace)
+
+    /// The icons are looked up by the name that syncs, so nothing in the code
+    /// mentions them and an unused-asset clean-up can take one by mistake.
+    func testEverySelectableIconIsInTheApp() {
+        for name in Self.names {
+            XCTAssertNotNil(UIImage(named: "zen-\(name)"), "zen-\(name)")
+        }
+    }
 }
 
 /// Covers the swipe blend in `ThemeViews.swift` (the same file as the icons

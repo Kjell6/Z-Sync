@@ -133,3 +133,64 @@ struct SearchLayerPreview<Grid: View>: View {
         .background(SearchSheetGlass(cornerRadius: MiniBrowserChromeMetrics.searchSheetCornerRadius))
     }
 }
+
+/// One suggestion row's content: the favicon or glyph, the text with the
+/// untyped rest in bold, and the free slot the arrow button sits in. The
+/// chrome wraps it in its buttons; the onboarding shows it as it is.
+struct AddressSuggestionRowLabel: View {
+    let row: AddressSuggestion
+    /// What the field holds, so the part of the text still to come is bold.
+    let typed: String
+    let ink: Color
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Group {
+                if let visit = row.visit {
+                    Favicon(urlString: visit.url, size: 18)
+                } else {
+                    Image(systemName: row.symbol ?? "magnifyingglass")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(ink.opacity(0.45))
+                }
+            }
+            .frame(width: 22, height: 22)
+            text
+                .zenFont(16, design: .rounded)
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // The arrow's slot.
+            Color.clear.frame(width: 44)
+        }
+        .padding(.leading, 14)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
+    /// What is already typed stays regular; the rest of the suggestion is
+    /// bold, so the new part is what the eye lands on.
+    private var text: Text {
+        let typed = typed.trimmingCharacters(in: .whitespaces)
+        let text = row.text
+        guard !typed.isEmpty,
+              let range = text.range(of: typed, options: [.caseInsensitive, .anchored]),
+              range.upperBound < text.endIndex
+        else {
+            return Text(verbatim: text).fontWeight(.medium)
+        }
+        return Text(verbatim: String(text[..<range.upperBound])).fontWeight(.regular)
+            + Text(verbatim: String(text[range.upperBound...])).fontWeight(.bold)
+    }
+}
+
+/// The hairline under every suggestion row but the last.
+struct AddressSuggestionDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.08))
+            .frame(height: 0.5)
+            .padding(.leading, 46)
+            .padding(.trailing, 14)
+    }
+}

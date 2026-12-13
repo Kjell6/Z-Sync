@@ -38,7 +38,6 @@ struct SettingsSheet: View {
     @Environment(\.colorScheme) private var scheme
     @State private var model = SettingsModel()
     @State private var isShowingSignOutConfirm: Bool = false
-    @State private var isShowingWhatsNew: Bool = false
 
     private var access: SettingsAccess {
         SettingsAccess(isSignedIn: account != nil)
@@ -81,11 +80,6 @@ struct SettingsSheet: View {
                         dismiss()
                     }
                 }
-            }
-            .sheet(isPresented: $isShowingWhatsNew) {
-                WhatsNewSheet(release: WhatsNewRelease.latest, scheme: scheme)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
             }
         }
     }
@@ -601,14 +595,12 @@ struct SettingsSheet: View {
     private var aboutSection: some View {
         SettingsSection(title: "settings.about", scheme: scheme) {
             VStack(spacing: 0) {
-                Button {
-                    isShowingWhatsNew = true
-                } label: {
+                // The release notes of every version, on GitHub.
+                Link(destination: Legal.changelogURL) {
                     SettingsRow(title: "settings.whats_new", systemImage: "sparkles", scheme: scheme) {
-                        SettingsChevron(scheme: scheme)
+                        SettingsExternalMark(scheme: scheme)
                     }
                 }
-                .buttonStyle(PressedButtonStyle())
 
                 SettingsHairline(scheme: scheme)
 

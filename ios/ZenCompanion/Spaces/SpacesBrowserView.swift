@@ -263,20 +263,6 @@ struct SpacesBrowserView: View {
                 .ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    if isDemo {
-                        Text("demo.banner")
-                            .zenFont(12, weight: .medium, design: .rounded)
-                            .foregroundStyle(Palette.ink(effectiveScheme).opacity(0.7))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity)
-                            .background(Palette.lift(effectiveScheme).opacity(0.65))
-                            // A fixed strip under the status bar: type stops at
-                            // the first accessibility size like the chrome does.
-                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    }
-
                     // Without a pager (signed out or no spaces) the bookmarks
                     // page has no place to swipe to, so a quiet row opens it
                     // as a sheet. With a pager the page sits before the first
@@ -514,9 +500,8 @@ struct SpacesBrowserView: View {
                 // hair, so the dock hugs the safe-area edge without falling
                 // into the indicator or the display corners.
                 // Sideways an iPhone has no status bar and no top safe area,
-                // and the first row would sit against the glass. The demo
-                // banner is a strip of its own and may touch it.
-                .padding(.top, verticalSizeClass == .compact && !isDemo ? 8 : 0)
+                // and the first row would sit against the glass.
+                .padding(.top, verticalSizeClass == .compact ? 8 : 0)
                 .padding(.bottom, BottomDock.padding)
                 // The keyboard too: a field in an alert (New Folder, Rename)
                 // must not lift the switcher off the bottom.

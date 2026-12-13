@@ -63,8 +63,8 @@ object Nebelwald {
     fun base(dark: Boolean): Color = if (dark) BaseDark else BaseLight
 }
 
-/** How much of the fog shows over the base: a full haze in light, a glow in dark. */
-private const val FogAlphaLight = 0.18f
+/** How much of the fog shows over the base: a light haze in light, a glow in dark. Lighter than iOS, whose blur already pales the green on screen. */
+private const val FogAlphaLight = 0.12f
 private const val FogAlphaDark = 0.08f
 
 /** The sand: a sharp tile, only a hint of it. Dark mode lifts the grain instead. */
@@ -241,7 +241,7 @@ private fun DrawScope.drawFog(dark: Boolean, visible: Rect, soft: Boolean) {
 private const val DriftPeriodMillis = 18_000L
 
 /** How much of the drifting clouds shows: the onboarding's, a touch quieter. */
-private const val CloudAlphaLight = 0.44f
+private const val CloudAlphaLight = 0.36f
 private const val CloudAlphaDark = 0.19f
 
 private val Sage = Color(0xFFA9C9B8)

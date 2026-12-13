@@ -93,9 +93,16 @@ final class BrowserModel {
     /// True after the first-look / next-open wait finished. Share-tip dismiss can
     /// then ask without skipping the wait.
     private var reviewWaitElapsed = false
-    /// True once this process has read the launch destination. Only a cold
-    /// start applies it; returning from the background changes nothing.
-    private var launchConsidered = false
+    /// Whether this process has read the launch destination. Only a cold
+    /// start applies it; returning from the background changes nothing, and
+    /// neither does a new model for a new session: entering or leaving the
+    /// sample data rebuilds the home screen, and a search opened again in the
+    /// middle of that rebuild left the screen white.
+    private let launchGate: LaunchDestinationGate
+    private var launchConsidered: Bool {
+        get { launchGate.considered }
+        set { launchGate.considered = newValue }
+    }
     /// The onboarding ran at this launch: the review waits for a later one.
     private let onboardingShownThisLaunch: Bool
 
@@ -105,8 +112,10 @@ final class BrowserModel {
         preferences: PreferencesStoring = AppServices.preferences,
         favicons: FaviconPrefetching = AppServices.favicons,
         haptics: HapticsPlaying = AppServices.haptics,
-        onboardingShownThisLaunch: Bool? = nil
+        onboardingShownThisLaunch: Bool? = nil,
+        launchGate: LaunchDestinationGate? = nil
     ) {
+        self.launchGate = launchGate ?? .process
         self.onboardingShownThisLaunch = onboardingShownThisLaunch ?? OnboardingStore.shownThisLaunch
         self.isDemo = account?.isDemo ?? false
         self.isSignedIn = account != nil
@@ -738,4 +747,15 @@ final class BrowserModel {
         let ns = error as NSError
         return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
     }
+}
+
+/// Whether the cold start's destination has been read. One per process: the
+/// home screen builds a new `BrowserModel` for every session, and only the
+/// first one may open what the launch was set to.
+@MainActor
+final class LaunchDestinationGate {
+    static let process = LaunchDestinationGate()
+    var considered = false
+
+    nonisolated init() {}
 }

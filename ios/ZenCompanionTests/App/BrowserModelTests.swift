@@ -20,15 +20,18 @@ final class BrowserModelTests: XCTestCase {
         _ repository: FakeSpacesRepository,
         preferences: FakePreferences = FakePreferences(),
         haptics: HapticsPlaying = AppServices.haptics,
-        onboardingShownThisLaunch: Bool = false
+        onboardingShownThisLaunch: Bool = false,
+        launchGate: LaunchDestinationGate = LaunchDestinationGate(),
+        isDemo: Bool = false
     ) -> BrowserModel {
         BrowserModel(
-            account: account(),
+            account: account(isDemo: isDemo),
             repository: repository,
             preferences: preferences,
             favicons: FakeFaviconPrefetcher(),
             haptics: haptics,
-            onboardingShownThisLaunch: onboardingShownThisLaunch
+            onboardingShownThisLaunch: onboardingShownThisLaunch,
+            launchGate: launchGate
         )
     }
 
@@ -531,7 +534,8 @@ final class BrowserModelTests: XCTestCase {
             account: nil,
             repository: FakeSpacesRepository(),
             preferences: launchPreferences(.spaces),
-            favicons: FakeFaviconPrefetcher()
+            favicons: FakeFaviconPrefetcher(),
+            launchGate: LaunchDestinationGate()
         )
 
         await model.initialLoad()
@@ -544,12 +548,47 @@ final class BrowserModelTests: XCTestCase {
             account: nil,
             repository: FakeSpacesRepository(),
             preferences: launchPreferences(.search),
-            favicons: FakeFaviconPrefetcher()
+            favicons: FakeFaviconPrefetcher(),
+            launchGate: LaunchDestinationGate()
         )
 
         await model.initialLoad()
 
         XCTAssertEqual(model.launchPending, .search, "a search needs no account")
+    }
+
+    func testANewSessionInTheSameLaunchOpensNoSearchAgain() async {
+        // Entering the sample data builds a new home screen and a new model.
+        // The launch's search was the first model's; opening it again in the
+        // middle of that rebuild left the screen white.
+        let gate = LaunchDestinationGate()
+        let prefs = launchPreferences(.search)
+        let signedOut = BrowserModel(
+            account: nil,
+            repository: FakeSpacesRepository(),
+            preferences: prefs,
+            favicons: FakeFaviconPrefetcher(),
+            launchGate: gate
+        )
+        await signedOut.initialLoad()
+        XCTAssertEqual(signedOut.launchPending, .search)
+
+        let repo = FakeSpacesRepository()
+        repo.cached = snapshot(["a"])
+        repo.refreshResult = .success(snapshot(["a"]))
+        let demo = makeModel(repo, preferences: prefs, launchGate: gate, isDemo: true)
+        await demo.initialLoad()
+        XCTAssertNil(demo.launchPending, "the sample data must not open a search")
+
+        let signedOutAgain = BrowserModel(
+            account: nil,
+            repository: FakeSpacesRepository(),
+            preferences: prefs,
+            favicons: FakeFaviconPrefetcher(),
+            launchGate: gate
+        )
+        await signedOutAgain.initialLoad()
+        XCTAssertNil(signedOutAgain.launchPending, "leaving it must not open one either")
     }
 
     func testTheFirstOnboardingsChoiceOpensEvenWhenTheStartHadNone() async {

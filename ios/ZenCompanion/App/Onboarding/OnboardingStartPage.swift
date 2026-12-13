@@ -120,6 +120,7 @@ struct StartPreview: View {
             if searchOpen && !wantsSearch {
                 withAnimation(Self.step) { searchOpen = false }
                 try? await Task.sleep(for: .seconds(0.18))
+                if Task.isCancelled { return }
             }
             if swipe > 2.5 && !wantsSearch {
                 if wantsDeck {
@@ -127,11 +128,13 @@ struct StartPreview: View {
                     // one motion.
                     withAnimation(Self.quick) { deck = 1; newPage = 0 }
                     try? await Task.sleep(for: .seconds(wantsDrawer ? 0.25 : 0.35))
+                    if Task.isCancelled { return }
                     swipe = 2
                 } else {
                     // The bar swipes back to the page before.
                     withAnimation(Self.slide) { swipe = 2 }
                     try? await Task.sleep(for: .seconds(0.4))
+                    if Task.isCancelled { return }
                     newPage = 0
                 }
             }

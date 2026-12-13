@@ -412,6 +412,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // on screen, like iOS. Stops for a configuration change (dark mode, window
     // resize) are not a trip away.
     val lifecycleOwner = LocalLifecycleOwner.current
+    val onboardingUp = rememberUpdatedState(showOnboarding)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -422,7 +423,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 }
                 // Start and every return to the foreground: collect tabs other
                 // devices sent while the app was away (or just now).
-                Lifecycle.Event.ON_RESUME -> viewModel.receiveSentTabs()
+                // Not while the onboarding is up: they would wait in memory only.
+                Lifecycle.Event.ON_RESUME -> if (!onboardingUp.value) viewModel.receiveSentTabs()
                 Lifecycle.Event.ON_STOP ->
                     if ((context as? Activity)?.isChangingConfigurations != true) {
                         pages.appWentToBackground()
@@ -514,6 +516,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     LaunchedEffect(showOnboarding) {
         // They wait in their channel while the onboarding is up.
         if (showOnboarding) return@LaunchedEffect
+        // The poll skipped while it was up.
+        viewModel.receiveSentTabs()
         viewModel.receivedTabs.collect { batch ->
             // Polled for the account that has since signed out: never open it.
             if (viewModel.isStaleReceivedTabs(batch.generation)) return@collect
@@ -678,7 +682,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 onOpenChangelog = { openURLExternally(context, Legal.changelogURL) },
                 onFinish = { choices ->
                     viewModel.saveOnboarding(choices, onboardingStart)
-                    ContentBlocking.update(choices.blocking(ContentBlocking.settings.value, onboardingStart))
+                    // Only a changed choice is written, like every other setting.
+                    val blocking = choices.blocking(ContentBlocking.settings.value, onboardingStart)
+                    if (blocking != ContentBlocking.settings.value) ContentBlocking.update(blocking)
                     if (!onboardingFromSettings) onboardingStore.markCompleted()
                     onboardingFromSettings = false
                     showOnboarding = false

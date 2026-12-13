@@ -560,14 +560,14 @@ final class BrowserModel {
     /// signed in and the spaces are not in yet (scenePhase can fire before the
     /// cache loads). Signed out there are no spaces, so that choice falls back
     /// to the overview.
-    func considerLaunchDestination() {
+    func considerLaunchDestination(waitsForSpaces: Bool = true) {
         guard !launchConsidered else { return }
         let destination = LaunchDestination.stored(in: preferences)
         guard destination != .tabs else {
             launchConsidered = true
             return
         }
-        if isSignedIn, snapshot.spaces.isEmpty, destination != .lastTab { return }
+        if waitsForSpaces, isSignedIn, snapshot.spaces.isEmpty, destination != .lastTab { return }
         launchConsidered = true
         switch destination {
         case .search:
@@ -590,7 +590,9 @@ final class BrowserModel {
     func reconsiderLaunchDestination() {
         launchPending = nil
         launchConsidered = false
-        considerLaunchDestination()
+        // Chosen just now: a new search does not wait for the spaces, which
+        // an account may never have.
+        considerLaunchDestination(waitsForSpaces: false)
     }
 
     /// This launch opened something else, such as a link.

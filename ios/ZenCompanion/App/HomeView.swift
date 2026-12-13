@@ -29,12 +29,16 @@ struct HomeView: View {
     /// The saved settings the onboarding started from; it writes back only
     /// what the reader changed.
     @State private var onboardingStart: OnboardingChoices
+    /// The launch is held back until the first onboarding is done; a replay
+    /// from Settings holds nothing back.
+    @State private var launchWaitsForOnboarding: Bool
 
     init() {
         let pending = OnboardingStore().pending
         if pending != nil { OnboardingStore.noteShownAtLaunch() }
         _showsOnboarding = State(initialValue: pending != nil)
         _onboardingOpening = State(initialValue: pending ?? .welcome)
+        _launchWaitsForOnboarding = State(initialValue: pending != nil)
         _onboardingStart = State(initialValue: Self.savedOnboardingChoices())
     }
 
@@ -97,6 +101,10 @@ struct HomeView: View {
                 onboardingOpening = .welcome
                 isReplayingOnboarding = true
                 withAnimation(.easeIn(duration: 0.25)) { showsOnboarding = true }
+            },
+            takeLaunchAfterOnboarding: {
+                defer { launchWaitsForOnboarding = false }
+                return launchWaitsForOnboarding
             }
         )
         // One screen per session. Signing in or out builds the home anew, the

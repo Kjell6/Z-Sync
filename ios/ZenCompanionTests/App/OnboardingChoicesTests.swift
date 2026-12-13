@@ -116,6 +116,8 @@ final class OnboardingChoicesTests: XCTestCase {
 
         choices.save(over: initial, searchEngine: searchEngine, preferences: preferences, blocker: blocker)
 
+        XCTAssertTrue(preferences.hasObject("content_blocking_ads", scope: .standard))
+        XCTAssertTrue(preferences.hasObject("content_blocking_trackers", scope: .standard))
         XCTAssertFalse(preferences.bool("content_blocking_ads", scope: .standard))
         XCTAssertFalse(preferences.bool("content_blocking_trackers", scope: .standard))
     }

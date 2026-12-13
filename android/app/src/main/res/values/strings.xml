@@ -499,7 +499,7 @@
     <string name="onboarding_back">Back</string>
     <string name="onboarding_continue">Continue</string>
     <string name="onboarding_skip">Skip</string>
-    <string name="onboarding_welcome_title">Welcome to Z‑Sync</string>
+    <string name="onboarding_welcome_title">Welcome to Tara Browser</string>
     <string name="onboarding_welcome_start">Let’s go</string>
     <string name="onboarding_update_title">Z‑Sync is now\n%1$s</string>
     <string name="onboarding_update_changelog">See everything that’s new</string>
@@ -517,7 +517,7 @@
     <string name="onboarding_privacy_block">Block ads and trackers</string>
     <string name="onboarding_privacy_cookie_banners">Cookie banners</string>
     <string name="onboarding_archive_title">Tabs tidy up on their own</string>
-    <string name="onboarding_archive_subtitle">Tabs you haven’t looked at in a while move to the Archive. You can reopen them there for 30 days.</string>
+    <string name="onboarding_archive_subtitle">Tabs you haven’t looked at in a while move to the Archive. The Archive keeps the latest 100 for up to 30 days.</string>
     <string name="onboarding_archive_open_tabs">Open tabs</string>
     <string name="onboarding_archive_archive">Archive</string>
     <string name="onboarding_archive_empty">Nothing here yet</string>
@@ -528,7 +528,7 @@
     <string name="onboarding_archive_month">1 month</string>
     <string name="onboarding_archive_never">Never</string>
     <string name="onboarding_zen_title">Do you use Zen on your computer?</string>
-    <string name="onboarding_zen_subtitle">Z‑Sync can bring your spaces, tabs and bookmarks over, both ways.</string>
+    <string name="onboarding_zen_subtitle">Tara Browser can bring over your spaces, tabs and bookmarks from Zen.</string>
     <string name="onboarding_zen_disclaimer">Not affiliated with Mozilla or Zen Browser.</string>
     <string name="onboarding_zen_yes">Yes, I use Zen</string>
     <string name="onboarding_zen_no">I don’t use Zen</string>
@@ -536,8 +536,8 @@
     <string name="onboarding_zen_later">Later</string>
     <string name="onboarding_zen_sign_in_help">Need help signing in?</string>
     <string name="onboarding_sync_title">Everything in sync with Zen</string>
-    <string name="onboarding_sync_subtitle">Spaces, pinned tabs, essentials and bookmarks, both ways.</string>
-    <string name="onboarding_start_title">Where should Z‑Sync start?</string>
+    <string name="onboarding_sync_subtitle">Your spaces, pinned tabs, essentials and bookmarks. Tabs you pin here show up in Zen too.</string>
+    <string name="onboarding_start_title">Where should Tara Browser start?</string>
     <string name="onboarding_start_subtitle">Choose what you see first when the app starts up.</string>
     <string name="onboarding_start_zen_spaces">Zen Spaces</string>
     <string name="onboarding_more_title">More to discover</string>

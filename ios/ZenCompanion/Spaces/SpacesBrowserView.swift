@@ -31,9 +31,9 @@ struct SpacesBrowserView: View {
     /// sheet is gone, in the same presentation the first launch uses.
     var onReplayOnboarding: () -> Void = {}
 
-    /// This screen started under the onboarding, so its launch is still to
-    /// come. Shown again from Settings, the onboarding opens nothing after it.
-    @State private var launchesAfterOnboarding: Bool
+    /// Once, when the onboarding goes: whether this launch waited for it.
+    /// Kept by the caller, since signing in builds this screen anew.
+    var takeLaunchAfterOnboarding: () -> Bool = { false }
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
@@ -120,7 +120,8 @@ struct SpacesBrowserView: View {
         onPresentSignInHelp: @escaping () -> Void = {},
         onDemoTap: @escaping () -> Void = {},
         isCovered: Bool = false,
-        onReplayOnboarding: @escaping () -> Void = {}
+        onReplayOnboarding: @escaping () -> Void = {},
+        takeLaunchAfterOnboarding: @escaping () -> Bool = { false }
     ) {
         self.account = account
         self.sessionNotice = sessionNotice
@@ -131,7 +132,7 @@ struct SpacesBrowserView: View {
         self.onDemoTap = onDemoTap
         self.isCovered = isCovered
         self.onReplayOnboarding = onReplayOnboarding
-        _launchesAfterOnboarding = State(initialValue: isCovered)
+        self.takeLaunchAfterOnboarding = takeLaunchAfterOnboarding
         _model = State(initialValue: BrowserModel(account: account))
         // "Open app to: Spaces" is there on the first frame: the drawer must
         // not slide open under the reader's eyes after the start.
@@ -704,12 +705,12 @@ struct SpacesBrowserView: View {
             // launch is for; otherwise the launch opens what was just chosen.
             let hadLink = incomingLink != nil
             takeIncomingLink()
-            if launchesAfterOnboarding, !hadLink, activeSheet == nil {
+            if takeLaunchAfterOnboarding(), !hadLink, activeSheet == nil {
                 // Saved spaces opened the drawer underneath; with another
                 // choice it must not stay over the open pages.
                 if !openPages.pages.isEmpty, drawer.isOpen,
                    LaunchDestination.stored(in: AppServices.preferences) == .tabs {
-                    drawer.showRequestedPage(animated: false)
+                    drawer.closeQuietly()
                 }
                 model.reconsiderLaunchDestination()
                 if let pending = model.launchPending {
@@ -719,7 +720,6 @@ struct SpacesBrowserView: View {
             } else {
                 model.skipLaunchDestination()
             }
-            launchesAfterOnboarding = false
             Task { await receiveSendTabs() }
         }
         .onChange(of: model.reviewPromptPending) { _, pending in

@@ -780,6 +780,10 @@ internal fun StartPreview(selection: LaunchDestination) {
                 }
                 delay(450)
             }
+            // A way back to the deck cut short: the new tab comes up again.
+            if (deck.targetValue > 0f || newPage.targetValue < 1f) {
+                go(deck, 0f, Shrink); go(newPage, 1f, Quick); delay(300)
+            }
             if (search.targetValue < 0.5f) go(search, 1f, Step)
             return@LaunchedEffect
         }
@@ -848,12 +852,14 @@ internal fun MoreScene(feature: OnboardingFeature) {
         // Back to the article, quickly, undoing what is open.
         go(fingerA, 0f, tween(120))
         if (peek > 0) { peek = 0; delay(250) }
-        if (search.targetValue > 0f || folderOpen) {
+        // Current values, not targets: a cleanup cut short has its target at
+        // rest while the sheet still stands halfway.
+        if (search.value > 0f || folderOpen) {
             go(search, 0f, sp(0.4f, 0.9f)); folderOpen = false
             essentials = 3
             delay(200)
         }
-        if (drawer.targetValue > 0f || deck.targetValue > 0f || swipe.targetValue != 0f) {
+        if (drawer.value > 0f || deck.value > 0f || swipe.value != 0f || focus.value != 0f) {
             val q = sp(0.4f, 0.9f)
             go(drawer, 0f, q); go(deck, 0f, q); go(swipe, 0f, q); go(focus, 0f, q)
             delay(400)

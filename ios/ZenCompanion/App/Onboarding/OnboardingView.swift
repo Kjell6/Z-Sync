@@ -337,6 +337,8 @@ struct OnboardingView: View {
                     .frame(width: offset == index ? 18 : 6, height: 6)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("onboarding.progress \(index + 1) \(path.count)"))
         .animation(.easeInOut(duration: 0.25), value: index)
     }
 

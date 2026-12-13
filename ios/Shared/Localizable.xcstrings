@@ -2093,7 +2093,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tabs you haven’t looked at in a while move to the Archive. You can reopen them there for 30 days."
+            "value": "Tabs you haven’t looked at in a while move to the Archive. The Archive keeps the latest 100 for up to 30 days."
           }
         }
       }
@@ -2443,7 +2443,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Where should Z‑Sync start?"
+            "value": "Where should Tara Browser start?"
           }
         }
       }
@@ -2463,7 +2463,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spaces, pinned tabs, essentials and bookmarks, both ways."
+            "value": "Your spaces, pinned tabs, essentials and bookmarks. Tabs you pin here show up in Zen too."
           }
         }
       }
@@ -2523,7 +2523,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Welcome to Z‑Sync"
+            "value": "Welcome to Tara Browser"
           }
         }
       }
@@ -2583,7 +2583,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Z‑Sync can bring your spaces, tabs and bookmarks over, both ways."
+            "value": "Tara Browser can bring over your spaces, tabs and bookmarks from Zen."
           }
         }
       }
@@ -5040,6 +5040,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bookmark"
+          }
+        }
+      }
+    },
+    "onboarding.progress %lld %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Step %1$lld of %2$lld"
           }
         }
       }

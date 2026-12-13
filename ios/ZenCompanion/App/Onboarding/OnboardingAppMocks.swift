@@ -247,6 +247,8 @@ struct AuroraArticle: View {
         }
         .frame(width: MockScreenSize.width, height: MockScreenSize.height, alignment: .top)
         .background(Color.white)
+        // A web page: dark text on white, whatever the system's mode.
+        .environment(\.colorScheme, .light)
     }
 }
 
@@ -283,6 +285,8 @@ private struct VideoPage: View {
         }
         .frame(width: MockScreenSize.width, height: MockScreenSize.height, alignment: .top)
         .background(Color.white)
+        // A web page: dark text on white, whatever the system's mode.
+        .environment(\.colorScheme, .light)
     }
 }
 
@@ -310,6 +314,8 @@ private struct CodePage: View {
         .padding(.horizontal, 22)
         .frame(width: MockScreenSize.width, height: MockScreenSize.height, alignment: .top)
         .background(Color.white)
+        // A web page: dark text on white, whatever the system's mode.
+        .environment(\.colorScheme, .light)
     }
 }
 
@@ -544,6 +550,8 @@ struct PeekOverlay: View {
             .offset(y: step == 4 ? -200 : 0)
             .frame(width: 350, height: 450, alignment: .top)
             .background(Color.white)
+        // A web page: dark text on white, whatever the system's mode.
+        .environment(\.colorScheme, .light)
             .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
             .shadow(color: .black.opacity(0.35), radius: 30, y: 12)
             HStack(spacing: 12) {

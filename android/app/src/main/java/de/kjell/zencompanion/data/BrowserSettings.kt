@@ -160,6 +160,7 @@ object BrowserSettings {
     const val KEY_PAGE_ZOOM = "page_zoom"
     const val KEY_REQUEST_DESKTOP_SITE = "request_desktop_site"
     const val KEY_LINK_PREVIEWS = "link_previews"
+    const val KEY_BROWSER_PASSKEYS = "browser_passkeys"
 
     /** Where the earlier minimal-mode switch left its answer; read, never written. */
     private const val KEY_LEGACY_MINIMAL_MODE = "browser_minimal_mode"
@@ -258,6 +259,22 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_LINK_PREVIEWS, enabled)
+            .apply()
+    }
+
+    /**
+     * Whether pages may use passkeys through the phone's password manager; off
+     * when never chosen. Read when a page's WebView is created, so a change
+     * reaches pages opened afterwards.
+     */
+    fun getBrowserPasskeys(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BROWSER_PASSKEYS, false)
+
+    fun setBrowserPasskeys(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BROWSER_PASSKEYS, enabled)
             .apply()
     }
 

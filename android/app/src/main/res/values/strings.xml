@@ -181,6 +181,8 @@
     <string name="settings_peek_space_tabs_subtitle">Tabs you open from a space float above it. Open them as a page only when you need them.</string>
     <string name="settings_open_space_links_externally">Open space links in default browser</string>
     <string name="settings_open_space_links_externally_subtitle">Links you open from the synced spaces drawer leave Tara Browser.</string>
+    <string name="settings_passkeys">Passkeys (experimental)</string>
+    <string name="settings_passkeys_subtitle">Needs a password manager that trusts Tara Browser, such as Bitwarden. Applies to pages opened afterwards.</string>
     <string name="settings_ask_before_apps">Ask before opening apps</string>
     <string name="settings_ask_before_apps_subtitle">When off, a tapped link to an app like YouTube opens that app right away.</string>
     <string name="settings_set_default_browser">Set as default browser</string>

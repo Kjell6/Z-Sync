@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.NoEncryption
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.AlertDialog
@@ -62,7 +63,10 @@ internal fun BrowserErrorPanel(
     host: String,
     isLoading: Boolean,
     onRetry: () -> Unit,
-    /** Only a certificate error offers a way past, after a confirmation. */
+    /**
+     * Only a certificate error and a site with no HTTPS offer a way past,
+     * after a confirmation.
+     */
     onVisitAnyway: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -96,14 +100,22 @@ internal fun BrowserErrorPanel(
                             title = error.title(host),
                             message = error.message(host),
                             icon = error.icon(),
-                            action = if (error == BrowserPageError.INSECURE) {
-                                {
-                                    TextButton(onClick = { confirmingVisit = true }) {
-                                        Text(stringResource(R.string.browser_error_insecure_visit_anyway))
+                            action = when (error) {
+                                BrowserPageError.INSECURE -> {
+                                    {
+                                        TextButton(onClick = { confirmingVisit = true }) {
+                                            Text(stringResource(R.string.browser_error_insecure_visit_anyway))
+                                        }
                                     }
                                 }
-                            } else {
-                                null
+                                BrowserPageError.HTTPS_UNAVAILABLE -> {
+                                    {
+                                        TextButton(onClick = { confirmingVisit = true }) {
+                                            Text(stringResource(R.string.browser_error_https_unavailable_action))
+                                        }
+                                    }
+                                }
+                                else -> null
                             },
                         )
                     }
@@ -112,11 +124,33 @@ internal fun BrowserErrorPanel(
         }
     }
 
-    if (confirmingVisit && error == BrowserPageError.INSECURE) {
+    if (confirmingVisit && (error == BrowserPageError.INSECURE || error == BrowserPageError.HTTPS_UNAVAILABLE)) {
+        val noHttps = error == BrowserPageError.HTTPS_UNAVAILABLE
         AlertDialog(
             onDismissRequest = { confirmingVisit = false },
-            title = { Text(stringResource(R.string.browser_error_insecure_confirm_title)) },
-            text = { Text(stringResource(R.string.browser_error_insecure_message, host)) },
+            title = {
+                Text(
+                    stringResource(
+                        if (noHttps) {
+                            R.string.browser_error_https_unavailable_confirm_title
+                        } else {
+                            R.string.browser_error_insecure_confirm_title
+                        },
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        if (noHttps) {
+                            R.string.browser_error_https_unavailable_confirm_message
+                        } else {
+                            R.string.browser_error_insecure_message
+                        },
+                        host,
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -126,7 +160,13 @@ internal fun BrowserErrorPanel(
                     shapes = ButtonDefaults.shapes(),
                 ) {
                     Text(
-                        stringResource(R.string.browser_error_insecure_confirm_button),
+                        stringResource(
+                            if (noHttps) {
+                                R.string.browser_error_https_unavailable_confirm_button
+                            } else {
+                                R.string.browser_error_insecure_confirm_button
+                            },
+                        ),
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -176,6 +216,7 @@ private fun BrowserPageError.icon() = when (this) {
     BrowserPageError.HOST_NOT_FOUND -> Icons.Outlined.Language
     BrowserPageError.NOT_RESPONDING -> Icons.Outlined.Schedule
     BrowserPageError.INSECURE -> Icons.Outlined.GppMaybe
+    BrowserPageError.HTTPS_UNAVAILABLE -> Icons.Outlined.NoEncryption
     BrowserPageError.CRASHED -> Icons.Outlined.ErrorOutline
 }
 
@@ -186,6 +227,7 @@ private fun BrowserPageError.title(host: String) = when (this) {
     BrowserPageError.HOST_NOT_FOUND -> stringResource(R.string.browser_error_host_not_found_title, host)
     BrowserPageError.NOT_RESPONDING -> stringResource(R.string.browser_error_not_responding_title, host)
     BrowserPageError.INSECURE -> stringResource(R.string.browser_error_insecure_title)
+    BrowserPageError.HTTPS_UNAVAILABLE -> stringResource(R.string.browser_error_https_unavailable_title, host)
     BrowserPageError.CRASHED -> stringResource(R.string.browser_error_crashed_title)
 }
 
@@ -195,6 +237,7 @@ private fun BrowserPageError.message(host: String) = when (this) {
     BrowserPageError.HOST_NOT_FOUND -> stringResource(R.string.browser_error_host_not_found_message)
     BrowserPageError.NOT_RESPONDING -> stringResource(R.string.browser_error_not_responding_message)
     BrowserPageError.INSECURE -> stringResource(R.string.browser_error_insecure_message, host)
+    BrowserPageError.HTTPS_UNAVAILABLE -> stringResource(R.string.browser_error_https_unavailable_message)
     BrowserPageError.CRASHED -> stringResource(R.string.browser_error_crashed_message)
 }
 

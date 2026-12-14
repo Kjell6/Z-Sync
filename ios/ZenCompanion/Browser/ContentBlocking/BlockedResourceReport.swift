@@ -41,10 +41,25 @@ enum BlockedResourceReport {
           node.querySelectorAll(selector).forEach(function (el) { add(el.getAttribute('src') || el.getAttribute('href')); });
         }
       }
+      // Added nodes wait for a quiet moment instead of being scanned inside
+      // the mutation callback, where the scan would hold up the page's own
+      // rendering. A node inside one already waiting is covered by it.
+      var pending = [], scanTimer = null;
+      function drain() {
+        scanTimer = null;
+        var nodes = pending;
+        pending = [];
+        nodes.forEach(function (node) { if (node.isConnected) scan(node); });
+      }
       new MutationObserver(function (records) {
         records.forEach(function (record) {
-          record.addedNodes.forEach(function (node) { if (node.nodeType === 1) scan(node); });
+          record.addedNodes.forEach(function (node) {
+            if (node.nodeType !== 1) return;
+            for (var i = 0; i < pending.length; i++) if (pending[i].contains(node)) return;
+            pending.push(node);
+          });
         });
+        if (pending.length && !scanTimer) scanTimer = setTimeout(drain, 100);
       }).observe(document, { childList: true, subtree: true });
       if (document.documentElement) scan(document.documentElement);
     })();

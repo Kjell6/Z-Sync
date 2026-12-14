@@ -322,9 +322,13 @@ object ContentBlocking {
     private val _settings = MutableStateFlow(ContentBlockingSettings())
     val settings: StateFlow<ContentBlockingSettings> = _settings.asStateFlow()
 
-    /** One parsed list per filter list id: a category can hold several lists. */
+    /**
+     * One parsed list per filter list id: a category can hold several lists.
+     * The match cache belongs to the snapshot, so publishing new lists and
+     * dropping stale matches are one atomic swap.
+     */
     @Volatile
-    private var lists: Map<String, BlockList> = emptyMap()
+    private var published = ListSnapshot(emptyMap())
 
     /**
      * The ad list's element rules, parsed off the main thread whenever the
@@ -378,32 +382,13 @@ object ContentBlocking {
         store?.save(settings)
     }
 
-    /**
-     * The lists that match a request, by host pair. A page asks about the same
-     * few hosts again and again (every image of one CDN), and a list check
-     * walks every suffix of the host through every list, so the answer is kept.
-     * It holds what the lists say, not what the switches allow: a switch
-     * change needs no flush. Dropped whenever new lists publish.
-     */
-    private val matchCache = ConcurrentHashMap<HostPair, List<String>>()
-
-    private data class HostPair(val request: String, val page: String?)
-
     /** The category that blocks [requestHost] on a page from [pageHost], if any. */
     fun blockedCategory(requestHost: String, pageHost: String?, settings: ContentBlockingSettings): BlockCategory? {
         // Asked on a WebView network thread, never the main one.
         if (launchLoad.count > 0 && (settings.ads || settings.trackers)) {
             launchLoad.await(LAUNCH_LOAD_WAIT_SECONDS, TimeUnit.SECONDS)
         }
-        val current = lists
-        val key = HostPair(requestHost, pageHost)
-        val matching = matchCache[key] ?: matchingLists(current, requestHost, pageHost).also {
-            // Bounded: a long session visits many hosts, and the common ones
-            // refill at once. Only an answer from the lists still in place is
-            // kept, so a publish that raced this call can't leave a stale one.
-            if (matchCache.size >= MATCH_CACHE_LIMIT) matchCache.clear()
-            if (current === lists) matchCache[key] = it
-        }
+        val matching = published.matching(requestHost, pageHost)
         for (id in matching) {
             val category = FilterList.byId[id]?.category ?: continue
             if (settings.isOn(category, pageHost)) return category
@@ -552,9 +537,9 @@ object ContentBlocking {
         synchronized(publishLock) {
             if (generation != loadGeneration.get()) return false
             // A list that can't be read keeps the one in memory, so blocking
-            // never lapses while a new copy is prepared.
-            lists = lists + loaded
-            matchCache.clear()
+            // never lapses while a new copy is prepared. The new snapshot
+            // brings a fresh match cache, so no old verdict survives.
+            published = ListSnapshot(published.lists + loaded)
             // The element rules are swapped only once the new ones are parsed,
             // so a failed read leaves the previous ones in use.
             cosmetic?.let { cosmeticRules = it }
@@ -644,7 +629,32 @@ internal fun blockingCategory(
 internal fun matchingLists(lists: Map<String, BlockList>, requestHost: String, pageHost: String?): List<String> =
     lists.filter { (_, list) -> list.blocks(requestHost, pageHost) }.keys.toList()
 
-/** Most host pairs kept in [ContentBlocking.blockedCategory]'s cache. */
+/**
+ * The lists in use together with the match cache built for that exact
+ * snapshot. A page asks about the same few hosts again and again (every image
+ * of one CDN), and a list check walks every suffix of the host through every
+ * list, so the answer is kept. It holds what the lists say, not what the
+ * switches allow: a switch change needs no flush. Publishing new lists swaps
+ * the whole snapshot, so a lookup still holding the old one writes only into
+ * the old cache.
+ */
+internal class ListSnapshot(val lists: Map<String, BlockList>) {
+    private val matchCache = ConcurrentHashMap<HostPair, List<String>>()
+
+    private data class HostPair(val request: String, val page: String?)
+
+    fun matching(requestHost: String, pageHost: String?): List<String> {
+        val key = HostPair(requestHost, pageHost)
+        return matchCache[key] ?: matchingLists(lists, requestHost, pageHost).also {
+            // Bounded: a long session visits many hosts, and the common ones
+            // refill at once.
+            if (matchCache.size >= MATCH_CACHE_LIMIT) matchCache.clear()
+            matchCache[key] = it
+        }
+    }
+}
+
+/** Most host pairs kept in one snapshot's match cache. */
 private const val MATCH_CACHE_LIMIT = 4096
 
 /**

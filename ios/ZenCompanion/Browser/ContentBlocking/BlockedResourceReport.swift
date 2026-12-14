@@ -43,19 +43,26 @@ enum BlockedResourceReport {
       }
       // Added nodes wait for a quiet moment instead of being scanned inside
       // the mutation callback, where the scan would hold up the page's own
-      // rendering. A node inside one already waiting is covered by it.
-      var pending = [], scanTimer = null;
+      // rendering. A node inside one already waiting is covered by it, and a
+      // node removed before the drain is still scanned: the previous observer
+      // recorded it when it was added, and querySelectorAll reads detached
+      // subtrees too.
+      var pending = [], queued = new Set(), scanTimer = null;
       function drain() {
         scanTimer = null;
         var nodes = pending;
         pending = [];
-        nodes.forEach(function (node) { if (node.isConnected) scan(node); });
+        queued.clear();
+        nodes.forEach(function (node) { scan(node); });
       }
       new MutationObserver(function (records) {
         records.forEach(function (record) {
           record.addedNodes.forEach(function (node) {
-            if (node.nodeType !== 1) return;
-            for (var i = 0; i < pending.length; i++) if (pending[i].contains(node)) return;
+            if (node.nodeType !== 1 || queued.has(node)) return;
+            for (var parent = node.parentNode; parent; parent = parent.parentNode) {
+              if (queued.has(parent)) return;
+            }
+            queued.add(node);
             pending.push(node);
           });
         });

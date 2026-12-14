@@ -76,6 +76,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -118,6 +119,7 @@ import de.kjell.zencompanion.ui.browser.PageSession
 import de.kjell.zencompanion.ui.components.Favicon
 import de.kjell.zencompanion.ui.components.PinDestination
 import de.kjell.zencompanion.ui.components.PinDestinationModel
+import de.kjell.zencompanion.ui.components.ZenIconView
 import de.kjell.zencompanion.ui.motion.DragValue
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.NebelwaldBackground
@@ -1665,31 +1667,44 @@ private fun PageCardMenu(
     var pinning by remember(expanded) { mutableStateOf(false) }
     ZenMenu(expanded = expanded, onDismissRequest = onDismiss) {
         if (pinning) {
-            // Every space, then its folders, in the one group of destinations.
-            val targets = spaces.flatMap { space ->
-                val spaceEntry = Triple(PinDestination(spaceId = space.id), space.name, 0)
-                val folders = if (pinsIntoFolders) {
-                    PinDestinationModel.folderEntries(space).map { folder ->
-                        Triple(
-                            PinDestination(spaceId = space.id, folderId = folder.folderId),
-                            folder.name,
-                            folder.depth,
+            // One card per space: the space first, then its folders. The
+            // indent sits in the label, so every row's highlight spans the card.
+            spaces.forEachIndexed { spaceIndex, space ->
+                val folders = if (pinsIntoFolders) PinDestinationModel.folderEntries(space) else emptyList()
+                if (spaceIndex > 0) ZenMenuGroupGap()
+                ZenMenuGroup(index = spaceIndex, count = spaces.size) {
+                    ZenMenuItem(
+                        text = { Text(space.name.ifEmpty { stringResource(R.string.share_workspace) }) },
+                        onClick = { onPin(PinDestination(spaceId = space.id)) },
+                        index = 0,
+                        count = folders.size + 1,
+                        leadingIcon = space.icon?.takeIf { it.isNotEmpty() }?.let { icon ->
+                            { ZenIconView(icon = icon, size = 18.dp) }
+                        },
+                    )
+                    folders.forEachIndexed { index, folder ->
+                        ZenMenuItem(
+                            text = {
+                                Text(
+                                    text = "\u2003".repeat(folder.depth) +
+                                        folder.name.ifEmpty { stringResource(R.string.tabs_folder) },
+                                )
+                            },
+                            onClick = {
+                                onPin(PinDestination(spaceId = space.id, folderId = folder.folderId))
+                            },
+                            index = index + 1,
+                            count = folders.size + 1,
+                            leadingIcon = {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_folder),
+                                    contentDescription = null,
+                                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
                         )
                     }
-                } else {
-                    emptyList()
-                }
-                listOf(spaceEntry) + folders
-            }
-            ZenMenuGroup(index = 0, count = 1) {
-                targets.forEachIndexed { index, (destination, name, depth) ->
-                    ZenMenuItem(
-                        text = { Text(name) },
-                        onClick = { onPin(destination) },
-                        index = index,
-                        count = targets.size,
-                        modifier = if (depth > 0) Modifier.padding(start = 12.dp * depth) else Modifier,
-                    )
                 }
             }
             return@ZenMenu

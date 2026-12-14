@@ -159,9 +159,8 @@ fun SettingsSheet(
     var page by rememberSaveable(stateSaver = SettingsPageSaver) {
         mutableStateOf(SettingsPage.MAIN)
     }
-    // One scroll state per page, kept here rather than inside each page: a page
-    // leaves the composition when another opens, and Back must find it where
-    // it was left, not at the top. Saved with the sheet like the page itself.
+    // Kept here, not inside each page: a page leaves the composition when
+    // another opens, and Back must find it where it was left.
     val scrollStates = SettingsPage.entries.associateWith { rememberScrollState() }
 
     if (showSignOutDialog) {

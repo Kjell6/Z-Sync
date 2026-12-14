@@ -71,6 +71,11 @@
 		<string>itms-apps</string>
 		<string>maps</string>
 		<string>comgooglemaps</string>
+		<string>googledocs</string>
+		<string>googlesheets</string>
+		<string>googleslides</string>
+		<string>googledrive</string>
+		<string>googlegmail</string>
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>

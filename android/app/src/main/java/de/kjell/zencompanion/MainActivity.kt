@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.net.Uri
 import android.util.Rational
 import androidx.activity.compose.BackHandler
 import androidx.fragment.app.FragmentActivity
@@ -60,6 +61,8 @@ import de.kjell.zencompanion.review.PlayInAppReview
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.AppViewModel
 import de.kjell.zencompanion.ui.browser.BrowserDefaults
+import de.kjell.zencompanion.data.BrowserSettings
+import de.kjell.zencompanion.ui.browser.AppOffer
 import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
 import de.kjell.zencompanion.ui.browser.PeekOrigin
@@ -71,8 +74,12 @@ import de.kjell.zencompanion.ui.bookmarks.BookmarkDestinationNames
 import de.kjell.zencompanion.ui.components.BookmarkSourceIcon
 import de.kjell.zencompanion.ui.components.DefaultBrowser
 import de.kjell.zencompanion.ui.components.openURLExternally
+import de.kjell.zencompanion.ui.components.openURLInApp
+import de.kjell.zencompanion.ui.components.nonBrowserAppLabel
+import de.kjell.zencompanion.ui.components.nonBrowserApp
 import de.kjell.zencompanion.ui.screens.DrawerMotion
 import de.kjell.zencompanion.ui.screens.BookmarksPage
+import de.kjell.zencompanion.ui.screens.BrowserLinkAction
 import de.kjell.zencompanion.ui.screens.DrawerBackHandle
 import de.kjell.zencompanion.ui.screens.DrawerReturnStrip
 import de.kjell.zencompanion.ui.screens.LocalSpacesDrawer
@@ -85,6 +92,7 @@ import de.kjell.zencompanion.ui.screens.drawerCard
 import de.kjell.zencompanion.ui.screens.incomingWebLink
 import de.kjell.zencompanion.ui.screens.rememberDisplayCornerRadius
 import de.kjell.zencompanion.ui.screens.rememberSpacesDrawerState
+import de.kjell.zencompanion.ui.screens.webLinkAction
 import de.kjell.zencompanion.ui.sheets.SettingsSheet
 import de.kjell.zencompanion.ui.sheets.SignInHelpSheet
 import de.kjell.zencompanion.ui.sheets.SyncedActivityContent
@@ -391,9 +399,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     )
 
     /** Opens a page in the one browser and closes the drawer over it. */
-    fun openPage(url: String?, title: String?, openedFromSpace: Boolean) {
+    fun openPage(url: String?, title: String?, openedFromSpace: Boolean, appOffer: AppOffer? = null) {
         pages.updateSpaces(spaces, currentSpace.id)
-        pages.open(url, title, openedFromSpace)
+        pages.open(url, title, openedFromSpace, appOffer = appOffer)
         // A sheet would cover the page; close it like tapping a link does. The
         // bookmarks sheet goes too: an incoming VIEW intent or a received tab
         // opens behind it otherwise.
@@ -407,6 +415,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         title: String?,
         openedFromSpace: Boolean = false,
         fromAnotherApp: Boolean = false,
+        /** A saved link (a tab or bookmark) the reader chose: its app may take it. */
+        savedLink: Boolean = openedFromSpace,
     ) {
         // "Open space links in default browser" is about the spaces drawer: only
         // a tab opened there leaves. A link another app handed over opens here
@@ -423,16 +433,44 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             !DefaultBrowser.isDefault(context)
         ) {
             openURLExternally(context, url)
-        } else if (url != null && openedFromSpace && preferences.peekSpaceTabs) {
+            return
+        }
+        // A bookmark or tab whose site has an app, a Google Docs link say, is
+        // handled as a tapped link is: the app takes it at once, or the page
+        // opens here with the app offered when the reader asks first.
+        var appOffer: AppOffer? = null
+        if (url != null && savedLink && !fromAnotherApp) {
+            val uri = Uri.parse(url)
+            when (
+                webLinkAction(
+                    fromUrl = null,
+                    toUrl = url,
+                    hasGesture = true,
+                    isMainFrame = true,
+                    askBeforeApps = BrowserSettings.askBeforeOpeningApps(context),
+                    hasApp = { nonBrowserApp(context, uri) != null },
+                )
+            ) {
+                BrowserLinkAction.OPEN_NOW -> if (openURLInApp(context, uri)) return
+                BrowserLinkAction.ASK -> appOffer = AppOffer(nonBrowserAppLabel(context, uri), uri)
+                else -> Unit
+            }
+        }
+        if (url != null && openedFromSpace && preferences.peekSpaceTabs) {
             // "Preview tabs from spaces": the tab floats over the spaces
             // instead of opening, until the reader opens or closes it.
             pages.updateSpaces(spaces, currentSpace.id)
             pages.startPeek(url, title)
+            appOffer?.let { offer ->
+                pages.peek?.viewModel?.onExternalAppRequested(offer.label) {
+                    if (!openURLInApp(context, offer.url)) pages.peek?.viewModel?.onLinkUnavailable()
+                }
+            }
         } else {
             // A preview left behind another way (a link from another app, a
             // sent tab) goes too: the browser is what is wanted.
             pages.endPeek()
-            openPage(url, title, openedFromSpace)
+            openPage(url, title, openedFromSpace, appOffer)
         }
     }
 
@@ -1006,7 +1044,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                         showsSourceInTitle = false,
                         onOpenUrl = { url, title ->
                             showBookmarksSheet = false
-                            openBrowser(url, title)
+                            openBrowser(url, title, savedLink = true)
                         },
                         onClose = { showBookmarksSheet = false },
                         modifier = Modifier.weight(1f),

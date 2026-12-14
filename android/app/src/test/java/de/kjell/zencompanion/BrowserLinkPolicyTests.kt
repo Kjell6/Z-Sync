@@ -94,6 +94,22 @@ class BrowserLinkPolicyTests {
         assertEquals(BrowserLinkAction.OPEN_NOW, webAction(video, fromUrl = null))
     }
 
+    /** A bookmark or tab has no page it came from: its own site is no reason to stay. */
+    @Test
+    fun aSavedLinkIsOfferedItsApp() {
+        fun action(ask: Boolean, hasApp: Boolean) = webLinkAction(
+            fromUrl = null,
+            toUrl = "https://docs.google.com/document/d/abc/edit",
+            hasGesture = true,
+            isMainFrame = true,
+            askBeforeApps = ask,
+            hasApp = { hasApp },
+        )
+        assertEquals(BrowserLinkAction.OPEN_NOW, action(ask = false, hasApp = false))
+        assertEquals(BrowserLinkAction.ASK, action(ask = true, hasApp = true))
+        assertEquals(BrowserLinkAction.LOAD_IN_WEBVIEW, action(ask = true, hasApp = false))
+    }
+
     /** The system is only asked once everything else says the app may take the link. */
     @Test
     fun theSystemIsAskedLast() {

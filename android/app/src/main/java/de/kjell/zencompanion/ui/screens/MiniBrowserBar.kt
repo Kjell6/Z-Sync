@@ -2392,16 +2392,20 @@ private fun SuggestionRow(
  * programmatic change (opening the composer with the current URL, completing a
  * suggestion, clearing) differs and is applied. During an active composition
  * the echo is still skipped; a real programmatic change replaces the field and
- * ends the composition.
+ * ends the composition. An echo of an older value the field published
+ * ([recentlyPublished]) is skipped too: it can arrive after the user typed on.
  */
 internal fun addressShouldApplyToField(
     screen: TextFieldValue,
     fieldText: String,
     fieldSelection: TextRange,
     synced: TextFieldValue?,
+    recentlyPublished: Collection<TextFieldValue> = emptyList(),
 ): Boolean {
+    fun TextFieldValue.matches(other: TextFieldValue) = text == other.text && selection == other.selection
     if (screen.text == fieldText && screen.selection == fieldSelection) return false
-    if (synced != null && screen.text == synced.text && screen.selection == synced.selection) return false
+    if (synced != null && screen.matches(synced)) return false
+    if (recentlyPublished.any { screen.matches(it) }) return false
     return true
 }
 
@@ -2437,6 +2441,9 @@ private fun ComposerBar(
     // screen, or a programmatic screen value that was just applied to the
     // field. It starts at the initial value the field was seeded with.
     var synced by remember { mutableStateOf(addressText) }
+    // The last few values the field sent: a recomposition can launch the
+    // effect below with one of them after the user has already typed on.
+    val published = remember { ArrayDeque<TextFieldValue>() }
     LaunchedEffect(addressText) {
         val incoming = addressText
         if (!addressShouldApplyToField(
@@ -2444,6 +2451,7 @@ private fun ComposerBar(
                 fieldText = fieldState.text.toString(),
                 fieldSelection = fieldState.selection,
                 synced = synced,
+                recentlyPublished = published,
             )
         ) {
             return@LaunchedEffect
@@ -2464,6 +2472,8 @@ private fun ComposerBar(
         }.collect { value ->
             if (value != synced) {
                 synced = value
+                published.addLast(value)
+                if (published.size > 16) published.removeFirst()
                 latestOnChange(value)
             }
         }

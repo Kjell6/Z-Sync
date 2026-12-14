@@ -111,4 +111,20 @@ class AddressFieldSyncTests {
             ),
         )
     }
+
+    @Test
+    fun anOlderPublishedValueArrivingLateDoesNotRevertTyping() {
+        assertFalse(
+            addressShouldApplyToField(
+                screen = TextFieldValue("https://exa", TextRange(11)),
+                fieldText = "https://exam",
+                fieldSelection = TextRange(12),
+                synced = TextFieldValue("https://exam", TextRange(12)),
+                recentlyPublished = listOf(
+                    TextFieldValue("https://exa", TextRange(11)),
+                    TextFieldValue("https://exam", TextRange(12)),
+                ),
+            ),
+        )
+    }
 }

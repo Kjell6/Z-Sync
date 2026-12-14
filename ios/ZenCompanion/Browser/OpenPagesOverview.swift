@@ -1044,17 +1044,16 @@ struct OpenPagesOverview: View {
         if let url = page.url {
             if !spaces.isEmpty {
                 Menu {
+                    // One section per space: the space first, then its folders.
                     ForEach(spaces) { space in
                         let folders = saveKind == .pinned ? PinDestinationModel.folderEntries(in: space) : []
-                        if folders.isEmpty {
+                        Section {
                             Button(space.name) { pin(page, url: url, to: PinDestination(spaceId: space.id)) }
-                        } else {
-                            Menu(space.name) {
-                                Button(space.name) { pin(page, url: url, to: PinDestination(spaceId: space.id)) }
-                                ForEach(folders, id: \.folderId) { folder in
-                                    Button(String(repeating: "   ", count: folder.depth) + folder.name) {
-                                        pin(page, url: url, to: PinDestination(spaceId: space.id, folderId: folder.folderId))
-                                    }
+                            ForEach(folders, id: \.folderId) { folder in
+                                Button {
+                                    pin(page, url: url, to: PinDestination(spaceId: space.id, folderId: folder.folderId))
+                                } label: {
+                                    Label(String(repeating: "\u{2003}", count: folder.depth) + folder.name, systemImage: "folder")
                                 }
                             }
                         }

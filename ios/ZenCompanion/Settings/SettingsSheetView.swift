@@ -538,7 +538,7 @@ struct SettingsSheet: View {
         SettingsSection(title: "settings.browsing", scheme: scheme) {
             VStack(spacing: 0) {
                 NavigationLink {
-                    PrivacySettingsPage(scheme: scheme)
+                    PrivacySettingsPage(model: model, scheme: scheme)
                 } label: {
                     SettingsRow(
                         title: "settings.privacy_blocking",
@@ -1389,13 +1389,25 @@ private struct TranslationLanguageOption: Identifiable, Equatable {
     var id: String { code }
 }
 
-/// Privacy & Blocking: the blocking switches for every site. Clearing what
+/// Privacy & Blocking: HTTPS-only mode and the blocking switches for every site. Clearing what
 /// websites stored lives on Global Site Settings.
 private struct PrivacySettingsPage: View {
+    @Bindable var model: SettingsModel
     let scheme: ColorScheme
 
     var body: some View {
         SettingsSubpage(title: "settings.privacy_blocking", scheme: scheme) {
+            SettingsSection(title: "settings.connection", scheme: scheme) {
+                SettingsToggleRow(
+                    title: "settings.https_only",
+                    systemImage: "lock",
+                    scheme: scheme,
+                    subtitle: "settings.https_only.subtitle",
+                    isOn: $model.httpsOnly
+                )
+                .groupedCard(scheme)
+            }
+
             SettingsSection(title: "settings.blocking", scheme: scheme) {
                 ContentBlockingSettingsView(scheme: scheme)
             }

@@ -2396,8 +2396,15 @@ private fun BrowserPageScreen(
                             // The reader accepted the site's certificate: this
                             // host is remembered, so the load below and every
                             // later one go through without asking again.
-                            onVisitAnyway = {
+                            onVisitAnyway = onVisitAnyway@{
                                 val target = state.failedUrl
+                                if (error == BrowserPageError.HTTPS_UNAVAILABLE) {
+                                    // The reader chose the plain connection: this
+                                    // host loads over HTTP until the app closes.
+                                    pageHost(target)?.let(HttpsOnly::allow)
+                                    HttpsOnly.downgrade(target)?.let(::openAddressTarget)
+                                    return@onVisitAnyway
+                                }
                                 pageHost(target)?.let { session.permissions.trustCertificate(it) }
                                 // The store is the only decision point, but
                                 // Chromium keeps its own table of accepted

@@ -24,6 +24,37 @@ final class BrowserPageErrorTests: XCTestCase {
         }
     }
 
+    func testUpgradedLoadsWithoutHTTPSShowTheirOwnPanel() {
+        for code in [
+            NSURLErrorTimedOut,
+            NSURLErrorCannotConnectToHost,
+            NSURLErrorNetworkConnectionLost,
+            NSURLErrorSecureConnectionFailed,
+        ] {
+            XCTAssertEqual(
+                BrowserPageError.forUpgradedLoadFailure(domain: NSURLErrorDomain, code: code),
+                .httpsUnavailable,
+                "\(code)"
+            )
+        }
+    }
+
+    func testUpgradedLoadsKeepTheUsualPanelForEverythingElse() {
+        let cases: [(Int, BrowserPageError?)] = [
+            (NSURLErrorNotConnectedToInternet, .offline),
+            (NSURLErrorCannotFindHost, .hostNotFound),
+            (NSURLErrorServerCertificateUntrusted, .insecure),
+            (NSURLErrorCancelled, nil),
+        ]
+        for (code, expected) in cases {
+            XCTAssertEqual(
+                BrowserPageError.forUpgradedLoadFailure(domain: NSURLErrorDomain, code: code),
+                expected,
+                "\(code)"
+            )
+        }
+    }
+
     func testCancelledAndInterruptedLoadsShowNoPanel() {
         XCTAssertNil(BrowserPageError.forLoadFailure(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
         XCTAssertNil(BrowserPageError.forLoadFailure(domain: NSURLErrorDomain, code: NSURLErrorUnsupportedURL))

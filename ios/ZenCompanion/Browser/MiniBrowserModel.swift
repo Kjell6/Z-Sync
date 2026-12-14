@@ -1211,6 +1211,37 @@ final class MiniBrowserModel {
         preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
     }
 
+    /// "HTTPS-only mode" in Settings, read on every navigation.
+    var httpsOnly: Bool {
+        preferences.bool(PreferenceKeys.httpsOnly, scope: .standard)
+    }
+
+    /// Hosts the reader chose to open over HTTP, for as long as this page lives.
+    @ObservationIgnored private var httpsExceptions: Set<String> = []
+
+    /// The address HTTPS-only mode loaded in place of an `http://` one. A load
+    /// that fails on it says the site has no HTTPS rather than that it is down.
+    @ObservationIgnored private var upgradedLoad: URL?
+
+    /// The `https://` address to load instead of `url`, or nil when the page
+    /// loads as asked. Remembers the upgrade for `loadDidFail`.
+    func httpsUpgrade(for url: URL) -> URL? {
+        guard httpsOnly, let secure = HTTPSOnly.upgrade(url, except: httpsExceptions) else { return nil }
+        upgradedLoad = secure
+        return secure
+    }
+
+    /// The reader chose to open a site that has no HTTPS as it was typed: its
+    /// host loads over HTTP from now on in this page.
+    func continueOverHTTP() {
+        guard pageError == .httpsUnavailable,
+              let url = failedURL, let host = url.host, !host.isEmpty,
+              let plain = HTTPSOnly.downgrade(url) else { return }
+        httpsExceptions.insert(HTTPSOnly.exceptionKey(host))
+        upgradedLoad = nil
+        load(url: plain)
+    }
+
     /// A tapped link to a known app's site, loaded here while asking is on:
     /// the app is offered in a notice when it is installed.
     func offerApp(for url: URL, appName: String, scheme: String) {
@@ -2263,11 +2294,13 @@ final class MiniBrowserModel {
     /// A load failed before the page appeared.
     func loadDidFail(_ error: Error) {
         let nsError = error as NSError
-        guard let kind = BrowserPageError.forLoadFailure(domain: nsError.domain, code: nsError.code) else {
-            return
-        }
         let failing = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL
             ?? (nsError.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap(URL.init(string:))
+        let upgraded = PageTitle.sameDocument(failing, upgradedLoad)
+        let found = upgraded
+            ? BrowserPageError.forUpgradedLoadFailure(domain: nsError.domain, code: nsError.code)
+            : BrowserPageError.forLoadFailure(domain: nsError.domain, code: nsError.code)
+        guard let kind = found else { return }
         pageError = kind
         failedURL = failing ?? webView?.url ?? currentURL
     }

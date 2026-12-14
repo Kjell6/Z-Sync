@@ -90,6 +90,7 @@ import de.kjell.zencompanion.ui.components.nonBrowserAppLabel
 import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.util.PageTitle
 import java.io.ByteArrayInputStream
 import java.util.Locale
 
@@ -257,6 +258,14 @@ internal fun MiniBrowserWebView(
             // The page a tapped link is loading. A certificate error reports only
             // its own address, and the WebView may still show the previous page.
             var mainFrameRequest: String? = null
+            // HTTPS-only mode: the https:// address loaded in place of an
+            // http:// one. A load that fails on it says the site has no HTTPS
+            // rather than that it is down.
+            var upgradedLoad: String? = null
+            fun httpsUpgrade(url: String): String? {
+                if (!BrowserSettings.httpsOnly(ctx)) return null
+                return HttpsOnly.upgrade(url)?.also { upgradedLoad = it }
+            }
             // What the popup and redirect rules need from this document: a
             // load under way, when the last one finished, and the reader's
             // last touch. `null`/zero until they happen.
@@ -336,6 +345,7 @@ internal fun MiniBrowserWebView(
                     },
                 ),
             )
+            webView.addressRewrite = ::httpsUpgrade
             // The document-start script needs the WebView feature once; older
             // WebViews get it when the page commits (see `onPageCommitVisible`).
             val mediaAtDocumentStart =
@@ -655,6 +665,7 @@ internal fun MiniBrowserWebView(
                             errorCode = error.errorCode,
                             description = error.description?.toString(),
                             isOnline = hasValidatedNetwork(ctx.getSystemService(ConnectivityManager::class.java)),
+                            upgraded = PageTitle.sameDocument(request.url.toString(), upgradedLoad),
                         ) ?: return
                         loadFailed(kind, request.url.toString())
                     }
@@ -778,6 +789,13 @@ internal fun MiniBrowserWebView(
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         if (view == null || request == null) return false
                         if (request.isForMainFrame) mainFrameRequest = request.url.toString()
+                        // A link or redirect to an http:// page; a POST can't be replayed, and stays.
+                        if (request.isForMainFrame && request.method == "GET") {
+                            httpsUpgrade(request.url.toString())?.let {
+                                view.loadUrl(it)
+                                return true
+                            }
+                        }
                         val action = browserLinkAction(
                             scheme = request.url.scheme,
                             hasGesture = request.hasGesture(),

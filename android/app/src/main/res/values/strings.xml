@@ -209,6 +209,10 @@
     <string name="settings_from_zen_bookmarks_subtitle">Show bookmarks in the spaces view</string>
     <string name="settings_display_section">Display</string>
     <string name="settings_links_section">Links</string>
+    <string name="settings_connection_section">Connection</string>
+    <string name="settings_blocking_section">Blocking</string>
+    <string name="settings_https_only">HTTPS-only mode</string>
+    <string name="settings_https_only_subtitle">Opens sites over HTTPS, and asks before using a site that has none.</string>
     <string name="settings_global_site_settings">Global Site Settings</string>
     <string name="settings_licenses">Licenses</string>
     <string name="settings_privacy_blocking">Privacy &amp; Blocking</string>
@@ -248,6 +252,12 @@
     <string name="browser_error_not_responding_message">The site may be down or slow right now.</string>
     <string name="browser_error_insecure_title">This connection isn\'t private</string>
     <string name="browser_error_insecure_message">The certificate for %1$s isn\'t valid, so someone could read or change what you send.</string>
+    <string name="browser_error_https_unavailable_title">%1$s doesn\'t support HTTPS</string>
+    <string name="browser_error_https_unavailable_message">HTTPS-only mode is on. Over HTTP, others on the network could read or change what you send and receive.</string>
+    <string name="browser_error_https_unavailable_action">Continue over HTTP</string>
+    <string name="browser_error_https_unavailable_confirm_title">Continue over HTTP?</string>
+    <string name="browser_error_https_unavailable_confirm_message">%1$s doesn\'t offer a secure connection, so someone could read or change what you send.</string>
+    <string name="browser_error_https_unavailable_confirm_button">Continue</string>
     <string name="browser_error_insecure_visit_anyway">Visit Website Anyway</string>
     <string name="browser_error_insecure_confirm_title">Visit this website?</string>
     <string name="browser_error_insecure_confirm_button">Visit Website</string>

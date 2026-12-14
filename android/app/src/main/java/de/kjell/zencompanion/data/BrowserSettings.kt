@@ -155,6 +155,7 @@ object BrowserSettings {
     const val KEY_FORCE_DARK = "force_dark"
     const val KEY_FORCE_DARK_SCHEDULE = "force_dark_schedule"
     const val KEY_ASK_BEFORE_APPS = "ask_before_opening_apps"
+    const val KEY_HTTPS_ONLY = "https_only"
     const val KEY_BROWSER_CONTROLS_MODE = "browser_controls_mode"
     const val KEY_TAB_LAYOUT = "tab_layout"
     const val KEY_PAGE_ZOOM = "page_zoom"
@@ -176,6 +177,22 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ASK_BEFORE_APPS, ask)
+            .apply()
+    }
+
+    /**
+     * HTTPS-only mode: a page on `http://` is loaded over `https://` instead,
+     * and a site with no HTTPS is only opened after the reader says so. Off
+     * by default.
+     */
+    fun httpsOnly(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_HTTPS_ONLY, false)
+
+    fun setHttpsOnly(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_HTTPS_ONLY, on)
             .apply()
     }
 

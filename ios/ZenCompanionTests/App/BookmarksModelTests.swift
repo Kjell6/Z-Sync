@@ -23,9 +23,10 @@ final class BookmarksModelTests: XCTestCase {
 
     private func makeModel(
         source: ZenCompanion.BookmarksSource = .local,
-        zen: any ZenBookmarksProviding = StubZenBookmarks()
+        zen: any ZenBookmarksProviding = StubZenBookmarks(),
+        toolbarOnly: Bool = false
     ) -> BookmarksModel {
-        BookmarksModel(source: source, store: store, zen: zen)
+        BookmarksModel(source: source, store: store, zen: zen, toolbarOnly: toolbarOnly)
     }
 
     /// Bounded polling for a task's effect, so a test never asserts after a
@@ -233,6 +234,18 @@ final class BookmarksModelTests: XCTestCase {
 
         XCTAssertEqual(model.rows.map(\.title), ["Bookmarks Toolbar", "Mobile Bookmarks"])
         XCTAssertNotNil(model.error, "a failed refresh keeps the tree and says why")
+        XCTAssertFalse(model.showsEmptyState)
+    }
+
+    func testZenToolbarOnlyShowsTheToolbarContentsAtTheTopLevel() async {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen, toolbarOnly: true)
+        await model.load()
+
+        XCTAssertEqual(model.rows.map(\.title), ["Work"], "the roots are hidden, their folders are not")
+        XCTAssertEqual(model.rows.map(\.parentId), ["toolbar"], "the top level stands for the toolbar")
+        XCTAssertTrue(model.canDrop("b-m1", into: nil), "dropping at the end lands in the toolbar")
+        XCTAssertFalse(model.canDrop("toolbar", into: nil), "roots never move")
         XCTAssertFalse(model.showsEmptyState)
     }
 

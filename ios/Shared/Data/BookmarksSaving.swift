@@ -96,6 +96,10 @@ enum BookmarksSaving {
     static let customEnabledKey = "bookmarksCustomEnabled"
     static let zenEnabledKey = "bookmarksZenEnabled"
     static let lastDestinationKey = "bookmarksLastDestination"
+    static let zenToolbarOnlyKey = "bookmarksZenToolbarOnly"
+
+    /// The Zen page shows only the Bookmarks Toolbar's contents. Off by default.
+    static var zenToolbarOnly: Bool { storedBool(zenToolbarOnlyKey) ?? false }
 
     private static func storedBool(_ key: String) -> Bool? {
         if AppGroup.defaults.object(forKey: key) != nil { return AppGroup.defaults.bool(forKey: key) }

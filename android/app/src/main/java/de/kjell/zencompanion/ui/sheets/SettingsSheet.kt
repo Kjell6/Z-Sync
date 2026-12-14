@@ -138,6 +138,7 @@ fun SettingsSheet(
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
     onSetBookmarkSourceEnabled: (BookmarksSource, Boolean) -> Unit,
+    onSetBookmarksZenToolbarOnly: (Boolean) -> Unit,
     onSetLaunchDestination: (LaunchDestination) -> Unit,
     onSetSpacesFullScreen: (Boolean) -> Unit,
     onSetPeekSpaceTabs: (Boolean) -> Unit,
@@ -263,6 +264,7 @@ fun SettingsSheet(
                         preferences = preferences,
                         signedIn = signedIn || isDemo,
                         onSetEnabled = onSetBookmarkSourceEnabled,
+                        onSetZenToolbarOnly = onSetBookmarksZenToolbarOnly,
                     )
                 }
                 return@ZenSheet
@@ -338,6 +340,7 @@ fun SettingsSheet(
                         onSignOut = { showSignOutDialog = true },
                         onSetSaveKind = onSetSaveKind,
                         onSetBookmarkSourceEnabled = onSetBookmarkSourceEnabled,
+                        onSetBookmarksZenToolbarOnly = onSetBookmarksZenToolbarOnly,
                         onOpenEssentials = { page = SettingsPage.ZEN_ESSENTIALS },
                         onSetSpacesFullScreen = onSetSpacesFullScreen,
                         onSetPeekSpaceTabs = onSetPeekSpaceTabs,
@@ -602,6 +605,7 @@ private fun SettingsZenSyncBody(
     onSignOut: () -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
     onSetBookmarkSourceEnabled: (BookmarksSource, Boolean) -> Unit,
+    onSetBookmarksZenToolbarOnly: (Boolean) -> Unit,
     onOpenEssentials: () -> Unit,
     onSetSpacesFullScreen: (Boolean) -> Unit,
     onSetPeekSpaceTabs: (Boolean) -> Unit,

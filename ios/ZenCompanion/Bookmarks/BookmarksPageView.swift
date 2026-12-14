@@ -190,7 +190,7 @@ struct BookmarksPageView: View {
     private var list: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
-                nodes(model.tree, parent: nil, level: 0)
+                nodes(model.displayTree, parent: model.topLevelParent, level: 0)
                 // Room under the last row to drop at the end of the top level.
                 Color.clear
                     .frame(height: 90)
@@ -204,7 +204,7 @@ struct BookmarksPageView: View {
             .padding(.bottom, 10)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
             .animation(Self.folderSpring, value: model.expanded)
-            .animation(Self.folderSpring, value: model.tree)
+            .animation(Self.folderSpring, value: model.displayTree)
             .animation(.snappy(duration: 0.22), value: dropTarget)
         }
         .scrollIndicators(.hidden)

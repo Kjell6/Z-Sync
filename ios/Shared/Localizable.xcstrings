@@ -5144,6 +5144,26 @@
         }
       }
     },
+    "bookmarks.zen_toolbar_only_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bookmarks Toolbar only"
+          }
+        }
+      }
+    },
+    "bookmarks.zen_toolbar_only_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide the Bookmarks Menu and other folders"
+          }
+        }
+      }
+    },
     "bookmarks.zen_subtitle": {
       "localizations": {
         "en": {

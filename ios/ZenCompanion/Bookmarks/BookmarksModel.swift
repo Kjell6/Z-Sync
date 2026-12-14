@@ -117,6 +117,11 @@ final class BookmarksModel {
     /// stops matching.
     private(set) var expanded: Set<String> = []
 
+    /// Zen only: the page shows just the Bookmarks Toolbar's contents at its
+    /// top level and hides the other roots (Bookmarks Menu, Mobile, Other).
+    /// Read again on every `bookmarksDidChange`, which the setting posts.
+    private(set) var toolbarOnly: Bool
+
     private(set) var loading = false
     private(set) var error: String?
 
@@ -127,9 +132,11 @@ final class BookmarksModel {
     init(
         source: BookmarksSource,
         store: LocalBookmarksStore = .shared,
-        zen: any ZenBookmarksProviding = LiveZenBookmarks()
+        zen: any ZenBookmarksProviding = LiveZenBookmarks(),
+        toolbarOnly: Bool = BookmarksSaving.zenToolbarOnly
     ) {
         self.source = source
+        self.toolbarOnly = toolbarOnly
         self.store = store
         self.zen = zen
         switch source {
@@ -158,6 +165,23 @@ final class BookmarksModel {
 
     var isLocal: Bool { source == .local }
 
+    /// The Bookmarks Toolbar root, while the Zen page shows only it.
+    private var toolbarRoot: BookmarkNode? {
+        guard source == .zen, toolbarOnly else { return nil }
+        return tree.first { $0.id == Self.toolbarRootID }
+    }
+
+    /// The nodes at the page's top level: the whole tree, or the Bookmarks
+    /// Toolbar's children when Zen shows only those.
+    var displayTree: [BookmarkNode] { toolbarRoot?.children ?? tree }
+
+    /// The folder the top level stands for: the Bookmarks Toolbar when the
+    /// page shows only it, otherwise nil. Rows at the top level name it as
+    /// their parent, so moves and drops land in it.
+    var topLevelParent: String? { toolbarRoot?.id }
+
+    private static let toolbarRootID = "toolbar"
+
     /// The visible rows: the tree with every open folder's children right
     /// under it.
     var rows: [BookmarkRow] {
@@ -183,7 +207,7 @@ final class BookmarksModel {
                 }
             }
         }
-        walk(tree, parent: nil, groups: [])
+        walk(displayTree, parent: topLevelParent, groups: [])
         // Where each open folder's background starts and ends.
         for i in out.indices {
             let groups = out[i].groups
@@ -204,7 +228,7 @@ final class BookmarksModel {
     }
 
     var showsEmptyState: Bool {
-        !loading && tree.allSatisfy { $0.isRoot && $0.children.isEmpty } && error == nil
+        !loading && displayTree.allSatisfy { $0.isRoot && $0.children.isEmpty } && error == nil
     }
 
     func toggle(_ row: BookmarkRow) {
@@ -258,6 +282,7 @@ final class BookmarksModel {
     /// A write happened somewhere in the app. The Custom file is cheap to read
     /// back; Zen waits for the page to be on screen.
     func bookmarksChanged() async {
+        toolbarOnly = BookmarksSaving.zenToolbarOnly
         guard isActive else {
             if source == .local { tree = store.tree() }
             return
@@ -355,6 +380,7 @@ final class BookmarksModel {
     /// never goes into itself or its own subtree; Zen's top level holds only
     /// its roots.
     func canDrop(_ id: String, into parent: String?) -> Bool {
+        let parent = parent ?? topLevelParent
         guard id != parent else { return false }
         if source == .zen, parent == nil { return false }
         guard let node = tree.lazy.compactMap({ $0.node(withID: id) }).first, !node.isRoot else { return false }
@@ -369,6 +395,8 @@ final class BookmarksModel {
     /// changed, while "after this row" does (§7.6 rule 10). The page shows the
     /// move at once; a Zen write that fails puts the tree back.
     func move(id: String, toParent parent: String?, index: Int? = nil, anchor: BookmarkMovePlacement? = nil) async {
+        // The top level of a toolbar-only page is the toolbar folder.
+        let parent = parent ?? topLevelParent
         guard canDrop(id, into: parent) else { return }
         let before = tree
         let from = tree.location(of: id)?.parent

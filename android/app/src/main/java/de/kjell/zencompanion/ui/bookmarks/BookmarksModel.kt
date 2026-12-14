@@ -88,8 +88,17 @@ internal data class BookmarkDropPlacement(
  * sources so the page and the state holder stay free of tree walking.
  */
 internal object BookmarksModel {
-    /** The rows on screen: [tree] with every folder in [expanded] opened inline. */
-    fun rows(tree: List<BookmarkNode>, expanded: Set<String>): List<BookmarkRow> {
+    /** The Zen root that holds the Bookmarks Toolbar's bookmarks. */
+    const val TOOLBAR_ROOT_ID = "toolbar"
+
+    /**
+     * The rows on screen: [tree] with every folder in [expanded] opened inline.
+     * With [toolbarOnly] the top level is the Bookmarks Toolbar's contents and
+     * the other roots stay out; the top-level rows name the toolbar as their
+     * parent, so a move or drop lands in it. A tree without a toolbar shows
+     * as it is.
+     */
+    fun rows(tree: List<BookmarkNode>, expanded: Set<String>, toolbarOnly: Boolean = false): List<BookmarkRow> {
         val out = mutableListOf<BookmarkRow>()
         val visited = mutableSetOf<String>()
 
@@ -119,7 +128,8 @@ internal object BookmarksModel {
                 }
             }
         }
-        walk(tree, null, 0)
+        val toolbar = if (toolbarOnly) tree.firstOrNull { it.id == TOOLBAR_ROOT_ID } else null
+        if (toolbar != null) walk(toolbar.children, toolbar.id, 0) else walk(tree, null, 0)
 
         // Each expanded folder's card holds its own row and the run of deeper
         // rows after it, so the folder sits on the card it opens.

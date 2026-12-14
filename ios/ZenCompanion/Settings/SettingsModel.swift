@@ -195,6 +195,18 @@ final class SettingsModel {
         }
     }
 
+    /// The Zen bookmarks page lists only the Bookmarks Toolbar's contents and
+    /// hides the Bookmarks Menu and the other roots. Off by default.
+    var bookmarksZenToolbarOnly: Bool {
+        didSet {
+            guard bookmarksZenToolbarOnly != oldValue else { return }
+            preferences.setBool(bookmarksZenToolbarOnly, BookmarksSaving.zenToolbarOnlyKey, scope: .appGroup)
+            preferences.setBool(bookmarksZenToolbarOnly, BookmarksSaving.zenToolbarOnlyKey, scope: .standard)
+            // Open bookmark pages follow at once.
+            BookmarksSaving.notifyChanged()
+        }
+    }
+
     private func persistBookmarkSwitch(_ source: BookmarksSource, _ enabled: Bool) {
         let key = source == .local ? BookmarksSaving.customEnabledKey : BookmarksSaving.zenEnabledKey
         preferences.setBool(enabled, key, scope: .appGroup)
@@ -339,6 +351,9 @@ final class SettingsModel {
         self.saveKind = Self.loadSaveKind(preferences)
         self.bookmarksCustomEnabled = Self.loadBookmarkSwitch(.local, preferences)
         self.bookmarksZenEnabled = Self.loadBookmarkSwitch(.zen, preferences)
+        self.bookmarksZenToolbarOnly = preferences.hasObject(BookmarksSaving.zenToolbarOnlyKey, scope: .appGroup)
+            ? preferences.bool(BookmarksSaving.zenToolbarOnlyKey, scope: .appGroup)
+            : preferences.bool(BookmarksSaving.zenToolbarOnlyKey, scope: .standard)
         self.peekSpaceTabs = preferences.bool(PreferenceKeys.peekSpaceTabs, scope: .standard)
         self.launchDestination = LaunchDestination.stored(in: preferences)
         self.askBeforeOpeningApps = preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)

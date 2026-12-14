@@ -276,6 +276,36 @@ class BookmarksStateTests {
     }
 
     @Test
+    fun toolbarOnlyShowsTheToolbarContentsAtTheTopLevel() {
+        val tree = zenTree() + BookmarkNode(
+            id = "menu",
+            kind = BookmarkNodeKind.FOLDER,
+            title = "Bookmarks Menu",
+            isRoot = true,
+            children = listOf(
+                BookmarkNode(
+                    id = "bm-menu",
+                    kind = BookmarkNodeKind.BOOKMARK,
+                    title = "Help",
+                    url = "https://support.mozilla.org/",
+                ),
+            ),
+        )
+
+        val rows = BookmarksModel.rows(tree, setOf("folder-1"), toolbarOnly = true)
+
+        assertEquals(listOf("folder-1", "bm-1", "bm-2"), rows.map { it.id })
+        assertEquals(listOf("toolbar", "folder-1", "toolbar"), rows.map { it.parentId })
+        assertEquals(listOf(0, 1, 0), rows.map { it.depth })
+        // Without a toolbar the page shows the tree as it is.
+        assertEquals(
+            listOf("menu"),
+            BookmarksModel.rows(tree.filterNot { it.id == "toolbar" }, emptySet(), toolbarOnly = true).map { it.id },
+        )
+        assertEquals(listOf("toolbar", "menu"), BookmarksModel.rows(tree, emptySet()).map { it.id })
+    }
+
+    @Test
     fun zenEditRules() {
         val rows = BookmarksModel.rows(zenTree(), setOf("toolbar"))
         fun row(id: String) = rows.first { it.id == id }

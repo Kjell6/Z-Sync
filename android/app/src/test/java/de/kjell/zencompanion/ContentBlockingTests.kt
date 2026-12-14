@@ -9,6 +9,7 @@ import de.kjell.zencompanion.data.CosmeticPayload
 import de.kjell.zencompanion.data.COSMETIC_LOADING
 import de.kjell.zencompanion.data.FilterList
 import de.kjell.zencompanion.data.FilterListUpdates
+import de.kjell.zencompanion.data.ListSnapshot
 import de.kjell.zencompanion.data.blockingCategory
 import de.kjell.zencompanion.data.blockingSiteKey
 import de.kjell.zencompanion.data.cosmeticCSS
@@ -131,6 +132,17 @@ class ContentBlockingTests {
         val offForSite = on.withSite(BlockCategory.ADS, "news.example", on = false)
         assertNull(blockingCategory(lists, "two.example", "news.example", offForSite))
         assertEquals(BlockCategory.ADS, blockingCategory(lists, "two.example", "other.example", offForSite))
+    }
+
+    @Test
+    fun publishingListsStartsAFreshMatchCache() {
+        val old = ListSnapshot(emptyMap())
+        val blocker = BlockList.parse("[Adblock Plus 2.0]\n||ads.example^\n")
+        val published = ListSnapshot(old.lists + ("easylist" to blocker))
+        // A lookup still holding the old snapshot caches its miss there,
+        // without hiding the newly published list's verdict.
+        assertEquals(emptyList<String>(), old.matching("ads.example", "news.example"))
+        assertEquals(listOf("easylist"), published.matching("ads.example", "news.example"))
     }
 
     @Test

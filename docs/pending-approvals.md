@@ -32,12 +32,14 @@ granted: automatic signing fails and the app no longer builds for a device.
 
 ## Android — when Google approves the app
 
-1. Passkeys are an opt-in Settings toggle ("Passkeys (experimental)", `BrowserSettings.getBrowserPasskeys`,
-   off by default) so password managers that already trust the app, such as
-   Bitwarden, work today. To make them default for everyone, change the default in
-   `BrowserSettings.getBrowserPasskeys` to `true`. The browser-mode WebAuthn call
-   (`WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER`) and the
-   `CREDENTIAL_MANAGER_SET_ORIGIN` permission in the manifest are already in place.
+1. Passkeys are an opt-in Settings toggle ("Passkeys (experimental)",
+   `BrowserSettings.getBrowserPasskeys`, off by default) so password managers
+   that already trust the app, such as Bitwarden, work today. When Google
+   approves the app, flip the switch's default to on: change the `false` default
+   in `BrowserSettings.getBrowserPasskeys` to `true`. The browser-mode WebAuthn
+   call (`WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER`) and the
+   `CREDENTIAL_MANAGER_SET_ORIGIN` permission in the manifest are already in
+   place.
 2. Check on Android 14+ with a current WebView: webauthn.io → Register, then
    Authenticate, using Google Password Manager.
 3. Update the status table above.

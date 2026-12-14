@@ -1226,7 +1226,11 @@ final class MiniBrowserModel {
     /// The `https://` address to load instead of `url`, or nil when the page
     /// loads as asked. Remembers the upgrade for `loadDidFail`.
     func httpsUpgrade(for url: URL) -> URL? {
-        guard httpsOnly, let secure = HTTPSOnly.upgrade(url, except: httpsExceptions) else { return nil }
+        guard httpsOnly else {
+            upgradedLoad = nil
+            return nil
+        }
+        guard let secure = HTTPSOnly.upgrade(url, except: httpsExceptions) else { return nil }
         upgradedLoad = secure
         return secure
     }
@@ -2296,7 +2300,7 @@ final class MiniBrowserModel {
         let nsError = error as NSError
         let failing = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL
             ?? (nsError.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap(URL.init(string:))
-        let upgraded = PageTitle.sameDocument(failing, upgradedLoad)
+        let upgraded = failing?.scheme?.lowercased() == "https" && PageTitle.sameDocument(failing, upgradedLoad)
         let found = upgraded
             ? BrowserPageError.forUpgradedLoadFailure(domain: nsError.domain, code: nsError.code)
             : BrowserPageError.forLoadFailure(domain: nsError.domain, code: nsError.code)
@@ -2315,6 +2319,7 @@ final class MiniBrowserModel {
     /// document's commit says otherwise for itself.
     func pageDidCommit(loadedUnderCertificateException: Bool) {
         self.loadedUnderCertificateException = loadedUnderCertificateException
+        upgradedLoad = nil
         clearPageError()
         countedResources.removeAll()
         checkedResources = 0

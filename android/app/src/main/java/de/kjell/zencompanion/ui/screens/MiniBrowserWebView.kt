@@ -263,7 +263,10 @@ internal fun MiniBrowserWebView(
             // rather than that it is down.
             var upgradedLoad: String? = null
             fun httpsUpgrade(url: String): String? {
-                if (!BrowserSettings.httpsOnly(ctx)) return null
+                if (!BrowserSettings.httpsOnly(ctx)) {
+                    upgradedLoad = null
+                    return null
+                }
                 return HttpsOnly.upgrade(url)?.also { upgradedLoad = it }
             }
             // What the popup and redirect rules need from this document: a
@@ -647,6 +650,9 @@ internal fun MiniBrowserWebView(
                             view.evaluateJavascript(POPUP_WINDOW_SCRIPT, null)
                             view.evaluateJavascript(COSMETIC_SCRIPT, null)
                         }
+                        // The upgraded document arrived: its load cannot fail
+                        // into the no-HTTPS panel any more.
+                        upgradedLoad = null
                     }
 
                     override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -665,7 +671,8 @@ internal fun MiniBrowserWebView(
                             errorCode = error.errorCode,
                             description = error.description?.toString(),
                             isOnline = hasValidatedNetwork(ctx.getSystemService(ConnectivityManager::class.java)),
-                            upgraded = PageTitle.sameDocument(request.url.toString(), upgradedLoad),
+                            upgraded = "https".equals(request.url.scheme, ignoreCase = true) &&
+                                PageTitle.sameDocument(request.url.toString(), upgradedLoad),
                         ) ?: return
                         loadFailed(kind, request.url.toString())
                     }
@@ -789,13 +796,6 @@ internal fun MiniBrowserWebView(
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         if (view == null || request == null) return false
                         if (request.isForMainFrame) mainFrameRequest = request.url.toString()
-                        // A link or redirect to an http:// page; a POST can't be replayed, and stays.
-                        if (request.isForMainFrame && request.method == "GET") {
-                            httpsUpgrade(request.url.toString())?.let {
-                                view.loadUrl(it)
-                                return true
-                            }
-                        }
                         val action = browserLinkAction(
                             scheme = request.url.scheme,
                             hasGesture = request.hasGesture(),
@@ -840,7 +840,18 @@ internal fun MiniBrowserWebView(
                                     blockedRedirect(request.url.toString())
                                     true
                                 } else {
-                                    false
+                                    // A link or redirect to an http:// page; a POST can't be replayed, and stays.
+                                    val secure = if (request.isForMainFrame && request.method == "GET") {
+                                        httpsUpgrade(request.url.toString())
+                                    } else {
+                                        null
+                                    }
+                                    if (secure != null) {
+                                        view.loadUrl(secure)
+                                        true
+                                    } else {
+                                        false
+                                    }
                                 }
                             }
                         }

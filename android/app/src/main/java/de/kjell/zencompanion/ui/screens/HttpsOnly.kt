@@ -37,7 +37,8 @@ internal object HttpsOnly {
     fun downgrade(url: String): String? {
         val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
         if (!"https".equals(uri.scheme, ignoreCase = true)) return null
-        return withScheme(uri, "http", uri.rawAuthority)
+        val authority = uri.rawAuthority ?: return null
+        return withScheme(uri, "http", authority)
     }
 
     /** [uri] under another scheme, its escapes untouched. */

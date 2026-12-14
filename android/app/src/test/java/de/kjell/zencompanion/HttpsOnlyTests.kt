@@ -48,4 +48,11 @@ class HttpsOnlyTests {
         assertEquals("http://example.com/a?b=1", HttpsOnly.downgrade("https://example.com/a?b=1"))
         assertNull(HttpsOnly.downgrade("http://example.com"))
     }
+
+    @Test
+    fun malformedAddressesAreLeftAloneWithoutCrashing() {
+        assertNull(HttpsOnly.downgrade("https:foo"))
+        assertNull(HttpsOnly.upgrade("http:foo", emptySet()))
+        assertNull(HttpsOnly.upgrade("not a url", emptySet()))
+    }
 }

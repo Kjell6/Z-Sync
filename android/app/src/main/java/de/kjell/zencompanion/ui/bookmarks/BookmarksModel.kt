@@ -233,7 +233,9 @@ internal object BookmarksModel {
     /**
      * Where a row may move from the menu: Custom offers its top level and
      * every folder; Zen every root and folder (its top level holds only
-     * roots). The moving folder and everything below it are left out.
+     * roots). With [toolbarOnly] a Zen page offers only the Bookmarks Toolbar
+     * root, as its top level, and the folders below it. The moving folder and
+     * everything below it are left out.
      */
     fun moveDestinations(
         tree: List<BookmarkNode>,
@@ -241,6 +243,7 @@ internal object BookmarksModel {
         movingId: String,
         topLevelName: String,
         folderFallback: String,
+        toolbarOnly: Boolean = false,
     ): List<BookmarkFolderEntry> {
         val excluded = subtreeIds(tree, movingId)
         val out = mutableListOf<BookmarkFolderEntry>()
@@ -254,7 +257,12 @@ internal object BookmarksModel {
                 walk(node.children, depth + 1)
             }
         }
-        walk(tree, base)
+        val toolbar = if (source == BookmarksSource.ZEN && toolbarOnly) {
+            tree.firstOrNull { it.id == TOOLBAR_ROOT_ID }
+        } else {
+            null
+        }
+        walk(if (toolbar != null) listOf(toolbar) else tree, base)
         return out
     }
 

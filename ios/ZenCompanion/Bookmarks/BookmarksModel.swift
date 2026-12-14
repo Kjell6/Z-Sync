@@ -548,6 +548,8 @@ final class BookmarksModel {
 
     /// Every folder the entry can move into, outer folders first; the entry
     /// itself and its subtree are left out. Custom starts with the top level.
+    /// A toolbar-only Zen page offers only the toolbar root, as its top level,
+    /// and the folders below it.
     func moveDestinations(for id: String) -> [MoveDestination] {
         let current = tree.location(of: id)?.parent
         var out: [MoveDestination] = []
@@ -571,7 +573,11 @@ final class BookmarksModel {
                 walk(node.children, depth: depth + 1)
             }
         }
-        walk(tree, depth: 0)
+        if let toolbarRoot {
+            walk([toolbarRoot], depth: 0)
+        } else {
+            walk(tree, depth: 0)
+        }
         return out
     }
 }

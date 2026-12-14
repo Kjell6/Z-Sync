@@ -306,6 +306,65 @@ class BookmarksStateTests {
     }
 
     @Test
+    fun toolbarOnlyMoveDestinationsOfferOnlyTheToolbarAndItsFolders() {
+        val tree = zenTree() + BookmarkNode(
+            id = "menu",
+            kind = BookmarkNodeKind.FOLDER,
+            title = "Bookmarks Menu",
+            isRoot = true,
+            children = listOf(
+                BookmarkNode(id = "f-menu", kind = BookmarkNodeKind.FOLDER, title = "Menu Folder"),
+            ),
+        )
+
+        val destinations = BookmarksModel.moveDestinations(
+            tree,
+            BookmarksSource.ZEN,
+            movingId = "bm-2",
+            topLevelName = "Bookmarks",
+            folderFallback = "Folder",
+            toolbarOnly = true,
+        )
+        assertEquals(listOf("toolbar", "folder-1"), destinations.map { it.id })
+        assertEquals(listOf(0, 1), destinations.map { it.depth })
+        assertEquals(listOf("Bookmarks Toolbar", "Reading"), destinations.map { it.name })
+
+        // Moving a folder leaves it and everything below it out: only the toolbar remains.
+        val movingFolder = BookmarksModel.moveDestinations(
+            tree,
+            BookmarksSource.ZEN,
+            movingId = "folder-1",
+            topLevelName = "Bookmarks",
+            folderFallback = "Folder",
+            toolbarOnly = true,
+        )
+        assertEquals(listOf("toolbar"), movingFolder.map { it.id })
+
+        // Off, or a tree without the toolbar root, keeps every root on offer.
+        assertEquals(
+            listOf("toolbar", "folder-1", "menu", "f-menu"),
+            BookmarksModel.moveDestinations(
+                tree,
+                BookmarksSource.ZEN,
+                movingId = "bm-2",
+                topLevelName = "Bookmarks",
+                folderFallback = "Folder",
+            ).map { it.id },
+        )
+        assertEquals(
+            listOf("menu", "f-menu"),
+            BookmarksModel.moveDestinations(
+                tree.filterNot { it.id == "toolbar" },
+                BookmarksSource.ZEN,
+                movingId = "bm-2",
+                topLevelName = "Bookmarks",
+                folderFallback = "Folder",
+                toolbarOnly = true,
+            ).map { it.id },
+        )
+    }
+
+    @Test
     fun zenEditRules() {
         val rows = BookmarksModel.rows(zenTree(), setOf("toolbar"))
         fun row(id: String) = rows.first { it.id == id }

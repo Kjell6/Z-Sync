@@ -311,7 +311,7 @@ internal class BookmarksState(
 
     /** Move destinations for [row] from its menu. */
     fun moveDestinations(row: BookmarkRow, topLevelName: String, folderFallback: String): List<BookmarkFolderEntry> =
-        BookmarksModel.moveDestinations(_state.value.tree, source, row.id, topLevelName, folderFallback)
+        BookmarksModel.moveDestinations(_state.value.tree, source, row.id, topLevelName, folderFallback, toolbarOnly)
 
     /**
      * The sibling relation [index] means among [parentId]'s displayed children,

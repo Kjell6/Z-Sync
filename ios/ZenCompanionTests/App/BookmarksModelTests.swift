@@ -249,6 +249,30 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertFalse(model.showsEmptyState)
     }
 
+    func testZenToolbarOnlyMoveDestinationsOfferOnlyTheToolbarAndItsFolders() async {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen, toolbarOnly: true)
+        await model.load()
+
+        let fromMobile = model.moveDestinations(for: "b-m1")
+        XCTAssertEqual(fromMobile.map(\.folderId), ["toolbar", "f-work"])
+        XCTAssertEqual(fromMobile.map(\.depth), [0, 1])
+        XCTAssertEqual(fromMobile.map(\.title), ["Bookmarks Toolbar", "Work"])
+
+        let fromWork = model.moveDestinations(for: "b-a")
+        XCTAssertEqual(fromWork.map(\.folderId), ["toolbar", "f-work"])
+        XCTAssertFalse(fromWork[0].isCurrent)
+        XCTAssertTrue(fromWork[1].isCurrent)
+
+        // Moving a folder leaves it and everything below it out: only the toolbar remains.
+        XCTAssertEqual(model.moveDestinations(for: "f-work").map(\.folderId), ["toolbar"])
+
+        // Off, every root is offered.
+        let all = makeModel(source: .zen, zen: zen, toolbarOnly: false)
+        await all.load()
+        XCTAssertEqual(all.moveDestinations(for: "b-m1").map(\.folderId), ["toolbar", "f-work", "mobile"])
+    }
+
     func testZenRowsAllowOnlyWhatTheContractAllows() async {
         let model = makeModel(source: .zen, zen: StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree)))
         await model.load()

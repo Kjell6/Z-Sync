@@ -16,7 +16,6 @@ internal fun pageErrorFor(
     errorCode: Int,
     description: String?,
     isOnline: Boolean,
-    /** HTTPS-only mode loaded this address in place of an `http://` one. */
     upgraded: Boolean = false,
 ): BrowserPageError? {
     if (description?.contains(INTERNET_DISCONNECTED) == true) return BrowserPageError.OFFLINE

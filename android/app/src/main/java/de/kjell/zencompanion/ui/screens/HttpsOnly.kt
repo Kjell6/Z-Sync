@@ -48,7 +48,6 @@ internal object HttpsOnly {
         uri.rawFragment?.let { append('#').append(it) }
     }
 
-    /** The reader chose to open [host] over HTTP. */
     fun allow(host: String) {
         exceptions.add(exceptionKey(host))
     }

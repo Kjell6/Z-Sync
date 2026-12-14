@@ -69,7 +69,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -2385,6 +2384,27 @@ private fun SuggestionRow(
 
 // MARK: - Composer
 
+/**
+ * Whether the composer writes the screen's [screen] value into its state-based
+ * field. The field owns the text while the user types: the screen's echo of
+ * [synced] (the value both sides last agreed on) is skipped, so it can never
+ * revert characters typed in the meantime or move the cursor. Only a real
+ * programmatic change (opening the composer with the current URL, completing a
+ * suggestion, clearing) differs and is applied. During an active composition
+ * the echo is still skipped; a real programmatic change replaces the field and
+ * ends the composition.
+ */
+internal fun addressShouldApplyToField(
+    screen: TextFieldValue,
+    fieldText: String,
+    fieldSelection: TextRange,
+    synced: TextFieldValue?,
+): Boolean {
+    if (screen.text == fieldText && screen.selection == fieldSelection) return false
+    if (synced != null && screen.text == synced.text && screen.selection == synced.selection) return false
+    return true
+}
+
 @Composable
 private fun ComposerBar(
     addressText: TextFieldValue,
@@ -2406,21 +2426,45 @@ private fun ComposerBar(
     var hadFocus by remember { mutableStateOf(false) }
     // The state-based field scrolls when a selection is dragged to its edge;
     // the screen still holds a `TextFieldValue`, so the two are kept equal.
+    // The field is the source of truth while the user types: the screen value
+    // is written back only when it changed for another reason (opening the
+    // composer, completing a suggestion, clearing), never as an echo of what
+    // the field just sent, so a fast typist cannot lose characters to a stale
+    // round trip.
     val fieldState = rememberTextFieldState(addressText.text, addressText.selection)
-    val latestText by rememberUpdatedState(addressText)
     val latestOnChange by rememberUpdatedState(onAddressTextChange)
+    // The value both sides last agreed on: the field's last report to the
+    // screen, or a programmatic screen value that was just applied to the
+    // field. It starts at the initial value the field was seeded with.
+    var synced by remember { mutableStateOf(addressText) }
     LaunchedEffect(addressText) {
-        if (fieldState.text.toString() != addressText.text) {
-            fieldState.setTextAndPlaceCursorAtEnd(addressText.text)
+        val incoming = addressText
+        if (!addressShouldApplyToField(
+                screen = incoming,
+                fieldText = fieldState.text.toString(),
+                fieldSelection = fieldState.selection,
+                synced = synced,
+            )
+        ) {
+            return@LaunchedEffect
         }
-        if (fieldState.selection != addressText.selection) {
-            fieldState.edit { selection = addressText.selection.coerceIn(0, length) }
+        fieldState.edit {
+            if (toString() != incoming.text) replace(0, length, incoming.text)
+            selection = incoming.selection.coerceIn(0, length)
         }
+        synced = incoming
     }
     LaunchedEffect(fieldState) {
-        snapshotFlow { fieldState.text.toString() to fieldState.selection }.collect { (text, selection) ->
-            if (text != latestText.text || selection != latestText.selection) {
-                latestOnChange(TextFieldValue(text, selection))
+        snapshotFlow {
+            TextFieldValue(
+                text = fieldState.text.toString(),
+                selection = fieldState.selection,
+                composition = fieldState.composition,
+            )
+        }.collect { value ->
+            if (value != synced) {
+                synced = value
+                latestOnChange(value)
             }
         }
     }
@@ -2470,7 +2514,7 @@ private fun ComposerBar(
                 // unopened. The press counts, never the release.
                 .onPreviewKeyEvent { event ->
                     val submit = submitOnEnter(event.key, event.type == KeyEventType.KeyDown)
-                    if (submit) onSubmitAddress(addressText.text)
+                    if (submit) onSubmitAddress(fieldState.text.toString())
                     submit
                 }
                 // Only a focus *gain* is reported: the composer is composed by
@@ -2489,7 +2533,7 @@ private fun ComposerBar(
                 },
             decorator = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
-                    if (addressText.text.isEmpty()) {
+                    if (fieldState.text.isEmpty()) {
                         Text(
                             text = stringResource(R.string.browser_search_placeholder),
                             style = MaterialTheme.typography.bodyLarge,
@@ -2501,9 +2545,14 @@ private fun ComposerBar(
                 }
             },
         )
-        if (addressText.text.isNotEmpty()) {
+        if (fieldState.text.isNotEmpty()) {
             IconButton(
-                onClick = { onAddressTextChange(TextFieldValue("", selection = TextRange.Zero)) },
+                onClick = {
+                    fieldState.edit {
+                        replace(0, length, "")
+                        selection = TextRange.Zero
+                    }
+                },
                 shapes = IconButtonDefaults.shapes(shape = CircleShape),
                 modifier = Modifier.size(32.dp),
                 colors = IconButtonDefaults.iconButtonColors(

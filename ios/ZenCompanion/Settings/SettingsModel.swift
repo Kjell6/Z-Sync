@@ -202,7 +202,6 @@ final class SettingsModel {
             guard bookmarksZenToolbarOnly != oldValue else { return }
             preferences.setBool(bookmarksZenToolbarOnly, BookmarksSaving.zenToolbarOnlyKey, scope: .appGroup)
             preferences.setBool(bookmarksZenToolbarOnly, BookmarksSaving.zenToolbarOnlyKey, scope: .standard)
-            // Open bookmark pages follow at once.
             BookmarksSaving.notifyChanged()
         }
     }

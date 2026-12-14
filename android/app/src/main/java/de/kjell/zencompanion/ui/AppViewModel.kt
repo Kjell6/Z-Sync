@@ -995,7 +995,6 @@ class AppViewModel(
     fun setBookmarksZenToolbarOnly(enabled: Boolean) {
         preferencesRepository.setBookmarksZenToolbarOnly(enabled)
         _preferences.value = _preferences.value.copy(bookmarksZenToolbarOnly = enabled)
-        // Open bookmarks pages re-read what they show.
         BookmarksSaving.notifyChanged()
     }
 

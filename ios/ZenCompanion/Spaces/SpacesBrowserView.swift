@@ -766,7 +766,8 @@ struct SpacesBrowserView: View {
             // Only an app that claims the address takes it; without one the
             // page opens here as before.
             ExternalBrowser.openUniversalLink(url) { opened in
-                if !opened { show() }
+                guard !opened else { return }
+                Task { @MainActor in show() }
             }
             return
         }

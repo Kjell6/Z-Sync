@@ -190,7 +190,11 @@ enum BrowserNavigationPolicy {
     /// kind of file as well.
     static func knownApp(for url: URL) -> KnownApp? {
         if url.host?.lowercased() == "docs.google.com" {
-            return googleDocsApps[url.pathComponents.dropFirst().first ?? ""]
+            guard let kind = url.pathComponents.dropFirst().first else {
+                // A bare host opens the Docs home, which the Docs app takes.
+                return googleDocsApps["document"]
+            }
+            return googleDocsApps[kind]
         }
         return knownApp(forHost: url.host)
     }

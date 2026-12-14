@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
+import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.ui.AndroidPreferencesRepository
 import de.kjell.zencompanion.ui.PreferencesState
@@ -129,6 +130,17 @@ class SettingsStorageTests {
             .apply()
 
         assertFalse(repository().load().openSpaceLinksExternally)
+    }
+
+    @Test
+    fun browserPasskeysAreOffUntilTurnedOn() {
+        assertFalse(BrowserSettings.getBrowserPasskeys(context))
+
+        BrowserSettings.setBrowserPasskeys(context, true)
+        assertTrue(BrowserSettings.getBrowserPasskeys(context))
+
+        BrowserSettings.setBrowserPasskeys(context, false)
+        assertFalse(BrowserSettings.getBrowserPasskeys(context))
     }
 
     private fun repository() = AndroidPreferencesRepository(context)

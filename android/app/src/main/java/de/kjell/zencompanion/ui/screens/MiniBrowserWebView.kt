@@ -94,14 +94,6 @@ import java.io.ByteArrayInputStream
 import java.util.Locale
 
 /** Chrome-like desktop user agent for the "Request Desktop Site" toggle. */
-/**
- * Off until Google Password Manager approves Tara Browser as a privileged browser.
- * Before that, sites would see passkey support and offer it, and every attempt
- * would fail, which reads as "broken, try again" rather than "not supported".
- * Turn on once approved (see docs/release.md).
- */
-private const val BrowserPasskeysEnabled = false
-
 private const val DesktopUserAgent =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
@@ -491,8 +483,10 @@ internal fun MiniBrowserWebView(
                     settings.domStorageEnabled = false
                     settings.databaseEnabled = false
                 }
-                // Passkeys for any site, the way a browser asks for them.
-                if (BrowserPasskeysEnabled &&
+                // Passkeys for any site, the way a browser asks for them. Opt-in in
+                // Settings: a password manager has to trust Tara Browser first
+                // (Google Password Manager has not yet), or every attempt fails.
+                if (BrowserSettings.getBrowserPasskeys(ctx) &&
                     WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)
                 ) {
                     WebSettingsCompat.setWebAuthenticationSupport(

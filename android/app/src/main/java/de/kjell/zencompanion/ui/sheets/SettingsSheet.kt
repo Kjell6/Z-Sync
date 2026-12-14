@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -158,6 +159,10 @@ fun SettingsSheet(
     var page by rememberSaveable(stateSaver = SettingsPageSaver) {
         mutableStateOf(SettingsPage.MAIN)
     }
+    // One scroll state per page, kept here rather than inside each page: a page
+    // leaves the composition when another opens, and Back must find it where
+    // it was left, not at the top. Saved with the sheet like the page itself.
+    val scrollStates = SettingsPage.entries.associateWith { rememberScrollState() }
 
     if (showSignOutDialog) {
         AlertDialog(
@@ -223,6 +228,7 @@ fun SettingsSheet(
             SettingsPage.MAIN -> Unit
             SettingsPage.SEARCH -> {
                 SettingsSubpage(
+                    scrollState = scrollStates.getValue(page),
                     title = stringResource(R.string.settings_search_engine),
                     onBack = { page = page.parent },
                     onDone = onDone,
@@ -238,6 +244,7 @@ fun SettingsSheet(
             }
             SettingsPage.ESSENTIALS, SettingsPage.ZEN_ESSENTIALS -> {
                 SettingsSubpage(
+                    scrollState = scrollStates.getValue(page),
                     title = stringResource(R.string.essentials_title),
                     onBack = { page = page.parent },
                     onDone = onDone,
@@ -248,6 +255,7 @@ fun SettingsSheet(
             }
             SettingsPage.BOOKMARKS -> {
                 SettingsSubpage(
+                    scrollState = scrollStates.getValue(page),
                     title = stringResource(R.string.settings_bookmarks),
                     onBack = { page = page.parent },
                     onDone = onDone,
@@ -262,6 +270,7 @@ fun SettingsSheet(
             }
             SettingsPage.TABS -> {
                 SettingsSubpage(
+                    scrollState = scrollStates.getValue(page),
                     title = stringResource(R.string.settings_tabs),
                     onBack = { page = page.parent },
                     onDone = onDone,
@@ -276,6 +285,7 @@ fun SettingsSheet(
             }
             SettingsPage.GLOBAL -> {
                 SettingsSubpage(
+                    scrollState = scrollStates.getValue(page),
                     title = stringResource(R.string.settings_global_site_settings),
                     onBack = { page = page.parent },
                     onDone = onDone,
@@ -294,6 +304,7 @@ fun SettingsSheet(
             }
             SettingsPage.PRIVACY -> {
                 SettingsSubpage(
+                    scrollState = scrollStates.getValue(page),
                     title = stringResource(R.string.settings_privacy_blocking),
                     onBack = { page = page.parent },
                     onDone = onDone,
@@ -313,6 +324,7 @@ fun SettingsSheet(
             }
             SettingsPage.ZEN_SYNC -> {
                 SettingsSubpage(
+                    scrollState = scrollStates.getValue(page),
                     title = stringResource(R.string.settings_zen_sync),
                     onBack = { page = page.parent },
                     onDone = onDone,
@@ -338,6 +350,7 @@ fun SettingsSheet(
             }
             SettingsPage.LICENSES -> {
                 SettingsSubpage(
+                    scrollState = scrollStates.getValue(page),
                     title = stringResource(R.string.settings_licenses),
                     onBack = { page = page.parent },
                     onDone = onDone,
@@ -357,7 +370,7 @@ fun SettingsSheet(
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollStates.getValue(SettingsPage.MAIN))
                 .padding(horizontal = 16.dp)
                 .padding(
                     top = SheetContentTopSpacing,
@@ -879,6 +892,7 @@ private fun SettingsSubpage(
     title: String,
     onBack: () -> Unit,
     onDone: () -> Unit,
+    scrollState: ScrollState,
     content: @Composable () -> Unit,
 ) {
     Column(Modifier.settingsSheetPage()) {
@@ -886,7 +900,7 @@ private fun SettingsSubpage(
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp)
                 .padding(
                     top = SheetContentTopSpacing,

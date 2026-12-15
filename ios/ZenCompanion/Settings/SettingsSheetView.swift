@@ -1198,16 +1198,6 @@ private struct GlobalSiteSettingsPage: View {
             SettingsSection(title: "settings.links", scheme: scheme) {
                 VStack(spacing: 0) {
                     SettingsToggleRow(
-                        title: "settings.ask_before_apps",
-                        systemImage: "square.grid.2x2",
-                        scheme: scheme,
-                        subtitle: "settings.ask_before_apps.subtitle",
-                        isOn: $model.askBeforeOpeningApps
-                    )
-
-                    SettingsHairline(scheme: scheme)
-
-                    SettingsToggleRow(
                         title: "settings.link_previews",
                         systemImage: "eye",
                         scheme: scheme,

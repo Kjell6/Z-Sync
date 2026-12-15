@@ -1205,12 +1205,6 @@ final class MiniBrowserModel {
         })
     }
 
-    /// "Ask before opening apps" in Settings, read on every tap. Off by
-    /// default: a tapped link opens its app at once.
-    var asksBeforeOpeningApps: Bool {
-        preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
-    }
-
     /// "HTTPS-only mode" in Settings, read on every navigation.
     var httpsOnly: Bool {
         preferences.bool(PreferenceKeys.httpsOnly, scope: .standard)
@@ -1244,15 +1238,6 @@ final class MiniBrowserModel {
         httpsExceptions.insert(HTTPSOnly.exceptionKey(host))
         upgradedLoad = nil
         load(url: plain)
-    }
-
-    /// A tapped link to a known app's site, loaded here while asking is on:
-    /// the app is offered in a notice when it is installed.
-    func offerApp(for url: URL, appName: String, scheme: String) {
-        guard let probe = URL(string: "\(scheme)://"), UIApplication.shared.canOpenURL(probe) else { return }
-        showActionNotice(BrowserActionNotice(message: "Open in \(appName)?", actionTitle: "Open") { [weak self] in
-            self?.openInApp(url)
-        })
     }
 
     /// An app link the reader tapped, handed over after they agreed. [appName]

@@ -264,8 +264,7 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
                 switch BrowserNavigationPolicy.externalSchemeAction(
                     url,
                     tapped: navigationAction.navigationType == .linkActivated,
-                    mainFrame: true,
-                    askBeforeApps: model?.asksBeforeOpeningApps ?? false
+                    mainFrame: true
                 ) {
                 case .openNow:
                     model?.openExternally(url)
@@ -642,35 +641,6 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.cancel, preferences)
             return
         }
-        if let url = navigationAction.request.url, BrowserNavigationPolicy.loadsInWebView(url) {
-            // "Ask before opening apps": a tapped link to another site is
-            // loaded anew by the app, which iOS never hands to an app, and a
-            // known app is offered instead of opening unasked.
-            let action = MainActor.assumeIsolated {
-                BrowserNavigationPolicy.webLinkAction(
-                    from: webView.url,
-                    to: url,
-                    tapped: navigationAction.navigationType == .linkActivated,
-                    mainFrame: navigationAction.targetFrame?.isMainFrame == true,
-                    askBeforeApps: model?.asksBeforeOpeningApps ?? false
-                )
-            }
-            switch action {
-            case .allow:
-                break
-            case .stayInBrowser:
-                decisionHandler(.cancel, preferences)
-                MainActor.assumeIsolated { model?.load(url: url) }
-                return
-            case .offer(let appName, let scheme):
-                decisionHandler(.cancel, preferences)
-                MainActor.assumeIsolated {
-                    model?.load(url: url)
-                    model?.offerApp(for: url, appName: appName, scheme: scheme)
-                }
-                return
-            }
-        }
         // HTTPS-only mode: the page loads anew over HTTPS. Loaded here, not
         // through the model, so the popup and redirect rules still see it as
         // the page's own navigation. A POST can't be replayed, and stays.
@@ -695,13 +665,11 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         // Only a tap in the main frame may leave the app; a page that opens
         // another app on its own is ignored. A message app goes at once, any
-        // other app too unless asking is on (see `externalSchemeAction`).
-        let askBeforeApps = MainActor.assumeIsolated { model?.asksBeforeOpeningApps ?? false }
+        // other app is asked about first (see `externalSchemeAction`).
         switch BrowserNavigationPolicy.externalSchemeAction(
             url,
             tapped: navigationAction.navigationType == .linkActivated,
-            mainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
-            askBeforeApps: askBeforeApps
+            mainFrame: navigationAction.targetFrame?.isMainFrame ?? true
         ) {
         case .openNow:
             model?.openExternally(url)

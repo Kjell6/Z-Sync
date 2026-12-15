@@ -749,10 +749,9 @@ struct SpacesBrowserView: View {
     }
 
     /// A bookmark or tab whose site has an app, a Google Docs link say, is
-    /// handled as a tapped link is: the app takes it at once, or, when the
-    /// reader asks first, the page opens here with the app offered.
+    /// handled as a tapped link is: the app takes it at once. Without one the
+    /// page opens here.
     private func openSavedLink(_ url: URL, title: String?, peeking: Bool) {
-        let asks = AppServices.preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
         let show = {
             if peeking {
                 prepareOpenPages()
@@ -762,19 +761,10 @@ struct SpacesBrowserView: View {
             }
         }
         guard BrowserInput.isWebAddress(url) else { return show() }
-        if !asks {
-            // Only an app that claims the address takes it; without one the
-            // page opens here as before.
-            ExternalBrowser.openUniversalLink(url) { opened in
-                guard !opened else { return }
-                Task { @MainActor in show() }
-            }
-            return
+        ExternalBrowser.openUniversalLink(url) { opened in
+            guard !opened else { return }
+            Task { @MainActor in show() }
         }
-        show()
-        guard let app = BrowserNavigationPolicy.knownApp(for: url) else { return }
-        let model = peeking ? openPages.peek : openPages.active?.model
-        model?.offerApp(for: url, appName: app.name, scheme: app.scheme)
     }
 
     private func openTab(_ tab: ZenTab, in space: ZenSpace) {

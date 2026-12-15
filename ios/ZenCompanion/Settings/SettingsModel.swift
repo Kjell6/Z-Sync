@@ -224,14 +224,6 @@ final class SettingsModel {
         }
     }
 
-    /// A tapped link to an app's site opens that app at once (iOS's own
-    /// universal links), unless this is on: then the link stays in the
-    /// browser and a known app is offered. Off by default; read by
-    /// `MiniBrowserModel`.
-    var askBeforeOpeningApps: Bool {
-        didSet { preferences.setBool(askBeforeOpeningApps, PreferenceKeys.askBeforeOpeningApps, scope: .standard) }
-    }
-
     /// A page on `http://` is loaded over `https://` instead, and a site with
     /// no HTTPS is only opened after the reader says so. Off by default; read
     /// by `MiniBrowserModel`.
@@ -362,7 +354,6 @@ final class SettingsModel {
             : preferences.bool(BookmarksSaving.zenToolbarOnlyKey, scope: .standard)
         self.peekSpaceTabs = preferences.bool(PreferenceKeys.peekSpaceTabs, scope: .standard)
         self.launchDestination = LaunchDestination.stored(in: preferences)
-        self.askBeforeOpeningApps = preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
         self.httpsOnly = preferences.bool(PreferenceKeys.httpsOnly, scope: .standard)
         self.keptPageLifetime = KeptPageLifetime.stored(in: preferences)
         self.forceDark = preferences.bool(PreferenceKeys.forceDark, scope: .standard)

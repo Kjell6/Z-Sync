@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Observation
 
@@ -109,9 +110,9 @@ final class SessionModel {
     func openLinkFromAnotherApp(_ url: URL) {
         if let link = WidgetLink(url: url) {
             if case .open(let address) = link {
-                pendingOpenURL = address
+                arrived(address)
             } else {
-                pendingWidgetLink = link
+                arrived(link)
             }
             return
         }
@@ -121,7 +122,19 @@ final class SessionModel {
         // matching a later link; the URL goes to the in-app browser and is
         // never handed out again from this path.
         _ = ExternalBrowser.consumeOwnHandOff(address)
+        arrived(address)
+    }
+
+    /// Kept for a screen that is not up yet or still covered, and handed at
+    /// once to one that is.
+    private func arrived(_ address: URL) {
         pendingOpenURL = address
+        LinkArrival.arrived.send(.page(address))
+    }
+
+    func arrived(_ link: WidgetLink) {
+        pendingWidgetLink = link
+        LinkArrival.arrived.send(.widget(link))
     }
 
     /// The spaces screen opened the pending link: it happens exactly once.
@@ -164,4 +177,12 @@ final class SessionModel {
         account = snap
         sessionNotice = nil
     }
+}
+
+/// A link or a widget's tap that just came in, for the screen that is up.
+enum LinkArrival: Equatable {
+    case page(URL)
+    case widget(WidgetLink)
+
+    @MainActor static let arrived = PassthroughSubject<LinkArrival, Never>()
 }

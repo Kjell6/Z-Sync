@@ -1,6 +1,7 @@
 package de.kjell.zencompanion
 
 import de.kjell.zencompanion.widget.EssentialsLayout
+import de.kjell.zencompanion.widget.SpaceWidgetChoice
 import de.kjell.zencompanion.widget.WidgetData
 import de.kjell.zencompanion.widget.WidgetLink
 import org.junit.Assert.assertEquals
@@ -68,5 +69,12 @@ class WidgetTests {
             ),
         )
         assertEquals(data, WidgetData.fromJson(data.toJson()))
+    }
+
+    @Test
+    fun pickedSpacesKeepEveryId() {
+        val ids = listOf("{work,personal}", "a\nb", "plain")
+        assertEquals(ids, SpaceWidgetChoice.decode(SpaceWidgetChoice.encode(ids)))
+        assertEquals(emptyList<String>(), SpaceWidgetChoice.decode(null))
     }
 }

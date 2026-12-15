@@ -134,7 +134,7 @@ struct HomeView: View {
         }
         // The Search control in Control Center (an App Intent run in this app).
         .onReceive(NotificationCenter.default.publisher(for: WidgetLinkInbox.arrived)) { _ in
-            if let link = WidgetLinkInbox.take() { model.pendingWidgetLink = link }
+            if let link = WidgetLinkInbox.take() { model.arrived(link) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .zenCompanionSignedOut)) { _ in
             model.signedOut()

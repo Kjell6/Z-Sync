@@ -30,6 +30,8 @@ struct SearchWidgetView: View {
                 SearchPill()
             }
             .padding(12)
+            // Beside the field too.
+            .widgetURL(WidgetLink.search.url)
         } else {
             VStack(spacing: 8) {
                 // Laid out as in the Essentials widget, at most two rows: the

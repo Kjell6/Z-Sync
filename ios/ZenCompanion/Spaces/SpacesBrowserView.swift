@@ -638,11 +638,20 @@ struct SpacesBrowserView: View {
             model.accountChanged(isSignedIn: isSignedIn, isDemo: isDemo)
             openPages.canSave = isSignedIn
         }
+        // Waiting from before this screen was up: a cold start, a new session.
         .task(id: incomingLink) {
-            takeIncomingLink()
+            takeIncomingLink(incomingLink)
         }
         .task(id: incomingWidgetLink) {
-            takeWidgetLink()
+            takeWidgetLink(incomingWidgetLink)
+        }
+        // Arriving while this screen is up, taken on the spot: signed out, the
+        // tasks above started only with the next touch on the tab switcher.
+        .onReceive(LinkArrival.arrived) { arrival in
+            switch arrival {
+            case .page(let url): takeIncomingLink(url)
+            case .widget(let link): takeWidgetLink(link)
+            }
         }
         .onChange(of: model.snapshot.spaces.map(\.id)) { _, ids in
             // A widget asked for a space before the spaces were loaded.
@@ -714,8 +723,8 @@ struct SpacesBrowserView: View {
             // What waited behind the onboarding. A link is the page this
             // launch is for; otherwise the launch opens what was just chosen.
             let hadLink = incomingLink != nil || incomingWidgetLink != nil
-            takeIncomingLink()
-            takeWidgetLink()
+            takeIncomingLink(incomingLink)
+            takeWidgetLink(incomingWidgetLink)
             if takeLaunchAfterOnboarding(), !hadLink, activeSheet == nil {
                 // Saved spaces opened the drawer underneath; with another
                 // choice it must not stay over the open pages.
@@ -894,12 +903,17 @@ struct SpacesBrowserView: View {
 
     /// Acts on a widget's tap, exactly once. Each one lands where the same
     /// action in the app leads.
-    private func takeWidgetLink() {
-        guard !isCovered, let link = incomingWidgetLink else { return }
+    private func takeWidgetLink(_ link: WidgetLink?) {
+        guard !isCovered, let link else { return }
         onConsumeWidgetLink()
         switch link {
         case .search:
-            openNewTab()
+            // A new tab still waiting for its address is that search already.
+            if activeSheet == nil, let page = openPages.active?.model, page.opensWithSearch, !page.isPrivate {
+                drawer.close()
+            } else {
+                openNewTab()
+            }
         case .tabs:
             openPages.endPeek()
             resetPeekChrome()
@@ -938,8 +952,8 @@ struct SpacesBrowserView: View {
     }
 
     /// Opens the link another app handed over, exactly once.
-    private func takeIncomingLink() {
-        guard !isCovered, let url = incomingLink else { return }
+    private func takeIncomingLink(_ url: URL?) {
+        guard !isCovered, let url else { return }
         onConsumeIncomingLink()
         presentBrowser(url: url, title: nil)
     }

@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 /**
  * What the home-screen widgets show, written by the app and read by the
@@ -107,7 +108,7 @@ data class WidgetData(
             target.parentFile?.mkdirs()
             val temp = File(target.parentFile, target.name + ".tmp")
             temp.writeText(data.toJson())
-            temp.renameTo(target)
+            if (!temp.renameTo(target)) throw IOException("Could not replace ${target.name}")
         }
 
         private fun JSONArray?.objects(): List<JSONObject> =

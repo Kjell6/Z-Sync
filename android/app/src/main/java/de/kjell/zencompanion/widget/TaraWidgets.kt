@@ -49,6 +49,7 @@ import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider as GlanceColor
 import de.kjell.zencompanion.R
+import org.json.JSONArray
 
 private val RefreshKey = intPreferencesKey("refresh")
 
@@ -110,7 +111,8 @@ class SearchWidget : TaraWidget() {
     override fun Content(data: WidgetData, extra: String?) {
         val size = LocalSize.current
         if (size.width < WideFrom) {
-            Column(GlanceModifier.fillMaxSize().padding(WidgetInset)) {
+            // Beside the field too.
+            Column(GlanceModifier.fillMaxSize().clickable(open(WidgetLink.Search)).padding(WidgetInset)) {
                 Box(GlanceModifier.padding(start = 4.dp, top = 4.dp)) { TaraMark(26.dp) }
                 Spacer(GlanceModifier.defaultWeight())
                 SearchPill(showsMark = false)
@@ -327,7 +329,7 @@ private fun EssentialsGrid(
 class SpacesWidget : TaraWidget() {
     override suspend fun prepare(context: Context, id: GlanceId, data: WidgetData): String? {
         val widgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
-        return SpaceWidgetChoice.getAll(context, widgetId).joinToString(",")
+        return SpaceWidgetChoice.encode(SpaceWidgetChoice.getAll(context, widgetId))
     }
 
     @Composable
@@ -336,7 +338,7 @@ class SpacesWidget : TaraWidget() {
         val small = size.width < WideFrom
         // The spaces picked for this widget, in the order picked; until then
         // (or when none of them is left) the first ones.
-        val picked = extra.orEmpty().split(',').filter { it.isNotEmpty() }
+        val picked = SpaceWidgetChoice.decode(extra)
             .mapNotNull { id -> data.spaces.firstOrNull { it.id == id } }
         val spaces = picked.ifEmpty { data.spaces }.take(if (small) 4 else 6)
         // As on iOS: four wide make two rows of two, not three and one.
@@ -476,11 +478,18 @@ internal object SpaceWidgetChoice {
 
     /** The spaces a Spaces widget shows, in the order they were picked. */
     fun getAll(context: Context, widgetId: Int): List<String> =
-        prefs(context).getString("spaces_$widgetId", null)?.split(',')?.filter { it.isNotEmpty() }.orEmpty()
+        decode(prefs(context).getString("spaces_$widgetId", null))
 
     fun setAll(context: Context, widgetId: Int, spaceIds: List<String>) {
-        prefs(context).edit().putString("spaces_$widgetId", spaceIds.joinToString(",")).apply()
+        prefs(context).edit().putString("spaces_$widgetId", encode(spaceIds)).apply()
     }
+
+    /** As JSON: a space's id may hold any character, a comma included. */
+    fun encode(spaceIds: List<String>): String = JSONArray(spaceIds).toString()
+
+    fun decode(raw: String?): List<String> = runCatching {
+        JSONArray(raw.orEmpty()).let { ids -> List(ids.length()) { ids.getString(it) } }
+    }.getOrDefault(emptyList())
 
     fun clear(context: Context, widgetId: Int) {
         prefs(context).edit().remove("space_$widgetId").remove("spaces_$widgetId").apply()

@@ -26,6 +26,7 @@ import de.kjell.zencompanion.ui.components.emojiFromDataUrl
 import de.kjell.zencompanion.ui.components.gradientBrushesFor
 import de.kjell.zencompanion.ui.components.zenDotColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -57,19 +58,31 @@ object WidgetPublisher {
         val shownSpaces = if (signedIn) spaces else emptyList()
         val key = key(essentials, signedIn, shownSpaces)
         if (key == lastKey) return@withLock
+        val icons = WidgetData.iconsDirectory(app)
         val data = withContext(Dispatchers.IO) {
-            val icons = WidgetData.iconsDirectory(app).apply { mkdirs() }
+            icons.mkdirs()
             val tiles = essentials.map { essential(app, icons, it) }
             val cards = shownSpaces.map { space(app, icons, it) }
-            WidgetData(tiles, signedIn, cards).also { data ->
-                WidgetData.save(app, data)
-                val keep = (data.essentials.mapNotNull { it.iconFile } +
-                    data.spaces.flatMap { listOfNotNull(it.iconFile, it.backdropFile) }).toSet()
-                icons.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
-            }
+            WidgetData(tiles, signedIn, cards)
         }
-        lastKey = key
-        TaraWidgets.updateAll(app)
+        // Written, noted and redrawn as one: a newer change cancelling this
+        // one halfway would leave `lastKey` describing something else than
+        // the file.
+        withContext(NonCancellable) {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { WidgetData.save(app, data) }.isSuccess.also { saved ->
+                    if (!saved) return@also
+                    val keep = (data.essentials.mapNotNull { it.iconFile } +
+                        data.spaces.flatMap { listOfNotNull(it.iconFile, it.backdropFile) }).toSet()
+                    icons.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
+                }
+            }
+            // Not saved (a full phone): the widgets keep what they show, and
+            // the next change tries again.
+            if (!saved) return@withContext
+            lastKey = key
+            TaraWidgets.updateAll(app)
+        }
     }
 
     private fun key(essentials: List<SearchEssential>, signedIn: Boolean, spaces: List<ZenSpaces.ZenSpace>): String {

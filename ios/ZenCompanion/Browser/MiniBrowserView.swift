@@ -482,10 +482,28 @@ struct MiniBrowserView: View {
         // Here rather than on the body: the body's modifier chain is at the
         // compiler's limit. The backdrop is always on screen.
         .onReceive(NotificationCenter.default.publisher(for: .taraShowTabSwitcher)) { _ in
-            // A widget's Tabs button: the same way in as the dock's.
-            guard !showOverview else { return }
-            openOverview()
+            showOverviewFromWidget()
         }
+    }
+
+    /// A widget's Tabs button: the same way in as the dock's. A search still
+    /// open ends first, which the dock never has to do: its buttons are under
+    /// the keyboard then. A new tab without an address goes, as on cancel.
+    private func showOverviewFromWidget() {
+        guard !showOverview else { return }
+        if addressEditing {
+            addressEnding = .cancelled
+            // No resign by hand: the field would still be told to hold the
+            // focus, and take the keyboard back over the overview.
+            isAddressFocused = false
+            finishAddressEditing()
+            if let page = pages.active, pages.emptyAddressEnding(of: page.id) != nil {
+                fadeOverviewIn()
+                pages.endEmptyAddress(page.id)
+                return
+            }
+        }
+        openOverview()
     }
 
     /// Behind the page's clear web view. A new tab lets the fog below show
@@ -1017,6 +1035,14 @@ struct MiniBrowserView: View {
             }
             .onChange(of: isAddressFocused) { _, focused in
                 if focused {
+                    // A sheet that closes hands the keyboard back to the field
+                    // it took it from, even when that edit has ended and the
+                    // open pages are up. There is nothing to type there.
+                    if showOverview, !editingAddress, !startsInSearch {
+                        addressEnding = .cancelled
+                        isAddressFocused = false
+                        return
+                    }
                     model.collapseMenu()
                 } else {
                     // Resign first. Remove the field and restore the short

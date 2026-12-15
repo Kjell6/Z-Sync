@@ -656,6 +656,22 @@ final class MiniBrowserModelTests: XCTestCase {
         XCTAssertFalse(model.canPrint)
     }
 
+    func testOnlyALoadedNormalPageGoesToTheHomeScreen() {
+        let (model, _) = makeModel(initialURL: nil)
+        XCTAssertFalse(model.canAddToHomeScreen)
+
+        let page = URL(string: "https://example.com/x")!
+        model.currentURL = page
+        XCTAssertTrue(model.canAddToHomeScreen)
+        model.loadDidFail(loadError(NSURLErrorCannotFindHost, failing: page))
+        XCTAssertFalse(model.canAddToHomeScreen)
+
+        let (privateModel, _) = makeModel(initialURL: nil)
+        privateModel.makePrivate(UUID())
+        privateModel.currentURL = page
+        XCTAssertFalse(privateModel.canAddToHomeScreen)
+    }
+
     func testPageHostUsesDisplayText() {
         let (model, _) = makeModel(initialURL: nil)
         XCTAssertEqual(model.pageHost, "")

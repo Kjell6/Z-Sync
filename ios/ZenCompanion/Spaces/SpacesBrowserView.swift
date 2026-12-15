@@ -973,6 +973,8 @@ struct SpacesBrowserView: View {
     private func takeIncomingLink(_ url: URL?) {
         guard !isCovered, let url else { return }
         onConsumeIncomingLink()
+        // A search still waiting for a sheet must not cover this page.
+        searchAfterSheet = false
         presentBrowser(url: url, title: nil)
     }
 

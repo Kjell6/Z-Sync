@@ -8,8 +8,8 @@ extension Notification.Name {
 }
 
 /// Keeps the widgets' data in the app group current: the search essentials
-/// with their icons, the number of open pages and whether an account is
-/// signed in. The widgets read the spaces from the app's own spaces cache.
+/// with their icons and whether an account is signed in. The widgets read the
+/// spaces from the app's own spaces cache.
 ///
 /// Every change goes through `update`, which waits a moment so a burst of
 /// changes writes once, and reloads the widgets only when something they show
@@ -28,8 +28,10 @@ final class WidgetPublisher {
     func update(essentials: [SearchEssential], signedIn: Bool, spacesFetchedAt: Date?) {
         let key = Self.key(essentials: essentials, signedIn: signedIn)
         let spacesChanged = spacesFetchedAt != lastSpacesStamp
-        guard key != lastKey || spacesChanged else { return }
+        // Before the guard: back at what was last written, a change still
+        // waiting must not be written over it.
         pending?.cancel()
+        guard key != lastKey || spacesChanged else { return }
         pending = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled, let self else { return }

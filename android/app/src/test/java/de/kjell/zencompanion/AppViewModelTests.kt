@@ -1170,6 +1170,10 @@ private class FakePreferencesRepository : PreferencesRepository {
         state = state.copy(saveKind = kind)
     }
 
+    override fun setBookmarksZenToolbarOnly(enabled: Boolean) {
+        state = state.copy(bookmarksZenToolbarOnly = enabled)
+    }
+
     override fun setBookmarkSourceEnabled(source: BookmarksSource, enabled: Boolean) {
         state = when (source) {
             BookmarksSource.LOCAL -> state.copy(bookmarksCustomEnabled = enabled)

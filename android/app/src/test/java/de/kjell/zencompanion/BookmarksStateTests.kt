@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import de.kjell.zencompanion.data.AccountStore
+import de.kjell.zencompanion.data.BookmarkDestination
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.LocalBookmarks
 import de.kjell.zencompanion.data.LocalBookmarksFile
@@ -13,6 +14,7 @@ import de.kjell.zencompanion.sync.BookmarkMovePlacement
 import de.kjell.zencompanion.sync.BookmarkWritePlan
 import de.kjell.zencompanion.sync.ZenBookmarksTree
 import de.kjell.zencompanion.sync.ZenBookmarksWriter
+import de.kjell.zencompanion.data.inToolbar
 import de.kjell.zencompanion.data.localBookmarkTree
 import de.kjell.zencompanion.sync.BookmarksSyncService
 import de.kjell.zencompanion.sync.SyncHttpTransport
@@ -22,6 +24,7 @@ import de.kjell.zencompanion.ui.bookmarks.BookmarkGroupEdge
 import de.kjell.zencompanion.ui.bookmarks.BookmarkRowKey
 import de.kjell.zencompanion.ui.bookmarks.BookmarkRowKind
 import de.kjell.zencompanion.ui.bookmarks.BookmarksExpansion
+import de.kjell.zencompanion.ui.bookmarks.BookmarksLayout
 import de.kjell.zencompanion.ui.bookmarks.BookmarksModel
 import de.kjell.zencompanion.ui.bookmarks.BookmarksState
 import java.io.File
@@ -266,21 +269,191 @@ class BookmarksStateTests {
         assertNull(
             BookmarksModel.dropPlacement(rows, tree, BookmarksSource.ZEN, "folder-1", row("bm-1"), BookmarkDropZone.BEFORE),
         )
-        // Zen roots never move, and nothing lands at the Zen top level.
+        // Zen roots never move, and nothing lands between them.
+        val rootTree = tree + root("mobile", link("https://m.example/"))
+        val rootRows = BookmarksModel.rows(rootTree, emptySet())
+        val mobileRow = rootRows.first { it.id == "mobile" }
+        val bookmarkRow = rootRows.first { it.id == "bm-2" }
         assertNull(
-            BookmarksModel.dropPlacement(rows, tree, BookmarksSource.ZEN, "toolbar", row("bm-2"), BookmarkDropZone.BEFORE),
+            BookmarksModel.dropPlacement(
+                rootRows, rootTree, BookmarksSource.ZEN, "mobile", bookmarkRow, BookmarkDropZone.BEFORE,
+            ),
         )
         assertNull(
-            BookmarksModel.dropPlacement(rows, tree, BookmarksSource.ZEN, "bm-2", row("toolbar"), BookmarkDropZone.BEFORE),
+            BookmarksModel.dropPlacement(
+                rootRows, rootTree, BookmarksSource.ZEN, "bm-2", mobileRow, BookmarkDropZone.BEFORE,
+            ),
+        )
+        assertEquals(
+            "mobile",
+            BookmarksModel.dropPlacement(
+                rootRows, rootTree, BookmarksSource.ZEN, "bm-2", mobileRow, BookmarkDropZone.INTO,
+            )?.parentId,
+        )
+    }
+
+    @Test
+    fun toolbarOnlyShowsTheToolbarContentsAtTheTopLevel() {
+        val tree = zenTree() + BookmarkNode(
+            id = "menu",
+            kind = BookmarkNodeKind.FOLDER,
+            title = "Bookmarks Menu",
+            isRoot = true,
+            children = listOf(
+                BookmarkNode(
+                    id = "bm-menu",
+                    kind = BookmarkNodeKind.BOOKMARK,
+                    title = "Help",
+                    url = "https://support.mozilla.org/",
+                ),
+            ),
+        )
+
+        val rows = BookmarksModel.rows(tree, setOf("folder-1"), toolbarOnly = true)
+
+        assertEquals(listOf("folder-1", "bm-1", "bm-2"), rows.map { it.id })
+        assertEquals(listOf("toolbar", "folder-1", "toolbar"), rows.map { it.parentId })
+        assertEquals(listOf(0, 1, 0), rows.map { it.depth })
+        // The tree leaves out an empty toolbar: the page is empty then.
+        assertEquals(
+            emptyList<String>(),
+            BookmarksModel.rows(tree.filterNot { it.id == "toolbar" }, emptySet(), toolbarOnly = true).map { it.id },
+        )
+        assertEquals(listOf("folder-1", "bm-2", "menu"), BookmarksModel.rows(tree, emptySet()).map { it.id })
+    }
+
+    private fun root(id: String, vararg children: BookmarkNode) =
+        BookmarkNode(id = id, kind = BookmarkNodeKind.FOLDER, title = id, isRoot = true, children = children.toList())
+
+    private fun link(url: String) =
+        BookmarkNode(id = url, kind = BookmarkNodeKind.BOOKMARK, title = url, url = url)
+
+    private fun folder(urls: List<String>) =
+        BookmarkNode(id = "f-menu", kind = BookmarkNodeKind.FOLDER, title = "Mozilla Firefox", children = urls.map(::link))
+
+    private val firefoxLinks = listOf(
+        "https://support.mozilla.org/products/firefox",
+        "https://support.mozilla.org/kb/customize-firefox-controls-buttons-and-toolbars?utm_source=firefox-browser",
+        "https://www.mozilla.org/de/contribute/",
+        "https://www.mozilla.org/about/",
+    )
+
+    @Test
+    fun aMenuWithOnlyFirefoxsLinksIsHidden() {
+        val toolbar = root("toolbar", link("https://t.example/"))
+        fun folders(vararg menu: BookmarkNode) =
+            BookmarksLayout.of(listOf(toolbar, root("menu", *menu)), false).folders.map { it.id }
+
+        assertEquals(emptyList<String>(), folders(folder(firefoxLinks)))
+        assertEquals(listOf("menu"), folders(folder(firefoxLinks), link("https://own.example/")))
+        assertEquals(listOf("menu"), folders(folder(firefoxLinks + "https://www.mozilla.org/firefox/")))
+        // An empty folder is the user's own.
+        assertEquals(listOf("menu"), folders(folder(emptyList())))
+        assertEquals(listOf("menu"), folders(link("https://developer.mozilla.org/")))
+        // Firefox puts its links only in the menu.
+        assertEquals(
+            listOf("unfiled"),
+            BookmarksLayout.of(listOf(toolbar, root("unfiled", folder(firefoxLinks))), false).folders.map { it.id },
+        )
+        // A changed folder is the user's own, also with links Firefox knows.
+        assertEquals(listOf("menu"), folders(folder(firefoxLinks + "https://developer.mozilla.org/")))
+        assertEquals(listOf("menu"), folders(folder(firefoxLinks.dropLast(1))))
+        assertTrue(BookmarksModel.rows(listOf(root("menu", folder(firefoxLinks))), emptySet()).isEmpty())
+        val own = BookmarksModel.rows(listOf(root("menu", link("https://own.example/"))), emptySet()).single()
+        assertEquals("https://own.example/" to "menu", own.id to own.parentId)
+    }
+
+    @Test
+    fun aSingleRootWithoutAToolbarShowsItsContents() {
+        val menu = root("menu", folder(firefoxLinks))
+        val mobile = root("mobile", link("https://m.example/"))
+        val single = BookmarksLayout.of(listOf(menu, mobile), false)
+        assertEquals(listOf("https://m.example/"), single.entries.map { it.id })
+        assertEquals("mobile", single.parentId)
+        assertTrue(single.folders.isEmpty())
+
+        val two = BookmarksLayout.of(listOf(mobile, root("unfiled", link("https://o.example/"))), false)
+        assertEquals(listOf("mobile", "unfiled"), two.folders.map { it.id })
+        assertNull(two.parentId)
+    }
+
+    @Test
+    fun toolbarOnlySavesIntoTheToolbarByDefault() {
+        val tree = zenTree() + root("mobile", link("https://m.example/"))
+        fun target(folderId: String?) =
+            inToolbar(BookmarkDestination(BookmarksSource.ZEN, folderId), tree).folderId
+        assertEquals("toolbar", target(null))
+        assertEquals("toolbar", target("mobile"))
+        assertEquals("folder-1", target("folder-1"))
+        // Nothing cached yet, or an empty toolbar the tree leaves out.
+        assertEquals("toolbar", inToolbar(BookmarkDestination(BookmarksSource.ZEN), emptyList()).folderId)
+    }
+
+    @Test
+    fun toolbarOnlyMoveDestinationsOfferOnlyTheToolbarAndItsFolders() {
+        val tree = zenTree() + BookmarkNode(
+            id = "menu",
+            kind = BookmarkNodeKind.FOLDER,
+            title = "Bookmarks Menu",
+            isRoot = true,
+            children = listOf(
+                BookmarkNode(id = "f-menu", kind = BookmarkNodeKind.FOLDER, title = "Menu Folder"),
+            ),
+        )
+
+        val destinations = BookmarksModel.moveDestinations(
+            tree,
+            BookmarksSource.ZEN,
+            movingId = "bm-2",
+            topLevelName = "Bookmarks",
+            folderFallback = "Folder",
+            toolbarOnly = true,
+        )
+        assertEquals(listOf("toolbar", "folder-1"), destinations.map { it.id })
+        assertEquals(listOf(0, 1), destinations.map { it.depth })
+        assertEquals(listOf("Bookmarks Toolbar", "Reading"), destinations.map { it.name })
+
+        // Moving a folder leaves it and everything below it out: only the toolbar remains.
+        val movingFolder = BookmarksModel.moveDestinations(
+            tree,
+            BookmarksSource.ZEN,
+            movingId = "folder-1",
+            topLevelName = "Bookmarks",
+            folderFallback = "Folder",
+            toolbarOnly = true,
+        )
+        assertEquals(listOf("toolbar"), movingFolder.map { it.id })
+
+        // Off keeps every root on offer.
+        assertEquals(
+            listOf("toolbar", "folder-1", "menu", "f-menu"),
+            BookmarksModel.moveDestinations(
+                tree,
+                BookmarksSource.ZEN,
+                movingId = "bm-2",
+                topLevelName = "Bookmarks",
+                folderFallback = "Folder",
+            ).map { it.id },
+        )
+        assertEquals(
+            emptyList<String>(),
+            BookmarksModel.moveDestinations(
+                tree.filterNot { it.id == "toolbar" },
+                BookmarksSource.ZEN,
+                movingId = "bm-2",
+                topLevelName = "Bookmarks",
+                folderFallback = "Folder",
+                toolbarOnly = true,
+            ).map { it.id },
         )
     }
 
     @Test
     fun zenEditRules() {
-        val rows = BookmarksModel.rows(zenTree(), setOf("toolbar"))
+        val rows = BookmarksModel.rows(zenTree() + root("mobile", link("https://m.example/")), emptySet())
         fun row(id: String) = rows.first { it.id == id }
 
-        assertFalse(BookmarksModel.canMove(BookmarksSource.ZEN, row("toolbar")))
+        assertFalse(BookmarksModel.canMove(BookmarksSource.ZEN, row("mobile")))
         assertTrue(BookmarksModel.canMove(BookmarksSource.ZEN, row("folder-1")))
         assertTrue(BookmarksModel.canMove(BookmarksSource.ZEN, row("bm-2")))
         assertTrue(BookmarksModel.canRename(BookmarksSource.ZEN, row("bm-2")))
@@ -376,7 +549,6 @@ class BookmarksStateTests {
                 if (released.compareAndSet(true, false)) completed.countDown()
             }
 
-            state.toggleExpanded("toolbar")
             state.toggleExpanded("folder-a")
             val row = state.state.value.rows.first { it.id == "b-1" }
 
@@ -583,7 +755,6 @@ class BookmarksStateTests {
             state.start()
             state.refresh()
             awaitUntil("the tree") { state.state.value.tree.isNotEmpty() }
-            state.toggleExpanded("toolbar")
             state.toggleExpanded("folder-a")
             val first = state.state.value.rows.first { it.id == "b-1" }
             val second = state.state.value.rows.first { it.id == "b-2" }
@@ -640,7 +811,6 @@ class BookmarksStateTests {
             state.start()
             state.refresh()
             awaitUntil("the tree") { state.state.value.tree.isNotEmpty() }
-            state.toggleExpanded("toolbar")
             state.toggleExpanded("folder-a")
             val confirmed = state.state.value.rows.first { it.id == "b-1" }
             val failed = state.state.value.rows.first { it.id == "b-2" }
@@ -696,7 +866,6 @@ class BookmarksStateTests {
             state.start()
             state.refresh()
             awaitUntil("the tree") { state.state.value.tree.isNotEmpty() }
-            state.toggleExpanded("toolbar")
             state.toggleExpanded("folder-a")
 
             // A confirmed move first: the page is not active, so the cache stays
@@ -786,7 +955,6 @@ class BookmarksStateTests {
             state.start()
             state.refresh()
             awaitUntil("the tree") { state.state.value.tree.isNotEmpty() }
-            state.toggleExpanded("toolbar")
             state.toggleExpanded("folder-a")
 
             // A confirmed move first, so the cache stays behind and only the
@@ -873,7 +1041,6 @@ class BookmarksStateTests {
             state.start()
             state.refresh()
             awaitUntil("the tree") { state.state.value.tree.isNotEmpty() }
-            state.toggleExpanded("toolbar")
             state.toggleExpanded("folder-a")
 
             // The failed write's reread parks after it has read the collection,

@@ -138,6 +138,7 @@ fun SettingsSheet(
     onSetEssentialsColumns: (EssentialsColumns) -> Unit,
     onSetSaveKind: (SaveKind) -> Unit,
     onSetBookmarkSourceEnabled: (BookmarksSource, Boolean) -> Unit,
+    onSetBookmarksZenToolbarOnly: (Boolean) -> Unit,
     onSetLaunchDestination: (LaunchDestination) -> Unit,
     onSetSpacesFullScreen: (Boolean) -> Unit,
     onSetPeekSpaceTabs: (Boolean) -> Unit,
@@ -263,6 +264,7 @@ fun SettingsSheet(
                         preferences = preferences,
                         signedIn = signedIn || isDemo,
                         onSetEnabled = onSetBookmarkSourceEnabled,
+                        onSetZenToolbarOnly = onSetBookmarksZenToolbarOnly,
                     )
                 }
                 return@ZenSheet

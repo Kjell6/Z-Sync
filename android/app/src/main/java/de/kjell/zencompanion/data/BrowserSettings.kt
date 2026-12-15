@@ -140,6 +140,7 @@ object BrowserSettings {
     const val KEY_BOOKMARKS_SOURCE = "bookmarks_source"
     const val KEY_BOOKMARKS_CUSTOM_ENABLED = "bookmarksCustomEnabled"
     const val KEY_BOOKMARKS_ZEN_ENABLED = "bookmarksZenEnabled"
+    const val KEY_BOOKMARKS_ZEN_TOOLBAR_ONLY = "bookmarksZenToolbarOnly"
     const val KEY_BOOKMARKS_LAST_DESTINATION = "bookmarksLastDestination"
     /** The share sheet's last save: a bookmark opened the next share there. */
     const val KEY_SHARE_LAST_WAS_BOOKMARK = "share_last_was_bookmark"
@@ -379,6 +380,18 @@ object BrowserSettings {
             .edit()
             .putBoolean(KEY_BOOKMARKS_CUSTOM_ENABLED, next.customEnabled)
             .putBoolean(KEY_BOOKMARKS_ZEN_ENABLED, next.zenEnabled)
+            .apply()
+    }
+
+    /** The Zen page shows only the Bookmarks Toolbar's contents. Off by default. */
+    fun getBookmarksZenToolbarOnly(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BOOKMARKS_ZEN_TOOLBAR_ONLY, false)
+
+    fun setBookmarksZenToolbarOnly(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BOOKMARKS_ZEN_TOOLBAR_ONLY, enabled)
             .apply()
     }
 

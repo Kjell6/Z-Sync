@@ -131,6 +131,8 @@ targets:
         MARKETING_VERSION: "2.0"
         CURRENT_PROJECT_VERSION: "4"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The supporter app icons, in the order of AppIconChoice.extras.
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconHalftone AppIconClay AppIconASCII AppIconEmbossed AppIconSpray AppIconFluted AppIconGlow AppIconPixel AppIconPlain
         # On-device page translation is iOS 18; the app still runs on 17, so
         # both the framework and its SwiftUI overlay are linked weakly.
         OTHER_LDFLAGS:
@@ -139,15 +141,6 @@ targets:
           - "Translation"
           - "-weak_framework"
           - "_Translation_SwiftUI"
-      configs:
-        # The supporter app icons (AppIconChoice.all). Debug also carries the
-        # placeholder designs; Release ships only the final ones.
-        Debug:
-          ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconMidnight AppIconPaper AppIconClay AppIconOcean AppIconPlum AppIconAurora AppIconEmber AppIconDusk
-        Release:
-          ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconMidnight AppIconPaper AppIconClay AppIconOcean
-          # Keep the placeholder artwork out of the shipped app.
-          EXCLUDED_SOURCE_FILE_NAMES: AppIconPlum.icon AppIconAurora.icon AppIconEmber.icon AppIconDusk.icon PlaceholderIconPreviews.xcassets
     dependencies:
       - target: ShareExtension
         embed: true

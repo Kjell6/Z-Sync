@@ -8,49 +8,48 @@ The extra app icons on the Support page (Settings → Support Tara Browser, iOS
 | What | Where |
 |---|---|
 | Icon artwork, one Icon Composer bundle each | `ios/AppIcons/<Name>.icon` |
-| Picture shown in the carousel (generated) | `ios/ZenCompanion/Supporter/IconPreviews.xcassets/<Name>.imageset`; placeholders in `PlaceholderIconPreviews.xcassets` |
-| List, order and titles | `AppIconChoice.all` in `ios/ZenCompanion/Supporter/AppIconChoice.swift` |
-| Which icons a build carries | `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` in `ios/project.yml` (Debug and Release) |
+| Picture shown in the carousel (generated) | `ios/ZenCompanion/Supporter/IconPreviews.xcassets/<Name>.imageset` |
+| List, order and titles | `AppIconChoice.extras` in `ios/ZenCompanion/Supporter/AppIconChoice.swift` |
+| Which icons a build carries | `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` in `ios/project.yml` |
 
-Every name starts with `AppIcon`, for example `AppIconMidnight`. The primary
-icon is `ios/AppIcon.icon`; its carousel picture is `AppIconDefault`.
+Every name starts with `AppIcon`, for example `AppIconClay`. The primary icon
+is `ios/AppIcon.icon`; its carousel picture is `AppIconDefault`.
 
-Final icons (`AppIconChoice.final`): Midnight, Paper, Clay, Ocean.
-Placeholders (`AppIconChoice.placeholders`): Plum, Aurora, Ember, Dusk. They
-show in Debug builds only; Release leaves them out of the alternate icon list
-and excludes their bundles and pictures (`EXCLUDED_SOURCE_FILE_NAMES` in
-`project.yml`). The script knows them as `placeholderNames`.
+Each bundle holds one finished, fully opaque 1024 × 1024 picture,
+`Assets/Art.png`, with no glass effects of its own. iOS rounds the corners
+itself, so the picture must fill the whole square: pictures exported with
+their own rounded, transparent corners leave a light rim on the Home Screen.
+For those, the corners and the outer 10 px were filled with the picture's own
+edge colours.
+
+Icons with a light background also have a Dark Mode picture,
+`Assets/Art-dark.png`, with its own dark fill. In `icon.json` the layer then
+lists both pictures under `image-name-specializations` (the plain one with no
+`appearance`, the dark one with `"appearance": "dark"`) and has no
+`image-name`: with `image-name` set, Icon Composer ignores the dark one. Plain
+is only the primary icon's green, as a picture of its own: iOS darkens an
+icon's background fill in Dark Mode, but not an opaque picture. The preview
+script exports a light and a dark carousel picture for every icon.
 
 ## Swap an icon's artwork
 
-1. Open `ios/AppIcons/<Name>.icon` in Icon Composer and change it, or replace
-   the bundle with a new one of the same name.
-2. Remove that name from `icons` in `ios/scripts/make-icon-art.swift`, so the
-   script no longer generates it and cannot overwrite your version.
-3. `cd ios && swift scripts/make-icon-art.swift --previews`
-
-`--previews` only exports the carousel pictures. Without it the script also
-rebuilds every icon still listed in `icons` from the primary icon's art and
-overwrites those bundles. It reads that art from the layer file named in
-`sourceSVG`; if `AppIcon.icon` is re-saved under another layer name, update
-that line.
+1. Save the new square 1024 × 1024 PNG over
+   `ios/AppIcons/<Name>.icon/Assets/Art.png` (or change the bundle in Icon
+   Composer). It must have no transparent corners; extend the background
+   into them first.
+2. `cd ios && swift scripts/make-icon-previews.swift`
 
 ## Add an icon
 
-1. Save it from Icon Composer as `ios/AppIcons/AppIcon<Name>.icon`.
-2. `cd ios && swift scripts/make-icon-art.swift --previews`
-3. Add `extra("AppIcon<Name>", "<Title>")` to `AppIconChoice.final`.
-4. Add `AppIcon<Name>` to `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` in
-   `ios/project.yml`, under Debug and Release.
-5. `cd ios && xcodegen` (a new file), then run `SupporterStoreTests`: they fail
+1. Copy an existing bundle to `ios/AppIcons/AppIcon<Name>.icon` and swap its
+   artwork as above.
+2. Add `extra("AppIcon<Name>", "<Title>")` to `AppIconChoice.extras`.
+3. Add `AppIcon<Name>` to `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` in
+   `ios/project.yml`.
+4. `cd ios && xcodegen` (a new file), then run `SupporterStoreTests`: they fail
    when the list, `project.yml` and the pictures disagree.
 
-## Remove a placeholder
-
-Delete its `.icon` bundle, its line in `AppIconChoice.placeholders`, its
-name in `project.yml` (Debug list and `EXCLUDED_SOURCE_FILE_NAMES`) and in
-`icons` and `placeholderNames` in `scripts/make-icon-art.swift`, then run the script with
-`--previews` and `xcodegen`.
+To remove one, undo those steps and run the preview script again.
 
 ## Behaviour worth knowing
 
@@ -68,5 +67,5 @@ name in `project.yml` (Debug list and `EXCLUDED_SOURCE_FILE_NAMES`) and in
   `de.kjell.zencompanion.tip.1` … `.tip.6` (Small, Nice, Kind, Big, Generous,
   Huge Tip). Their names and prices come from App Store Connect;
   `ios/Config/Tips.storekit` mirrors them for local testing only.
-- Debug-only extras never ship: the placeholder icons, the price preview
-  shown when the products cannot load, and the "Reset (debug)" link.
+- Debug-only extras never ship: the price preview shown when the products
+  cannot load, and the "Reset (debug)" link.

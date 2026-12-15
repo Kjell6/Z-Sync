@@ -11,7 +11,16 @@ struct SupporterPage: View {
     @State private var store = SupporterStore.shared
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The icon in the middle of the carousel; the button at the bottom acts on it.
+    /// Set before the first frame: the carousel stacks its icons around this
+    /// one, and a later change would leave them drawn in the wrong order
+    /// until the first scroll.
     @State private var selectedIconID: String?
+
+    init(scheme: ColorScheme) {
+        self.scheme = scheme
+        let store = SupporterStore.shared
+        _selectedIconID = State(initialValue: (AppIconChoice.all.first { store.isCurrent($0) } ?? AppIconChoice.standard).id)
+    }
 
     private var selectedIcon: AppIconChoice {
         AppIconChoice.all.first { $0.id == selectedIconID } ?? AppIconChoice.standard
@@ -50,11 +59,6 @@ struct SupporterPage: View {
         .navigationTitle(Text(""))
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.loadProducts() }
-        .onAppear {
-            if selectedIconID == nil {
-                selectedIconID = (AppIconChoice.all.first { store.isCurrent($0) } ?? AppIconChoice.standard).id
-            }
-        }
     }
 
     // MARK: Use icon
@@ -305,26 +309,38 @@ private struct IconCarousel: View {
     private var carousel: some View {
         GeometryReader { geometry in
             let inset = max((geometry.size.width - itemSize) / 2, 0)
-            ScrollView(.horizontal) {
-                // Laid out a full icon apart, so a swipe moves one icon; the
-                // fan is drawn on top of that in `fanned`. Not lazy: icons
-                // laid out off screen are still drawn inside the fan.
-                HStack(spacing: 0) {
-                    ForEach(Array(AppIconChoice.all.enumerated()), id: \.element.id) { index, choice in
-                        iconImage(choice)
-                            .zIndex(-Double(abs(index - selectedIndex)))
-                            .onTapGesture {
-                                withAnimation(.snappy) { selectedID = choice.id }
-                            }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    // Laid out a full icon apart, so a swipe moves one icon; the
+                    // fan is drawn on top of that in `fanned`. Not lazy: icons
+                    // laid out off screen are still drawn inside the fan.
+                    HStack(spacing: 0) {
+                        ForEach(Array(AppIconChoice.all.enumerated()), id: \.element.id) { index, choice in
+                            iconImage(choice)
+                                .zIndex(-Double(abs(index - selectedIndex)))
+                                .onTapGesture {
+                                    withAnimation(.snappy) { selectedID = choice.id }
+                                }
+                        }
                     }
+                    .scrollTargetLayout()
                 }
-                .scrollTargetLayout()
+                .scrollIndicators(.hidden)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: $selectedID, anchor: .center)
+                .contentMargins(.horizontal, inset, for: .scrollContent)
+                .scrollClipDisabled()
+                // On its first layout the scroll view snaps to the first icon
+                // and writes that back, without redrawing the stacking. So
+                // the current icon is picked again once that layout is done,
+                // still hidden behind the push animation.
+                .task {
+                    try? await Task.sleep(for: .milliseconds(80))
+                    let current = (AppIconChoice.all.first { store.isCurrent($0) } ?? .standard).id
+                    selectedID = current
+                    proxy.scrollTo(current, anchor: .center)
+                }
             }
-            .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $selectedID, anchor: .center)
-            .contentMargins(.horizontal, inset, for: .scrollContent)
-            .scrollClipDisabled()
         }
         .frame(height: itemSize + 40)
         // The fan fades out toward both edges of the screen. The mask

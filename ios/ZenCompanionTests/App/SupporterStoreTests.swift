@@ -17,9 +17,8 @@ private final class FakeIconSwitcher: AppIconSwitching {
 
 @MainActor
 final class SupporterStoreTests: XCTestCase {
-    private var midnight: AppIconChoice {
-        AppIconChoice.all.first { $0.alternateName == "AppIconMidnight" }!
-    }
+    /// Any locked icon will do.
+    private var extraIcon: AppIconChoice { AppIconChoice.extras[0] }
 
     private func makeSession() throws -> SKTestSession {
         let session = try SKTestSession(configurationFileNamed: "Tips")
@@ -43,25 +42,6 @@ final class SupporterStoreTests: XCTestCase {
         XCTAssertEqual(Set(alternates.keys), Set(extras))
     }
 
-    /// The test run is Debug, so the Release list is read from project.yml.
-    func testReleaseShipsExactlyTheFinalIcons() throws {
-        let projectFile = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("project.yml")
-        let yml = try String(contentsOf: projectFile, encoding: .utf8)
-        func names(in config: String) throws -> Set<String> {
-            let block = try XCTUnwrap(yml.components(separatedBy: "        \(config):\n").dropFirst().first)
-            let line = try XCTUnwrap(block.split(separator: "\n").first { $0.contains("ALTERNATE_APPICON_NAMES") })
-            return Set(line.split(separator: ":")[1].split(separator: " ").map(String.init))
-        }
-
-        XCTAssertEqual(try names(in: "Release"), Set(AppIconChoice.final.compactMap(\.alternateName)))
-        XCTAssertEqual(
-            try names(in: "Debug"),
-            Set((AppIconChoice.final + AppIconChoice.placeholders).compactMap(\.alternateName))
-        )
-    }
-
     func testEveryIconHasAPreview() {
         for choice in AppIconChoice.all {
             XCTAssertNotNil(UIImage(named: choice.id), choice.id)
@@ -74,7 +54,7 @@ final class SupporterStoreTests: XCTestCase {
         let switcher = FakeIconSwitcher()
         let store = SupporterStore(iconSwitcher: switcher, preferences: FakePreferences())
 
-        let applied = await store.choose(midnight)
+        let applied = await store.choose(extraIcon)
 
         XCTAssertFalse(applied)
         XCTAssertTrue(switcher.requested.isEmpty)
@@ -82,7 +62,7 @@ final class SupporterStoreTests: XCTestCase {
 
     func testPrimaryIconCanAlwaysBeChosenBack() async {
         let switcher = FakeIconSwitcher()
-        switcher.currentName = "AppIconMidnight"
+        switcher.currentName = extraIcon.alternateName
         let store = SupporterStore(iconSwitcher: switcher, preferences: FakePreferences())
 
         let applied = await store.choose(.standard)
@@ -98,7 +78,7 @@ final class SupporterStoreTests: XCTestCase {
 
         let store = SupporterStore(iconSwitcher: FakeIconSwitcher(), preferences: preferences)
 
-        XCTAssertFalse(store.isLocked(midnight))
+        XCTAssertFalse(store.isLocked(extraIcon))
     }
 
     // MARK: - Purchases
@@ -121,7 +101,7 @@ final class SupporterStoreTests: XCTestCase {
         let store = SupporterStore(iconSwitcher: switcher, preferences: preferences)
         await store.loadProducts()
         let smallest = try XCTUnwrap(store.tips.first)
-        XCTAssertTrue(store.isLocked(midnight))
+        XCTAssertTrue(store.isLocked(extraIcon))
 
         await store.purchase(smallest)
         await store.purchase(smallest)
@@ -131,8 +111,8 @@ final class SupporterStoreTests: XCTestCase {
         XCTAssertTrue(preferences.bool(PreferenceKeys.supporterUnlocked, scope: .standard))
         XCTAssertEqual(session.allTransactions().filter { $0.productIdentifier == smallest.id }.count, 2)
 
-        let applied = await store.choose(midnight)
+        let applied = await store.choose(extraIcon)
         XCTAssertTrue(applied)
-        XCTAssertEqual(switcher.requested, ["AppIconMidnight"])
+        XCTAssertEqual(switcher.requested, [extraIcon.alternateName])
     }
 }

@@ -17,31 +17,23 @@ struct AppIconChoice: Identifiable, Hashable {
 
     static let standard = AppIconChoice(id: "AppIconDefault", alternateName: nil, title: "Classic")
 
-    /// The icons that ship, in carousel order. Must match the Release
+    /// The extra icons, in carousel order. Must match
     /// ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES in project.yml;
     /// `SupporterStoreTests` checks it.
-    static let final: [AppIconChoice] = [
-        extra("AppIconMidnight", "Midnight"),
-        extra("AppIconPaper", "Paper"),
+    static let extras: [AppIconChoice] = [
+        extra("AppIconHalftone", "Halftone"),
         extra("AppIconClay", "Clay"),
-        extra("AppIconOcean", "Ocean"),
-    ]
-
-    /// Stand-ins until the final designs exist. Shown in Debug builds only;
-    /// project.yml leaves them out of Release entirely.
-    static let placeholders: [AppIconChoice] = [
-        extra("AppIconPlum", "Plum"),
-        extra("AppIconAurora", "Aurora"),
-        extra("AppIconEmber", "Ember"),
-        extra("AppIconDusk", "Dusk"),
+        extra("AppIconASCII", "ASCII"),
+        extra("AppIconEmbossed", "Embossed"),
+        extra("AppIconSpray", "Spray"),
+        extra("AppIconFluted", "Fluted Glass"),
+        extra("AppIconGlow", "Glow"),
+        extra("AppIconPixel", "Pixel"),
+        extra("AppIconPlain", "Plain"),
     ]
 
     /// What the carousel shows, in order.
-    #if DEBUG
-    static let all: [AppIconChoice] = [standard] + final + placeholders
-    #else
-    static let all: [AppIconChoice] = [standard] + final
-    #endif
+    static let all: [AppIconChoice] = [standard] + extras
 }
 
 /// The system call behind the picker. iOS shows its own "icon changed" alert

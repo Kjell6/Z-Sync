@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Before Android 12 launchers draw no widget corner of their own. -->
+    <dimen name="widget_radius">22dp</dimen>
+    <dimen name="widget_tile_radius">12dp</dimen>
+</resources>

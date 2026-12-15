@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Two overlapping squares, as iOS's "square.on.square". -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M8,3.5 H17.5 A3,3 0 0 1 20.5,6.5 V16"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M6.5,7.5 H14.5 A3,3 0 0 1 17.5,10.5 V18.5 A3,3 0 0 1 14.5,21.5 H6.5 A3,3 0 0 1 3.5,18.5 V10.5 A3,3 0 0 1 6.5,7.5 Z"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.8" />
+</vector>

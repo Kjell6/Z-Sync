@@ -333,10 +333,19 @@ struct MiniBrowserView: View {
     /// while a new tab has nothing in it yet.
     @ViewBuilder
     private var baseBackdrop: some View {
-        if showsEmptyPage {
-            NebelwaldBackground()
-        } else {
-            sheetBackground
+        Group {
+            if showsEmptyPage {
+                NebelwaldBackground()
+            } else {
+                sheetBackground
+            }
+        }
+        // Here rather than on the body: the body's modifier chain is at the
+        // compiler's limit. The backdrop is always on screen.
+        .onReceive(NotificationCenter.default.publisher(for: .taraShowTabSwitcher)) { _ in
+            // A widget's Tabs button: the same way in as the dock's.
+            guard !showOverview else { return }
+            openOverview()
         }
     }
 

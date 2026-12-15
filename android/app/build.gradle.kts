@@ -141,6 +141,8 @@ dependencies {
     implementation("androidx.webkit:webkit:1.18.0")
     // The page's pull-to-refresh indicator.
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    // The home-screen widgets.
+    implementation("androidx.glance:glance-appwidget:1.2.0")
     // On-device page translation: page text never leaves the phone, no key.
     implementation("com.google.mlkit:translate:17.0.3")
     // The page's language id; unbundled, so the model is not in the APK.

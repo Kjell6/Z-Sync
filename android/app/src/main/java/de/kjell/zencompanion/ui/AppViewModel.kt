@@ -43,6 +43,7 @@ import de.kjell.zencompanion.ui.screens.sameTabUrl
 import de.kjell.zencompanion.ui.sendtab.ReceivedTabs
 import de.kjell.zencompanion.ui.sendtab.SendTabReceiver
 import de.kjell.zencompanion.util.FriendlyError
+import de.kjell.zencompanion.widget.WidgetLink
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -435,6 +436,11 @@ class AppViewModel(
     // soon as it is up — signed in or not. Never kept for a later sign-in.
     private val _incomingLink = MutableStateFlow<String?>(null)
     val incomingLink: StateFlow<String?> = _incomingLink
+
+    // Where a tap on a home-screen widget asked to go; the spaces screen takes
+    // it once it is up, like a link from another app.
+    private val _widgetLink = MutableStateFlow<WidgetLink?>(null)
+    val widgetLink: StateFlow<WidgetLink?> = _widgetLink
 
     private var reloadJob: Job? = null
     /** A reload asked for while one was running; it runs right after. */
@@ -1141,6 +1147,16 @@ class AppViewModel(
     /** The spaces screen took the link: it opens exactly once. */
     fun consumeIncomingLink() {
         _incomingLink.value = null
+    }
+
+    /** A widget was tapped. A page it names opens like a link from another app. */
+    fun openWidgetLink(link: WidgetLink) {
+        if (link is WidgetLink.Open) openLinkFromAnotherApp(link.url) else _widgetLink.value = link
+    }
+
+    /** The spaces screen acted on the widget's tap: exactly once. */
+    fun consumeWidgetLink() {
+        _widgetLink.value = null
     }
 
     /** Loads (or retries) the synced browsing history into [activity]. */

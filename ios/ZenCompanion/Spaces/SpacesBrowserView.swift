@@ -17,6 +17,9 @@ struct SpacesBrowserView: View {
     var incomingLink: URL? = nil
     /// The link was taken: it opens once, like a tab tapped here.
     var onConsumeIncomingLink: () -> Void = {}
+    /// What a widget was tapped for. Acted on once, like `incomingLink`.
+    var incomingWidgetLink: WidgetLink? = nil
+    var onConsumeWidgetLink: () -> Void = {}
     /// Starts the existing Mozilla sign-in flow from the signed-out card.
     var onPresentSignIn: () -> Void = {}
     /// The sign-in help sheet under the card.
@@ -75,6 +78,8 @@ struct SpacesBrowserView: View {
     /// The spaces behind the browser. With no page open the app starts on
     /// them; otherwise on the open pages' overview.
     @State private var drawer: SpacesDrawer
+    /// A widget's space that was not loaded yet when the tap arrived.
+    @State private var pendingWidgetSpaceID: String?
     /// "Show spaces full screen": the spaces take the whole width, without a
     /// strip of the browser left at the leading edge. Live: toggling it in
     /// Settings applies to the next layout.
@@ -116,6 +121,8 @@ struct SpacesBrowserView: View {
         sessionNotice: String? = nil,
         incomingLink: URL? = nil,
         onConsumeIncomingLink: @escaping () -> Void = {},
+        incomingWidgetLink: WidgetLink? = nil,
+        onConsumeWidgetLink: @escaping () -> Void = {},
         onPresentSignIn: @escaping () -> Void = {},
         onPresentSignInHelp: @escaping () -> Void = {},
         onDemoTap: @escaping () -> Void = {},
@@ -127,6 +134,8 @@ struct SpacesBrowserView: View {
         self.sessionNotice = sessionNotice
         self.incomingLink = incomingLink
         self.onConsumeIncomingLink = onConsumeIncomingLink
+        self.incomingWidgetLink = incomingWidgetLink
+        self.onConsumeWidgetLink = onConsumeWidgetLink
         self.onPresentSignIn = onPresentSignIn
         self.onPresentSignInHelp = onPresentSignInHelp
         self.onDemoTap = onDemoTap
@@ -647,6 +656,22 @@ struct SpacesBrowserView: View {
         .task(id: incomingLink) {
             takeIncomingLink()
         }
+        .task(id: incomingWidgetLink) {
+            takeWidgetLink()
+        }
+        .onChange(of: model.snapshot.spaces.map(\.id)) { _, ids in
+            // A widget asked for a space before the spaces were loaded.
+            guard let id = pendingWidgetSpaceID, let index = ids.firstIndex(of: id) else { return }
+            pendingWidgetSpaceID = nil
+            model.pagerMoved(to: index)
+        }
+        .task(id: widgetDataKey) {
+            WidgetPublisher.shared.update(
+                essentials: widgetEssentials,
+                signedIn: isSignedIn,
+                spacesFetchedAt: model.snapshot.spaces.isEmpty ? nil : model.snapshot.fetchedAt
+            )
+        }
         // A source switched on or off, or the account changed: the pager's
         // bookmarks pages follow.
         .onReceive(NotificationCenter.default.publisher(for: .bookmarksDidChange)) { _ in
@@ -694,7 +719,7 @@ struct SpacesBrowserView: View {
             guard let pending, !isCovered else { return }
             // Leave an open browser or settings sheet where the user left it.
             // A link from another app is the page this launch is for.
-            if activeSheet == nil, incomingLink == nil {
+            if activeSheet == nil, incomingLink == nil, incomingWidgetLink == nil {
                 applyLaunchDestination(pending)
             }
             model.consumeLaunchDestination()
@@ -703,8 +728,9 @@ struct SpacesBrowserView: View {
             guard !covered else { return }
             // What waited behind the onboarding. A link is the page this
             // launch is for; otherwise the launch opens what was just chosen.
-            let hadLink = incomingLink != nil
+            let hadLink = incomingLink != nil || incomingWidgetLink != nil
             takeIncomingLink()
+            takeWidgetLink()
             if takeLaunchAfterOnboarding(), !hadLink, activeSheet == nil {
                 // Saved spaces opened the drawer underneath; with another
                 // choice it must not stay over the open pages.
@@ -842,6 +868,63 @@ struct SpacesBrowserView: View {
             drawer.open()
         case .tabs:
             break
+        }
+    }
+
+    /// The search essentials as the search shows them: what the widgets show.
+    private var widgetEssentials: [SearchEssential] {
+        SearchEssentialsStore.shared.tiles(snapshot: model.snapshot, signedIn: isSignedIn)
+    }
+
+    /// Changes whenever something a widget shows may have changed.
+    private var widgetDataKey: String {
+        let tiles = widgetEssentials.map { "\($0.id)|\($0.url)|\($0.title)" }.joined(separator: ",")
+        let stamp = model.snapshot.fetchedAt.timeIntervalSince1970
+        return "\(tiles)#\(isSignedIn)#\(model.snapshot.spaces.count)#\(stamp)"
+    }
+
+    /// Acts on a widget's tap, exactly once. Each one lands where the same
+    /// action in the app leads.
+    private func takeWidgetLink() {
+        guard !isCovered, let link = incomingWidgetLink else { return }
+        onConsumeWidgetLink()
+        switch link {
+        case .search:
+            openNewTab()
+        case .tabs:
+            openPages.endPeek()
+            resetPeekChrome()
+            activeSheet = nil
+            drawer.close()
+            NotificationCenter.default.post(name: .taraShowTabSwitcher, object: nil)
+        case .spaces:
+            activeSheet = nil
+            // The space last looked at, never the bookmarks page: the pager
+            // keeps that space's index while the bookmarks show.
+            if model.isShowingBookmarks {
+                model.pagerMoved(to: model.selectedIndex)
+            }
+            drawer.open()
+        case .bookmarks:
+            if !isSignedIn || model.snapshot.spaces.isEmpty {
+                activeSheet = .bookmarks
+            } else {
+                activeSheet = nil
+                model.showBookmarks()
+                drawer.open()
+            }
+        case .essentials:
+            activeSheet = .account
+        case .space(let id):
+            activeSheet = nil
+            if let index = model.snapshot.spaces.firstIndex(where: { $0.id == id }) {
+                model.pagerMoved(to: index)
+            } else {
+                pendingWidgetSpaceID = id
+            }
+            drawer.open()
+        case .open(let url):
+            presentBrowser(url: url, title: nil)
         }
     }
 

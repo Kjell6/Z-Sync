@@ -16,6 +16,9 @@ final class SessionModel {
     /// signed in or out, so the link opens even without an account. If that
     /// never happens in this launch, the app being left ends it with the model.
     var pendingOpenURL: URL?
+    /// What a widget was tapped for (search, tab switcher, a space, ...).
+    /// Taken once by the home screen, like `pendingOpenURL`.
+    var pendingWidgetLink: WidgetLink?
 
     private var demoTapCount = 0
     private var lastDemoTap = Date.distantPast
@@ -104,6 +107,14 @@ final class SessionModel {
     /// (`zsync://` too). Nothing else about the
     /// event is read.
     func openLinkFromAnotherApp(_ url: URL) {
+        if let link = WidgetLink(url: url) {
+            if case .open(let address) = link {
+                pendingOpenURL = address
+            } else {
+                pendingWidgetLink = link
+            }
+            return
+        }
         guard let address = BrowserInput.incomingWebAddress(url) else { return }
         // iOS hands back what this app just sent out once Tara Browser holds the
         // browser role. Consuming the record here keeps that arrival from
@@ -116,6 +127,11 @@ final class SessionModel {
     /// The spaces screen opened the pending link: it happens exactly once.
     func consumePendingOpenURL() {
         pendingOpenURL = nil
+    }
+
+    /// The home screen acted on the widget's tap: it happens exactly once.
+    func consumePendingWidgetLink() {
+        pendingWidgetLink = nil
     }
 
     func presentSignIn() {

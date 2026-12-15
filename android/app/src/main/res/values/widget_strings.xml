@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home-screen widgets: names and descriptions as on iOS. -->
+    <string name="widget_search_name">Search</string>
+    <string name="widget_search_description">Search or open an essential.</string>
+    <string name="widget_actions_name">Actions</string>
+    <string name="widget_actions_description">Search, your tabs, spaces and bookmarks.</string>
+    <string name="widget_essentials_name">Essentials</string>
+    <string name="widget_essentials_description">Your essentials, one tap away.</string>
+    <string name="widget_space_name">Space</string>
+    <string name="widget_space_description">Open one of your Zen spaces.</string>
+    <string name="widget_spaces_name">Spaces</string>
+    <string name="widget_spaces_description">Jump straight into a space.</string>
+
+    <string name="widget_search">Search</string>
+    <string name="widget_tabs">Tabs</string>
+    <string name="widget_spaces">Spaces</string>
+    <string name="widget_bookmarks">Bookmarks</string>
+    <string name="widget_add_essentials">Add essentials</string>
+    <string name="widget_no_spaces">No spaces yet</string>
+    <string name="widget_spaces_from_zen">Spaces come from Zen</string>
+    <string name="widget_pick_space">Choose a space</string>
+    <string name="widget_pick_space_empty">Your Zen spaces show here once Tara Browser has synced them.</string>
+    <string name="widget_pick_spaces">Choose spaces</string>
+    <string name="widget_pick_spaces_hint">Pick up to six, in the order they should appear. A small widget shows the first four. With none picked, it shows your first spaces.</string>
+    <string name="widget_done">Done</string>
+    <string name="tile_search_label">Tara Search</string>
+</resources>

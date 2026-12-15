@@ -46,6 +46,8 @@ internal data class WebApp(
 /** What the page's own `<head>` says, read by [PAGE_FACTS_SCRIPT]. */
 internal data class PageFacts(
     val manifestUrl: String? = null,
+    /** `crossorigin="use-credentials"`: the manifest needs the page's sign-in. */
+    val manifestCredentials: Boolean = false,
     val name: String? = null,
     /** `apple-mobile-web-app-capable`: an app of its own without a manifest. */
     val capable: Boolean = false,
@@ -75,6 +77,7 @@ internal const val PAGE_FACTS_SCRIPT = """
     });
   return JSON.stringify({
     manifest: manifest && web(manifest.href) ? manifest.href : null,
+    credentials: !!manifest && /^use-credentials$/i.test(manifest.getAttribute('crossorigin') || ''),
     name: meta('apple-mobile-web-app-title') || meta('application-name'),
     capable: /^yes$/i.test(meta('apple-mobile-web-app-capable') || meta('mobile-web-app-capable') || ''),
     theme: meta('theme-color'),
@@ -91,6 +94,7 @@ internal fun parsePageFacts(json: String?): PageFacts {
     val root = json?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return PageFacts()
     return PageFacts(
         manifestUrl = root.text("manifest"),
+        manifestCredentials = root.optBoolean("credentials"),
         name = root.text("name"),
         capable = root.optBoolean("capable"),
         themeColor = root.text("theme"),
@@ -157,6 +161,21 @@ internal fun inScope(scope: String, url: String): Boolean {
     return inner.path.ifEmpty { "/" }.startsWith(outer.path.ifEmpty { "/" })
 }
 
+/** A document that is not the app's own. [webUrl] is null for one only its creator can open. */
+internal data class OutsidePage(val host: String, val webUrl: String?)
+
+/** What the bar names for [url], or null while the app itself shows. */
+internal fun outsidePage(scope: String, url: String): OutsidePage? {
+    if (url.startsWith("blob:", ignoreCase = true)) {
+        // Its address carries the origin that made it, or "null" for a sandbox.
+        val creator = webUrl(url.drop("blob:".length))
+        if (creator != null && inScope(originOf(scope), creator.toString())) return null
+        return OutsidePage(creator?.host ?: "blob:", webUrl = null)
+    }
+    val host = webUrl(url)?.host ?: return null
+    return if (inScope(scope, url)) null else OutsidePage(host, url)
+}
+
 /** `#rgb`, `#rrggbb` or `#rrggbbaa` as opaque ARGB; a bar cannot be see-through. */
 internal fun parseHexColor(value: String?): Int? {
     val hex = value?.trim()?.takeIf { it.startsWith("#") }?.drop(1) ?: return null
@@ -191,12 +210,12 @@ private fun iconSize(sizes: String?): Int = sizes.orEmpty().lowercase().split(' 
 private fun webUrl(address: String): URL? = runCatching { URL(address) }.getOrNull()
     ?.takeIf { (it.protocol == "http" || it.protocol == "https") && !it.host.isNullOrEmpty() }
 
-private fun resolveUrl(base: String, address: String): String? =
+internal fun resolveUrl(base: String, address: String): String? =
     runCatching { URL(URL(base), address).toString() }.getOrNull()?.takeIf { webUrl(it) != null }
 
 private fun URL.portOrDefault(): Int = if (port == -1) defaultPort else port
 
-private fun sameOrigin(one: String, other: String): Boolean {
+internal fun sameOrigin(one: String, other: String): Boolean {
     val a = webUrl(one) ?: return false
     val b = webUrl(other) ?: return false
     return a.protocol == b.protocol &&

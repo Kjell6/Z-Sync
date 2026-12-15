@@ -23,15 +23,20 @@ private const val INSET = 46f / 108f
 /** Puts a maskable icon's safe circle (80%) on the launcher's (66 dp). */
 private const val MASKABLE = 66f / 108f / 0.8f
 
+/** The reader waits for this before they can add the page. */
+private const val ICON_DEADLINE_MS = 6_000L
+
 private const val LETTER_GROUND = 0xFF5F6368.toInt()
 
 /** The first icon that loads, best first, then the site's favicon, then a letter. */
-internal suspend fun loadHomeScreenIcon(app: WebApp): Bitmap {
+internal suspend fun loadHomeScreenIcon(app: WebApp): Bitmap =
+    withinDeadline(ICON_DEADLINE_MS) { siteIcon(app) } ?: letterIcon(app)
+
+private suspend fun siteIcon(app: WebApp): Bitmap? {
     for (icon in app.icons.take(3)) {
         FaviconLoader.icon(icon.url)?.let { return adaptiveIcon(it, icon.maskable) }
     }
     return FaviconLoader.image(app.startUrl, directURL = null)?.let { adaptiveIcon(it, maskable = false) }
-        ?: letterIcon(app)
 }
 
 /** The site's first letter, on its theme colour where it names one. */

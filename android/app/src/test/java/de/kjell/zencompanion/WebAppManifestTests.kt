@@ -1,9 +1,11 @@
 package de.kjell.zencompanion
 
+import de.kjell.zencompanion.webapp.OutsidePage
 import de.kjell.zencompanion.webapp.PageFacts
 import de.kjell.zencompanion.webapp.WebAppDisplay
 import de.kjell.zencompanion.webapp.WebAppIcon
 import de.kjell.zencompanion.webapp.inScope
+import de.kjell.zencompanion.webapp.outsidePage
 import de.kjell.zencompanion.webapp.parseHexColor
 import de.kjell.zencompanion.webapp.parsePageFacts
 import de.kjell.zencompanion.webapp.webAppFor
@@ -115,5 +117,19 @@ class WebAppManifestTests {
         assertEquals(0xFF112233.toInt(), parseHexColor("#11223344"))
         assertNull(parseHexColor("red"))
         assertNull(parseHexColor("#12"))
+    }
+
+    @Test
+    fun everyForeignDocumentIsNamed() {
+        val scope = "https://app.example/mail/"
+        assertNull(outsidePage(scope, "https://app.example/mail/inbox"))
+        assertNull(outsidePage(scope, "blob:https://app.example/1-2"))
+        assertNull(outsidePage(scope, ""))
+        assertEquals(
+            OutsidePage("login.example", "https://login.example/in"),
+            outsidePage(scope, "https://login.example/in"),
+        )
+        assertEquals(OutsidePage("login.example", null), outsidePage(scope, "blob:https://login.example/1-2"))
+        assertEquals(OutsidePage("blob:", null), outsidePage(scope, "blob:null/1-2"))
     }
 }

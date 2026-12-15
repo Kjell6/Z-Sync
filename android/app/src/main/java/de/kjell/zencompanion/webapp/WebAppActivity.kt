@@ -52,7 +52,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -107,7 +110,7 @@ class WebAppActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val launched = webApp(intent)
+        val launched = webApp(this, intent)
         if (launched == null) {
             finish()
             return
@@ -156,9 +159,13 @@ class WebAppActivity : ComponentActivity() {
                     app.backgroundColor?.let { putExtra(EXTRA_BACKGROUND, it) }
                 }
 
-        /** Recents keeps only the address over a restart of the phone, so each extra has a fallback. */
-        private fun webApp(intent: Intent): WebApp? {
-            val startUrl = intent.dataString?.takeIf { pageHost(it) != null } ?: return null
+        /**
+         * Recents keeps only the address over a restart of the phone; the rest
+         * then comes from the Home Screen icon, or from fallbacks once that is gone.
+         */
+        private fun webApp(context: Context, launched: Intent): WebApp? {
+            val startUrl = launched.dataString?.takeIf { pageHost(it) != null } ?: return null
+            val intent = if (launched.hasExtra(EXTRA_SCOPE)) launched else pinnedIntent(context, startUrl) ?: launched
             fun color(key: String) = if (intent.hasExtra(key)) intent.getIntExtra(key, 0) else null
             return WebApp(
                 name = intent.getStringExtra(EXTRA_NAME) ?: pageHost(startUrl).orEmpty(),
@@ -171,6 +178,13 @@ class WebAppActivity : ComponentActivity() {
                 backgroundColor = color(EXTRA_BACKGROUND),
             )
         }
+
+        private fun pinnedIntent(context: Context, startUrl: String): Intent? = runCatching {
+            val id = AddToHomeScreenActivity.shortcutId(startUrl)
+            ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+                .firstOrNull { it.id == id }
+                ?.intent
+        }.getOrNull()
     }
 }
 
@@ -218,6 +232,13 @@ private fun WebAppScreen(app: WebApp, session: PageSession, onClose: () -> Unit)
     val blockingSettings by ContentBlocking.settings.collectAsState()
     val consentBundle = remember { ContentBlocking.consentScript(context) }
     var hitMenu by remember { mutableStateOf<BrowserHitMenu?>(null) }
+    // The browser's settings can change while the app waits in Recents.
+    var forceDark by remember { mutableStateOf(BrowserSettings.getForceDark(context)) }
+    var forceDarkSchedule by remember { mutableStateOf(BrowserSettings.getForceDarkSchedule(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        forceDark = BrowserSettings.getForceDark(context)
+        forceDarkSchedule = BrowserSettings.getForceDarkSchedule(context)
+    }
 
     fun load(url: String) {
         session.webView?.let { view ->
@@ -252,12 +273,12 @@ private fun WebAppScreen(app: WebApp, session: PageSession, onClose: () -> Unit)
     ) {
         // Another site in the app's window, such as a sign-in page: its address
         // shows, so it cannot pass for the app, and one tap leads back.
-        val outside = state.currentUrl.takeIf { pageHost(it) != null && !inScope(app.scope, it) }
+        val outside = outsidePage(app.scope, state.currentUrl)
         if (outside != null) {
             OutsideBar(
-                host = pageHost(outside).orEmpty(),
+                host = outside.host,
                 onReturn = { session.webView?.returnToApp(app) },
-                onOpenInBrowser = { context.openInBrowser(outside) },
+                onOpenInBrowser = outside.webUrl?.let { { context.openInBrowser(it) } },
             )
         }
         // The WebView is see-through: a page without a background of its own
@@ -323,6 +344,8 @@ private fun WebAppScreen(app: WebApp, session: PageSession, onClose: () -> Unit)
                     onRendererGone = { url ->
                         viewModel.onPageLoadFailed(BrowserPageError.CRASHED, url ?: state.currentUrl)
                         viewModel.onLoadingChange(false)
+                        // The new view has no history, so Back leaves the app.
+                        viewModel.onCanGoBackChange(false)
                         requests.pageLeft(session.id)
                         session.webView = null
                         session.webViewGeneration++
@@ -335,8 +358,8 @@ private fun WebAppScreen(app: WebApp, session: PageSession, onClose: () -> Unit)
                     consentBundle = consentBundle,
                     blockingSettings = blockingSettings,
                     blockingReload = session.blockingReload,
-                    forceDark = remember { BrowserSettings.getForceDark(context) },
-                    forceDarkSchedule = remember { BrowserSettings.getForceDarkSchedule(context) },
+                    forceDark = forceDark,
+                    forceDarkSchedule = forceDarkSchedule,
                 )
             }
             if (!painted) Box(Modifier.matchParentSize().background(placeholder))
@@ -411,7 +434,7 @@ private fun SystemBars(ground: Color, hidden: Boolean, videoFullscreen: Boolean)
 }
 
 @Composable
-private fun OutsideBar(host: String, onReturn: () -> Unit, onOpenInBrowser: () -> Unit) {
+private fun OutsideBar(host: String, onReturn: () -> Unit, onOpenInBrowser: (() -> Unit)?) {
     val zen = LocalZenColors.current
     Row(
         Modifier.fillMaxWidth().background(zen.background).height(56.dp).padding(horizontal = 4.dp),
@@ -429,8 +452,10 @@ private fun OutsideBar(host: String, onReturn: () -> Unit, onOpenInBrowser: () -
             overflow = TextOverflow.StartEllipsis,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
         )
-        IconButton(onClick = onOpenInBrowser) {
-            Icon(Icons.AutoMirrored.Outlined.OpenInNew, stringResource(R.string.web_app_open_in_browser), tint = zen.ink)
+        if (onOpenInBrowser != null) {
+            IconButton(onClick = onOpenInBrowser) {
+                Icon(Icons.AutoMirrored.Outlined.OpenInNew, stringResource(R.string.web_app_open_in_browser), tint = zen.ink)
+            }
         }
     }
 }

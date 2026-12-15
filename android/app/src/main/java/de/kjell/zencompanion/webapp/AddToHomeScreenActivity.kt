@@ -43,7 +43,6 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import de.kjell.zencompanion.MainActivity
 import de.kjell.zencompanion.R
-import de.kjell.zencompanion.favicon.FaviconLoader
 import de.kjell.zencompanion.ui.screens.pageHost
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import java.security.MessageDigest
@@ -67,8 +66,7 @@ class AddToHomeScreenActivity : ComponentActivity() {
                     title = title,
                     facts = facts,
                     onAdd = { app, name, icon ->
-                        requestShortcut(app, name, icon)
-                        finish()
+                        requestShortcut(app, name, icon).also { asked -> if (asked) finish() }
                     },
                     onCancel = ::finish,
                 )
@@ -76,7 +74,8 @@ class AddToHomeScreenActivity : ComponentActivity() {
         }
     }
 
-    private fun requestShortcut(app: WebApp, name: String, icon: Bitmap) {
+    /** False when the launcher did not take the question. */
+    private fun requestShortcut(app: WebApp, name: String, icon: Bitmap): Boolean {
         val launch = if (app.display == WebAppDisplay.BROWSER) {
             Intent(Intent.ACTION_VIEW, Uri.parse(app.startUrl), this, MainActivity::class.java)
         } else {
@@ -89,7 +88,7 @@ class AddToHomeScreenActivity : ComponentActivity() {
             .setIcon(IconCompat.createWithAdaptiveBitmap(icon))
             .build()
         // Throws when the launcher went away or the reader switched this very shortcut off.
-        runCatching { ShortcutManagerCompat.requestPinShortcut(this, shortcut, null) }
+        return runCatching { ShortcutManagerCompat.requestPinShortcut(this, shortcut, null) }.getOrDefault(false)
     }
 
     companion object {
@@ -103,7 +102,7 @@ class AddToHomeScreenActivity : ComponentActivity() {
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_FACTS, facts)
 
-        private fun shortcutId(startUrl: String): String = "web-" +
+        internal fun shortcutId(startUrl: String): String = "web-" +
             MessageDigest.getInstance("SHA-256").digest(startUrl.toByteArray())
                 .take(12).joinToString("") { "%02x".format(it) }
     }
@@ -114,7 +113,7 @@ private fun AddToHomeScreenDialog(
     url: String,
     title: String,
     facts: PageFacts,
-    onAdd: (WebApp, String, Bitmap) -> Unit,
+    onAdd: (WebApp, String, Bitmap) -> Boolean,
     onCancel: () -> Unit,
 ) {
     var app by remember { mutableStateOf<WebApp?>(null) }
@@ -122,11 +121,12 @@ private fun AddToHomeScreenDialog(
     // Null until the reader types: the site's own name may still arrive.
     var typedName by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        val manifest = facts.manifestUrl?.let { FaviconLoader.text(it) }
-        val found = webAppFor(url, title, facts, manifest)
+        val manifest = loadManifest(url, facts)
+        val found = webAppFor(url, title, facts.copy(manifestUrl = manifest?.url), manifest?.text)
         app = found
         icon = loadHomeScreenIcon(found)
     }
+    var failed by remember { mutableStateOf(false) }
     val name = typedName ?: app?.name ?: facts.name ?: title
     AlertDialog(
         onDismissRequest = onCancel,
@@ -182,6 +182,12 @@ private fun AddToHomeScreenDialog(
                     onValueChange = { typedName = it },
                     label = { Text(stringResource(R.string.home_screen_name)) },
                     singleLine = true,
+                    isError = failed,
+                    supportingText = if (failed) {
+                        { Text(stringResource(R.string.home_screen_failed)) }
+                    } else {
+                        null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -192,7 +198,7 @@ private fun AddToHomeScreenDialog(
                 onClick = {
                     val found = app
                     val bitmap = icon
-                    if (found != null && bitmap != null) onAdd(found, name.trim(), bitmap)
+                    if (found != null && bitmap != null) failed = !onAdd(found, name.trim(), bitmap)
                 },
                 shapes = ButtonDefaults.shapes(),
             ) { Text(stringResource(R.string.home_screen_confirm)) }

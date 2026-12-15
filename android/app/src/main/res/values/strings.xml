@@ -347,6 +347,7 @@
     <string name="browser_share">Share</string>
     <string name="home_screen_add">Add to Home Screen</string>
     <string name="home_screen_confirm">Add</string>
+    <string name="home_screen_failed">Couldn’t add it to the Home Screen. Try again.</string>
     <string name="home_screen_name">Name</string>
     <string name="home_screen_opens_as_app">Opens as an app</string>
     <string name="home_screen_opens_in_tab">Opens in the browser</string>

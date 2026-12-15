@@ -21,7 +21,6 @@ import de.kjell.zencompanion.sync.SyncHttpTransport
 import de.kjell.zencompanion.ui.bookmarks.BookmarkDropPlacement
 import de.kjell.zencompanion.ui.bookmarks.BookmarkDropZone
 import de.kjell.zencompanion.ui.bookmarks.BookmarkGroupEdge
-import de.kjell.zencompanion.ui.bookmarks.BookmarkRow
 import de.kjell.zencompanion.ui.bookmarks.BookmarkRowKey
 import de.kjell.zencompanion.ui.bookmarks.BookmarkRowKind
 import de.kjell.zencompanion.ui.bookmarks.BookmarksExpansion
@@ -271,12 +270,25 @@ class BookmarksStateTests {
             BookmarksModel.dropPlacement(rows, tree, BookmarksSource.ZEN, "folder-1", row("bm-1"), BookmarkDropZone.BEFORE),
         )
         // Zen roots never move, and nothing lands between them.
-        val mobileRow = BookmarkRow(id = "mobile", kind = BookmarkRowKind.FOLDER, title = "Mobile", isRoot = true)
+        val rootTree = tree + root("mobile", link("https://m.example/"))
+        val rootRows = BookmarksModel.rows(rootTree, emptySet())
+        val mobileRow = rootRows.first { it.id == "mobile" }
+        val bookmarkRow = rootRows.first { it.id == "bm-2" }
         assertNull(
-            BookmarksModel.dropPlacement(rows, tree, BookmarksSource.ZEN, "toolbar", row("bm-2"), BookmarkDropZone.BEFORE),
+            BookmarksModel.dropPlacement(
+                rootRows, rootTree, BookmarksSource.ZEN, "mobile", bookmarkRow, BookmarkDropZone.BEFORE,
+            ),
         )
         assertNull(
-            BookmarksModel.dropPlacement(rows, tree, BookmarksSource.ZEN, "bm-2", mobileRow, BookmarkDropZone.BEFORE),
+            BookmarksModel.dropPlacement(
+                rootRows, rootTree, BookmarksSource.ZEN, "bm-2", mobileRow, BookmarkDropZone.BEFORE,
+            ),
+        )
+        assertEquals(
+            "mobile",
+            BookmarksModel.dropPlacement(
+                rootRows, rootTree, BookmarksSource.ZEN, "bm-2", mobileRow, BookmarkDropZone.INTO,
+            )?.parentId,
         )
     }
 
@@ -302,9 +314,9 @@ class BookmarksStateTests {
         assertEquals(listOf("folder-1", "bm-1", "bm-2"), rows.map { it.id })
         assertEquals(listOf("toolbar", "folder-1", "toolbar"), rows.map { it.parentId })
         assertEquals(listOf(0, 1, 0), rows.map { it.depth })
-        // Without a toolbar the one root left shows its contents.
+        // The tree leaves out an empty toolbar: the page is empty then.
         assertEquals(
-            listOf("bm-menu"),
+            emptyList<String>(),
             BookmarksModel.rows(tree.filterNot { it.id == "toolbar" }, emptySet(), toolbarOnly = true).map { it.id },
         )
         assertEquals(listOf("folder-1", "bm-2", "menu"), BookmarksModel.rows(tree, emptySet()).map { it.id })
@@ -343,7 +355,12 @@ class BookmarksStateTests {
             listOf("unfiled"),
             BookmarksLayout.of(listOf(toolbar, root("unfiled", folder(firefoxLinks))), false).folders.map { it.id },
         )
+        // A changed folder is the user's own, also with links Firefox knows.
+        assertEquals(listOf("menu"), folders(folder(firefoxLinks + "https://developer.mozilla.org/")))
+        assertEquals(listOf("menu"), folders(folder(firefoxLinks.dropLast(1))))
         assertTrue(BookmarksModel.rows(listOf(root("menu", folder(firefoxLinks))), emptySet()).isEmpty())
+        val own = BookmarksModel.rows(listOf(root("menu", link("https://own.example/"))), emptySet()).single()
+        assertEquals("https://own.example/" to "menu", own.id to own.parentId)
     }
 
     @Test
@@ -368,6 +385,8 @@ class BookmarksStateTests {
         assertEquals("toolbar", target(null))
         assertEquals("toolbar", target("mobile"))
         assertEquals("folder-1", target("folder-1"))
+        // Nothing cached yet, or an empty toolbar the tree leaves out.
+        assertEquals("toolbar", inToolbar(BookmarkDestination(BookmarksSource.ZEN), emptyList()).folderId)
     }
 
     @Test
@@ -405,7 +424,7 @@ class BookmarksStateTests {
         )
         assertEquals(listOf("toolbar"), movingFolder.map { it.id })
 
-        // Off, or a tree without the toolbar root, keeps every root on offer.
+        // Off keeps every root on offer.
         assertEquals(
             listOf("toolbar", "folder-1", "menu", "f-menu"),
             BookmarksModel.moveDestinations(
@@ -417,7 +436,7 @@ class BookmarksStateTests {
             ).map { it.id },
         )
         assertEquals(
-            listOf("menu", "f-menu"),
+            emptyList<String>(),
             BookmarksModel.moveDestinations(
                 tree.filterNot { it.id == "toolbar" },
                 BookmarksSource.ZEN,

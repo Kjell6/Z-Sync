@@ -90,8 +90,9 @@ struct BookmarksLayout {
         let others = tree.filter {
             $0.id != Self.toolbarID && !$0.children.isEmpty && !Self.holdsOnlyFirefoxDefaults($0)
         }
-        if let toolbar, toolbarOnly {
-            (entries, parent, folders) = (toolbar.children, toolbar.id, [])
+        if toolbarOnly {
+            // A tree without the toolbar is one whose toolbar is empty.
+            (entries, parent, folders) = (toolbar?.children ?? [], Self.toolbarID, [])
         } else if toolbar?.children.isEmpty ?? true, others.count == 1 {
             // A single folder on an otherwise empty page: show what it holds.
             (entries, parent, folders) = (others[0].children, others[0].id, [])
@@ -109,8 +110,8 @@ struct BookmarksLayout {
     // MARK: - Firefox's default bookmarks
 
     /// Whether the Bookmarks Menu holds nothing but the folder of links every
-    /// new Firefox profile starts with. Anything else in it, a link outside a
-    /// folder or an empty folder included, counts as the user's own.
+    /// new Firefox profile starts with. Any change to that folder, a link
+    /// added or removed, makes it the user's own, like anything else in the menu.
     static func holdsOnlyFirefoxDefaults(_ root: BookmarkNode) -> Bool {
         guard root.id == "menu" else { return false }
         return root.children.allSatisfy { child in
@@ -118,19 +119,28 @@ struct BookmarksLayout {
             case .separator: return true
             case .bookmark: return false
             case .folder:
-                return !child.children.isEmpty
-                    && child.children.allSatisfy { $0.kind == .bookmark && isFirefoxDefault($0.url) }
+                let links = child.children.map { $0.kind == .bookmark ? firefoxLink($0.url) : nil }
+                let known = Set(links.compactMap { $0 })
+                return known.count == links.count && firefoxDefaults.contains(known)
             }
         }
     }
 
-    /// The addresses in Firefox's `default-bookmarks.html` (release and
-    /// Nightly), without scheme, query and trailing slash.
-    private static let firefoxDefaults: Set<String> = [
-        "support.mozilla.org/products/firefox",
-        "support.mozilla.org/kb/customize-firefox-controls-buttons-and-toolbars",
-        "www.mozilla.org/contribute",
-        "www.mozilla.org/about",
+    /// The folders in Firefox's `default-bookmarks.html`: release, and Nightly
+    /// with and without the link it also had in the toolbar. Addresses are
+    /// without scheme, query and trailing slash.
+    private static let firefoxDefaults: [Set<String>] = [
+        [
+            "support.mozilla.org/products/firefox",
+            "support.mozilla.org/kb/customize-firefox-controls-buttons-and-toolbars",
+            "www.mozilla.org/contribute",
+            "www.mozilla.org/about",
+        ],
+        nightlyDefaults,
+        nightlyDefaults.union(["www.mozilla.org/contribute"]),
+    ]
+    private static let nightlyDefaults: Set<String> = [
+        "about:crashes",
         "blog.nightly.mozilla.org",
         "bugzilla.mozilla.org",
         "developer.mozilla.org",
@@ -138,15 +148,17 @@ struct BookmarksLayout {
         "planet.mozilla.org",
     ]
 
-    private static func isFirefoxDefault(_ url: String?) -> Bool {
-        guard let url else { return false }
-        if url == "about:crashes" { return true }
-        guard let parts = URLComponents(string: url), let host = parts.host?.lowercased() else { return false }
+    /// `url` as `firefoxDefaults` spells it, or nil when it is none of them.
+    private static func firefoxLink(_ url: String?) -> String? {
+        guard let url else { return nil }
+        if url == "about:crashes" { return url }
+        guard let parts = URLComponents(string: url), let host = parts.host?.lowercased() else { return nil }
         let path = parts.path.split(separator: "/").map(String.init)
-        if firefoxDefaults.contains(([host] + path).joined(separator: "/")) { return true }
         // Older profiles carry the language: /en-US/about/.
-        guard let first = path.first, first.wholeMatch(of: /[a-z]{2,3}(-[A-Za-z]{2,4})?/) != nil else { return false }
-        return firefoxDefaults.contains(([host] + path.dropFirst()).joined(separator: "/"))
+        let hasLanguage = path.first?.wholeMatch(of: /[a-z]{2,3}(-[A-Za-z]{2,4})?/) != nil
+        return [path, hasLanguage ? Array(path.dropFirst()) : path]
+            .map { ([host] + $0).joined(separator: "/") }
+            .first { link in firefoxDefaults.contains { $0.contains(link) } }
     }
 }
 
@@ -654,11 +666,8 @@ final class BookmarksModel {
                 walk(node.children, depth: depth + 1)
             }
         }
-        if source == .zen, toolbarOnly, let toolbar = BookmarksLayout.toolbar(in: tree) {
-            walk([toolbar], depth: 0)
-        } else {
-            walk(tree, depth: 0)
-        }
+        let hidesOtherRoots = source == .zen && toolbarOnly
+        walk(hidesOtherRoots ? tree.filter { $0.id == BookmarksLayout.toolbarID } : tree, depth: 0)
         return out
     }
 }

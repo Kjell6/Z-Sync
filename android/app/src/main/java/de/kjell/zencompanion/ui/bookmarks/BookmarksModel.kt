@@ -103,7 +103,7 @@ internal data class BookmarksLayout(
     val folders: List<BookmarkNode>,
 ) {
     companion object {
-        private const val TOOLBAR_ID = "toolbar"
+        const val TOOLBAR_ID = "toolbar"
         private const val MENU_ID = "menu"
 
         fun of(tree: List<BookmarkNode>, toolbarOnly: Boolean): BookmarksLayout {
@@ -113,7 +113,8 @@ internal data class BookmarksLayout(
                 it.id != TOOLBAR_ID && it.children.isNotEmpty() && !holdsOnlyFirefoxDefaults(it)
             }
             return when {
-                toolbar != null && toolbarOnly -> BookmarksLayout(toolbar.children, toolbar.id, emptyList())
+                // A tree without the toolbar is one whose toolbar is empty.
+                toolbarOnly -> BookmarksLayout(toolbar?.children.orEmpty(), TOOLBAR_ID, emptyList())
                 // A single folder on an otherwise empty page: show what it holds.
                 toolbar?.children.isNullOrEmpty() && others.size == 1 ->
                     BookmarksLayout(others[0].children, others[0].id, emptyList())
@@ -126,46 +127,62 @@ internal data class BookmarksLayout(
 
         /**
          * Whether the Bookmarks Menu holds nothing but the folder of links
-         * every new Firefox profile starts with. Anything else in it, a link
-         * outside a folder or an empty folder included, counts as the user's own.
+         * every new Firefox profile starts with. Any change to that folder, a
+         * link added or removed, makes it the user's own, like anything else in
+         * the menu.
          */
         fun holdsOnlyFirefoxDefaults(root: BookmarkNode): Boolean =
             root.id == MENU_ID && root.children.all { child ->
                 when (child.kind) {
                     BookmarkNodeKind.SEPARATOR -> true
                     BookmarkNodeKind.BOOKMARK -> false
-                    BookmarkNodeKind.FOLDER -> child.children.isNotEmpty() &&
-                        child.children.all { it.kind == BookmarkNodeKind.BOOKMARK && isFirefoxDefault(it.url) }
+                    BookmarkNodeKind.FOLDER -> {
+                        val links = child.children.map {
+                            if (it.kind == BookmarkNodeKind.BOOKMARK) firefoxLink(it.url) else null
+                        }
+                        val known = links.filterNotNull().toSet()
+                        known.size == links.size && known in firefoxDefaults
+                    }
                 }
             }
 
-        /**
-         * The addresses in Firefox's `default-bookmarks.html` (release and
-         * Nightly), without scheme, query and trailing slash.
-         */
-        private val firefoxDefaults = setOf(
-            "support.mozilla.org/products/firefox",
-            "support.mozilla.org/kb/customize-firefox-controls-buttons-and-toolbars",
-            "www.mozilla.org/contribute",
-            "www.mozilla.org/about",
+        private val nightlyDefaults = setOf(
+            "about:crashes",
             "blog.nightly.mozilla.org",
             "bugzilla.mozilla.org",
             "developer.mozilla.org",
             "addons.mozilla.org/firefox/addon/nightly-tester-tools",
             "planet.mozilla.org",
         )
+
+        /**
+         * The folders in Firefox's `default-bookmarks.html`: release, and
+         * Nightly with and without the link it also had in the toolbar.
+         * Addresses are without scheme, query and trailing slash.
+         */
+        private val firefoxDefaults = listOf(
+            setOf(
+                "support.mozilla.org/products/firefox",
+                "support.mozilla.org/kb/customize-firefox-controls-buttons-and-toolbars",
+                "www.mozilla.org/contribute",
+                "www.mozilla.org/about",
+            ),
+            nightlyDefaults,
+            nightlyDefaults + "www.mozilla.org/contribute",
+        )
         private val locale = Regex("[a-z]{2,3}(-[A-Za-z]{2,4})?")
 
-        private fun isFirefoxDefault(url: String?): Boolean {
-            if (url == null) return false
-            if (url == "about:crashes") return true
-            val parts = runCatching { URI(url) }.getOrNull() ?: return false
-            val host = parts.host?.lowercase() ?: return false
+        /** [url] as [firefoxDefaults] spells it, or null when it is none of them. */
+        private fun firefoxLink(url: String?): String? {
+            if (url == null || url == "about:crashes") return url
+            val parts = runCatching { URI(url) }.getOrNull() ?: return null
+            val host = parts.host?.lowercase() ?: return null
             val path = parts.path.orEmpty().split("/").filter { it.isNotEmpty() }
-            if ((listOf(host) + path).joinToString("/") in firefoxDefaults) return true
             // Older profiles carry the language: /en-US/about/.
-            return path.firstOrNull()?.matches(locale) == true &&
-                (listOf(host) + path.drop(1)).joinToString("/") in firefoxDefaults
+            val hasLanguage = path.firstOrNull()?.matches(locale) == true
+            return listOf(path, if (hasLanguage) path.drop(1) else path)
+                .map { (listOf(host) + it).joinToString("/") }
+                .firstOrNull { link -> firefoxDefaults.any { link in it } }
         }
     }
 }
@@ -346,12 +363,8 @@ internal object BookmarksModel {
                 walk(node.children, depth + 1)
             }
         }
-        val toolbar = if (source == BookmarksSource.ZEN && toolbarOnly) {
-            BookmarksLayout.toolbar(tree)
-        } else {
-            null
-        }
-        walk(if (toolbar != null) listOf(toolbar) else tree, base)
+        val hidesOtherRoots = source == BookmarksSource.ZEN && toolbarOnly
+        walk(if (hidesOtherRoots) tree.filter { it.id == BookmarksLayout.TOOLBAR_ID } else tree, base)
         return out
     }
 

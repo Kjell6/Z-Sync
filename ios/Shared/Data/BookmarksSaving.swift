@@ -155,10 +155,16 @@ enum BookmarksSaving {
     /// With Bookmarks Toolbar only, a save into a root the page hides would
     /// vanish: the default is the toolbar then, unless the folder is in it.
     static func inToolbar(_ destination: BookmarkDestination, tree: [BookmarkNode]) -> BookmarkDestination {
-        guard let toolbar = tree.first(where: { $0.id == "toolbar" && $0.isRoot }) else { return destination }
-        if let folderId = destination.folderId, toolbar.node(withID: folderId) != nil { return destination }
-        return BookmarkDestination(source: .zen, folderId: toolbar.id)
+        // A tree leaves out an empty toolbar, and nothing may be cached yet:
+        // the toolbar is the place either way.
+        let toolbar = tree.first { $0.id == toolbarID }
+        if let folderId = destination.folderId, toolbar?.node(withID: folderId) != nil { return destination }
+        return BookmarkDestination(source: .zen, folderId: toolbarID)
     }
+
+    /// The Bookmarks Toolbar root: always a place to save in, also while the
+    /// tree does not list it.
+    static let toolbarID = "toolbar"
 
     private static func storedDestination() -> BookmarkDestination? {
         let sources = effectiveSources()

@@ -287,6 +287,11 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertEqual(folders([Self.folder(Self.firefoxLinks)]), [])
         XCTAssertEqual(folders([Self.folder(Self.firefoxLinks), Self.link("https://own.example")]), ["menu"])
         XCTAssertEqual(folders([Self.folder(Self.firefoxLinks + ["https://www.mozilla.org/firefox/"])]), ["menu"])
+        XCTAssertEqual(
+            folders([Self.folder(Self.firefoxLinks + ["https://developer.mozilla.org/"])]), ["menu"],
+            "a changed folder is the user's own, also with links Firefox knows"
+        )
+        XCTAssertEqual(folders([Self.folder(Array(Self.firefoxLinks.dropLast()))]), ["menu"])
         XCTAssertEqual(folders([Self.folder([])]), ["menu"], "an empty folder is the user's own")
         XCTAssertEqual(folders([Self.link("https://developer.mozilla.org/")]), ["menu"])
 
@@ -310,6 +315,11 @@ final class BookmarksModelTests: XCTestCase {
         let two = BookmarksLayout(tree: [mobile, other], toolbarOnly: false)
         XCTAssertEqual(two.folders.map(\.id), ["mobile", "unfiled"])
         XCTAssertNil(two.parent)
+
+        XCTAssertTrue(
+            BookmarksLayout(tree: [mobile], toolbarOnly: true).isEmpty,
+            "the tree leaves out an empty toolbar: the page is empty then"
+        )
     }
 
     func testToolbarOnlySavesIntoTheToolbarByDefault() {
@@ -321,6 +331,9 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertEqual(target(nil), "toolbar", "Mobile Bookmarks is hidden")
         XCTAssertEqual(target("mobile"), "toolbar")
         XCTAssertEqual(target("f-work"), "f-work")
+
+        let unknown = ZenCompanion.BookmarksSaving.inToolbar(ZenCompanion.BookmarkDestination(source: .zen), tree: [])
+        XCTAssertEqual(unknown.folderId, "toolbar", "nothing cached yet, or an empty toolbar")
     }
 
     func testZenToolbarOnlyMoveDestinationsOfferOnlyTheToolbarAndItsFolders() async {

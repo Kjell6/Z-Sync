@@ -130,8 +130,8 @@ targets:
         INFOPLIST_FILE: ZenCompanion/Info.plist
         CODE_SIGN_ENTITLEMENTS: ZenCompanion/ZenCompanion.entitlements
         GENERATE_INFOPLIST_FILE: false
-        MARKETING_VERSION: "2.0"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "2.1"
+        CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # On-device page translation is iOS 18; the app still runs on 17, so
         # both the framework and its SwiftUI overlay are linked weakly.
@@ -190,8 +190,8 @@ targets:
         INFOPLIST_FILE: ShareExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
         GENERATE_INFOPLIST_FILE: false
-        MARKETING_VERSION: "2.0"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "2.1"
+        CURRENT_PROJECT_VERSION: "1"
         SKIP_INSTALL: true
   TaraWidgets:
     type: app-extension
@@ -226,8 +226,8 @@ targets:
         INFOPLIST_FILE: TaraWidgets/Info.plist
         CODE_SIGN_ENTITLEMENTS: TaraWidgets/TaraWidgets.entitlements
         GENERATE_INFOPLIST_FILE: false
-        MARKETING_VERSION: "2.0"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "2.1"
+        CURRENT_PROJECT_VERSION: "1"
         SKIP_INSTALL: true
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
   ZenCompanionTests:

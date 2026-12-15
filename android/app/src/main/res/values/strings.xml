@@ -385,6 +385,8 @@
     <string name="settings_bookmarks_custom_detail">Kept on this phone</string>
     <string name="settings_bookmarks_zen">Zen Bookmarks</string>
     <string name="settings_bookmarks_zen_detail">Synced with Zen through Firefox Sync</string>
+    <string name="settings_bookmarks_toolbar_only">Bookmarks Toolbar only</string>
+    <string name="settings_bookmarks_toolbar_only_detail">Hide the Bookmarks Menu and other folders</string>
 
     <!-- Bookmark sources and destinations. The local source is named after the
          app itself (R.string.app_name), never spelled out here. -->

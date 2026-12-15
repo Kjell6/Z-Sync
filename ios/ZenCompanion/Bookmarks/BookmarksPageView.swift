@@ -190,7 +190,9 @@ struct BookmarksPageView: View {
     private var list: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
-                nodes(model.tree, parent: nil, level: 0)
+                let layout = model.layout
+                nodes(layout.entries, parent: layout.parent, level: 0)
+                nodes(layout.folders, parent: nil, level: 0)
                 // Room under the last row to drop at the end of the top level.
                 Color.clear
                     .frame(height: 90)
@@ -502,6 +504,8 @@ struct BookmarksPageView: View {
                 guard model.canDrop(dragged, into: row.id) else { return nil }
                 return (row.id, 0, .start)
             }
+            // Zen's roots have no order of their own to drop between.
+            guard !row.isRoot else { return nil }
             // A row the tree only appends under `unfiled` has no child edge
             // (rule 2): a sibling slot next to it would rewrite a record the
             // move does not own.
@@ -704,11 +708,18 @@ struct BookmarksPageView: View {
     }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label("bookmarks.empty_title", systemImage: "bookmark")
-        } description: {
-            Text("bookmarks.empty_body")
+        ScrollView(.vertical) {
+            ContentUnavailableView {
+                Label("bookmarks.empty_title", systemImage: "bookmark")
+            } description: {
+                Text("bookmarks.empty_body")
+            }
+            .containerRelativeFrame(.vertical)
         }
+        .scrollBounceBehavior(.always, axes: .vertical)
+        // Its own task: an empty tree shows the spinner instead of this view
+        // while it loads, which would cancel the read.
+        .refreshable { await Task { await model.refresh() }.value }
     }
 }
 

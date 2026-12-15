@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
@@ -838,6 +839,7 @@ internal fun SettingsBookmarksBody(
     /** Signed in or in demo: Zen bookmarks can be read. */
     signedIn: Boolean,
     onSetEnabled: (BookmarksSource, Boolean) -> Unit,
+    onSetZenToolbarOnly: (Boolean) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ZenListGroup {
@@ -862,6 +864,16 @@ internal fun SettingsBookmarksBody(
                 enabled = signedIn,
                 onCheckedChange = { onSetEnabled(BookmarksSource.ZEN, it) },
             )
+            // Only while Zen's bookmarks are actually in use.
+            if (signedIn && preferences.bookmarksZenEnabled) {
+                ZenSwitchListItem(
+                    headline = stringResource(R.string.settings_bookmarks_toolbar_only),
+                    supportingText = stringResource(R.string.settings_bookmarks_toolbar_only_detail),
+                    icon = Icons.Outlined.Bookmarks,
+                    checked = preferences.bookmarksZenToolbarOnly,
+                    onCheckedChange = onSetZenToolbarOnly,
+                )
+            }
         }
         // Only while Zen's bookmarks are actually in use.
         if (signedIn && preferences.bookmarksZenEnabled) {

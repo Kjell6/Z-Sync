@@ -6,6 +6,7 @@ import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BookmarkDestination
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.sync.BookmarkNode
+import de.kjell.zencompanion.sync.ZEN_BOOKMARK_ROOT_TITLES
 import de.kjell.zencompanion.sync.BookmarkNodeKind
 
 /**
@@ -87,6 +88,7 @@ internal object BookmarkDestinationNames {
         val folder = trees[destination.source]
             ?.let { BookmarksModel.node(it, folderId) }
             ?.title?.trim()?.ifEmpty { null }
+            ?: ZEN_BOOKMARK_ROOT_TITLES[folderId]?.takeIf { destination.source == BookmarksSource.ZEN }
             ?: folderFallback
         // The compact pill names only the folder: its icon says "folder",
         // and the menu names the source.

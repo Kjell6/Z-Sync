@@ -1568,6 +1568,19 @@ private struct BookmarksSettingsPage: View {
                     )
                     .disabled(!isSignedIn)
                     .opacity(isSignedIn ? 1 : 0.5)
+
+                    // Only while Zen's bookmarks are actually in use.
+                    if isSignedIn && model.bookmarksZenEnabled {
+                        SettingsHairline(scheme: scheme)
+
+                        SettingsToggleRow(
+                            title: "bookmarks.zen_toolbar_only_title",
+                            systemImage: "menubar.rectangle",
+                            scheme: scheme,
+                            subtitle: "bookmarks.zen_toolbar_only_subtitle",
+                            isOn: $model.bookmarksZenToolbarOnly
+                        )
+                    }
                 }
                 .groupedCard(scheme)
 

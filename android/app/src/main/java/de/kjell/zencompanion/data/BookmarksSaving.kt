@@ -59,11 +59,15 @@ object BookmarksSaving {
      */
     fun defaultDestination(context: Context): BookmarkDestination? {
         val sources = effectiveSources(context)
-        return resolveDestination(
+        val destination = resolveDestination(
             stored = BrowserSettings.getBookmarksLastDestination(context),
             sources = sources,
             hasFolder = { source, folderId -> hasFolder(tree(context, source), folderId) },
         )
+        if (destination?.source != BookmarksSource.ZEN || !BrowserSettings.getBookmarksZenToolbarOnly(context)) {
+            return destination
+        }
+        return inToolbar(destination, tree(context, BookmarksSource.ZEN).orEmpty())
     }
 
     fun rememberDestination(context: Context, destination: BookmarkDestination) {
@@ -344,6 +348,25 @@ internal fun resolveDestination(
     val folderId = stored.folderId ?: return stored
     return if (hasFolder(stored.source, folderId)) stored else BookmarkDestination(stored.source)
 }
+
+/**
+ * With Bookmarks Toolbar only, a save into a root the page hides would vanish:
+ * the default is the toolbar then, unless the folder is in it.
+ */
+internal fun inToolbar(destination: BookmarkDestination, tree: List<BookmarkNode>): BookmarkDestination {
+    // A tree leaves out an empty toolbar, and nothing may be cached yet: the
+    // toolbar is the place either way.
+    val toolbar = tree.filter { it.id == ZEN_TOOLBAR_ID }
+    val folderId = destination.folderId
+    if (folderId != null && hasFolder(toolbar, folderId)) return destination
+    return BookmarkDestination(BookmarksSource.ZEN, ZEN_TOOLBAR_ID)
+}
+
+/**
+ * The Bookmarks Toolbar root: always a place to save in, also while the tree
+ * does not list it.
+ */
+internal const val ZEN_TOOLBAR_ID = "toolbar"
 
 /** True when [tree] holds a folder with [folderId]. */
 internal fun hasFolder(tree: List<BookmarkNode>?, folderId: String): Boolean {

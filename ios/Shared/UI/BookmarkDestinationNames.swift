@@ -76,7 +76,9 @@ enum BookmarkDestinationNames {
         guard let folderId = destination.folderId else { return source }
         let folder = trees[destination.source]?
             .lazy.compactMap { $0.node(withID: folderId) }.first
-            .map(folderName) ?? String(localized: "bookmarks.untitled_folder")
+            .map(folderName)
+            ?? (destination.source == .zen ? ZenBookmarksTree.rootTitles[folderId] : nil)
+            ?? String(localized: "bookmarks.untitled_folder")
         // The compact pill names only the folder: its icon says "folder", and
         // the menu names the source.
         guard showsSource, !compact else { return folder }

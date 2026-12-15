@@ -902,6 +902,7 @@ class BrowserPages(
      * with it instead of waiting for it to come back.
      */
     fun rendererGone(session: PageSession) {
+        session.dismissPrompts()
         session.translation.reset()
         session.webView = null
         session.webViewGeneration++

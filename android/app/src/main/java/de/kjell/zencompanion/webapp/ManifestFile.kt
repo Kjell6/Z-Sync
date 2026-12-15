@@ -34,7 +34,12 @@ internal suspend fun loadManifest(pageUrl: String, facts: PageFacts): ManifestFi
  */
 internal suspend fun <T : Any> withinDeadline(millis: Long, block: suspend () -> T?): T? {
     val work = CoroutineScope(Dispatchers.IO).async { runCatching { block() }.getOrNull() }
-    return withTimeoutOrNull(millis) { work.await() }.also { work.cancel() }
+    try {
+        return withTimeoutOrNull(millis) { work.await() }
+    } finally {
+        // Also when the dialog closes first: no further download starts.
+        work.cancel()
+    }
 }
 
 /** Follows redirects itself, so [cookies] are chosen again for every address on the way. */

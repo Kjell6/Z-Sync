@@ -346,6 +346,7 @@ private fun WebAppScreen(app: WebApp, session: PageSession, onClose: () -> Unit)
                         viewModel.onLoadingChange(false)
                         // The new view has no history, so Back leaves the app.
                         viewModel.onCanGoBackChange(false)
+                        session.dismissPrompts()
                         requests.pageLeft(session.id)
                         session.webView = null
                         session.webViewGeneration++

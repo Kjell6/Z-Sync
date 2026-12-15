@@ -708,11 +708,18 @@ struct BookmarksPageView: View {
     }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label("bookmarks.empty_title", systemImage: "bookmark")
-        } description: {
-            Text("bookmarks.empty_body")
+        ScrollView(.vertical) {
+            ContentUnavailableView {
+                Label("bookmarks.empty_title", systemImage: "bookmark")
+            } description: {
+                Text("bookmarks.empty_body")
+            }
+            .containerRelativeFrame(.vertical)
         }
+        .scrollBounceBehavior(.always, axes: .vertical)
+        // Its own task: an empty tree shows the spinner instead of this view
+        // while it loads, which would cancel the read.
+        .refreshable { await Task { await model.refresh() }.value }
     }
 }
 

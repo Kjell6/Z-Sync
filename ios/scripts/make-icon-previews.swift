@@ -15,15 +15,16 @@ let previewRoot = root.appendingPathComponent("ZenCompanion/Supporter/IconPrevie
 let ictool = "/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool"
 let fm = FileManager.default
 
-// Rebuilt from scratch, so a removed icon loses its picture too.
-try? fm.removeItem(at: previewRoot)
-try fm.createDirectory(at: previewRoot, withIntermediateDirectories: true)
+// Rebuilt from scratch, so a removed icon loses its picture too. Built aside
+// first: if an export fails, the current pictures stay as they are.
+let buildRoot = fm.temporaryDirectory.appendingPathComponent("IconPreviews-\(UUID().uuidString).xcassets")
+try fm.createDirectory(at: buildRoot, withIntermediateDirectories: true)
 try #"{"info":{"author":"xcode","version":1}}"#.write(
-    to: previewRoot.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8
+    to: buildRoot.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8
 )
 
 func export(_ bundle: URL, as previewName: String) throws {
-    let set = previewRoot.appendingPathComponent("\(previewName).imageset")
+    let set = buildRoot.appendingPathComponent("\(previewName).imageset")
     try fm.createDirectory(at: set, withIntermediateDirectories: true)
     // The light and the dark look, so the carousel shows what the Home
     // Screen will show in the current appearance.
@@ -52,3 +53,6 @@ for bundle in try fm.contentsOfDirectory(at: iconRoot, includingPropertiesForKey
 }
 try export(root.appendingPathComponent("AppIcon.icon"), as: "AppIconDefault")
 print("Picture for AppIconDefault")
+
+try? fm.removeItem(at: previewRoot)
+try fm.moveItem(at: buildRoot, to: previewRoot)

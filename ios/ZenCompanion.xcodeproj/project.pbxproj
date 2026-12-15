@@ -357,7 +357,6 @@
 		C80917FF303FD9825B065388 /* BrowserPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEBC7557954B99214407FEC8 /* BrowserPreferencesTests.swift */; };
 		C98F230F1934600165298800 /* ZenTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2974B96AFD7C7DC3CBFE0563 /* ZenTheme.swift */; };
 		CAD9E6B5D104DEF3A9DAACBA /* http-keys-present-default.json in Resources */ = {isa = PBXBuildFile; fileRef = 24525B9115C2D204ED41B578 /* http-keys-present-default.json */; };
-		CCA5139EA4F0535C89BF0575 /* AppIconClay.icon in Resources */ = {isa = PBXBuildFile; fileRef = 0D8C01E471A297D2BAA0A084 /* AppIconClay.icon */; };
 		CD252B92C4C769077D36B393 /* FriendlyError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2416B928630841280B065B18 /* FriendlyError.swift */; };
 		CDC7434AFE42E8E268A929CB /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 735001951819B5FAF5C17D4A /* Assets.xcassets */; };
 		CE4F0471F05182A6C2C1E4ED /* wire-split-basic.json in Resources */ = {isa = PBXBuildFile; fileRef = A91B3624FC66F664F29122CA /* wire-split-basic.json */; };
@@ -488,7 +487,6 @@
 		0A15A9D5861560E0AC6C058C /* wire-folder-basic.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "wire-folder-basic.json"; sourceTree = "<group>"; };
 		0D6A676FC45822D334BD2243 /* ZenTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZenTypography.swift; sourceTree = "<group>"; };
 		0D6E236D503117003C834DF4 /* ClosedPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClosedPages.swift; sourceTree = "<group>"; };
-		0D8C01E471A297D2BAA0A084 /* AppIconClay.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIconClay.icon; sourceTree = "<group>"; };
 		0E22320A419CBC443E8A7E04 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		0E8C03FE7BFC349ECA40EC1B /* Nebelwald.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nebelwald.swift; sourceTree = "<group>"; };
 		0FD44FD714EB979C79AD86B7 /* DesktopViewportScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopViewportScript.swift; sourceTree = "<group>"; };
@@ -863,7 +861,6 @@
 			isa = PBXGroup;
 			children = (
 				5C6FB6BA90BAB168BDBAC56A /* AppIconASCII.icon */,
-				0D8C01E471A297D2BAA0A084 /* AppIconClay.icon */,
 				B3B77C6B32F0550504DAE7B9 /* AppIconEmbossed.icon */,
 				CD47576157B3B5BDD5A3E077 /* AppIconFluted.icon */,
 				76B32171761D97540705AE82 /* AppIconGlow.icon */,
@@ -1494,7 +1491,6 @@
 			files = (
 				5161BC3F5465FAC8C8B223BC /* AppIcon.icon in Resources */,
 				D291DCD8FE289C3FDA065A4B /* AppIconASCII.icon in Resources */,
-				CCA5139EA4F0535C89BF0575 /* AppIconClay.icon in Resources */,
 				AB006858F018AE8D8AA5C6A5 /* AppIconEmbossed.icon in Resources */,
 				40CBE6AF7E619ED278083DDD /* AppIconFluted.icon in Resources */,
 				FE63AF30C3468055CDBDEBCA /* AppIconGlow.icon in Resources */,
@@ -2077,7 +2073,7 @@
 		52B1664537587AC514C8880E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconHalftone AppIconClay AppIconASCII AppIconEmbossed AppIconSpray AppIconFluted AppIconGlow AppIconPixel AppIconPlain";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconHalftone AppIconASCII AppIconEmbossed AppIconSpray AppIconFluted AppIconGlow AppIconPixel AppIconPlain";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ZenCompanion/ZenCompanion.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
@@ -2129,7 +2125,7 @@
 		A8810D844435D793649EE122 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconHalftone AppIconClay AppIconASCII AppIconEmbossed AppIconSpray AppIconFluted AppIconGlow AppIconPixel AppIconPlain";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconHalftone AppIconASCII AppIconEmbossed AppIconSpray AppIconFluted AppIconGlow AppIconPixel AppIconPlain";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ZenCompanion/ZenCompanion.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";

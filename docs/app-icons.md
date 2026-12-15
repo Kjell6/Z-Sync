@@ -12,7 +12,7 @@ The extra app icons on the Support page (Settings → Support Tara Browser, iOS
 | List, order and titles | `AppIconChoice.extras` in `ios/ZenCompanion/Supporter/AppIconChoice.swift` |
 | Which icons a build carries | `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` in `ios/project.yml` |
 
-Every name starts with `AppIcon`, for example `AppIconClay`. The primary icon
+Every name starts with `AppIcon`, for example `AppIconGlow`. The primary icon
 is `ios/AppIcon.icon`; its carousel picture is `AppIconDefault`.
 
 Each bundle holds one finished, fully opaque 1024 × 1024 picture,
@@ -36,7 +36,9 @@ script exports a light and a dark carousel picture for every icon.
 1. Save the new square 1024 × 1024 PNG over
    `ios/AppIcons/<Name>.icon/Assets/Art.png` (or change the bundle in Icon
    Composer). It must have no transparent corners; extend the background
-   into them first.
+   into them first. If the icon has a Dark Mode picture (ASCII, Halftone,
+   Spray, Glow), replace `Assets/Art-dark.png` the same way, or the old dark
+   artwork stays.
 2. `cd ios && swift scripts/make-icon-previews.swift`
 
 ## Add an icon

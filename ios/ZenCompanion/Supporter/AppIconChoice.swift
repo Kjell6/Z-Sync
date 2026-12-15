@@ -22,7 +22,6 @@ struct AppIconChoice: Identifiable, Hashable {
     /// `SupporterStoreTests` checks it.
     static let extras: [AppIconChoice] = [
         extra("AppIconHalftone", "Halftone"),
-        extra("AppIconClay", "Clay"),
         extra("AppIconASCII", "ASCII"),
         extra("AppIconEmbossed", "Embossed"),
         extra("AppIconSpray", "Spray"),

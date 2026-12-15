@@ -33,7 +33,6 @@ enum PreferenceKeys {
     /// What a cold start opens. Replaces `openIntoSearch`; the old key is read
     /// once so an existing choice carries over.
     static let launchDestination = "launch_destination"
-    static let askBeforeOpeningApps = "ask_before_opening_apps"
     static let httpsOnly = "https_only"
     static let keptPageLifetime = "kept_page_lifetime"
     static let forceDark = "force_dark"

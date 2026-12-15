@@ -1988,6 +1988,13 @@ final class MiniBrowserModel {
         return pageURL != nil || webView?.url != nil
     }
 
+    /// A loaded web page that is not private: a Home Screen icon would outlive
+    /// the private page it came from.
+    var canAddToHomeScreen: Bool {
+        guard !isPrivate, pageError == nil, let url = webView?.url ?? pageURL else { return false }
+        return ShareLink.httpURL(from: url) != nil
+    }
+
     /// The system share sheet for the page. A printable page also hands its
     /// print formatter and job name over, so the sheet offers Print the way
     /// Safari's does.
@@ -1999,6 +2006,12 @@ final class MiniBrowserModel {
             info.jobName = Self.printJobName(title: pageTitle, url: pageURL ?? webView.url)
             info.outputType = .general
             items += [info, webView.viewPrintFormatter()]
+        }
+        // The system builds "Add to Home Screen" from the web view itself:
+        // manifest, icon and web app. It offers it only to an app with the
+        // default-browser entitlement (docs/pending-approvals.md).
+        if canAddToHomeScreen, let webView {
+            items.append(webView)
         }
         guard let presenter = BrowserDownloads.topViewController() else { return }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)

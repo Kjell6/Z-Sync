@@ -99,6 +99,13 @@ object FaviconLoader {
         return withContext(Dispatchers.IO) { imageBlocking(pageURL, directURL, dataURL, key) }
     }
 
+    /** One icon a page or its manifest names, raster or SVG; null when it does not load. */
+    internal suspend fun icon(url: String): Bitmap? = withContext(Dispatchers.IO) { fetchCandidate(url) }
+
+    /** A small text file a page names, such as its web app manifest. */
+    internal suspend fun text(url: String): String? =
+        withContext(Dispatchers.IO) { downloadBytes(url)?.toString(Charsets.UTF_8)?.removePrefix("\uFEFF") }
+
     /** Blocking fetch used from IO contexts; coalesces concurrent callers. */
     fun imageBlocking(pageURL: String, directURL: String?, dataURL: String?, cacheKey: String? = null): Bitmap? {
         val key: String = cacheKey ?: FaviconResolver.cacheKey(pageURL, directURL, dataURL) ?: return null

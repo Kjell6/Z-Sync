@@ -20,7 +20,6 @@ import de.kjell.zencompanion.ui.theme.ZenLayout
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.fragment.app.FragmentActivity
@@ -240,6 +239,8 @@ import de.kjell.zencompanion.ui.theme.nebelwaldBackground
 import de.kjell.zencompanion.ui.theme.liftBorder
 import de.kjell.zencompanion.ui.theme.zenMenuItemColors
 import de.kjell.zencompanion.util.Haptics
+import de.kjell.zencompanion.webapp.sharePage
+import de.kjell.zencompanion.webapp.shareUrl
 import de.kjell.zencompanion.util.PageTitle
 import kotlin.math.abs
 import kotlin.math.max
@@ -2805,7 +2806,12 @@ private fun BrowserPageScreen(
                             // is going translates all of it now.
                             session.translation.findInPageOpened()
                         },
-                        onShare = { shareUrl(context, effectiveUrl, state.currentTitle) },
+                        onShare = {
+                            // A shortcut would outlive the private page, and a
+                            // failed load has no page to add.
+                            val addable = webView.takeUnless { session.isPrivate || state.pageError != null }
+                            sharePage(context, addable, effectiveUrl, state.currentTitle)
+                        },
                         onOpenDownloads = onOpenDownloads,
                         onPin = {
                             Haptics.perform(context, Haptics.Kind.CONFIRM)
@@ -3829,18 +3835,6 @@ private fun FindStep(
             modifier = Modifier.size(20.dp),
         )
     }
-}
-
-// MARK: - Share
-
-internal fun shareUrl(context: Context, url: String, title: String) {
-    if (url.isEmpty()) return
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, url)
-        if (title.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, title)
-    }
-    runCatching { context.startActivity(Intent.createChooser(intent, null)) }
 }
 
 /** How dark the page card goes while it stands back for the address. */

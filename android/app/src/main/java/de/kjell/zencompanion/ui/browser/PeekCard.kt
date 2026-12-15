@@ -114,7 +114,6 @@ import de.kjell.zencompanion.ui.screens.NoticeBanner
 import de.kjell.zencompanion.ui.screens.PageRequests
 import de.kjell.zencompanion.ui.screens.activity
 import de.kjell.zencompanion.ui.screens.copyLink
-import de.kjell.zencompanion.ui.screens.shareUrl
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.chrome
 import de.kjell.zencompanion.ui.theme.ZenMenu
@@ -126,6 +125,7 @@ import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
 import de.kjell.zencompanion.util.Haptics
+import de.kjell.zencompanion.webapp.shareUrl
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.liftBorder

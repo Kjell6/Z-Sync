@@ -129,6 +129,26 @@
             </intent-filter>
         </activity>
 
+        <!-- A website added to the Home Screen. Each start address is a document
+             of its own: its own window and Recents entry beside the browser,
+             and the shortcut comes back to it while it is open. -->
+        <activity
+            android:name=".webapp.WebAppActivity"
+            android:exported="false"
+            android:documentLaunchMode="intoExisting"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.ZenCompanion" />
+
+        <!-- "Add to Home Screen" in the share sheet of a page. -->
+        <activity
+            android:name=".webapp.AddToHomeScreenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ZenCompanion.Share" />
+
         <!-- Keeps a page's sound running once the app is left. Started by the
              browser's media bridge, of the media playback type, never exported. -->
         <service

@@ -21,14 +21,19 @@ once a platform works.
 2. Check in the mini-browser: a login field shows the saved login for that site
    in the QuickType bar, and a passkey sign-in (e.g. Google account,
    webauthn.io) works.
-3. If passkeys still fail, also ask Apple for
+3. Check More → Share on a web app such as squoosh.app: the sheet offers "Add to
+   Home Screen" (issue #205). The share sheet already gets the web view; the
+   system hides the action until the entitlement is signed in. Android has its
+   own version and waits for nothing.
+4. If passkeys still fail, also ask Apple for
    `com.apple.developer.web-browser.public-key-credential` (some browser
    developers report needing it on top).
 
-No Swift change is needed: WebKit turns both on by itself once the entitlement
-is signed in. Without it, the keyboard only shows a bare "Passwords" key and
-WebAuthn in a WKWebView is refused. Do not add the entitlement before it is
-granted: automatic signing fails and the app no longer builds for a device.
+No Swift change is needed: the system turns all of this on by itself once the
+entitlement is signed in. Without it, the keyboard only shows a bare
+"Passwords" key and WebAuthn in a WKWebView is refused. Do not add the
+entitlement before it is granted: automatic signing fails and the app no longer
+builds for a device.
 
 ## Android — when Google approves the app
 

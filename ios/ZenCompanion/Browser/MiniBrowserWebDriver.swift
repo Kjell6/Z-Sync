@@ -671,6 +671,17 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
                 return
             }
         }
+        // HTTPS-only mode: the page loads anew over HTTPS. Loaded here, not
+        // through the model, so the popup and redirect rules still see it as
+        // the page's own navigation. A POST can't be replayed, and stays.
+        if navigationAction.targetFrame?.isMainFrame == true,
+           navigationAction.request.httpMethod == nil || navigationAction.request.httpMethod == "GET",
+           let url = navigationAction.request.url,
+           let secure = MainActor.assumeIsolated({ model?.httpsUpgrade(for: url) }) {
+            decisionHandler(.cancel, preferences)
+            webView.load(URLRequest(url: secure))
+            return
+        }
         if navigationAction.targetFrame?.isMainFrame ?? true,
            let url = navigationAction.request.url,
            BrowserNavigationPolicy.loadsInWebView(url) {

@@ -156,11 +156,13 @@ object BrowserSettings {
     const val KEY_FORCE_DARK = "force_dark"
     const val KEY_FORCE_DARK_SCHEDULE = "force_dark_schedule"
     const val KEY_ASK_BEFORE_APPS = "ask_before_opening_apps"
+    const val KEY_HTTPS_ONLY = "https_only"
     const val KEY_BROWSER_CONTROLS_MODE = "browser_controls_mode"
     const val KEY_TAB_LAYOUT = "tab_layout"
     const val KEY_PAGE_ZOOM = "page_zoom"
     const val KEY_REQUEST_DESKTOP_SITE = "request_desktop_site"
     const val KEY_LINK_PREVIEWS = "link_previews"
+    const val KEY_BROWSER_PASSKEYS = "browser_passkeys"
 
     /** Where the earlier minimal-mode switch left its answer; read, never written. */
     private const val KEY_LEGACY_MINIMAL_MODE = "browser_minimal_mode"
@@ -177,6 +179,22 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ASK_BEFORE_APPS, ask)
+            .apply()
+    }
+
+    /**
+     * HTTPS-only mode: a page on `http://` is loaded over `https://` instead,
+     * and a site with no HTTPS is only opened after the reader says so. Off
+     * by default.
+     */
+    fun httpsOnly(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_HTTPS_ONLY, false)
+
+    fun setHttpsOnly(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_HTTPS_ONLY, on)
             .apply()
     }
 
@@ -259,6 +277,22 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_LINK_PREVIEWS, enabled)
+            .apply()
+    }
+
+    /**
+     * Whether pages may use passkeys through the phone's password manager; off
+     * when never chosen. Read when a page's WebView is created, so a change
+     * reaches pages opened afterwards.
+     */
+    fun getBrowserPasskeys(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BROWSER_PASSKEYS, false)
+
+    fun setBrowserPasskeys(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BROWSER_PASSKEYS, enabled)
             .apply()
     }
 

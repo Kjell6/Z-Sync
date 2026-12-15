@@ -544,6 +544,16 @@ internal object PictureInPicture {
  * real visibility when the page falls silent in the background.
  */
 internal class PlaybackWebView(context: Context) : WebView(context) {
+    /**
+     * HTTPS-only mode: every address the app loads in this page passes here
+     * first, and a non-null answer is loaded in its place.
+     */
+    var addressRewrite: ((String) -> String?)? = null
+
+    override fun loadUrl(url: String) {
+        super.loadUrl(addressRewrite?.invoke(url) ?: url)
+    }
+
     override fun onWindowVisibilityChanged(visibility: Int) {
         val keepPlaying = visibility != View.VISIBLE && BackgroundPlayback.isPlaying(this)
         super.onWindowVisibilityChanged(if (keepPlaying) View.VISIBLE else visibility)

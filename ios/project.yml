@@ -79,6 +79,11 @@ targets:
           - itms-apps
           - maps
           - comgooglemaps
+          - googledocs
+          - googlesheets
+          - googleslides
+          - googledrive
+          - googlegmail
         CFBundleDevelopmentRegion: en
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:

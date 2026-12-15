@@ -944,6 +944,72 @@
         }
       }
     },
+    "browser.error.https_unavailable.title %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ doesn\u2019t support HTTPS"
+          }
+        }
+      }
+    },
+    "browser.error.https_unavailable.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTTPS-only mode is on. Over HTTP, others on the network could read or change what you send and receive."
+          }
+        }
+      }
+    },
+    "browser.error.https_unavailable.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue over HTTP"
+          }
+        }
+      }
+    },
+    "browser.error.https_unavailable.confirm_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue over HTTP?"
+          }
+        }
+      }
+    },
+    "browser.error.https_unavailable.confirm_button": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        }
+      }
+    },
+    "browser.error.https_unavailable.confirm_message %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ doesn\u2019t offer a secure connection, so someone could read or change what you send."
+          }
+        }
+      }
+    },
     "browser.error.insecure.confirm_button": {
       "extractionState": "manual",
       "localizations": {
@@ -3232,6 +3298,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Links"
+          }
+        }
+      }
+    },
+    "settings.connection": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection"
+          }
+        }
+      }
+    },
+    "settings.https_only": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTTPS-only mode"
+          }
+        }
+      }
+    },
+    "settings.https_only.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens sites over HTTPS, and asks before using a site that has none."
           }
         }
       }

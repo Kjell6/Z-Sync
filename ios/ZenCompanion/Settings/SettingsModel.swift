@@ -232,6 +232,13 @@ final class SettingsModel {
         didSet { preferences.setBool(askBeforeOpeningApps, PreferenceKeys.askBeforeOpeningApps, scope: .standard) }
     }
 
+    /// A page on `http://` is loaded over `https://` instead, and a site with
+    /// no HTTPS is only opened after the reader says so. Off by default; read
+    /// by `MiniBrowserModel`.
+    var httpsOnly: Bool {
+        didSet { preferences.setBool(httpsOnly, PreferenceKeys.httpsOnly, scope: .standard) }
+    }
+
     /// How long an open page stays once it was last used. A month by default;
     /// read by `OpenPagesStore`.
     var keptPageLifetime: KeptPageLifetime {
@@ -356,6 +363,7 @@ final class SettingsModel {
         self.peekSpaceTabs = preferences.bool(PreferenceKeys.peekSpaceTabs, scope: .standard)
         self.launchDestination = LaunchDestination.stored(in: preferences)
         self.askBeforeOpeningApps = preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
+        self.httpsOnly = preferences.bool(PreferenceKeys.httpsOnly, scope: .standard)
         self.keptPageLifetime = KeptPageLifetime.stored(in: preferences)
         self.forceDark = preferences.bool(PreferenceKeys.forceDark, scope: .standard)
         self.forceDarkSchedule = ForceDarkSchedule.stored(in: preferences)

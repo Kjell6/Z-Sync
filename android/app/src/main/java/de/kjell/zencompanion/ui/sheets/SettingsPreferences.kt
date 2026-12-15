@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Public
@@ -525,6 +526,21 @@ internal fun SettingsGlobalBody(
                     },
                 )
 
+                // Applies to pages opened after the change.
+                var passkeys by remember {
+                    mutableStateOf(BrowserSettings.getBrowserPasskeys(context))
+                }
+                ZenSwitchListItem(
+                    headline = stringResource(R.string.settings_passkeys),
+                    supportingText = stringResource(R.string.settings_passkeys_subtitle),
+                    icon = Icons.Outlined.Key,
+                    checked = passkeys,
+                    onCheckedChange = {
+                        passkeys = it
+                        BrowserSettings.setBrowserPasskeys(context, it)
+                    },
+                )
+
                 ZenSwitchListItem(
                     headline = stringResource(R.string.settings_link_previews),
                     supportingText = stringResource(R.string.settings_link_previews_subtitle),
@@ -683,12 +699,38 @@ internal fun SettingsKeptLifetimeRow(
 }
 
 /**
- * The Privacy & blocking sub-screen: the blocking switches for every site.
+ * The Privacy & blocking sub-screen: HTTPS-only mode and the blocking
+ * switches for every site.
  * Website data lives on Global site settings.
  */
 @Composable
 internal fun SettingsPrivacyBody() {
-    SettingsContentBlockingBody()
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionLabel(stringResource(R.string.settings_connection_section))
+
+            ZenListGroup {
+                // Read and written straight away: the browser asks it on every load.
+                var httpsOnly by remember { mutableStateOf(BrowserSettings.httpsOnly(context)) }
+                ZenSwitchListItem(
+                    headline = stringResource(R.string.settings_https_only),
+                    supportingText = stringResource(R.string.settings_https_only_subtitle),
+                    icon = Icons.Outlined.Lock,
+                    checked = httpsOnly,
+                    onCheckedChange = {
+                        httpsOnly = it
+                        BrowserSettings.setHttpsOnly(context, it)
+                    },
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionLabel(stringResource(R.string.settings_blocking_section))
+            SettingsContentBlockingBody()
+        }
+    }
 }
 
 /** Row that opens a sub-screen: icon, title, chevron. */

@@ -249,11 +249,65 @@ final class BrowserNavigationPolicyTests: XCTestCase {
         XCTAssertNil(BrowserNavigationPolicy.knownApp(forHost: nil))
     }
 
+    /// One Google host, three apps: the kind of file picks the app.
+    func testGoogleDocsLinksPickTheirApp() throws {
+        let name = { (address: String) in BrowserNavigationPolicy.knownApp(for: try! XCTUnwrap(URL(string: address)))?.name }
+        XCTAssertEqual(name("https://docs.google.com/document/d/abc/edit"), "Google Docs")
+        XCTAssertEqual(name("https://docs.google.com/spreadsheets/d/abc/edit"), "Google Sheets")
+        XCTAssertEqual(name("https://docs.google.com/presentation/d/abc/edit"), "Google Slides")
+        XCTAssertEqual(name("https://docs.google.com"), "Google Docs")
+        XCTAssertNil(name("https://docs.google.com/forms/d/abc/edit"))
+        XCTAssertEqual(name("https://drive.google.com/drive/my-drive"), "Google Drive")
+        XCTAssertEqual(name("https://www.youtube.com/watch?v=1"), "YouTube")
+    }
+
     /// Every known app's scheme is declared, or `canOpenURL` always says no.
     func testEveryKnownAppSchemeIsDeclared() {
         let declared = Bundle.main.object(forInfoDictionaryKey: "LSApplicationQueriesSchemes") as? [String] ?? []
-        for app in Set(BrowserNavigationPolicy.knownApps.values.map(\.scheme)) {
+        for app in Set(BrowserNavigationPolicy.knownApps.values.map(\.scheme))
+            .union(BrowserNavigationPolicy.googleDocsApps.values.map(\.scheme)) {
             XCTAssertTrue(declared.contains(app), app)
         }
+    }
+
+    // MARK: - HTTPS-only mode
+
+    func testHTTPSOnlyUpgradesPlainHTTP() {
+        let upgraded = HTTPSOnly.upgrade(URL(string: "http://example.com/a?b=1#c")!, except: [])
+        XCTAssertEqual(upgraded?.absoluteString, "https://example.com/a?b=1#c")
+        XCTAssertEqual(
+            HTTPSOnly.upgrade(URL(string: "http://example.com:80/")!, except: [])?.absoluteString,
+            "https://example.com/"
+        )
+    }
+
+    func testHTTPSOnlyLeavesOtherAddressesAlone() {
+        let untouched = [
+            "https://example.com",
+            "about:blank",
+            "http://localhost/",
+            "http://intranet/",
+            "http://printer.local/",
+            "http://192.168.1.1/",
+            "http://[::1]/",
+            "http://example.com:8080/",
+        ]
+        for raw in untouched {
+            XCTAssertNil(HTTPSOnly.upgrade(URL(string: raw)!, except: []), raw)
+        }
+    }
+
+    func testHTTPSOnlyHonoursTheReadersException() {
+        let url = URL(string: "http://Example.com./page")!
+        XCTAssertNil(HTTPSOnly.upgrade(url, except: [HTTPSOnly.exceptionKey("example.com")]))
+        XCTAssertNotNil(HTTPSOnly.upgrade(url, except: [HTTPSOnly.exceptionKey("other.com")]))
+    }
+
+    func testHTTPSOnlyDowngradeIsTheSameAddressOverHTTP() {
+        XCTAssertEqual(
+            HTTPSOnly.downgrade(URL(string: "https://example.com/a?b=1")!)?.absoluteString,
+            "http://example.com/a?b=1"
+        )
+        XCTAssertNil(HTTPSOnly.downgrade(URL(string: "http://example.com")!))
     }
 }

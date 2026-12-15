@@ -190,7 +190,9 @@ struct BookmarksPageView: View {
     private var list: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
-                nodes(model.displayTree, parent: model.topLevelParent, level: 0)
+                let layout = model.layout
+                nodes(layout.entries, parent: layout.parent, level: 0)
+                nodes(layout.folders, parent: nil, level: 0)
                 // Room under the last row to drop at the end of the top level.
                 Color.clear
                     .frame(height: 90)
@@ -204,7 +206,7 @@ struct BookmarksPageView: View {
             .padding(.bottom, 10)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
             .animation(Self.folderSpring, value: model.expanded)
-            .animation(Self.folderSpring, value: model.displayTree)
+            .animation(Self.folderSpring, value: model.tree)
             .animation(.snappy(duration: 0.22), value: dropTarget)
         }
         .scrollIndicators(.hidden)
@@ -502,6 +504,8 @@ struct BookmarksPageView: View {
                 guard model.canDrop(dragged, into: row.id) else { return nil }
                 return (row.id, 0, .start)
             }
+            // Zen's roots have no order of their own to drop between.
+            guard !row.isRoot else { return nil }
             // A row the tree only appends under `unfiled` has no child edge
             // (rule 2): a sibling slot next to it would rewrite a record the
             // move does not own.

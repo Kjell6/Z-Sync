@@ -147,6 +147,20 @@ enum BookmarksSaving {
     /// still on and its folder still there; otherwise the first effective
     /// source's root. Nil when no source is on.
     static func lastDestination() -> BookmarkDestination? {
+        guard let destination = storedDestination() else { return nil }
+        guard destination.source == .zen, zenToolbarOnly else { return destination }
+        return inToolbar(destination, tree: tree(for: .zen) ?? [])
+    }
+
+    /// With Bookmarks Toolbar only, a save into a root the page hides would
+    /// vanish: the default is the toolbar then, unless the folder is in it.
+    static func inToolbar(_ destination: BookmarkDestination, tree: [BookmarkNode]) -> BookmarkDestination {
+        guard let toolbar = tree.first(where: { $0.id == "toolbar" && $0.isRoot }) else { return destination }
+        if let folderId = destination.folderId, toolbar.node(withID: folderId) != nil { return destination }
+        return BookmarkDestination(source: .zen, folderId: toolbar.id)
+    }
+
+    private static func storedDestination() -> BookmarkDestination? {
         let sources = effectiveSources()
         guard let first = sources.first else { return nil }
         if let raw = AppGroup.defaults.string(forKey: lastDestinationKey),

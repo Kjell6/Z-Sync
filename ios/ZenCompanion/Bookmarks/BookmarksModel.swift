@@ -64,6 +64,92 @@ struct BookmarkRow: Identifiable, Equatable {
     var level: Int { groups.count }
 }
 
+/// What a bookmarks page shows at its top level. Zen's roots are not shown as
+/// they are synced: the Bookmarks Toolbar's contents sit right on the page,
+/// never in a folder of their own, and the other roots follow as folders when
+/// they hold something of the user's. Custom has no roots and shows its tree.
+///
+/// Android port: `BookmarksLayout` in `ui/bookmarks/BookmarksModel.kt`.
+struct BookmarksLayout {
+    /// The rows right on the page, children of `parent`.
+    let entries: [BookmarkNode]
+    /// The root the top level stands for: moves and drops there land in it.
+    /// Nil for Custom, and for a Zen tree with no toolbar and several roots.
+    let parent: String?
+    /// The other roots, shown as folders under `entries`.
+    let folders: [BookmarkNode]
+
+    var isEmpty: Bool { entries.isEmpty && folders.isEmpty }
+
+    init(tree: [BookmarkNode], toolbarOnly: Bool) {
+        guard tree.contains(where: \.isRoot) else {
+            (entries, parent, folders) = (tree, nil, [])
+            return
+        }
+        let toolbar = Self.toolbar(in: tree)
+        let others = tree.filter {
+            $0.id != Self.toolbarID && !$0.children.isEmpty && !Self.holdsOnlyFirefoxDefaults($0)
+        }
+        if let toolbar, toolbarOnly {
+            (entries, parent, folders) = (toolbar.children, toolbar.id, [])
+        } else if toolbar?.children.isEmpty ?? true, others.count == 1 {
+            // A single folder on an otherwise empty page: show what it holds.
+            (entries, parent, folders) = (others[0].children, others[0].id, [])
+        } else {
+            (entries, parent, folders) = (toolbar?.children ?? [], toolbar?.id, others)
+        }
+    }
+
+    static let toolbarID = "toolbar"
+
+    static func toolbar(in tree: [BookmarkNode]) -> BookmarkNode? {
+        tree.first { $0.id == toolbarID && $0.isRoot }
+    }
+
+    // MARK: - Firefox's default bookmarks
+
+    /// Whether the Bookmarks Menu holds nothing but the folder of links every
+    /// new Firefox profile starts with. Anything else in it, a link outside a
+    /// folder or an empty folder included, counts as the user's own.
+    static func holdsOnlyFirefoxDefaults(_ root: BookmarkNode) -> Bool {
+        guard root.id == "menu" else { return false }
+        return root.children.allSatisfy { child in
+            switch child.kind {
+            case .separator: return true
+            case .bookmark: return false
+            case .folder:
+                return !child.children.isEmpty
+                    && child.children.allSatisfy { $0.kind == .bookmark && isFirefoxDefault($0.url) }
+            }
+        }
+    }
+
+    /// The addresses in Firefox's `default-bookmarks.html` (release and
+    /// Nightly), without scheme, query and trailing slash.
+    private static let firefoxDefaults: Set<String> = [
+        "support.mozilla.org/products/firefox",
+        "support.mozilla.org/kb/customize-firefox-controls-buttons-and-toolbars",
+        "www.mozilla.org/contribute",
+        "www.mozilla.org/about",
+        "blog.nightly.mozilla.org",
+        "bugzilla.mozilla.org",
+        "developer.mozilla.org",
+        "addons.mozilla.org/firefox/addon/nightly-tester-tools",
+        "planet.mozilla.org",
+    ]
+
+    private static func isFirefoxDefault(_ url: String?) -> Bool {
+        guard let url else { return false }
+        if url == "about:crashes" { return true }
+        guard let parts = URLComponents(string: url), let host = parts.host?.lowercased() else { return false }
+        let path = parts.path.split(separator: "/").map(String.init)
+        if firefoxDefaults.contains(([host] + path).joined(separator: "/")) { return true }
+        // Older profiles carry the language: /en-US/about/.
+        guard let first = path.first, first.wholeMatch(of: /[a-z]{2,3}(-[A-Za-z]{2,4})?/) != nil else { return false }
+        return firefoxDefaults.contains(([host] + path.dropFirst()).joined(separator: "/"))
+    }
+}
+
 /// One bookmarks page: a single source (Custom or Zen), its whole tree, and
 /// which folders are open.
 ///
@@ -117,8 +203,8 @@ final class BookmarksModel {
     /// stops matching.
     private(set) var expanded: Set<String> = []
 
-    /// Zen only: the page shows just the Bookmarks Toolbar's contents at its
-    /// top level and hides the other roots (Bookmarks Menu, Mobile, Other).
+    /// Zen only: the page shows just the Bookmarks Toolbar's contents and
+    /// hides the other roots (Bookmarks Menu, Mobile, Other).
     /// Read again on every `bookmarksDidChange`, which the setting posts.
     private(set) var toolbarOnly: Bool
 
@@ -165,22 +251,8 @@ final class BookmarksModel {
 
     var isLocal: Bool { source == .local }
 
-    /// The Bookmarks Toolbar root, while the Zen page shows only it.
-    private var toolbarRoot: BookmarkNode? {
-        guard source == .zen, toolbarOnly else { return nil }
-        return tree.first { $0.id == Self.toolbarRootID }
-    }
-
-    /// The nodes at the page's top level: the whole tree, or the Bookmarks
-    /// Toolbar's children when Zen shows only those.
-    var displayTree: [BookmarkNode] { toolbarRoot?.children ?? tree }
-
-    /// The folder the top level stands for: the Bookmarks Toolbar when the
-    /// page shows only it, otherwise nil. Rows at the top level name it as
-    /// their parent, so moves and drops land in it.
-    var topLevelParent: String? { toolbarRoot?.id }
-
-    private static let toolbarRootID = "toolbar"
+    /// What the page's top level shows (see `BookmarksLayout`).
+    var layout: BookmarksLayout { BookmarksLayout(tree: tree, toolbarOnly: source == .zen && toolbarOnly) }
 
     /// The visible rows: the tree with every open folder's children right
     /// under it.
@@ -207,7 +279,9 @@ final class BookmarksModel {
                 }
             }
         }
-        walk(displayTree, parent: topLevelParent, groups: [])
+        let layout = layout
+        walk(layout.entries, parent: layout.parent, groups: [])
+        walk(layout.folders, parent: nil, groups: [])
         // Where each open folder's background starts and ends.
         for i in out.indices {
             let groups = out[i].groups
@@ -228,7 +302,7 @@ final class BookmarksModel {
     }
 
     var showsEmptyState: Bool {
-        !loading && displayTree.allSatisfy { $0.isRoot && $0.children.isEmpty } && error == nil
+        !loading && layout.isEmpty && error == nil
     }
 
     func toggle(_ row: BookmarkRow) {
@@ -380,11 +454,13 @@ final class BookmarksModel {
     /// never goes into itself or its own subtree; Zen's top level holds only
     /// its roots.
     func canDrop(_ id: String, into parent: String?) -> Bool {
-        let parent = parent ?? topLevelParent
+        let parent = parent ?? layout.parent
         guard id != parent else { return false }
         if source == .zen, parent == nil { return false }
         guard let node = tree.lazy.compactMap({ $0.node(withID: id) }).first, !node.isRoot else { return false }
         if let parent, node.node(withID: parent) != nil { return false }
+        // No record backs the synthetic `unfiled`: nothing can be written there.
+        if source == .zen, tree.contains(where: { $0.id == parent && $0.isSynthetic }) { return false }
         return true
     }
 
@@ -395,8 +471,8 @@ final class BookmarksModel {
     /// changed, while "after this row" does (§7.6 rule 10). The page shows the
     /// move at once; a Zen write that fails puts the tree back.
     func move(id: String, toParent parent: String?, index: Int? = nil, anchor: BookmarkMovePlacement? = nil) async {
-        // The top level of a toolbar-only page is the toolbar folder.
-        let parent = parent ?? topLevelParent
+        // Zen's top level stands for the root whose contents it shows.
+        let parent = parent ?? layout.parent
         guard canDrop(id, into: parent) else { return }
         let before = tree
         let from = tree.location(of: id)?.parent
@@ -564,6 +640,11 @@ final class BookmarksModel {
         var visited = Set<String>()
         func walk(_ nodes: [BookmarkNode], depth: Int) {
             for node in nodes where node.kind == .folder && node.id != id && visited.insert(node.id).inserted {
+                // No record backs the synthetic `unfiled` (§7.6 tree rule 3).
+                if node.isSynthetic {
+                    walk(node.children, depth: depth)
+                    continue
+                }
                 out.append(MoveDestination(
                     folderId: node.id,
                     title: BookmarkDestinationNames.folderName(node),
@@ -573,8 +654,8 @@ final class BookmarksModel {
                 walk(node.children, depth: depth + 1)
             }
         }
-        if let toolbarRoot {
-            walk([toolbarRoot], depth: 0)
+        if source == .zen, toolbarOnly, let toolbar = BookmarksLayout.toolbar(in: tree) {
+            walk([toolbar], depth: 0)
         } else {
             walk(tree, depth: 0)
         }

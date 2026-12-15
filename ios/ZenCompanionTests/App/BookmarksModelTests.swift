@@ -232,7 +232,7 @@ final class BookmarksModelTests: XCTestCase {
 
         await model.load()
 
-        XCTAssertEqual(model.rows.map(\.title), ["Bookmarks Toolbar", "Mobile Bookmarks"])
+        XCTAssertEqual(model.rows.map(\.title), ["Work", "Mobile Bookmarks"])
         XCTAssertNotNil(model.error, "a failed refresh keeps the tree and says why")
         XCTAssertFalse(model.showsEmptyState)
     }
@@ -247,6 +247,80 @@ final class BookmarksModelTests: XCTestCase {
         XCTAssertTrue(model.canDrop("b-m1", into: nil), "dropping at the end lands in the toolbar")
         XCTAssertFalse(model.canDrop("toolbar", into: nil), "roots never move")
         XCTAssertFalse(model.showsEmptyState)
+    }
+
+    private static func root(_ id: String, _ children: [ZenCompanion.BookmarkNode]) -> ZenCompanion.BookmarkNode {
+        ZenCompanion.BookmarkNode(id: id, kind: .folder, title: id, children: children, isRoot: true)
+    }
+
+    private static func link(_ url: String) -> ZenCompanion.BookmarkNode {
+        ZenCompanion.BookmarkNode(id: url, kind: .bookmark, title: url, url: url)
+    }
+
+    private static func folder(_ urls: [String]) -> ZenCompanion.BookmarkNode {
+        ZenCompanion.BookmarkNode(id: "f-menu", kind: .folder, title: "Mozilla Firefox", children: urls.map(link))
+    }
+
+    private static let firefoxLinks = [
+        "https://support.mozilla.org/products/firefox",
+        "https://support.mozilla.org/kb/customize-firefox-controls-buttons-and-toolbars?utm_source=firefox-browser",
+        "https://www.mozilla.org/de/contribute/",
+        "https://www.mozilla.org/about/",
+    ]
+
+    func testTheToolbarsContentsSitOnThePageAboveTheOtherRoots() {
+        let toolbar = Self.root("toolbar", [Self.link("https://t.example")])
+        let menu = Self.root("menu", [Self.link("https://m.example")])
+        let layout = BookmarksLayout(tree: [toolbar, menu], toolbarOnly: false)
+
+        XCTAssertEqual(layout.entries.map(\.id), ["https://t.example"])
+        XCTAssertEqual(layout.parent, "toolbar")
+        XCTAssertEqual(layout.folders.map(\.id), ["menu"])
+    }
+
+    func testAMenuWithOnlyFirefoxsLinksIsHidden() {
+        let toolbar = Self.root("toolbar", [Self.link("https://t.example")])
+        func folders(_ menu: [ZenCompanion.BookmarkNode]) -> [String] {
+            BookmarksLayout(tree: [toolbar, Self.root("menu", menu)], toolbarOnly: false).folders.map(\.id)
+        }
+
+        XCTAssertEqual(folders([Self.folder(Self.firefoxLinks)]), [])
+        XCTAssertEqual(folders([Self.folder(Self.firefoxLinks), Self.link("https://own.example")]), ["menu"])
+        XCTAssertEqual(folders([Self.folder(Self.firefoxLinks + ["https://www.mozilla.org/firefox/"])]), ["menu"])
+        XCTAssertEqual(folders([Self.folder([])]), ["menu"], "an empty folder is the user's own")
+        XCTAssertEqual(folders([Self.link("https://developer.mozilla.org/")]), ["menu"])
+
+        let other = Self.root("unfiled", [Self.folder(Self.firefoxLinks)])
+        XCTAssertEqual(
+            BookmarksLayout(tree: [toolbar, other], toolbarOnly: false).folders.map(\.id), ["unfiled"],
+            "Firefox puts its links only in the menu"
+        )
+        XCTAssertTrue(BookmarksLayout(tree: [Self.root("menu", [Self.folder(Self.firefoxLinks)])], toolbarOnly: false).isEmpty)
+    }
+
+    func testASingleRootWithoutAToolbarShowsItsContents() {
+        let menu = Self.root("menu", [Self.folder(Self.firefoxLinks)])
+        let mobile = Self.root("mobile", [Self.link("https://m.example")])
+        let single = BookmarksLayout(tree: [menu, mobile], toolbarOnly: false)
+        XCTAssertEqual(single.entries.map(\.id), ["https://m.example"])
+        XCTAssertEqual(single.parent, "mobile")
+        XCTAssertTrue(single.folders.isEmpty)
+
+        let other = Self.root("unfiled", [Self.link("https://o.example")])
+        let two = BookmarksLayout(tree: [mobile, other], toolbarOnly: false)
+        XCTAssertEqual(two.folders.map(\.id), ["mobile", "unfiled"])
+        XCTAssertNil(two.parent)
+    }
+
+    func testToolbarOnlySavesIntoTheToolbarByDefault() {
+        func target(_ folderId: String?) -> String? {
+            ZenCompanion.BookmarksSaving.inToolbar(
+                ZenCompanion.BookmarkDestination(source: .zen, folderId: folderId), tree: Self.zenTree
+            ).folderId
+        }
+        XCTAssertEqual(target(nil), "toolbar", "Mobile Bookmarks is hidden")
+        XCTAssertEqual(target("mobile"), "toolbar")
+        XCTAssertEqual(target("f-work"), "f-work")
     }
 
     func testZenToolbarOnlyMoveDestinationsOfferOnlyTheToolbarAndItsFolders() async {
@@ -276,14 +350,13 @@ final class BookmarksModelTests: XCTestCase {
     func testZenRowsAllowOnlyWhatTheContractAllows() async {
         let model = makeModel(source: .zen, zen: StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree)))
         await model.load()
-        model.expand("toolbar")
         let rows = Dictionary(uniqueKeysWithValues: model.rows.map { ($0.id, $0) })
 
-        XCTAssertFalse(model.canMove(rows["toolbar"]!), "roots never move")
+        XCTAssertFalse(model.canMove(rows["mobile"]!), "roots never move")
         XCTAssertTrue(model.canMove(rows["f-work"]!), "a Zen folder may move")
         XCTAssertFalse(model.canRename(rows["f-work"]!), "Zen folders keep their names")
         XCTAssertFalse(model.canDelete(rows["f-work"]!), "Zen folders are never deleted")
-        XCTAssertFalse(model.canDrop("b-m1", into: nil), "Zen's top level holds only roots")
+        XCTAssertTrue(model.canDrop("b-m1", into: nil), "the top level stands for the toolbar")
     }
 
     func testAZenMoveSendsTheOriginalParent() async {

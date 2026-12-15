@@ -4,6 +4,7 @@ import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.sync.BookmarkMovePlacement
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkNodeKind
+import java.net.URI
 
 /** What one row in the bookmarks list is. */
 internal enum class BookmarkRowKind {
@@ -83,20 +84,102 @@ internal data class BookmarkDropPlacement(
 )
 
 /**
+ * What a bookmarks page shows at its top level. Zen's roots are not shown as
+ * they are synced: the Bookmarks Toolbar's contents sit right on the page,
+ * never in a folder of their own, and the other roots follow as folders when
+ * they hold something of the user's. Custom has no roots and shows its tree.
+ *
+ * iOS: `BookmarksLayout` in `Bookmarks/BookmarksModel.swift`.
+ */
+internal data class BookmarksLayout(
+    /** The rows right on the page, children of [parentId]. */
+    val entries: List<BookmarkNode>,
+    /**
+     * The root the top level stands for: moves and drops there land in it.
+     * Null for Custom, and for a Zen tree with no toolbar and several roots.
+     */
+    val parentId: String?,
+    /** The other roots, shown as folders under [entries]. */
+    val folders: List<BookmarkNode>,
+) {
+    companion object {
+        private const val TOOLBAR_ID = "toolbar"
+        private const val MENU_ID = "menu"
+
+        fun of(tree: List<BookmarkNode>, toolbarOnly: Boolean): BookmarksLayout {
+            if (tree.none { it.isRoot }) return BookmarksLayout(tree, null, emptyList())
+            val toolbar = toolbar(tree)
+            val others = tree.filter {
+                it.id != TOOLBAR_ID && it.children.isNotEmpty() && !holdsOnlyFirefoxDefaults(it)
+            }
+            return when {
+                toolbar != null && toolbarOnly -> BookmarksLayout(toolbar.children, toolbar.id, emptyList())
+                // A single folder on an otherwise empty page: show what it holds.
+                toolbar?.children.isNullOrEmpty() && others.size == 1 ->
+                    BookmarksLayout(others[0].children, others[0].id, emptyList())
+                else -> BookmarksLayout(toolbar?.children.orEmpty(), toolbar?.id, others)
+            }
+        }
+
+        fun toolbar(tree: List<BookmarkNode>): BookmarkNode? =
+            tree.firstOrNull { it.id == TOOLBAR_ID && it.isRoot }
+
+        /**
+         * Whether the Bookmarks Menu holds nothing but the folder of links
+         * every new Firefox profile starts with. Anything else in it, a link
+         * outside a folder or an empty folder included, counts as the user's own.
+         */
+        fun holdsOnlyFirefoxDefaults(root: BookmarkNode): Boolean =
+            root.id == MENU_ID && root.children.all { child ->
+                when (child.kind) {
+                    BookmarkNodeKind.SEPARATOR -> true
+                    BookmarkNodeKind.BOOKMARK -> false
+                    BookmarkNodeKind.FOLDER -> child.children.isNotEmpty() &&
+                        child.children.all { it.kind == BookmarkNodeKind.BOOKMARK && isFirefoxDefault(it.url) }
+                }
+            }
+
+        /**
+         * The addresses in Firefox's `default-bookmarks.html` (release and
+         * Nightly), without scheme, query and trailing slash.
+         */
+        private val firefoxDefaults = setOf(
+            "support.mozilla.org/products/firefox",
+            "support.mozilla.org/kb/customize-firefox-controls-buttons-and-toolbars",
+            "www.mozilla.org/contribute",
+            "www.mozilla.org/about",
+            "blog.nightly.mozilla.org",
+            "bugzilla.mozilla.org",
+            "developer.mozilla.org",
+            "addons.mozilla.org/firefox/addon/nightly-tester-tools",
+            "planet.mozilla.org",
+        )
+        private val locale = Regex("[a-z]{2,3}(-[A-Za-z]{2,4})?")
+
+        private fun isFirefoxDefault(url: String?): Boolean {
+            if (url == null) return false
+            if (url == "about:crashes") return true
+            val parts = runCatching { URI(url) }.getOrNull() ?: return false
+            val host = parts.host?.lowercase() ?: return false
+            val path = parts.path.orEmpty().split("/").filter { it.isNotEmpty() }
+            if ((listOf(host) + path).joinToString("/") in firefoxDefaults) return true
+            // Older profiles carry the language: /en-US/about/.
+            return path.firstOrNull()?.matches(locale) == true &&
+                (listOf(host) + path.drop(1)).joinToString("/") in firefoxDefaults
+        }
+    }
+}
+
+/**
  * The bookmarks list as plain functions: the visible rows, the edit rules
  * per source, the move destinations and the drop placement. Shared by both
  * sources so the page and the state holder stay free of tree walking.
  */
 internal object BookmarksModel {
-    /** The Zen root that holds the Bookmarks Toolbar's bookmarks. */
-    const val TOOLBAR_ROOT_ID = "toolbar"
-
     /**
      * The rows on screen: [tree] with every folder in [expanded] opened inline.
-     * With [toolbarOnly] the top level is the Bookmarks Toolbar's contents and
-     * the other roots stay out; the top-level rows name the toolbar as their
-     * parent, so a move or drop lands in it. A tree without a toolbar shows
-     * as it is.
+     * What the top level holds is [BookmarksLayout]'s; its rows name the root
+     * they come from as their parent, so a move or drop lands in it.
      */
     fun rows(tree: List<BookmarkNode>, expanded: Set<String>, toolbarOnly: Boolean = false): List<BookmarkRow> {
         val out = mutableListOf<BookmarkRow>()
@@ -128,8 +211,9 @@ internal object BookmarksModel {
                 }
             }
         }
-        val toolbar = if (toolbarOnly) tree.firstOrNull { it.id == TOOLBAR_ROOT_ID } else null
-        if (toolbar != null) walk(toolbar.children, toolbar.id, 0) else walk(tree, null, 0)
+        val layout = BookmarksLayout.of(tree, toolbarOnly)
+        walk(layout.entries, layout.parentId, 0)
+        walk(layout.folders, null, 0)
 
         // Each expanded folder's card holds its own row and the run of deeper
         // rows after it, so the folder sits on the card it opens.
@@ -253,12 +337,17 @@ internal object BookmarksModel {
         fun walk(nodes: List<BookmarkNode>, depth: Int) {
             for (node in nodes) {
                 if (node.kind != BookmarkNodeKind.FOLDER || node.id in excluded || !visited.add(node.id)) continue
+                // No record backs the synthetic `unfiled` (SPEC §7.6 tree rule 3).
+                if (node.isSynthetic) {
+                    walk(node.children, depth)
+                    continue
+                }
                 out += BookmarkFolderEntry(node.id, node.title.trim().ifEmpty { folderFallback }, depth)
                 walk(node.children, depth + 1)
             }
         }
         val toolbar = if (source == BookmarksSource.ZEN && toolbarOnly) {
-            tree.firstOrNull { it.id == TOOLBAR_ROOT_ID }
+            BookmarksLayout.toolbar(tree)
         } else {
             null
         }
@@ -316,7 +405,11 @@ internal object BookmarksModel {
             }
         }
         if (placement.parentId != null && placement.parentId in excluded) return null
-        if (source == BookmarksSource.ZEN && placement.parentId == null) return null
+        if (source == BookmarksSource.ZEN) {
+            if (placement.parentId == null) return null
+            // No record backs the synthetic `unfiled`: nothing can be written there.
+            if (tree.any { it.id == placement.parentId && it.isSynthetic }) return null
+        }
         return placement
     }
 

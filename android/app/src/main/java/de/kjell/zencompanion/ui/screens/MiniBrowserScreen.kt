@@ -323,6 +323,8 @@ fun MiniBrowserScreen(
     sendTabProvider: SendTabProvider,
     /** The essentials row of the search layer, resolved from its source. */
     essentials: List<SearchEssential> = emptyList(),
+    /** Bumped to bring up the tab switcher from outside, e.g. from a widget. */
+    overviewRequests: Int = 0,
     /** The browser goes with nothing left on screen. */
     onDismiss: () -> Unit,
     /** The deck's Settings button; nil on screens without a settings sheet. */
@@ -758,6 +760,12 @@ fun MiniBrowserScreen(
             chromeAlpha.snap(0f)
             overviewReveal.animateTo(1f, tween(220))
         }
+    }
+
+    // A widget's Tabs: the tab switcher, the way the dock's button opens it.
+    LaunchedEffect(overviewRequests) {
+        if (overviewRequests == 0 || showOverview) return@LaunchedEffect
+        if (pages.active != null) openOverview() else fadeOverviewIn()
     }
 
     /**

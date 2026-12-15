@@ -100,8 +100,8 @@ targets:
         INFOPLIST_FILE: ZenCompanion/Info.plist
         CODE_SIGN_ENTITLEMENTS: ZenCompanion/ZenCompanion.entitlements
         GENERATE_INFOPLIST_FILE: false
-        MARKETING_VERSION: "2.0"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "2.1"
+        CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # On-device page translation is iOS 18; the app still runs on 17, so
         # both the framework and its SwiftUI overlay are linked weakly.
@@ -113,6 +113,8 @@ targets:
           - "_Translation_SwiftUI"
     dependencies:
       - target: ShareExtension
+        embed: true
+      - target: TaraWidgets
         embed: true
   ShareExtension:
     type: app-extension
@@ -158,9 +160,46 @@ targets:
         INFOPLIST_FILE: ShareExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
         GENERATE_INFOPLIST_FILE: false
-        MARKETING_VERSION: "2.0"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "2.1"
+        CURRENT_PROJECT_VERSION: "1"
         SKIP_INSTALL: true
+  TaraWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: TaraWidgets
+      - path: Shared
+      # Zen's line icons for the spaces and essentials, as in the app.
+      - path: ZenCompanion/Assets.xcassets
+        excludes:
+          - "AppIcon.appiconset"
+    info:
+      path: TaraWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Tara
+        CFBundleName: Z-Sync
+        CFBundlePackageType: XPC!
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: TaraWidgets/TaraWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.de.kjell.zencompanion
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)de.kjell.zencompanion
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.kjell.zencompanion.widgets
+        INFOPLIST_FILE: TaraWidgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: TaraWidgets/TaraWidgets.entitlements
+        GENERATE_INFOPLIST_FILE: false
+        MARKETING_VERSION: "2.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SKIP_INSTALL: true
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
   ZenCompanionTests:
     type: bundle.unit-test
     platform: iOS

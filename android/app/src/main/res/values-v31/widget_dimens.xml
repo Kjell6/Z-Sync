@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher's own widget corner, and the one it asks inner tiles to use. -->
+    <dimen name="widget_radius">@android:dimen/system_app_widget_background_radius</dimen>
+    <dimen name="widget_tile_radius">@android:dimen/system_app_widget_inner_radius</dimen>
+</resources>

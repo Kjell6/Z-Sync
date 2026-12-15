@@ -17,6 +17,9 @@ struct SpacesBrowserView: View {
     var incomingLink: URL? = nil
     /// The link was taken: it opens once, like a tab tapped here.
     var onConsumeIncomingLink: () -> Void = {}
+    /// What a widget was tapped for. Acted on once, like `incomingLink`.
+    var incomingWidgetLink: WidgetLink? = nil
+    var onConsumeWidgetLink: () -> Void = {}
     /// Starts the existing Mozilla sign-in flow from the signed-out card.
     var onPresentSignIn: () -> Void = {}
     /// The sign-in help sheet under the card.
@@ -61,6 +64,8 @@ struct SpacesBrowserView: View {
     }
 
     @State private var activeSheet: ActiveSheet?
+    /// A widget's Search tapped with a sheet up: it opens once the sheet is gone.
+    @State private var searchAfterSheet = false
     /// Settings › About asked for the onboarding: it is shown once the sheet
     /// has finished dismissing.
     @State private var replayOnboardingAfterSettings = false
@@ -75,6 +80,8 @@ struct SpacesBrowserView: View {
     /// The spaces behind the browser. With no page open the app starts on
     /// them; otherwise on the open pages' overview.
     @State private var drawer: SpacesDrawer
+    /// A widget's space that was not loaded yet when the tap arrived.
+    @State private var pendingWidgetSpaceID: String?
     /// "Show spaces full screen": the spaces take the whole width, without a
     /// strip of the browser left at the leading edge. Live: toggling it in
     /// Settings applies to the next layout.
@@ -116,6 +123,8 @@ struct SpacesBrowserView: View {
         sessionNotice: String? = nil,
         incomingLink: URL? = nil,
         onConsumeIncomingLink: @escaping () -> Void = {},
+        incomingWidgetLink: WidgetLink? = nil,
+        onConsumeWidgetLink: @escaping () -> Void = {},
         onPresentSignIn: @escaping () -> Void = {},
         onPresentSignInHelp: @escaping () -> Void = {},
         onDemoTap: @escaping () -> Void = {},
@@ -127,6 +136,8 @@ struct SpacesBrowserView: View {
         self.sessionNotice = sessionNotice
         self.incomingLink = incomingLink
         self.onConsumeIncomingLink = onConsumeIncomingLink
+        self.incomingWidgetLink = incomingWidgetLink
+        self.onConsumeWidgetLink = onConsumeWidgetLink
         self.onPresentSignIn = onPresentSignIn
         self.onPresentSignInHelp = onPresentSignInHelp
         self.onDemoTap = onDemoTap
@@ -547,6 +558,10 @@ struct SpacesBrowserView: View {
         // Keyboard from the mini-browser sheet must not lift the space switcher.
         .ignoresSafeArea(.keyboard)
         .sheet(item: $activeSheet, onDismiss: {
+            if searchAfterSheet {
+                searchAfterSheet = false
+                showSearch()
+            }
             if let signOut = signOutAfterSettings {
                 signOutAfterSettings = nil
                 signOut()
@@ -629,8 +644,33 @@ struct SpacesBrowserView: View {
             model.accountChanged(isSignedIn: isSignedIn, isDemo: isDemo)
             openPages.canSave = isSignedIn
         }
+        // Waiting from before this screen was up: a cold start, a new session.
         .task(id: incomingLink) {
-            takeIncomingLink()
+            takeIncomingLink(incomingLink)
+        }
+        .task(id: incomingWidgetLink) {
+            takeWidgetLink(incomingWidgetLink)
+        }
+        // Arriving while this screen is up, taken on the spot: signed out, the
+        // tasks above started only with the next touch on the tab switcher.
+        .onReceive(LinkArrival.arrived) { arrival in
+            switch arrival {
+            case .page(let url): takeIncomingLink(url)
+            case .widget(let link): takeWidgetLink(link)
+            }
+        }
+        .onChange(of: model.snapshot.spaces.map(\.id)) { _, ids in
+            // A widget asked for a space before the spaces were loaded.
+            guard let id = pendingWidgetSpaceID, let index = ids.firstIndex(of: id) else { return }
+            pendingWidgetSpaceID = nil
+            model.pagerMoved(to: index)
+        }
+        .task(id: widgetDataKey) {
+            WidgetPublisher.shared.update(
+                essentials: widgetEssentials,
+                signedIn: isSignedIn,
+                spacesFetchedAt: model.snapshot.spaces.isEmpty ? nil : model.snapshot.fetchedAt
+            )
         }
         // A source switched on or off, or the account changed: the pager's
         // bookmarks pages follow.
@@ -679,7 +719,7 @@ struct SpacesBrowserView: View {
             guard let pending, !isCovered else { return }
             // Leave an open browser or settings sheet where the user left it.
             // A link from another app is the page this launch is for.
-            if activeSheet == nil, incomingLink == nil {
+            if activeSheet == nil, incomingLink == nil, incomingWidgetLink == nil {
                 applyLaunchDestination(pending)
             }
             model.consumeLaunchDestination()
@@ -688,8 +728,9 @@ struct SpacesBrowserView: View {
             guard !covered else { return }
             // What waited behind the onboarding. A link is the page this
             // launch is for; otherwise the launch opens what was just chosen.
-            let hadLink = incomingLink != nil
-            takeIncomingLink()
+            let hadLink = incomingLink != nil || incomingWidgetLink != nil
+            takeIncomingLink(incomingLink)
+            takeWidgetLink(incomingWidgetLink)
             if takeLaunchAfterOnboarding(), !hadLink, activeSheet == nil {
                 // Saved spaces opened the drawer underneath; with another
                 // choice it must not stay over the open pages.
@@ -844,10 +885,86 @@ struct SpacesBrowserView: View {
         }
     }
 
+    /// The search essentials as the search shows them: what the widgets show.
+    private var widgetEssentials: [SearchEssential] {
+        SearchEssentialsStore.shared.tiles(snapshot: model.snapshot, signedIn: isSignedIn)
+    }
+
+    /// Changes whenever something a widget shows may have changed.
+    private var widgetDataKey: String {
+        let tiles = widgetEssentials.map { "\($0.id)|\($0.url)|\($0.title)" }.joined(separator: ",")
+        let stamp = model.snapshot.fetchedAt.timeIntervalSince1970
+        return "\(tiles)#\(isSignedIn)#\(model.snapshot.spaces.count)#\(stamp)"
+    }
+
+    /// Acts on a widget's tap, exactly once. Each one lands where the same
+    /// action in the app leads.
+    private func takeWidgetLink(_ link: WidgetLink?) {
+        guard !isCovered, let link else { return }
+        onConsumeWidgetLink()
+        searchAfterSheet = false
+        switch link {
+        case .search:
+            // A closing sheet moves the keyboard, which would end a search
+            // opened under it.
+            if activeSheet != nil {
+                searchAfterSheet = true
+                activeSheet = nil
+            } else {
+                showSearch()
+            }
+        case .tabs:
+            openPages.endPeek()
+            resetPeekChrome()
+            activeSheet = nil
+            drawer.close()
+            NotificationCenter.default.post(name: .taraShowTabSwitcher, object: nil)
+        case .spaces:
+            activeSheet = nil
+            // The space last looked at, never the bookmarks page: the pager
+            // keeps that space's index while the bookmarks show.
+            if model.isShowingBookmarks {
+                model.pagerMoved(to: model.selectedIndex)
+            }
+            drawer.open()
+        case .bookmarks:
+            if !isSignedIn || model.snapshot.spaces.isEmpty {
+                activeSheet = .bookmarks
+            } else {
+                activeSheet = nil
+                model.showBookmarks()
+                drawer.open()
+            }
+        case .essentials:
+            activeSheet = .account
+        case .space(let id):
+            activeSheet = nil
+            if let index = model.snapshot.spaces.firstIndex(where: { $0.id == id }) {
+                model.pagerMoved(to: index)
+            } else {
+                pendingWidgetSpaceID = id
+            }
+            drawer.open()
+        case .open(let url):
+            presentBrowser(url: url, title: nil)
+        }
+    }
+
+    /// A new tab still waiting for its address is that search already.
+    private func showSearch() {
+        if let page = openPages.active?.model, page.opensWithSearch, !page.isPrivate {
+            drawer.showRequestedPage()
+        } else {
+            openNewTab()
+        }
+    }
+
     /// Opens the link another app handed over, exactly once.
-    private func takeIncomingLink() {
-        guard !isCovered, let url = incomingLink else { return }
+    private func takeIncomingLink(_ url: URL?) {
+        guard !isCovered, let url else { return }
         onConsumeIncomingLink()
+        // A search still waiting for a sheet must not cover this page.
+        searchAfterSheet = false
         presentBrowser(url: url, title: nil)
     }
 

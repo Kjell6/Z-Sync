@@ -172,5 +172,85 @@
                 <data android:mimeType="text/uri-list" />
             </intent-filter>
         </activity>
+        <!-- Home-screen widgets (iOS TaraWidgets). -->
+        <receiver
+            android:name=".widget.SearchWidgetReceiver"
+            android:exported="false"
+            android:label="@string/widget_search_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_search" />
+        </receiver>
+        <receiver
+            android:name=".widget.ActionsWidgetReceiver"
+            android:exported="false"
+            android:label="@string/widget_actions_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_actions" />
+        </receiver>
+        <receiver
+            android:name=".widget.EssentialsWidgetReceiver"
+            android:exported="false"
+            android:label="@string/widget_essentials_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_essentials" />
+        </receiver>
+        <receiver
+            android:name=".widget.SpacesWidgetReceiver"
+            android:exported="false"
+            android:label="@string/widget_spaces_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_spaces" />
+        </receiver>
+        <receiver
+            android:name=".widget.SpaceWidgetReceiver"
+            android:exported="false"
+            android:label="@string/widget_space_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_space" />
+        </receiver>
+        <!-- Quick Settings: a tile that opens search (iOS: the Search control). -->
+        <service
+            android:name=".widget.SearchTileService"
+            android:exported="true"
+            android:icon="@drawable/widget_ic_search"
+            android:label="@string/tile_search_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="false" />
+        </service>
+        <activity
+            android:name=".widget.SpaceWidgetConfigureActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ZenCompanion">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

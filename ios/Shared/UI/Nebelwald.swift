@@ -79,9 +79,6 @@ struct NebelwaldBackground: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let sage = Color(.sRGB, red: 0xA9 / 255, green: 0xC9 / 255, blue: 0xB8 / 255, opacity: 1)
-    private static let sand = Color(.sRGB, red: 0xE8 / 255, green: 0xD5 / 255, blue: 0xBF / 255, opacity: 1)
-
     /// One drift there and back, in seconds.
     private static let period: TimeInterval = 18
 
@@ -101,7 +98,7 @@ struct NebelwaldBackground: View {
                 Nebelwald.base(scheme)
                 if size.width > 0, size.height > 0 {
                     TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
-                        fog(size: size, drift: reduceMotion ? 0 : Self.drift(at: context.date))
+                        NebelwaldFog(size: size, drift: reduceMotion ? 0 : Self.drift(at: context.date), scheme: scheme)
                     }
                     grain
                 }
@@ -112,28 +109,6 @@ struct NebelwaldBackground: View {
         .allowsHitTesting(false)
     }
 
-    private func fog(size: CGSize, drift d: CGFloat) -> some View {
-        let w = size.width
-        func lerp(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * d }
-        return ZStack {
-            blob(Nebelwald.fog, size: w * 1.15, x: lerp(0.12, -0.05), y: lerp(0.0, 0.08), in: size)
-            blob(Self.sage, size: w * 1.0, x: lerp(0.85, 1.0), y: lerp(0.42, 0.30), in: size)
-            blob(Self.sand, size: w * 0.9, x: lerp(0.3, 0.15), y: lerp(0.62, 0.70), in: size)
-            blob(Nebelwald.fog, size: w * 1.1, x: lerp(0.75, 0.95), y: lerp(0.92, 1.02), in: size)
-            blob(.white, size: w * 0.8, x: 0.5, y: lerp(0.5, 0.42), in: size)
-        }
-        .frame(width: size.width, height: size.height)
-        .blur(radius: 60)
-        .opacity(scheme == .dark ? 0.19 : 0.48)
-    }
-
-    private func blob(_ color: Color, size: CGFloat, x: CGFloat, y: CGFloat, in canvas: CGSize) -> some View {
-        Circle()
-            .fill(color)
-            .frame(width: size, height: size)
-            .position(x: canvas.width * x, y: canvas.height * y)
-    }
-
     @ViewBuilder
     private var grain: some View {
         if let tile = scheme == .dark ? Nebelwald.darkGrain : Nebelwald.lightGrain {
@@ -142,6 +117,65 @@ struct NebelwaldBackground: View {
                 .resizable(resizingMode: .tile)
                 .opacity(scheme == .dark ? 0.03 : 0.06)
                 .blendMode(scheme == .dark ? .screen : .multiply)
+        }
+    }
+}
+
+/// The fog alone, without base and grain, at one moment of its drift.
+private struct NebelwaldFog: View {
+    let size: CGSize
+    let drift: CGFloat
+    let scheme: ColorScheme
+    var blur: CGFloat = 60
+
+    private static let sage = Color(.sRGB, red: 0xA9 / 255, green: 0xC9 / 255, blue: 0xB8 / 255, opacity: 1)
+    private static let sand = Color(.sRGB, red: 0xE8 / 255, green: 0xD5 / 255, blue: 0xBF / 255, opacity: 1)
+
+    var body: some View {
+        let w = size.width
+        ZStack {
+            blob(Nebelwald.fog, size: w * 1.15, x: lerp(0.12, -0.05), y: lerp(0.0, 0.08))
+            blob(Self.sage, size: w * 1.0, x: lerp(0.85, 1.0), y: lerp(0.42, 0.30))
+            blob(Self.sand, size: w * 0.9, x: lerp(0.3, 0.15), y: lerp(0.62, 0.70))
+            blob(Nebelwald.fog, size: w * 1.1, x: lerp(0.75, 0.95), y: lerp(0.92, 1.02))
+            blob(.white, size: w * 0.8, x: 0.5, y: lerp(0.5, 0.42))
+        }
+        .frame(width: size.width, height: size.height)
+        .blur(radius: blur)
+        .opacity(scheme == .dark ? 0.19 : 0.48)
+    }
+
+    private func lerp(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * drift }
+
+    private func blob(_ color: Color, size side: CGFloat, x: CGFloat, y: CGFloat) -> some View {
+        Circle()
+            .fill(color)
+            .frame(width: side, height: side)
+            .position(x: size.width * x, y: size.height * y)
+    }
+}
+
+/// The whole backdrop as a small still picture, for a widget's cards: a
+/// phone screen of fog in miniature, stretched over the card, so the card
+/// shows the full gradient and not one corner of it. Drawn small because a
+/// widget has little memory for blurs. Android: `widget_space_fog`.
+struct NebelwaldCard: View {
+    @Environment(\.colorScheme) private var scheme
+
+    private static let mini = CGSize(width: 120, height: 260)
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Nebelwald.base(scheme)
+                NebelwaldFog(size: Self.mini, drift: 0, scheme: scheme, blur: 60 * Self.mini.width / 390)
+                    .frame(width: Self.mini.width, height: Self.mini.height)
+                    .clipped()
+                    // A touch over the card, so no soft edge shows at its rim.
+                    .scaleEffect(x: geo.size.width / Self.mini.width * 1.03, y: geo.size.height / Self.mini.height * 1.03)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
         }
     }
 }

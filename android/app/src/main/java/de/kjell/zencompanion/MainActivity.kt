@@ -112,6 +112,8 @@ import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.ZenLayout
+import de.kjell.zencompanion.widget.WidgetLink
+import de.kjell.zencompanion.widget.WidgetPublisher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -173,7 +175,10 @@ class MainActivity : FragmentActivity() {
         openIncomingLink(intent)
     }
 
-    /** Only `VIEW` intents with an `http`/`https`, `tara` or `zsync` data URI carry a web link. */
+    /**
+     * Only `VIEW` intents with an `http`/`https`, `tara` or `zsync` data URI
+     * carry a web link; `tara://widget/…` is a widget's tap.
+     */
     private fun openIncomingLink(intent: Intent?) {
         // Reopening the app from Recents can replay the launch intent that
         // brought it there, with no saved instance state, so the old link
@@ -182,6 +187,13 @@ class MainActivity : FragmentActivity() {
         val launchedFromHistory = intent != null &&
             (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         if (launchedFromHistory) return
+        // A tap on one of the home-screen widgets.
+        if (intent?.action == Intent.ACTION_VIEW) {
+            WidgetLink.parse(intent.dataString)?.let {
+                appViewModel.openWidgetLink(it)
+                return
+            }
+        }
         val address = incomingWebLink(intent?.action, intent?.scheme, intent?.dataString) ?: return
         appViewModel.openLinkFromAnotherApp(address)
     }
@@ -573,6 +585,72 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         openBrowser(url, null, fromAnotherApp = true)
     }
 
+    // A tap on a home-screen widget, acted on once the spaces screen is up.
+    // Each lands where the same action in the app leads (iOS `takeWidgetLink`).
+    var overviewRequests by remember { mutableIntStateOf(0) }
+    val widgetLink by viewModel.widgetLink.collectAsState()
+    LaunchedEffect(widgetLink, showOnboarding) {
+        val link = widgetLink ?: return@LaunchedEffect
+        if (showOnboarding) return@LaunchedEffect
+        viewModel.consumeWidgetLink()
+        // A launch destination still waiting would undo where the widget leads.
+        viewModel.consumeLaunchDestination()
+        showSettings = false
+        when (link) {
+            // A new tab with the field focused and the keyboard up.
+            WidgetLink.Search -> {
+                showBookmarksSheet = false
+                openBrowser(null, null)
+            }
+            WidgetLink.Tabs -> {
+                pages.endPeek()
+                showBookmarksSheet = false
+                drawer.close()
+                overviewRequests += 1
+            }
+            // The space looked at last, never the bookmarks page.
+            WidgetLink.Spaces -> {
+                showBookmarksSheet = false
+                if (browser.bookmarksPage != null) viewModel.hideBookmarks()
+                drawer.open()
+            }
+            WidgetLink.Bookmarks -> {
+                if (signedIn && spaces.isNotEmpty()) {
+                    showBookmarksSheet = false
+                    viewModel.showBookmarks(0)
+                    drawer.open()
+                } else if (bookmarkSources.isNotEmpty()) {
+                    if (bookmarkSources.none { it.storageValue == sheetSourceChoice }) {
+                        sheetSourceChoice = bookmarkSources.first().storageValue
+                    }
+                    showBookmarksSheet = true
+                }
+            }
+            // The search essentials live in Settings.
+            WidgetLink.Essentials -> {
+                showBookmarksSheet = false
+                showSettings = true
+            }
+            is WidgetLink.Space -> {
+                showBookmarksSheet = false
+                val index = spaces.indexOfFirst { it.id == link.id }
+                if (index >= 0) viewModel.selectSpace(index)
+                drawer.open()
+            }
+            // Handed over as a link from another app before it gets here.
+            is WidgetLink.Open -> Unit
+        }
+    }
+
+    // What the widgets show: the search essentials as the search shows them,
+    // and the spaces. Written after a short pause, so a burst of changes is
+    // drawn once.
+    val widgetEssentials = searchEssentials.tiles(browser.snapshot, signedIn)
+    LaunchedEffect(widgetEssentials, signedIn, spaces) {
+        delay(400)
+        WidgetPublisher.update(context, widgetEssentials, signedIn, spaces)
+    }
+
     // The archive in the history sheet belongs to the account, but the sheet
     // belongs to the browser: its content is handed over here, built from the
     // account's state, so the browser never owns the data.
@@ -705,7 +783,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 tabLayout = preferences.tabLayout,
                 linkPreviews = preferences.linkPreviews,
                 sendTabProvider = viewModel.sendTabProvider,
-                essentials = searchEssentials.tiles(browser.snapshot, signedIn),
+                essentials = widgetEssentials,
+                overviewRequests = overviewRequests,
                 onDismiss = {},
                 onOpenSettings = { showSettings = true },
                 zenArchive = zenArchive,

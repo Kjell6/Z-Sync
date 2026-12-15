@@ -22,13 +22,13 @@ struct AppIconChoice: Identifiable, Hashable {
     /// `SupporterStoreTests` checks it.
     static let extras: [AppIconChoice] = [
         extra("AppIconHalftone", "Halftone"),
+        extra("AppIconPlain", "Plain"),
         extra("AppIconASCII", "ASCII"),
         extra("AppIconEmbossed", "Embossed"),
         extra("AppIconSpray", "Spray"),
         extra("AppIconFluted", "Fluted Glass"),
         extra("AppIconGlow", "Glow"),
         extra("AppIconPixel", "Pixel"),
-        extra("AppIconPlain", "Plain"),
     ]
 
     /// What the carousel shows, in order.

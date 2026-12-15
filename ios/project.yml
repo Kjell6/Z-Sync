@@ -109,7 +109,7 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The supporter app icons, in the order of AppIconChoice.extras.
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconHalftone AppIconASCII AppIconEmbossed AppIconSpray AppIconFluted AppIconGlow AppIconPixel AppIconPlain
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconHalftone AppIconPlain AppIconASCII AppIconEmbossed AppIconSpray AppIconFluted AppIconGlow AppIconPixel
         # On-device page translation is iOS 18; the app still runs on 17, so
         # both the framework and its SwiftUI overlay are linked weakly.
         OTHER_LDFLAGS:

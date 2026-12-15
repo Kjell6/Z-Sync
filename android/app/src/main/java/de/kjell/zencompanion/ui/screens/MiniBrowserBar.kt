@@ -67,7 +67,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -160,6 +161,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.coerceIn
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -315,6 +317,11 @@ internal fun MiniBrowserBar(
      * controls move into the menu; only the dock stays.
      */
     hidesTopBar: Boolean = false,
+    /**
+     * Runs before the page menu opens: a locked private page opens it only
+     * once the system prompt has opened the page.
+     */
+    beforeMenu: (open: () -> Unit) -> Unit = { it() },
     /** Open pages on this phone; the dock's button shows the count. */
     pageCount: Int,
     onOpenPages: () -> Unit,
@@ -834,7 +841,11 @@ internal fun MiniBrowserBar(
                             leavesToSpaces = leavesToSpaces,
                             menuOpen = state.menuExpanded,
                             onToggleMenu = {
-                                if (state.menuExpanded) viewModel.collapseMenu() else viewModel.toggleMenu()
+                                if (state.menuExpanded) {
+                                    viewModel.collapseMenu()
+                                } else {
+                                    beforeMenu { viewModel.toggleMenu() }
+                                }
                             },
                         )
                     }
@@ -2373,6 +2384,31 @@ private fun SuggestionRow(
 
 // MARK: - Composer
 
+/**
+ * Whether the composer writes the screen's [screen] value into its state-based
+ * field. The field owns the text while the user types: the screen's echo of
+ * [synced] (the value both sides last agreed on) is skipped, so it can never
+ * revert characters typed in the meantime or move the cursor. Only a real
+ * programmatic change (opening the composer with the current URL, completing a
+ * suggestion, clearing) differs and is applied. During an active composition
+ * the echo is still skipped; a real programmatic change replaces the field and
+ * ends the composition. An echo of an older value the field published
+ * ([recentlyPublished]) is skipped too: it can arrive after the user typed on.
+ */
+internal fun addressShouldApplyToField(
+    screen: TextFieldValue,
+    fieldText: String,
+    fieldSelection: TextRange,
+    synced: TextFieldValue?,
+    recentlyPublished: Collection<TextFieldValue> = emptyList(),
+): Boolean {
+    fun TextFieldValue.matches(other: TextFieldValue) = text == other.text && selection == other.selection
+    if (screen.text == fieldText && screen.selection == fieldSelection) return false
+    if (synced != null && screen.matches(synced)) return false
+    if (recentlyPublished.any { screen.matches(it) }) return false
+    return true
+}
+
 @Composable
 private fun ComposerBar(
     addressText: TextFieldValue,
@@ -2392,6 +2428,56 @@ private fun ComposerBar(
     // the bar must close the editor the way Cancel does instead of staying an
     // editor without a keyboard.
     var hadFocus by remember { mutableStateOf(false) }
+    // The state-based field scrolls when a selection is dragged to its edge;
+    // the screen still holds a `TextFieldValue`, so the two are kept equal.
+    // The field is the source of truth while the user types: the screen value
+    // is written back only when it changed for another reason (opening the
+    // composer, completing a suggestion, clearing), never as an echo of what
+    // the field just sent, so a fast typist cannot lose characters to a stale
+    // round trip.
+    val fieldState = rememberTextFieldState(addressText.text, addressText.selection)
+    val latestOnChange by rememberUpdatedState(onAddressTextChange)
+    // The value both sides last agreed on: the field's last report to the
+    // screen, or a programmatic screen value that was just applied to the
+    // field. It starts at the initial value the field was seeded with.
+    var synced by remember { mutableStateOf(addressText) }
+    // The last few values the field sent: a recomposition can launch the
+    // effect below with one of them after the user has already typed on.
+    val published = remember { ArrayDeque<TextFieldValue>() }
+    LaunchedEffect(addressText) {
+        val incoming = addressText
+        if (!addressShouldApplyToField(
+                screen = incoming,
+                fieldText = fieldState.text.toString(),
+                fieldSelection = fieldState.selection,
+                synced = synced,
+                recentlyPublished = published,
+            )
+        ) {
+            return@LaunchedEffect
+        }
+        fieldState.edit {
+            if (toString() != incoming.text) replace(0, length, incoming.text)
+            selection = incoming.selection.coerceIn(0, length)
+        }
+        synced = incoming
+    }
+    LaunchedEffect(fieldState) {
+        snapshotFlow {
+            TextFieldValue(
+                text = fieldState.text.toString(),
+                selection = fieldState.selection,
+                composition = fieldState.composition,
+            )
+        }.collect { value ->
+            if (value != synced) {
+                synced = value
+                published.addLast(value)
+                if (published.size > 16) published.removeFirst()
+                latestOnChange(value)
+            }
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2418,9 +2504,8 @@ private fun ComposerBar(
             )
         }
         BasicTextField(
-            value = addressText,
-            onValueChange = onAddressTextChange,
-            singleLine = true,
+            state = fieldState,
+            lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = zen.ink),
             cursorBrush = SolidColor(zen.ink),
             keyboardOptions = KeyboardOptions(
@@ -2428,7 +2513,7 @@ private fun ComposerBar(
                 keyboardType = KeyboardType.Uri,
                 autoCorrectEnabled = false,
             ),
-            keyboardActions = KeyboardActions(onGo = { onSubmitAddress(addressText.text) }),
+            onKeyboardAction = { onSubmitAddress(fieldState.text.toString()) },
             modifier = Modifier
                 .weight(1f)
                 .focusRequester(focusRequester)
@@ -2439,7 +2524,7 @@ private fun ComposerBar(
                 // unopened. The press counts, never the release.
                 .onPreviewKeyEvent { event ->
                     val submit = submitOnEnter(event.key, event.type == KeyEventType.KeyDown)
-                    if (submit) onSubmitAddress(addressText.text)
+                    if (submit) onSubmitAddress(fieldState.text.toString())
                     submit
                 }
                 // Only a focus *gain* is reported: the composer is composed by
@@ -2456,9 +2541,9 @@ private fun ComposerBar(
                         onAddressFocusedChange(false)
                     }
                 },
-            decorationBox = { innerTextField ->
+            decorator = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
-                    if (addressText.text.isEmpty()) {
+                    if (fieldState.text.isEmpty()) {
                         Text(
                             text = stringResource(R.string.browser_search_placeholder),
                             style = MaterialTheme.typography.bodyLarge,
@@ -2470,9 +2555,14 @@ private fun ComposerBar(
                 }
             },
         )
-        if (addressText.text.isNotEmpty()) {
+        if (fieldState.text.isNotEmpty()) {
             IconButton(
-                onClick = { onAddressTextChange(TextFieldValue("", selection = TextRange.Zero)) },
+                onClick = {
+                    fieldState.edit {
+                        replace(0, length, "")
+                        selection = TextRange.Zero
+                    }
+                },
                 shapes = IconButtonDefaults.shapes(shape = CircleShape),
                 modifier = Modifier.size(32.dp),
                 colors = IconButtonDefaults.iconButtonColors(

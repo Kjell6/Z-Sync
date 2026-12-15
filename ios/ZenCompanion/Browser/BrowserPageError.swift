@@ -7,6 +7,8 @@ enum BrowserPageError: Equatable {
     case hostNotFound
     case notResponding
     case insecure
+    /// HTTPS-only mode upgraded the address and the site has no HTTPS.
+    case httpsUnavailable
     case crashed
 
     /// The panel for a load that failed before the page appeared, or nil when
@@ -34,6 +36,22 @@ enum BrowserPageError: Equatable {
             return .insecure
         default:
             return nil
+        }
+    }
+
+    /// As `forLoadFailure`, for an address HTTPS-only mode upgraded: a site
+    /// that doesn't answer on HTTPS, or fails the handshake, has none. A
+    /// missing host, no network and a bad certificate read as they always do.
+    static func forUpgradedLoadFailure(domain: String, code: Int) -> BrowserPageError? {
+        guard domain == NSURLErrorDomain else { return nil }
+        switch code {
+        case NSURLErrorTimedOut,
+             NSURLErrorCannotConnectToHost,
+             NSURLErrorNetworkConnectionLost,
+             NSURLErrorSecureConnectionFailed:
+            return .httpsUnavailable
+        default:
+            return forLoadFailure(domain: domain, code: code)
         }
     }
 

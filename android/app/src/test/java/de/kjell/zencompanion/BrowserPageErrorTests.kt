@@ -39,6 +39,38 @@ class BrowserPageErrorTests {
     }
 
     @Test
+    fun anUpgradedLoadWithoutHttpsHasItsOwnPanel() {
+        for (code in listOf(
+            WebViewClient.ERROR_CONNECT,
+            WebViewClient.ERROR_TIMEOUT,
+            WebViewClient.ERROR_FAILED_SSL_HANDSHAKE,
+        )) {
+            assertEquals(
+                BrowserPageError.HTTPS_UNAVAILABLE,
+                pageErrorFor(code, null, isOnline = true, upgraded = true),
+            )
+        }
+    }
+
+    @Test
+    fun anUpgradedLoadKeepsTheUsualPanelForEverythingElse() {
+        val lookup = WebViewClient.ERROR_HOST_LOOKUP
+        assertEquals(
+            BrowserPageError.HOST_NOT_FOUND,
+            pageErrorFor(lookup, "net::ERR_NAME_NOT_RESOLVED", isOnline = true, upgraded = true),
+        )
+        assertEquals(
+            BrowserPageError.OFFLINE,
+            pageErrorFor(WebViewClient.ERROR_CONNECT, null, isOnline = false, upgraded = true),
+        )
+        assertEquals(
+            BrowserPageError.OFFLINE,
+            pageErrorFor(WebViewClient.ERROR_UNKNOWN, "net::ERR_INTERNET_DISCONNECTED", isOnline = true, upgraded = true),
+        )
+        assertNull(pageErrorFor(WebViewClient.ERROR_FILE_NOT_FOUND, null, isOnline = true, upgraded = true))
+    }
+
+    @Test
     fun otherFailuresKeepWebViewsOwnPage() {
         assertNull(pageErrorFor(WebViewClient.ERROR_UNSUPPORTED_SCHEME, null, isOnline = true))
         assertNull(pageErrorFor(WebViewClient.ERROR_FILE_NOT_FOUND, null, isOnline = false))

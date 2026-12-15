@@ -90,18 +90,11 @@ import de.kjell.zencompanion.ui.components.nonBrowserAppLabel
 import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.components.openURLExternally
 import de.kjell.zencompanion.ui.theme.LocalZenColors
+import de.kjell.zencompanion.util.PageTitle
 import java.io.ByteArrayInputStream
 import java.util.Locale
 
 /** Chrome-like desktop user agent for the "Request Desktop Site" toggle. */
-/**
- * Off until Google Password Manager approves Tara Browser as a privileged browser.
- * Before that, sites would see passkey support and offer it, and every attempt
- * would fail, which reads as "broken, try again" rather than "not supported".
- * Turn on once approved (see docs/release.md).
- */
-private const val BrowserPasskeysEnabled = false
-
 private const val DesktopUserAgent =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
@@ -112,6 +105,8 @@ internal fun MiniBrowserWebView(
     initialUrl: String?,
     /** A private page's WebView runs on its own profile. */
     privateProfile: String? = null,
+    /** What the private tab lock knows this page by: see `PageSession.privateLockId`. */
+    privateLockId: String? = null,
     /**
      * The page's site answers, its certificate exceptions among them: a host
      * the reader chose to go past loads instead of stopping at the error.
@@ -255,6 +250,17 @@ internal fun MiniBrowserWebView(
             // The page a tapped link is loading. A certificate error reports only
             // its own address, and the WebView may still show the previous page.
             var mainFrameRequest: String? = null
+            // HTTPS-only mode: the https:// address loaded in place of an
+            // http:// one. A load that fails on it says the site has no HTTPS
+            // rather than that it is down.
+            var upgradedLoad: String? = null
+            fun httpsUpgrade(url: String): String? {
+                if (!BrowserSettings.httpsOnly(ctx)) {
+                    upgradedLoad = null
+                    return null
+                }
+                return HttpsOnly.upgrade(url)?.also { upgradedLoad = it }
+            }
             // What the popup and redirect rules need from this document: a
             // load under way, when the last one finished, and the reader's
             // last touch. `null`/zero until they happen.
@@ -334,6 +340,7 @@ internal fun MiniBrowserWebView(
                     },
                 ),
             )
+            webView.addressRewrite = ::httpsUpgrade
             // The document-start script needs the WebView feature once; older
             // WebViews get it when the page commits (see `onPageCommitVisible`).
             val mediaAtDocumentStart =
@@ -448,7 +455,7 @@ internal fun MiniBrowserWebView(
                 // A page keeps believing it is on screen, so its own player does
                 // not pause when the reader leaves the app, and it says whether
                 // it still has sound (see BackgroundPlayback).
-                addJavascriptInterface(MediaBridge(ctx.applicationContext, this, isPrivate), MEDIA_BRIDGE_NAME)
+                addJavascriptInterface(MediaBridge(ctx.applicationContext, this, isPrivate, privateLockId), MEDIA_BRIDGE_NAME)
                 if (mediaAtDocumentStart) {
                     WebViewCompat.addDocumentStartJavaScript(this, MEDIA_BACKGROUND_SCRIPT, setOf("*"))
                 }
@@ -489,8 +496,10 @@ internal fun MiniBrowserWebView(
                     settings.domStorageEnabled = false
                     settings.databaseEnabled = false
                 }
-                // Passkeys for any site, the way a browser asks for them.
-                if (BrowserPasskeysEnabled &&
+                // Passkeys for any site, the way a browser asks for them. Opt-in in
+                // Settings: a password manager has to trust Tara Browser first
+                // (Google Password Manager has not yet), or every attempt fails.
+                if (BrowserSettings.getBrowserPasskeys(ctx) &&
                     WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)
                 ) {
                     WebSettingsCompat.setWebAuthenticationSupport(
@@ -635,6 +644,9 @@ internal fun MiniBrowserWebView(
                             view.evaluateJavascript(POPUP_WINDOW_SCRIPT, null)
                             view.evaluateJavascript(COSMETIC_SCRIPT, null)
                         }
+                        // The upgraded document arrived: its load cannot fail
+                        // into the no-HTTPS panel any more.
+                        upgradedLoad = null
                     }
 
                     override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -653,6 +665,8 @@ internal fun MiniBrowserWebView(
                             errorCode = error.errorCode,
                             description = error.description?.toString(),
                             isOnline = hasValidatedNetwork(ctx.getSystemService(ConnectivityManager::class.java)),
+                            upgraded = "https".equals(request.url.scheme, ignoreCase = true) &&
+                                PageTitle.sameDocument(request.url.toString(), upgradedLoad),
                         ) ?: return
                         loadFailed(kind, request.url.toString())
                     }
@@ -820,7 +834,18 @@ internal fun MiniBrowserWebView(
                                     blockedRedirect(request.url.toString())
                                     true
                                 } else {
-                                    false
+                                    // A link or redirect to an http:// page; a POST can't be replayed, and stays.
+                                    val secure = if (request.isForMainFrame && request.method == "GET") {
+                                        httpsUpgrade(request.url.toString())
+                                    } else {
+                                        null
+                                    }
+                                    if (secure != null) {
+                                        view.loadUrl(secure)
+                                        true
+                                    } else {
+                                        false
+                                    }
                                 }
                             }
                         }

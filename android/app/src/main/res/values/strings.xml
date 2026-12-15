@@ -10,7 +10,6 @@
     <string name="home_sign_out">Sign out</string>
     <string name="affiliation_disclaimer">%1$s is not affiliated with Mozilla or Zen.</string>
 
-    <string name="demo_banner">Sample data — not connected to a Mozilla account</string>
     <string name="demo_account_name">Sample data</string>
     <string name="demo_account_caption">Demonstration mode</string>
     <string name="demo_exit">Exit sample data</string>
@@ -182,6 +181,8 @@
     <string name="settings_peek_space_tabs_subtitle">Tabs you open from a space float above it. Open them as a page only when you need them.</string>
     <string name="settings_open_space_links_externally">Open space links in default browser</string>
     <string name="settings_open_space_links_externally_subtitle">Links you open from the synced spaces drawer leave Tara Browser.</string>
+    <string name="settings_passkeys">Passkeys (experimental)</string>
+    <string name="settings_passkeys_subtitle">Some password managers (e.g. Bitwarden) work already; Google Password Manager follows after approval. Applies to pages opened afterwards.</string>
     <string name="settings_ask_before_apps">Ask before opening apps</string>
     <string name="settings_ask_before_apps_subtitle">When off, a tapped link to an app like YouTube opens that app right away.</string>
     <string name="settings_set_default_browser">Set as default browser</string>
@@ -210,6 +211,10 @@
     <string name="settings_from_zen_bookmarks_subtitle">Show bookmarks in the spaces view</string>
     <string name="settings_display_section">Display</string>
     <string name="settings_links_section">Links</string>
+    <string name="settings_connection_section">Connection</string>
+    <string name="settings_blocking_section">Blocking</string>
+    <string name="settings_https_only">HTTPS-only mode</string>
+    <string name="settings_https_only_subtitle">Opens sites over HTTPS, and asks before using a site that has none.</string>
     <string name="settings_global_site_settings">Global Site Settings</string>
     <string name="settings_licenses">Licenses</string>
     <string name="settings_privacy_blocking">Privacy &amp; Blocking</string>
@@ -249,6 +254,12 @@
     <string name="browser_error_not_responding_message">The site may be down or slow right now.</string>
     <string name="browser_error_insecure_title">This connection isn\'t private</string>
     <string name="browser_error_insecure_message">The certificate for %1$s isn\'t valid, so someone could read or change what you send.</string>
+    <string name="browser_error_https_unavailable_title">%1$s doesn\'t support HTTPS</string>
+    <string name="browser_error_https_unavailable_message">HTTPS-only mode is on. Over HTTP, others on the network could read or change what you send and receive.</string>
+    <string name="browser_error_https_unavailable_action">Continue over HTTP</string>
+    <string name="browser_error_https_unavailable_confirm_title">Continue over HTTP?</string>
+    <string name="browser_error_https_unavailable_confirm_message">%1$s doesn\'t offer a secure connection, so someone could read or change what you send.</string>
+    <string name="browser_error_https_unavailable_confirm_button">Continue</string>
     <string name="browser_error_insecure_visit_anyway">Visit Website Anyway</string>
     <string name="browser_error_insecure_confirm_title">Visit this website?</string>
     <string name="browser_error_insecure_confirm_button">Visit Website</string>
@@ -304,9 +315,19 @@
     <string name="browser_zoom_reset">Reset page zoom</string>
     <string name="browser_find_short">Find</string>
     <string name="browser_find_on_page">Find on page</string>
-    <string name="browser_incognito">Incognito</string>
+    <string name="settings_private_tabs_section">Private Tabs</string>
+    <string name="settings_lock_private_tabs">Lock with biometrics</string>
+    <string name="settings_lock_private_tabs_subtitle">Your face, fingerprint or screen lock is needed to open private tabs.</string>
+    <string name="settings_lock_private_tabs_unavailable">Set a screen lock on this device to lock private tabs.</string>
+    <string name="private_lock_reason_unlock">Unlock your private tabs</string>
+    <string name="private_lock_reason_enable">Lock your private tabs</string>
+    <string name="private_lock_reason_disable">Stop locking your private tabs</string>
+    <string name="private_lock_unlock">Unlock</string>
+    <string name="settings_unlock_private_tabs_manually">Unlock manually</string>
+    <string name="settings_unlock_private_tabs_manually_subtitle">Ask for biometrics only when you tap Unlock, not as soon as a private tab opens.</string>
+    <string name="browser_incognito">Private</string>
     <string name="browser_incognito_hint">Opens this page privately: no history, nothing kept once the tab closes</string>
-    <string name="browser_incognito_note">You’re browsing Incognito</string>
+    <string name="browser_incognito_note">You’re browsing privately</string>
     <string name="browser_find_next">Next</string>
     <string name="browser_find_previous">Previous</string>
     <string name="browser_translate_page">Translate page</string>
@@ -324,6 +345,14 @@
     <string name="browser_translate_site_always">Always translate</string>
     <string name="browser_translate_site_never">Never translate</string>
     <string name="browser_share">Share</string>
+    <string name="home_screen_add">Add to Home Screen</string>
+    <string name="home_screen_confirm">Add</string>
+    <string name="home_screen_failed">Couldn’t add it to the Home Screen. Try again.</string>
+    <string name="home_screen_name">Name</string>
+    <string name="home_screen_opens_as_app">Opens as an app</string>
+    <string name="home_screen_opens_in_tab">Opens in the browser</string>
+    <string name="web_app_return">Back to the app</string>
+    <string name="web_app_open_in_browser">Open in Browser</string>
     <string name="browser_pin_short">Pin</string>
     <string name="browser_save_short">Save</string>
 
@@ -364,6 +393,8 @@
     <string name="settings_bookmarks_custom_detail">Kept on this phone</string>
     <string name="settings_bookmarks_zen">Zen Bookmarks</string>
     <string name="settings_bookmarks_zen_detail">Synced with Zen through Firefox Sync</string>
+    <string name="settings_bookmarks_toolbar_only">Bookmarks Toolbar only</string>
+    <string name="settings_bookmarks_toolbar_only_detail">Hide the Bookmarks Menu and other folders</string>
 
     <!-- Bookmark sources and destinations. The local source is named after the
          app itself (R.string.app_name), never spelled out here. -->

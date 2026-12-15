@@ -190,7 +190,9 @@ struct BookmarksPageView: View {
     private var list: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
-                nodes(model.tree, parent: nil, level: 0)
+                let layout = model.layout
+                nodes(layout.entries, parent: layout.parent, level: 0)
+                nodes(layout.folders, parent: nil, level: 0)
                 // Room under the last row to drop at the end of the top level.
                 Color.clear
                     .frame(height: 90)
@@ -203,8 +205,8 @@ struct BookmarksPageView: View {
             .padding(.top, Self.cardMargin(level: 0))
             .padding(.bottom, 10)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
-            .animation(.snappy(duration: 0.28), value: model.expanded)
-            .animation(.snappy(duration: 0.28), value: model.tree)
+            .animation(Self.folderSpring, value: model.expanded)
+            .animation(Self.folderSpring, value: model.tree)
             .animation(.snappy(duration: 0.22), value: dropTarget)
         }
         .scrollIndicators(.hidden)
@@ -241,6 +243,7 @@ struct BookmarksPageView: View {
             rowWithGaps(row)
             if isOpen {
                 nodes(node.children, parent: node.id, level: level + 1)
+                    .transition(.opacity)
             }
         }
         // Air under the last row inside the card, then twice the margin
@@ -256,6 +259,10 @@ struct BookmarksPageView: View {
                 .opacity(isOpen ? 1 : 0)
         }
     }
+
+    /// How a folder opens and closes: the spring a folder in a space uses,
+    /// critically damped so the rows never overshoot their place.
+    private static let folderSpring = Animation.spring(response: 0.35, dampingFraction: 1)
 
     /// How far a card of `level` reaches above its folder's row.
     static func cardMargin(level: Int) -> CGFloat { level == 0 ? 4 : 2 }
@@ -336,7 +343,8 @@ struct BookmarksPageView: View {
             } else {
                 Button {
                     if row.isFolder {
-                        withAnimation(.snappy(duration: 0.28)) { model.toggle(row) }
+                        AppServices.haptics.selectionChanged()
+                        withAnimation(Self.folderSpring) { model.toggle(row) }
                     } else {
                         onOpen(row)
                     }
@@ -385,12 +393,6 @@ struct BookmarksPageView: View {
                 .foregroundStyle(Palette.ink(scheme))
                 .lineLimit(1)
             Spacer(minLength: 0)
-            if row.isFolder {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.3))
-                    .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
-            }
         }
         .padding(.leading, leadingInset(row))
         .padding(.trailing, Self.rowPadding + 4 + CGFloat(row.level) * Self.cardTrailingStep)
@@ -452,9 +454,8 @@ struct BookmarksPageView: View {
     private func icon(for row: BookmarkRow, in scheme: ColorScheme? = nil) -> some View {
         let scheme = scheme ?? self.scheme
         if row.isFolder {
-            Image(systemName: row.isExpanded ? "folder.fill" : "folder")
-                .font(.system(size: 19, weight: .regular))
-                .foregroundStyle(Palette.ink(scheme).opacity(0.7))
+            // The folder of a space, folding open with the row.
+            ZenFolderSidebarIcon(isExpanded: row.isExpanded, scheme: scheme)
                 .frame(width: 28, height: 28)
         } else if let url = row.url {
             Favicon(urlString: url, size: 26)
@@ -503,6 +504,8 @@ struct BookmarksPageView: View {
                 guard model.canDrop(dragged, into: row.id) else { return nil }
                 return (row.id, 0, .start)
             }
+            // Zen's roots have no order of their own to drop between.
+            guard !row.isRoot else { return nil }
             // A row the tree only appends under `unfiled` has no child edge
             // (rule 2): a sibling slot next to it would rewrite a record the
             // move does not own.
@@ -531,7 +534,7 @@ struct BookmarksPageView: View {
             hoverOpenTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(700))
                 guard !Task.isCancelled, dropTarget == target else { return }
-                withAnimation(.snappy(duration: 0.28)) { model.expand(row.id) }
+                withAnimation(Self.folderSpring) { model.expand(row.id) }
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
         }
@@ -705,11 +708,18 @@ struct BookmarksPageView: View {
     }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label("bookmarks.empty_title", systemImage: "bookmark")
-        } description: {
-            Text("bookmarks.empty_body")
+        ScrollView(.vertical) {
+            ContentUnavailableView {
+                Label("bookmarks.empty_title", systemImage: "bookmark")
+            } description: {
+                Text("bookmarks.empty_body")
+            }
+            .containerRelativeFrame(.vertical)
         }
+        .scrollBounceBehavior(.always, axes: .vertical)
+        // Its own task: an empty tree shows the spinner instead of this view
+        // while it loads, which would cancel the read.
+        .refreshable { await Task { await model.refresh() }.value }
     }
 }
 

@@ -570,6 +570,7 @@ final class ShareModel {
     ) -> Bool {
         guard let tree = trees[destination.source] else { return false }
         guard let folderId = destination.folderId else { return true }
+        if destination.source == .zen, folderId == BookmarksSaving.toolbarID { return true }
         return tree.contains { $0.node(withID: folderId)?.kind == .folder }
     }
 

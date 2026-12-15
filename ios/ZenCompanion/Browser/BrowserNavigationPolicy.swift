@@ -157,6 +157,8 @@ enum BrowserNavigationPolicy {
             (["apps.apple.com"], KnownApp(name: "App Store", scheme: "itms-apps")),
             (["maps.apple.com"], KnownApp(name: "Maps", scheme: "maps")),
             (["maps.app.goo.gl", "maps.google.com"], KnownApp(name: "Google Maps", scheme: "comgooglemaps")),
+            (["drive.google.com"], KnownApp(name: "Google Drive", scheme: "googledrive")),
+            (["mail.google.com"], KnownApp(name: "Gmail", scheme: "googlegmail")),
         ]
         var byDomain: [String: KnownApp] = [:]
         for entry in apps {
@@ -176,6 +178,27 @@ enum BrowserNavigationPolicy {
         }
     }
 
+    /// The apps behind `docs.google.com`, told apart by the first path
+    /// component: one host, three apps.
+    static let googleDocsApps: [String: KnownApp] = [
+        "document": KnownApp(name: "Google Docs", scheme: "googledocs"),
+        "spreadsheets": KnownApp(name: "Google Sheets", scheme: "googlesheets"),
+        "presentation": KnownApp(name: "Google Slides", scheme: "googleslides"),
+    ]
+
+    /// The known app for an address: by its host, and for Google Docs by the
+    /// kind of file as well.
+    static func knownApp(for url: URL) -> KnownApp? {
+        if url.host?.lowercased() == "docs.google.com" {
+            guard let kind = url.pathComponents.dropFirst().first else {
+                // A bare host opens the Docs home, which the Docs app takes.
+                return googleDocsApps["document"]
+            }
+            return googleDocsApps[kind]
+        }
+        return knownApp(forHost: url.host)
+    }
+
     /// A tapped web link while "Ask before opening apps" is on: iOS would
     /// hand it to the app that owns its site, unasked, so it is loaded here
     /// instead and a known app is offered. Off, or for anything but a main
@@ -192,7 +215,55 @@ enum BrowserNavigationPolicy {
         if let pageHost = page?.host, !pageHost.isEmpty, BlockList.isSameSite(pageHost, targetHost) {
             return .allow
         }
-        guard let app = knownApp(forHost: targetHost) else { return .stayInBrowser }
+        guard let app = knownApp(for: target) else { return .stayInBrowser }
         return .offer(appName: app.name, scheme: app.scheme)
+    }
+}
+
+/// "HTTPS-only mode": a page on `http://` is loaded over `https://` instead.
+/// Where the site has no HTTPS the reader is asked before it is opened as it
+/// was typed (see `BrowserPageError.httpsUnavailable`).
+enum HTTPSOnly {
+    /// Names that can only be reached on the reader's own network, where no
+    /// certificate can exist.
+    private static let localSuffixes = [".local", ".localhost", ".internal", ".lan", ".home.arpa"]
+
+    /// The `https://` address that stands in for `url`, or nil when `url`
+    /// loads as it is: it is not `http://`, its host is local or a bare IP
+    /// address, it names a port of its own (a development server), or the
+    /// reader chose to continue over HTTP for its host.
+    static func upgrade(_ url: URL, except exceptions: Set<String>) -> URL? {
+        guard url.scheme?.lowercased() == "http",
+              let host = url.host?.lowercased(), !host.isEmpty,
+              !isLocal(host), !exceptions.contains(exceptionKey(host)),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.port == nil || parts.port == 80
+        else { return nil }
+        parts.scheme = "https"
+        parts.port = nil
+        return parts.url
+    }
+
+    /// The same address over HTTP: where "Continue over HTTP" goes.
+    static func downgrade(_ url: URL) -> URL? {
+        guard url.scheme?.lowercased() == "https",
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = "http"
+        return parts.url
+    }
+
+    /// What an exception for a site is stored under.
+    static func exceptionKey(_ host: String) -> String {
+        var key = host.lowercased()
+        while key.hasSuffix(".") { key.removeLast() }
+        return key
+    }
+
+    /// A single-label name, a local suffix, or an IP address.
+    private static func isLocal(_ host: String) -> Bool {
+        let name = exceptionKey(host)
+        if !name.contains(".") || name.contains(":") { return true }
+        if localSuffixes.contains(where: { name.hasSuffix($0) }) { return true }
+        return name.split(separator: ".").allSatisfy { Int($0) != nil }
     }
 }

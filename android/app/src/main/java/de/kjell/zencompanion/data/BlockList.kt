@@ -76,6 +76,8 @@ class BlockList(
                     if (version == null) version = line.headerValue("! Version:")
                     return@forEach
                 }
+                // Comments, element rules and path rules are most of a list.
+                if (!line.startsWith("||") && !line.startsWith("@@||")) return@forEach
                 val match = domainRule.matchEntire(line.lowercase()) ?: return@forEach
                 val exception = match.groupValues[1].isNotEmpty()
                 val domain = match.groupValues[2].trim('.')
@@ -159,8 +161,17 @@ class BlockList(
             }
         }
 
-        private fun matchesSuffix(host: String, set: Set<String>): Boolean =
-            set.isNotEmpty() && suffixes(host).any { it in set }
+        // Walks the dots by index rather than through [suffixes]: this runs
+        // several times for every request that misses the match cache.
+        private fun matchesSuffix(host: String, set: Set<String>): Boolean {
+            if (set.isEmpty()) return false
+            var start = 0
+            while (host.indexOf('.', start) >= 0) {
+                if (host.substring(start) in set) return true
+                start = host.indexOf('.', start) + 1
+            }
+            return false
+        }
 
         /**
          * Second-level labels that are part of the suffix under a two-letter
@@ -202,13 +213,17 @@ class BlockList(
             // share: the whole address is the site, as on iOS.
             val name = host.trimEnd('.')
             if (name.isEmpty() || ':' in name || ipv4.matches(name)) return name
-            val labels = name.split('.')
-            if (labels.size <= 2) return name
-            val countryDomain = labels.last().length == 2
-            val genericSecondLevel = labels[labels.size - 2] in genericSecondLevelLabels
-            val completeSuffix = labels.takeLast(2).joinToString(".") in countrySecondLevelSuffixes
-            val keep = if ((countryDomain && genericSecondLevel) || completeSuffix) 3 else 2
-            return labels.takeLast(keep).joinToString(".")
+            // By index, so no label list is built: the last two labels, or the
+            // last three for the exceptions below.
+            val lastDot = name.lastIndexOf('.')
+            val secondDot = name.lastIndexOf('.', lastDot - 1)
+            if (lastDot < 0 || secondDot < 0) return name
+            val twoLabels = name.substring(secondDot + 1)
+            val countryDomain = name.length - lastDot - 1 == 2
+            val genericSecondLevel = name.substring(secondDot + 1, lastDot) in genericSecondLevelLabels
+            val completeSuffix = twoLabels in countrySecondLevelSuffixes
+            if (!((countryDomain && genericSecondLevel) || completeSuffix)) return twoLabels
+            return name.substring(name.lastIndexOf('.', secondDot - 1) + 1)
         }
     }
 }

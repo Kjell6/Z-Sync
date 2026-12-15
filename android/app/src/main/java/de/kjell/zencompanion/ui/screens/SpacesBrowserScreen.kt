@@ -85,7 +85,6 @@ internal fun Modifier.homeBottomBarPadding(): Modifier =
 fun SpacesBrowserScreen(
     /** Signed out, the account's content is a skeleton and the card offers sign-in. */
     signedIn: Boolean = true,
-    isDemo: Boolean,
     state: BrowserState,
     essentialsColumns: EssentialsColumns,
     @StringRes sessionNotice: Int? = null,
@@ -171,25 +170,6 @@ fun SpacesBrowserScreen(
                 // centred column; only the background reaches the edges.
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (isDemo) {
-                    val zen = LocalZenColors.current
-                    Text(
-                        text = stringResource(R.string.demo_banner),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = zen.ink.copy(alpha = 0.7f),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            // A band of the palette, never the old fixed light
-                            // strip: in dark mode it is the cell's near-black,
-                            // so the demo notice sits on the page instead of
-                            // glowing above it. In light mode it stays the
-                            // faint ink veil.
-                            .background(if (zen.isDark) zen.cell else zen.ink.copy(alpha = 0.06f))
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
-                    )
-                }
                 if (!signedIn) {
                     SignedOutHome(
                         essentialsColumns = essentialsColumns,

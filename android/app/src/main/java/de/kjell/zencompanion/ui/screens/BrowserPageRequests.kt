@@ -124,7 +124,8 @@ internal fun waitingAnswer(missing: List<SitePermission>, asked: List<SitePermis
  */
 internal class BrowserPageRequests(
     private val context: Context,
-    private val pages: BrowserPages,
+    /** The browser's tabs, or null for a web app's one page. */
+    private val pages: BrowserPages?,
     private val permissions: ManagedActivityResultLauncher<Array<String>, Map<String, Boolean>>,
     private val files: ManagedActivityResultLauncher<Intent, ActivityResult>,
     /** The system's save screen, one file at a time. */
@@ -299,8 +300,7 @@ internal class BrowserPageRequests(
     fun forSession(session: PageSession): PageRequests {
         // A closed page takes its requests with it, and its file bridge too, so
         // this stays as small as the pages that are open.
-        val open = pages.store.pages.value.mapTo(HashSet()) { it.id }
-        sessionRequests.keys.retainAll(open)
+        pages?.let { sessionRequests.keys.retainAll(it.store.pages.value.mapTo(HashSet()) { page -> page.id }) }
         return sessionRequests.getOrPut(session.id) { requestsFor(session) }
     }
 
@@ -418,7 +418,7 @@ internal class BrowserPageRequests(
         private fun closeFileWindow(view: WebView, download: BrowserDownload) {
             val current = view.url
             val blank = current.isNullOrEmpty() || current == "about:blank"
-            if (blank && !view.canGoBack() && pages.canReturnToOpener(session.id) && isWebDownload(download.url)) {
+            if (pages != null && blank && !view.canGoBack() && pages.canReturnToOpener(session.id) && isWebDownload(download.url)) {
                 pages.close(session.id)
             }
         }
@@ -505,7 +505,7 @@ internal class Fullscreen(
 }
 
 @Composable
-internal fun rememberBrowserPageRequests(pages: BrowserPages): BrowserPageRequests {
+internal fun rememberBrowserPageRequests(pages: BrowserPages?): BrowserPageRequests {
     val context = LocalContext.current
     var holder by remember { mutableStateOf<BrowserPageRequests?>(null) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -522,9 +522,9 @@ internal fun rememberBrowserPageRequests(pages: BrowserPages): BrowserPageReques
     }
     DisposableEffect(requests) {
         // A page's WebView going takes its unfinished files with it.
-        pages.onPageLeft = { requests.pageLeft(it) }
+        pages?.onPageLeft = { requests.pageLeft(it) }
         onDispose {
-            pages.onPageLeft = null
+            pages?.onPageLeft = null
             requests.endFullscreen()
         }
     }

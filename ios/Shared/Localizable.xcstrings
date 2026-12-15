@@ -944,6 +944,72 @@
         }
       }
     },
+    "browser.error.https_unavailable.title %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ doesn\u2019t support HTTPS"
+          }
+        }
+      }
+    },
+    "browser.error.https_unavailable.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTTPS-only mode is on. Over HTTP, others on the network could read or change what you send and receive."
+          }
+        }
+      }
+    },
+    "browser.error.https_unavailable.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue over HTTP"
+          }
+        }
+      }
+    },
+    "browser.error.https_unavailable.confirm_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue over HTTP?"
+          }
+        }
+      }
+    },
+    "browser.error.https_unavailable.confirm_button": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        }
+      }
+    },
+    "browser.error.https_unavailable.confirm_message %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ doesn\u2019t offer a secure connection, so someone could read or change what you send."
+          }
+        }
+      }
+    },
     "browser.error.insecure.confirm_button": {
       "extractionState": "manual",
       "localizations": {
@@ -1091,7 +1157,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Incognito"
+            "value": "Private"
           }
         }
       }
@@ -1111,7 +1177,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You’re browsing Incognito"
+            "value": "You’re browsing privately"
           }
         }
       }
@@ -1400,16 +1466,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sample data"
-          }
-        }
-      }
-    },
-    "demo.banner": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sample data — not connected to a Mozilla account"
           }
         }
       }
@@ -2652,6 +2708,56 @@
       }
     },
     "PREFERENCES": {},
+    "private_lock.passcode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passcode"
+          }
+        }
+      }
+    },
+    "private_lock.reason.disable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop locking your private tabs."
+          }
+        }
+      }
+    },
+    "private_lock.reason.enable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lock your private tabs."
+          }
+        }
+      }
+    },
+    "private_lock.reason.unlock": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock your private tabs."
+          }
+        }
+      }
+    },
+    "private_lock.unlock %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock with %@"
+          }
+        }
+      }
+    },
     "send_tab.empty": {
       "localizations": {
         "en": {
@@ -2904,6 +3010,56 @@
         }
       }
     },
+    "settings.lock_private_tabs %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lock with %@"
+          }
+        }
+      }
+    },
+    "settings.lock_private_tabs.subtitle %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is needed to open private tabs."
+          }
+        }
+      }
+    },
+    "settings.lock_private_tabs.unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set a passcode on this device to lock private tabs."
+          }
+        }
+      }
+    },
+    "settings.unlock_private_tabs_manually": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock manually"
+          }
+        }
+      }
+    },
+    "settings.unlock_private_tabs_manually.subtitle %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask for %@ only when you tap Unlock, not as soon as a private tab opens."
+          }
+        }
+      }
+    },
     "settings.peek_space_tabs": {
       "localizations": {
         "en": {
@@ -2930,6 +3086,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Privacy & Blocking"
+          }
+        }
+      }
+    },
+    "settings.private_tabs": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Private Tabs"
           }
         }
       }
@@ -3132,6 +3298,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Links"
+          }
+        }
+      }
+    },
+    "settings.connection": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection"
+          }
+        }
+      }
+    },
+    "settings.https_only": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTTPS-only mode"
+          }
+        }
+      }
+    },
+    "settings.https_only.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens sites over HTTPS, and asks before using a site that has none."
           }
         }
       }
@@ -5050,6 +5246,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Synced with Zen through Firefox Sync"
+          }
+        }
+      }
+    },
+    "bookmarks.zen_toolbar_only_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide the Bookmarks Menu and other folders"
+          }
+        }
+      }
+    },
+    "bookmarks.zen_toolbar_only_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bookmarks Toolbar only"
           }
         }
       }

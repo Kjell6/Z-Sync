@@ -202,6 +202,8 @@ data class PreferencesState(
     val bookmarksCustomEnabled: Boolean = true,
     /** Zen (Firefox Sync) bookmarks are on; effective only with an account or demo. */
     val bookmarksZenEnabled: Boolean = false,
+    /** The Zen bookmarks page lists only the Bookmarks Toolbar's contents. */
+    val bookmarksZenToolbarOnly: Boolean = false,
     /** What a cold start opens: the tab switcher (default), search, last tab or spaces. */
     val launchDestination: LaunchDestination = LaunchDestination.TABS,
     /** The spaces open over the whole width, with a handle at the start edge to go back. */
@@ -238,6 +240,7 @@ interface PreferencesRepository {
     fun setEssentialsColumns(columns: EssentialsColumns)
     fun setSaveKind(kind: SaveKind)
     fun setBookmarkSourceEnabled(source: BookmarksSource, enabled: Boolean)
+    fun setBookmarksZenToolbarOnly(enabled: Boolean)
     fun setLaunchDestination(destination: LaunchDestination)
     fun setSpacesFullScreen(enabled: Boolean)
     fun setPeekSpaceTabs(enabled: Boolean)
@@ -269,6 +272,7 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         saveKind = BrowserSettings.getSaveKind(context),
         bookmarksCustomEnabled = BrowserSettings.getBookmarkSourceSwitches(context).customEnabled,
         bookmarksZenEnabled = BrowserSettings.getBookmarkSourceSwitches(context).zenEnabled,
+        bookmarksZenToolbarOnly = BrowserSettings.getBookmarksZenToolbarOnly(context),
         launchDestination = BrowserSettings.getLaunchDestination(context),
         spacesFullScreen = BrowserSettings.getSpacesFullScreen(context),
         peekSpaceTabs = BrowserSettings.getPeekSpaceTabs(context),
@@ -297,6 +301,9 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
 
     override fun setBookmarkSourceEnabled(source: BookmarksSource, enabled: Boolean) =
         BrowserSettings.setBookmarkSourceEnabled(context, source, enabled)
+
+    override fun setBookmarksZenToolbarOnly(enabled: Boolean) =
+        BrowserSettings.setBookmarksZenToolbarOnly(context, enabled)
 
     override fun setLaunchDestination(destination: LaunchDestination) =
         BrowserSettings.setLaunchDestination(context, destination)
@@ -989,6 +996,12 @@ class AppViewModel(
     fun setSaveKind(kind: SaveKind) {
         preferencesRepository.setSaveKind(kind)
         _preferences.value = _preferences.value.copy(saveKind = kind)
+    }
+
+    fun setBookmarksZenToolbarOnly(enabled: Boolean) {
+        preferencesRepository.setBookmarksZenToolbarOnly(enabled)
+        _preferences.value = _preferences.value.copy(bookmarksZenToolbarOnly = enabled)
+        BookmarksSaving.notifyChanged()
     }
 
     fun setBookmarkSourceEnabled(source: BookmarksSource, enabled: Boolean) {

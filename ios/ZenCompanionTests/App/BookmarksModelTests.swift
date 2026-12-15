@@ -23,9 +23,10 @@ final class BookmarksModelTests: XCTestCase {
 
     private func makeModel(
         source: ZenCompanion.BookmarksSource = .local,
-        zen: any ZenBookmarksProviding = StubZenBookmarks()
+        zen: any ZenBookmarksProviding = StubZenBookmarks(),
+        toolbarOnly: Bool = false
     ) -> BookmarksModel {
-        BookmarksModel(source: source, store: store, zen: zen)
+        BookmarksModel(source: source, store: store, zen: zen, toolbarOnly: toolbarOnly)
     }
 
     /// Bounded polling for a task's effect, so a test never asserts after a
@@ -231,22 +232,144 @@ final class BookmarksModelTests: XCTestCase {
 
         await model.load()
 
-        XCTAssertEqual(model.rows.map(\.title), ["Bookmarks Toolbar", "Mobile Bookmarks"])
+        XCTAssertEqual(model.rows.map(\.title), ["Work", "Mobile Bookmarks"])
         XCTAssertNotNil(model.error, "a failed refresh keeps the tree and says why")
         XCTAssertFalse(model.showsEmptyState)
+    }
+
+    func testZenToolbarOnlyShowsTheToolbarContentsAtTheTopLevel() async {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen, toolbarOnly: true)
+        await model.load()
+
+        XCTAssertEqual(model.rows.map(\.title), ["Work"], "the roots are hidden, their folders are not")
+        XCTAssertEqual(model.rows.map(\.parentId), ["toolbar"], "the top level stands for the toolbar")
+        XCTAssertTrue(model.canDrop("b-m1", into: nil), "dropping at the end lands in the toolbar")
+        XCTAssertFalse(model.canDrop("toolbar", into: nil), "roots never move")
+        XCTAssertFalse(model.showsEmptyState)
+    }
+
+    private static func root(_ id: String, _ children: [ZenCompanion.BookmarkNode]) -> ZenCompanion.BookmarkNode {
+        ZenCompanion.BookmarkNode(id: id, kind: .folder, title: id, children: children, isRoot: true)
+    }
+
+    private static func link(_ url: String) -> ZenCompanion.BookmarkNode {
+        ZenCompanion.BookmarkNode(id: url, kind: .bookmark, title: url, url: url)
+    }
+
+    private static func folder(_ urls: [String]) -> ZenCompanion.BookmarkNode {
+        ZenCompanion.BookmarkNode(id: "f-menu", kind: .folder, title: "Mozilla Firefox", children: urls.map(link))
+    }
+
+    private static let firefoxLinks = [
+        "https://support.mozilla.org/products/firefox",
+        "https://support.mozilla.org/kb/customize-firefox-controls-buttons-and-toolbars?utm_source=firefox-browser",
+        "https://www.mozilla.org/de/contribute/",
+        "https://www.mozilla.org/about/",
+    ]
+
+    func testTheToolbarsContentsSitOnThePageAboveTheOtherRoots() {
+        let toolbar = Self.root("toolbar", [Self.link("https://t.example")])
+        let menu = Self.root("menu", [Self.link("https://m.example")])
+        let layout = BookmarksLayout(tree: [toolbar, menu], toolbarOnly: false)
+
+        XCTAssertEqual(layout.entries.map(\.id), ["https://t.example"])
+        XCTAssertEqual(layout.parent, "toolbar")
+        XCTAssertEqual(layout.folders.map(\.id), ["menu"])
+    }
+
+    func testAMenuWithOnlyFirefoxsLinksIsHidden() {
+        let toolbar = Self.root("toolbar", [Self.link("https://t.example")])
+        func folders(_ menu: [ZenCompanion.BookmarkNode]) -> [String] {
+            BookmarksLayout(tree: [toolbar, Self.root("menu", menu)], toolbarOnly: false).folders.map(\.id)
+        }
+
+        XCTAssertEqual(folders([Self.folder(Self.firefoxLinks)]), [])
+        XCTAssertEqual(folders([Self.folder(Self.firefoxLinks), Self.link("https://own.example")]), ["menu"])
+        XCTAssertEqual(folders([Self.folder(Self.firefoxLinks + ["https://www.mozilla.org/firefox/"])]), ["menu"])
+        XCTAssertEqual(
+            folders([Self.folder(Self.firefoxLinks + ["https://developer.mozilla.org/"])]), ["menu"],
+            "a changed folder is the user's own, also with links Firefox knows"
+        )
+        XCTAssertEqual(folders([Self.folder(Array(Self.firefoxLinks.dropLast()))]), ["menu"])
+        XCTAssertEqual(folders([Self.folder([])]), ["menu"], "an empty folder is the user's own")
+        XCTAssertEqual(folders([Self.link("https://developer.mozilla.org/")]), ["menu"])
+
+        let other = Self.root("unfiled", [Self.folder(Self.firefoxLinks)])
+        XCTAssertEqual(
+            BookmarksLayout(tree: [toolbar, other], toolbarOnly: false).folders.map(\.id), ["unfiled"],
+            "Firefox puts its links only in the menu"
+        )
+        XCTAssertTrue(BookmarksLayout(tree: [Self.root("menu", [Self.folder(Self.firefoxLinks)])], toolbarOnly: false).isEmpty)
+    }
+
+    func testASingleRootWithoutAToolbarShowsItsContents() {
+        let menu = Self.root("menu", [Self.folder(Self.firefoxLinks)])
+        let mobile = Self.root("mobile", [Self.link("https://m.example")])
+        let single = BookmarksLayout(tree: [menu, mobile], toolbarOnly: false)
+        XCTAssertEqual(single.entries.map(\.id), ["https://m.example"])
+        XCTAssertEqual(single.parent, "mobile")
+        XCTAssertTrue(single.folders.isEmpty)
+
+        let other = Self.root("unfiled", [Self.link("https://o.example")])
+        let two = BookmarksLayout(tree: [mobile, other], toolbarOnly: false)
+        XCTAssertEqual(two.folders.map(\.id), ["mobile", "unfiled"])
+        XCTAssertNil(two.parent)
+
+        XCTAssertTrue(
+            BookmarksLayout(tree: [mobile], toolbarOnly: true).isEmpty,
+            "the tree leaves out an empty toolbar: the page is empty then"
+        )
+    }
+
+    func testToolbarOnlySavesIntoTheToolbarByDefault() {
+        func target(_ folderId: String?) -> String? {
+            ZenCompanion.BookmarksSaving.inToolbar(
+                ZenCompanion.BookmarkDestination(source: .zen, folderId: folderId), tree: Self.zenTree
+            ).folderId
+        }
+        XCTAssertEqual(target(nil), "toolbar", "Mobile Bookmarks is hidden")
+        XCTAssertEqual(target("mobile"), "toolbar")
+        XCTAssertEqual(target("f-work"), "f-work")
+
+        let unknown = ZenCompanion.BookmarksSaving.inToolbar(ZenCompanion.BookmarkDestination(source: .zen), tree: [])
+        XCTAssertEqual(unknown.folderId, "toolbar", "nothing cached yet, or an empty toolbar")
+    }
+
+    func testZenToolbarOnlyMoveDestinationsOfferOnlyTheToolbarAndItsFolders() async {
+        let zen = StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree))
+        let model = makeModel(source: .zen, zen: zen, toolbarOnly: true)
+        await model.load()
+
+        let fromMobile = model.moveDestinations(for: "b-m1")
+        XCTAssertEqual(fromMobile.map(\.folderId), ["toolbar", "f-work"])
+        XCTAssertEqual(fromMobile.map(\.depth), [0, 1])
+        XCTAssertEqual(fromMobile.map(\.title), ["Bookmarks Toolbar", "Work"])
+
+        let fromWork = model.moveDestinations(for: "b-a")
+        XCTAssertEqual(fromWork.map(\.folderId), ["toolbar", "f-work"])
+        XCTAssertFalse(fromWork[0].isCurrent)
+        XCTAssertTrue(fromWork[1].isCurrent)
+
+        // Moving a folder leaves it and everything below it out: only the toolbar remains.
+        XCTAssertEqual(model.moveDestinations(for: "f-work").map(\.folderId), ["toolbar"])
+
+        // Off, every root is offered.
+        let all = makeModel(source: .zen, zen: zen, toolbarOnly: false)
+        await all.load()
+        XCTAssertEqual(all.moveDestinations(for: "b-m1").map(\.folderId), ["toolbar", "f-work", "mobile"])
     }
 
     func testZenRowsAllowOnlyWhatTheContractAllows() async {
         let model = makeModel(source: .zen, zen: StubZenBookmarks(cached: Self.zenTree, result: .success(Self.zenTree)))
         await model.load()
-        model.expand("toolbar")
         let rows = Dictionary(uniqueKeysWithValues: model.rows.map { ($0.id, $0) })
 
-        XCTAssertFalse(model.canMove(rows["toolbar"]!), "roots never move")
+        XCTAssertFalse(model.canMove(rows["mobile"]!), "roots never move")
         XCTAssertTrue(model.canMove(rows["f-work"]!), "a Zen folder may move")
         XCTAssertFalse(model.canRename(rows["f-work"]!), "Zen folders keep their names")
         XCTAssertFalse(model.canDelete(rows["f-work"]!), "Zen folders are never deleted")
-        XCTAssertFalse(model.canDrop("b-m1", into: nil), "Zen's top level holds only roots")
+        XCTAssertTrue(model.canDrop("b-m1", into: nil), "the top level stands for the toolbar")
     }
 
     func testAZenMoveSendsTheOriginalParent() async {

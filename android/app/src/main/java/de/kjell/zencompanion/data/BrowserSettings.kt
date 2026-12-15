@@ -140,6 +140,7 @@ object BrowserSettings {
     const val KEY_BOOKMARKS_SOURCE = "bookmarks_source"
     const val KEY_BOOKMARKS_CUSTOM_ENABLED = "bookmarksCustomEnabled"
     const val KEY_BOOKMARKS_ZEN_ENABLED = "bookmarksZenEnabled"
+    const val KEY_BOOKMARKS_ZEN_TOOLBAR_ONLY = "bookmarksZenToolbarOnly"
     const val KEY_BOOKMARKS_LAST_DESTINATION = "bookmarksLastDestination"
     /** The share sheet's last save: a bookmark opened the next share there. */
     const val KEY_SHARE_LAST_WAS_BOOKMARK = "share_last_was_bookmark"
@@ -149,15 +150,19 @@ object BrowserSettings {
     /** Where the earlier "open into search" switch left its answer; read, never written. */
     private const val KEY_LEGACY_OPEN_INTO_SEARCH = "open_into_search"
     const val KEY_PEEK_SPACE_TABS = "peek_space_tabs"
+    const val KEY_LOCK_PRIVATE_TABS = "lock_private_tabs"
+    const val KEY_UNLOCK_PRIVATE_TABS_MANUALLY = "unlock_private_tabs_manually"
     const val KEY_KEPT_PAGE_LIFETIME = "kept_page_lifetime"
     const val KEY_FORCE_DARK = "force_dark"
     const val KEY_FORCE_DARK_SCHEDULE = "force_dark_schedule"
     const val KEY_ASK_BEFORE_APPS = "ask_before_opening_apps"
+    const val KEY_HTTPS_ONLY = "https_only"
     const val KEY_BROWSER_CONTROLS_MODE = "browser_controls_mode"
     const val KEY_TAB_LAYOUT = "tab_layout"
     const val KEY_PAGE_ZOOM = "page_zoom"
     const val KEY_REQUEST_DESKTOP_SITE = "request_desktop_site"
     const val KEY_LINK_PREVIEWS = "link_previews"
+    const val KEY_BROWSER_PASSKEYS = "browser_passkeys"
 
     /** Where the earlier minimal-mode switch left its answer; read, never written. */
     private const val KEY_LEGACY_MINIMAL_MODE = "browser_minimal_mode"
@@ -174,6 +179,22 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ASK_BEFORE_APPS, ask)
+            .apply()
+    }
+
+    /**
+     * HTTPS-only mode: a page on `http://` is loaded over `https://` instead,
+     * and a site with no HTTPS is only opened after the reader says so. Off
+     * by default.
+     */
+    fun httpsOnly(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_HTTPS_ONLY, false)
+
+    fun setHttpsOnly(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_HTTPS_ONLY, on)
             .apply()
     }
 
@@ -256,6 +277,22 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_LINK_PREVIEWS, enabled)
+            .apply()
+    }
+
+    /**
+     * Whether pages may use passkeys through the phone's password manager; off
+     * when never chosen. Read when a page's WebView is created, so a change
+     * reaches pages opened afterwards.
+     */
+    fun getBrowserPasskeys(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BROWSER_PASSKEYS, false)
+
+    fun setBrowserPasskeys(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BROWSER_PASSKEYS, enabled)
             .apply()
     }
 
@@ -346,6 +383,18 @@ object BrowserSettings {
             .apply()
     }
 
+    /** The Zen page shows only the Bookmarks Toolbar's contents. Off by default. */
+    fun getBookmarksZenToolbarOnly(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BOOKMARKS_ZEN_TOOLBAR_ONLY, false)
+
+    fun setBookmarksZenToolbarOnly(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BOOKMARKS_ZEN_TOOLBAR_ONLY, enabled)
+            .apply()
+    }
+
     /** The last place a bookmark was saved to, as stored; null when never. */
     fun getBookmarksLastDestination(context: Context): BookmarkDestination? =
         BookmarkDestination.fromStorage(
@@ -420,6 +469,29 @@ object BrowserSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_PEEK_SPACE_TABS, enabled)
+            .apply()
+    }
+
+    /** Private tabs open only after biometrics or the screen lock. Off by default. */
+    fun getLockPrivateTabs(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LOCK_PRIVATE_TABS, false)
+
+    fun getUnlockPrivateTabsManually(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_UNLOCK_PRIVATE_TABS_MANUALLY, false)
+
+    fun setUnlockPrivateTabsManually(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_UNLOCK_PRIVATE_TABS_MANUALLY, on)
+            .apply()
+    }
+
+    fun setLockPrivateTabs(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LOCK_PRIVATE_TABS, enabled)
             .apply()
     }
 

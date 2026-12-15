@@ -114,7 +114,6 @@ import de.kjell.zencompanion.ui.screens.NoticeBanner
 import de.kjell.zencompanion.ui.screens.PageRequests
 import de.kjell.zencompanion.ui.screens.activity
 import de.kjell.zencompanion.ui.screens.copyLink
-import de.kjell.zencompanion.ui.screens.shareUrl
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.chrome
 import de.kjell.zencompanion.ui.theme.ZenMenu
@@ -126,6 +125,7 @@ import de.kjell.zencompanion.sync.SendTabProvider
 import de.kjell.zencompanion.ui.sendtab.SendToDeviceMenu
 import de.kjell.zencompanion.ui.sheets.SendToDeviceSheet
 import de.kjell.zencompanion.util.Haptics
+import de.kjell.zencompanion.webapp.shareUrl
 import de.kjell.zencompanion.ui.theme.ZenMenuItem
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.liftBorder
@@ -539,6 +539,7 @@ fun SpacePeekOverlay(
                         // reader had got to, not the link the peek began with.
                         initialUrl = state.currentUrl.ifEmpty { peek.startUrl },
                         privateProfile = peek.privateProfile,
+                        privateLockId = peek.privateLockId,
                         certificateExceptions = peek.permissions,
                         isAddressFocused = false,
                         // A preview is a page too: the desktop default and

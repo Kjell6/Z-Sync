@@ -9,8 +9,9 @@ struct BrowserErrorPanel: View {
     /// Host of the failed address, for the title.
     let host: String
     var onRetry: () -> Void
-    /// Only a certificate error offers a way past: the reader accepts the
-    /// site's certificate after a confirmation and the page loads.
+    /// Only a certificate error and a site with no HTTPS offer a way past:
+    /// the reader accepts the site's certificate, or the plain connection,
+    /// after a confirmation and the page loads.
     var onVisitAnyway: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -49,15 +50,23 @@ struct BrowserErrorPanel: View {
         // and leaves its Cancel out, which is no way to answer a security
         // question. Both answers stay on screen.
         .alert(
-            Text("browser.error.insecure.confirm_title"),
+            error == .httpsUnavailable
+                ? Text("browser.error.https_unavailable.confirm_title")
+                : Text("browser.error.insecure.confirm_title"),
             isPresented: $confirmingVisit
         ) {
-            Button("browser.error.insecure.confirm_button", role: .destructive) {
+            Button(role: .destructive) {
                 onVisitAnyway()
+            } label: {
+                error == .httpsUnavailable
+                    ? Text("browser.error.https_unavailable.confirm_button")
+                    : Text("browser.error.insecure.confirm_button")
             }
             Button("common.cancel", role: .cancel) {}
         } message: {
-            Text("browser.error.insecure.message \(host)")
+            error == .httpsUnavailable
+                ? Text("browser.error.https_unavailable.confirm_message \(host)")
+                : Text("browser.error.insecure.message \(host)")
         }
     }
 
@@ -93,6 +102,10 @@ struct BrowserErrorPanel: View {
                 Button("browser.error.insecure.visit_anyway") {
                     confirmingVisit = true
                 }
+            } else if error == .httpsUnavailable {
+                Button("browser.error.https_unavailable.action") {
+                    confirmingVisit = true
+                }
             }
         }
     }
@@ -103,6 +116,7 @@ struct BrowserErrorPanel: View {
         case .hostNotFound: return "globe"
         case .notResponding: return "clock"
         case .insecure: return "exclamationmark.shield"
+        case .httpsUnavailable: return "lock.slash"
         case .crashed: return "exclamationmark.triangle"
         }
     }
@@ -113,6 +127,7 @@ struct BrowserErrorPanel: View {
         case .hostNotFound: return Text("browser.error.host_not_found.title \(host)")
         case .notResponding: return Text("browser.error.not_responding.title \(host)")
         case .insecure: return Text("browser.error.insecure.title")
+        case .httpsUnavailable: return Text("browser.error.https_unavailable.title \(host)")
         case .crashed: return Text("browser.error.crashed.title")
         }
     }
@@ -123,6 +138,7 @@ struct BrowserErrorPanel: View {
         case .hostNotFound: return Text("browser.error.host_not_found.message")
         case .notResponding: return Text("browser.error.not_responding.message")
         case .insecure: return Text("browser.error.insecure.message \(host)")
+        case .httpsUnavailable: return Text("browser.error.https_unavailable.message")
         case .crashed: return Text("browser.error.crashed.message")
         }
     }

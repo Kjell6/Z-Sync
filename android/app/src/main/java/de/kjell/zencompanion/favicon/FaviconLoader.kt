@@ -18,6 +18,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -33,6 +34,7 @@ import org.json.JSONObject
 object FaviconLoader {
     private const val DISK_DIR = "zen-favicons"
     private const val TIMEOUT_MS = 12_000
+    private const val DOWNLOAD_DEADLINE_MS = 30_000L
     private const val DOCUMENT_TIMEOUT_MS = 5_000
     private const val DOCUMENT_BYTES = 65_536
     private const val MAX_REDIRECTS = 4
@@ -98,6 +100,9 @@ object FaviconLoader {
         cached(key)?.let { return it }
         return withContext(Dispatchers.IO) { imageBlocking(pageURL, directURL, dataURL, key) }
     }
+
+    /** One icon a page or its manifest names, raster or SVG; null when it does not load. */
+    internal suspend fun icon(url: String): Bitmap? = withContext(Dispatchers.IO) { fetchCandidate(url) }
 
     /** Blocking fetch used from IO contexts; coalesces concurrent callers. */
     fun imageBlocking(pageURL: String, directURL: String?, dataURL: String?, cacheKey: String? = null): Bitmap? {
@@ -408,13 +413,15 @@ object FaviconLoader {
                 val code = connection.responseCode
                 if (code !in 200..299) return null
                 // Capped read: a hostile server must not exhaust memory.
+                // The timeout is per read, so a trickle needs an end of its own.
+                val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DOWNLOAD_DEADLINE_MS)
                 connection.inputStream.use { input ->
                     val out = ByteArrayOutputStream()
                     val buffer = ByteArray(8 * 1024)
                     while (true) {
                         val n = input.read(buffer)
                         if (n < 0) break
-                        if (out.size() + n > MAX_FAVICON_BYTES) return null
+                        if (out.size() + n > MAX_FAVICON_BYTES || System.nanoTime() > end) return null
                         out.write(buffer, 0, n)
                     }
                     out.toByteArray()

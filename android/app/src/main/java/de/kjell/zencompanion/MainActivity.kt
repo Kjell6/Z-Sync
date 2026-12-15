@@ -4,11 +4,13 @@ import de.kjell.zencompanion.data.SearchEssentialsStore
 import android.app.PictureInPictureParams
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.fragment.app.FragmentActivity
+import de.kjell.zencompanion.ui.browser.PrivateTabLock
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -58,6 +60,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import de.kjell.zencompanion.review.PlayInAppReview
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.AppViewModel
+import de.kjell.zencompanion.ui.browser.AppOffer
 import de.kjell.zencompanion.ui.browser.BrowserDefaults
 import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.BackgroundPlayback
@@ -69,9 +72,13 @@ import de.kjell.zencompanion.ui.browser.SpacePeekScrim
 import de.kjell.zencompanion.ui.bookmarks.BookmarkDestinationNames
 import de.kjell.zencompanion.ui.components.BookmarkSourceIcon
 import de.kjell.zencompanion.ui.components.DefaultBrowser
+import de.kjell.zencompanion.ui.components.nonBrowserApp
+import de.kjell.zencompanion.ui.components.nonBrowserAppLabel
 import de.kjell.zencompanion.ui.components.openURLExternally
+import de.kjell.zencompanion.ui.components.openURLInApp
 import de.kjell.zencompanion.ui.screens.DrawerMotion
 import de.kjell.zencompanion.ui.screens.BookmarksPage
+import de.kjell.zencompanion.ui.screens.BrowserLinkAction
 import de.kjell.zencompanion.ui.screens.DrawerBackHandle
 import de.kjell.zencompanion.ui.screens.DrawerReturnStrip
 import de.kjell.zencompanion.ui.screens.LocalSpacesDrawer
@@ -84,11 +91,13 @@ import de.kjell.zencompanion.ui.screens.drawerCard
 import de.kjell.zencompanion.ui.screens.incomingWebLink
 import de.kjell.zencompanion.ui.screens.rememberDisplayCornerRadius
 import de.kjell.zencompanion.ui.screens.rememberSpacesDrawerState
+import de.kjell.zencompanion.ui.screens.webLinkAction
 import de.kjell.zencompanion.ui.sheets.SettingsSheet
 import de.kjell.zencompanion.ui.sheets.SignInHelpSheet
 import de.kjell.zencompanion.ui.sheets.SyncedActivityContent
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserControlsMode
+import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.reachable
@@ -103,6 +112,8 @@ import androidx.compose.ui.unit.dp
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.ZenLayout
+import de.kjell.zencompanion.widget.WidgetLink
+import de.kjell.zencompanion.widget.WidgetPublisher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -114,12 +125,17 @@ private const val PENDING_LINK_KEY = "pendingIncomingLink"
 /**
  * Entry point: the spaces browser, signed in or not (port of `HomeView`).
  */
-class MainActivity : ComponentActivity() {
+/**
+ * A `FragmentActivity`, not a plain `ComponentActivity`: the system's
+ * biometric prompt for locked private tabs lives on a fragment.
+ */
+class MainActivity : FragmentActivity() {
     /** One instance for the activity's lifetime, shared with the composition. */
     private lateinit var appViewModel: AppViewModel
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PrivateTabLock.load(applicationContext)
         appViewModel = ViewModelProvider(this, AppViewModel.Factory(applicationContext))
             .get(AppViewModel::class.java)
         enableEdgeToEdge()
@@ -159,7 +175,10 @@ class MainActivity : ComponentActivity() {
         openIncomingLink(intent)
     }
 
-    /** Only `VIEW` intents with an `http`/`https`, `tara` or `zsync` data URI carry a web link. */
+    /**
+     * Only `VIEW` intents with an `http`/`https`, `tara` or `zsync` data URI
+     * carry a web link; `tara://widget/…` is a widget's tap.
+     */
     private fun openIncomingLink(intent: Intent?) {
         // Reopening the app from Recents can replay the launch intent that
         // brought it there, with no saved instance state, so the old link
@@ -168,6 +187,13 @@ class MainActivity : ComponentActivity() {
         val launchedFromHistory = intent != null &&
             (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         if (launchedFromHistory) return
+        // A tap on one of the home-screen widgets.
+        if (intent?.action == Intent.ACTION_VIEW) {
+            WidgetLink.parse(intent.dataString)?.let {
+                appViewModel.openWidgetLink(it)
+                return
+            }
+        }
         val address = incomingWebLink(intent?.action, intent?.scheme, intent?.dataString) ?: return
         appViewModel.openLinkFromAnotherApp(address)
     }
@@ -179,13 +205,47 @@ class MainActivity : ComponentActivity() {
      */
     override fun onResume() {
         super.onResume()
+        PrivateTabLock.setInFront(true)
         // A playback service the system refused to start in the background
         // gets its second chance now that the app is in front.
         BackgroundPlayback.appResumed()
     }
 
+    /**
+     * Leaving the screen, even for Recents, locks the private tabs again; a
+     * rotation does not, nor does the system's own unlock prompt.
+     */
+    override fun onPause() {
+        super.onPause()
+        PrivateTabLock.setInFront(false)
+        if (!isChangingConfigurations) PrivateTabLock.lock()
+    }
+
+    /**
+     * Recents, or another app over this one in split screen: the app stays
+     * resumed there, so this is where it leaves the front.
+     */
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        PrivateTabLock.setInFront(isTopResumedActivity)
+        if (!isTopResumedActivity && !isChangingConfigurations) PrivateTabLock.lock()
+    }
+
+    /** Gone from the screen; a prompt's own PIN screen is not leaving. */
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) PrivateTabLock.lock()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // The person left (Home, Recents): locked even if a prompt was up.
+        // Up to Android 10 the prompt's PIN screen is an activity of its own,
+        // and opening it gives this same hint: that is no leaving. Its prompt
+        // is for a page that is locked already, so nothing stays open.
+        val pinScreenOpening = PrivateTabLock.state.value.authenticating &&
+            Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q
+        if (!pinScreenOpening) PrivateTabLock.lock(left = true)
         // Android 12 and later enter on their own, from the params below.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
         if (!PictureInPicture.fullscreenVideoActive || isInPictureInPictureMode) return
@@ -351,9 +411,9 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     )
 
     /** Opens a page in the one browser and closes the drawer over it. */
-    fun openPage(url: String?, title: String?, openedFromSpace: Boolean) {
+    fun openPage(url: String?, title: String?, openedFromSpace: Boolean, appOffer: AppOffer? = null) {
         pages.updateSpaces(spaces, currentSpace.id)
-        pages.open(url, title, openedFromSpace)
+        pages.open(url, title, openedFromSpace, appOffer = appOffer)
         // A sheet would cover the page; close it like tapping a link does. The
         // bookmarks sheet goes too: an incoming VIEW intent or a received tab
         // opens behind it otherwise.
@@ -367,6 +427,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         title: String?,
         openedFromSpace: Boolean = false,
         fromAnotherApp: Boolean = false,
+        /** A saved link (a tab or bookmark) the reader chose: its app may take it. */
+        savedLink: Boolean = openedFromSpace,
     ) {
         // "Open space links in default browser" is about the spaces drawer: only
         // a tab opened there leaves. A link another app handed over opens here
@@ -383,16 +445,44 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             !DefaultBrowser.isDefault(context)
         ) {
             openURLExternally(context, url)
-        } else if (url != null && openedFromSpace && preferences.peekSpaceTabs) {
+            return
+        }
+        // A bookmark or tab whose site has an app, a Google Docs link say, is
+        // handled as a tapped link is: the app takes it at once, or the page
+        // opens here with the app offered when the reader asks first.
+        var appOffer: AppOffer? = null
+        if (url != null && savedLink && !fromAnotherApp) {
+            val uri = Uri.parse(url)
+            when (
+                webLinkAction(
+                    fromUrl = null,
+                    toUrl = url,
+                    hasGesture = true,
+                    isMainFrame = true,
+                    askBeforeApps = BrowserSettings.askBeforeOpeningApps(context),
+                    hasApp = { nonBrowserApp(context, uri) != null },
+                )
+            ) {
+                BrowserLinkAction.OPEN_NOW -> if (openURLInApp(context, uri)) return
+                BrowserLinkAction.ASK -> appOffer = AppOffer(nonBrowserAppLabel(context, uri), uri)
+                else -> Unit
+            }
+        }
+        if (url != null && openedFromSpace && preferences.peekSpaceTabs) {
             // "Preview tabs from spaces": the tab floats over the spaces
             // instead of opening, until the reader opens or closes it.
             pages.updateSpaces(spaces, currentSpace.id)
             pages.startPeek(url, title)
+            appOffer?.let { offer ->
+                pages.peek?.viewModel?.onExternalAppRequested(offer.label) {
+                    if (!openURLInApp(context, offer.url)) pages.peek?.viewModel?.onLinkUnavailable()
+                }
+            }
         } else {
             // A preview left behind another way (a link from another app, a
             // sent tab) goes too: the browser is what is wanted.
             pages.endPeek()
-            openPage(url, title, openedFromSpace)
+            openPage(url, title, openedFromSpace, appOffer)
         }
     }
 
@@ -493,6 +583,72 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         // A sheet would cover the page; openPage closes it too.
         showSettings = false
         openBrowser(url, null, fromAnotherApp = true)
+    }
+
+    // A tap on a home-screen widget, acted on once the spaces screen is up.
+    // Each lands where the same action in the app leads (iOS `takeWidgetLink`).
+    var overviewRequests by remember { mutableIntStateOf(0) }
+    val widgetLink by viewModel.widgetLink.collectAsState()
+    LaunchedEffect(widgetLink, showOnboarding) {
+        val link = widgetLink ?: return@LaunchedEffect
+        if (showOnboarding) return@LaunchedEffect
+        viewModel.consumeWidgetLink()
+        // A launch destination still waiting would undo where the widget leads.
+        viewModel.consumeLaunchDestination()
+        showSettings = false
+        when (link) {
+            // A new tab with the field focused and the keyboard up.
+            WidgetLink.Search -> {
+                showBookmarksSheet = false
+                openBrowser(null, null)
+            }
+            WidgetLink.Tabs -> {
+                pages.endPeek()
+                showBookmarksSheet = false
+                drawer.close()
+                overviewRequests += 1
+            }
+            // The space looked at last, never the bookmarks page.
+            WidgetLink.Spaces -> {
+                showBookmarksSheet = false
+                if (browser.bookmarksPage != null) viewModel.hideBookmarks()
+                drawer.open()
+            }
+            WidgetLink.Bookmarks -> {
+                if (signedIn && spaces.isNotEmpty()) {
+                    showBookmarksSheet = false
+                    viewModel.showBookmarks(0)
+                    drawer.open()
+                } else if (bookmarkSources.isNotEmpty()) {
+                    if (bookmarkSources.none { it.storageValue == sheetSourceChoice }) {
+                        sheetSourceChoice = bookmarkSources.first().storageValue
+                    }
+                    showBookmarksSheet = true
+                }
+            }
+            // The search essentials live in Settings.
+            WidgetLink.Essentials -> {
+                showBookmarksSheet = false
+                showSettings = true
+            }
+            is WidgetLink.Space -> {
+                showBookmarksSheet = false
+                val index = spaces.indexOfFirst { it.id == link.id }
+                if (index >= 0) viewModel.selectSpace(index)
+                drawer.open()
+            }
+            // Handed over as a link from another app before it gets here.
+            is WidgetLink.Open -> Unit
+        }
+    }
+
+    // What the widgets show: the search essentials as the search shows them,
+    // and the spaces. Written after a short pause, so a burst of changes is
+    // drawn once.
+    val widgetEssentials = searchEssentials.tiles(browser.snapshot, signedIn)
+    LaunchedEffect(widgetEssentials, signedIn, spaces) {
+        delay(400)
+        WidgetPublisher.update(context, widgetEssentials, signedIn, spaces)
     }
 
     // The archive in the history sheet belongs to the account, but the sheet
@@ -627,7 +783,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                 tabLayout = preferences.tabLayout,
                 linkPreviews = preferences.linkPreviews,
                 sendTabProvider = viewModel.sendTabProvider,
-                essentials = searchEssentials.tiles(browser.snapshot, signedIn),
+                essentials = widgetEssentials,
+                overviewRequests = overviewRequests,
                 onDismiss = {},
                 onOpenSettings = { showSettings = true },
                 zenArchive = zenArchive,
@@ -868,6 +1025,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
             onSetEssentialsColumns = { viewModel.setEssentialsColumns(it) },
             onSetSaveKind = { viewModel.setSaveKind(it) },
             onSetBookmarkSourceEnabled = { source, enabled -> viewModel.setBookmarkSourceEnabled(source, enabled) },
+            onSetBookmarksZenToolbarOnly = { viewModel.setBookmarksZenToolbarOnly(it) },
             onSetLaunchDestination = { viewModel.setLaunchDestination(it) },
             onSetSpacesFullScreen = { viewModel.setSpacesFullScreen(it) },
             onSetPeekSpaceTabs = { viewModel.setPeekSpaceTabs(it) },
@@ -966,7 +1124,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                         showsSourceInTitle = false,
                         onOpenUrl = { url, title ->
                             showBookmarksSheet = false
-                            openBrowser(url, title)
+                            openBrowser(url, title, savedLink = true)
                         },
                         onClose = { showBookmarksSheet = false },
                         modifier = Modifier.weight(1f),

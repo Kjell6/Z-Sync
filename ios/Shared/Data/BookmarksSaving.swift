@@ -96,6 +96,10 @@ enum BookmarksSaving {
     static let customEnabledKey = "bookmarksCustomEnabled"
     static let zenEnabledKey = "bookmarksZenEnabled"
     static let lastDestinationKey = "bookmarksLastDestination"
+    static let zenToolbarOnlyKey = "bookmarksZenToolbarOnly"
+
+    /// The Zen page shows only the Bookmarks Toolbar's contents. Off by default.
+    static var zenToolbarOnly: Bool { storedBool(zenToolbarOnlyKey) ?? false }
 
     private static func storedBool(_ key: String) -> Bool? {
         if AppGroup.defaults.object(forKey: key) != nil { return AppGroup.defaults.bool(forKey: key) }
@@ -143,6 +147,26 @@ enum BookmarksSaving {
     /// still on and its folder still there; otherwise the first effective
     /// source's root. Nil when no source is on.
     static func lastDestination() -> BookmarkDestination? {
+        guard let destination = storedDestination() else { return nil }
+        guard destination.source == .zen, zenToolbarOnly else { return destination }
+        return inToolbar(destination, tree: tree(for: .zen) ?? [])
+    }
+
+    /// With Bookmarks Toolbar only, a save into a root the page hides would
+    /// vanish: the default is the toolbar then, unless the folder is in it.
+    static func inToolbar(_ destination: BookmarkDestination, tree: [BookmarkNode]) -> BookmarkDestination {
+        // A tree leaves out an empty toolbar, and nothing may be cached yet:
+        // the toolbar is the place either way.
+        let toolbar = tree.first { $0.id == toolbarID }
+        if let folderId = destination.folderId, toolbar?.node(withID: folderId) != nil { return destination }
+        return BookmarkDestination(source: .zen, folderId: toolbarID)
+    }
+
+    /// The Bookmarks Toolbar root: always a place to save in, also while the
+    /// tree does not list it.
+    static let toolbarID = "toolbar"
+
+    private static func storedDestination() -> BookmarkDestination? {
         let sources = effectiveSources()
         guard let first = sources.first else { return nil }
         if let raw = AppGroup.defaults.string(forKey: lastDestinationKey),

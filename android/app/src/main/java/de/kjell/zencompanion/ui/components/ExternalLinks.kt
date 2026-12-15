@@ -61,7 +61,7 @@ internal fun externalAppLabel(context: Context, uri: Uri): String? {
 /**
  * The package of the non-browser app that would take [uri], or null when only
  * browsers do. From Android 11 on, an app is only seen for the sites named in
- * the manifest's `<queries>`, so null there can also mean "not looked for".
+ * the manifest's `<queries>`, which names every site (a wildcard host).
  */
 internal fun nonBrowserApp(context: Context, uri: Uri): String? {
     val packageManager = context.packageManager
@@ -90,7 +90,7 @@ internal fun openURLInApp(context: Context, uri: Uri): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         // The system picks the app and refuses every browser, Tara Browser
         // included, without this app having to see which apps exist: it
-        // only sees the sites named in the manifest's queries.
+        // only sees the sites named in the manifest's queries (all of them).
         val target = Intent(Intent.ACTION_VIEW, uri)
             .addCategory(Intent.CATEGORY_BROWSABLE)
             .addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER)

@@ -195,6 +195,17 @@ final class SettingsModel {
         }
     }
 
+    /// The Zen bookmarks page lists only the Bookmarks Toolbar's contents and
+    /// hides the Bookmarks Menu and the other roots. Off by default.
+    var bookmarksZenToolbarOnly: Bool {
+        didSet {
+            guard bookmarksZenToolbarOnly != oldValue else { return }
+            preferences.setBool(bookmarksZenToolbarOnly, BookmarksSaving.zenToolbarOnlyKey, scope: .appGroup)
+            preferences.setBool(bookmarksZenToolbarOnly, BookmarksSaving.zenToolbarOnlyKey, scope: .standard)
+            BookmarksSaving.notifyChanged()
+        }
+    }
+
     private func persistBookmarkSwitch(_ source: BookmarksSource, _ enabled: Bool) {
         let key = source == .local ? BookmarksSaving.customEnabledKey : BookmarksSaving.zenEnabledKey
         preferences.setBool(enabled, key, scope: .appGroup)
@@ -213,12 +224,11 @@ final class SettingsModel {
         }
     }
 
-    /// A tapped link to an app's site opens that app at once (iOS's own
-    /// universal links), unless this is on: then the link stays in the
-    /// browser and a known app is offered. Off by default; read by
-    /// `MiniBrowserModel`.
-    var askBeforeOpeningApps: Bool {
-        didSet { preferences.setBool(askBeforeOpeningApps, PreferenceKeys.askBeforeOpeningApps, scope: .standard) }
+    /// A page on `http://` is loaded over `https://` instead, and a site with
+    /// no HTTPS is only opened after the reader says so. Off by default; read
+    /// by `MiniBrowserModel`.
+    var httpsOnly: Bool {
+        didSet { preferences.setBool(httpsOnly, PreferenceKeys.httpsOnly, scope: .standard) }
     }
 
     /// How long an open page stays once it was last used. A month by default;
@@ -339,9 +349,12 @@ final class SettingsModel {
         self.saveKind = Self.loadSaveKind(preferences)
         self.bookmarksCustomEnabled = Self.loadBookmarkSwitch(.local, preferences)
         self.bookmarksZenEnabled = Self.loadBookmarkSwitch(.zen, preferences)
+        self.bookmarksZenToolbarOnly = preferences.hasObject(BookmarksSaving.zenToolbarOnlyKey, scope: .appGroup)
+            ? preferences.bool(BookmarksSaving.zenToolbarOnlyKey, scope: .appGroup)
+            : preferences.bool(BookmarksSaving.zenToolbarOnlyKey, scope: .standard)
         self.peekSpaceTabs = preferences.bool(PreferenceKeys.peekSpaceTabs, scope: .standard)
         self.launchDestination = LaunchDestination.stored(in: preferences)
-        self.askBeforeOpeningApps = preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
+        self.httpsOnly = preferences.bool(PreferenceKeys.httpsOnly, scope: .standard)
         self.keptPageLifetime = KeptPageLifetime.stored(in: preferences)
         self.forceDark = preferences.bool(PreferenceKeys.forceDark, scope: .standard)
         self.forceDarkSchedule = ForceDarkSchedule.stored(in: preferences)

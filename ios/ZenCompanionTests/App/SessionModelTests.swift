@@ -389,6 +389,27 @@ final class SessionModelTests: XCTestCase {
         XCTAssertNil(model.pendingOpenURL)
     }
 
+    func testIncomingLinkIsHandedOverAtOnce() {
+        let model = SessionModel(
+            accounts: FakeAccountSession(),
+            spaces: FakeSessionSpaces(),
+            preferences: FakePreferences(),
+            haptics: FakeSessionHaptics()
+        )
+        var received: [LinkArrival] = []
+        let listening = LinkArrival.arrived.sink { received.append($0) }
+        defer { listening.cancel() }
+        let page = URL(string: "https://example.com/a?b=c&d=e")!
+
+        model.openLinkFromAnotherApp(page)
+        model.openLinkFromAnotherApp(WidgetLink.open(page).url)
+        model.openLinkFromAnotherApp(WidgetLink.space(id: "{a, b}").url)
+
+        XCTAssertEqual(received, [.page(page), .page(page), .widget(.space(id: "{a, b}"))])
+        // Still there for a screen that was not up to take it.
+        XCTAssertEqual(model.pendingWidgetLink, .space(id: "{a, b}"))
+    }
+
     func testIncomingLinkIgnoresNonWebSchemes() {
         let model = SessionModel(
             accounts: FakeAccountSession(),

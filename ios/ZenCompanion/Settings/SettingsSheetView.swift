@@ -541,7 +541,7 @@ struct SettingsSheet: View {
         SettingsSection(title: "settings.browsing", scheme: scheme) {
             VStack(spacing: 0) {
                 NavigationLink {
-                    PrivacySettingsPage(scheme: scheme)
+                    PrivacySettingsPage(model: model, scheme: scheme)
                 } label: {
                     SettingsRow(
                         title: "settings.privacy_blocking",
@@ -1033,6 +1033,11 @@ private struct TabsSettingsPage: View {
             SettingsSection(title: "settings.archive", scheme: scheme) {
                 KeptPageLifetimeCard(lifetime: $model.keptPageLifetime, scheme: scheme)
             }
+
+            SettingsSection(title: "settings.private_tabs", scheme: scheme) {
+                PrivateTabLockRows(scheme: scheme)
+                    .groupedCard(scheme)
+            }
         }
     }
 }
@@ -1065,6 +1070,69 @@ struct KeptPageLifetimeCard: View {
         }
         .buttonStyle(.plain)
         .groupedCard(scheme)
+    }
+}
+
+/// "Lock with Face ID". Off until turned on here: only that tap lets the
+/// system ask whether Tara Browser may use Face ID, and the switch moves once the
+/// check has passed. Turning it off asks again.
+private struct PrivateTabLockRows: View {
+    let scheme: ColorScheme
+    @State private var lock = PrivateTabLock.shared
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PrivateTabLockRow(scheme: scheme)
+            // Only with the lock on: whether Face ID comes up by itself.
+            if lock.isEnabled {
+                SettingsHairline(scheme: scheme)
+                SettingsToggleRow(
+                    title: "settings.unlock_private_tabs_manually",
+                    systemImage: "hand.tap",
+                    scheme: scheme,
+                    subtitle: "settings.unlock_private_tabs_manually.subtitle \(lock.methodName)",
+                    isOn: Binding(
+                        get: { lock.unlocksManually },
+                        set: { lock.setUnlocksManually($0) }
+                    )
+                )
+            }
+        }
+    }
+}
+
+private struct PrivateTabLockRow: View {
+    let scheme: ColorScheme
+    @State private var lock = PrivateTabLock.shared
+    /// The switch as shown, ahead of the check while it runs.
+    @State private var pending: Bool?
+
+    var body: some View {
+        let method = lock.methodName
+        // Without a passcode it cannot be turned on; turned on before the
+        // passcode was removed, it can still be turned off.
+        let canCheck = lock.isAvailable
+        let available = canCheck || lock.isEnabled
+        SettingsToggleRow(
+            title: "settings.lock_private_tabs \(method)",
+            systemImage: "lock",
+            scheme: scheme,
+            subtitle: canCheck
+                ? "settings.lock_private_tabs.subtitle \(method)"
+                : "settings.lock_private_tabs.unavailable",
+            isOn: Binding(
+                get: { pending ?? lock.isEnabled },
+                set: { on in
+                    guard pending == nil else { return }
+                    pending = on
+                    Task {
+                        await lock.setEnabled(on)
+                        pending = nil
+                    }
+                }
+            )
+        )
+        .disabled(!available)
     }
 }
 
@@ -1153,16 +1221,6 @@ private struct GlobalSiteSettingsPage: View {
 
             SettingsSection(title: "settings.links", scheme: scheme) {
                 VStack(spacing: 0) {
-                    SettingsToggleRow(
-                        title: "settings.ask_before_apps",
-                        systemImage: "square.grid.2x2",
-                        scheme: scheme,
-                        subtitle: "settings.ask_before_apps.subtitle",
-                        isOn: $model.askBeforeOpeningApps
-                    )
-
-                    SettingsHairline(scheme: scheme)
-
                     SettingsToggleRow(
                         title: "settings.link_previews",
                         systemImage: "eye",
@@ -1345,13 +1403,25 @@ private struct TranslationLanguageOption: Identifiable, Equatable {
     var id: String { code }
 }
 
-/// Privacy & Blocking: the blocking switches for every site. Clearing what
+/// Privacy & Blocking: HTTPS-only mode and the blocking switches for every site. Clearing what
 /// websites stored lives on Global Site Settings.
 private struct PrivacySettingsPage: View {
+    @Bindable var model: SettingsModel
     let scheme: ColorScheme
 
     var body: some View {
         SettingsSubpage(title: "settings.privacy_blocking", scheme: scheme) {
+            SettingsSection(title: "settings.connection", scheme: scheme) {
+                SettingsToggleRow(
+                    title: "settings.https_only",
+                    systemImage: "lock",
+                    scheme: scheme,
+                    subtitle: "settings.https_only.subtitle",
+                    isOn: $model.httpsOnly
+                )
+                .groupedCard(scheme)
+            }
+
             SettingsSection(title: "settings.blocking", scheme: scheme) {
                 ContentBlockingSettingsView(scheme: scheme)
             }
@@ -1512,6 +1582,19 @@ private struct BookmarksSettingsPage: View {
                     )
                     .disabled(!isSignedIn)
                     .opacity(isSignedIn ? 1 : 0.5)
+
+                    // Only while Zen's bookmarks are actually in use.
+                    if isSignedIn && model.bookmarksZenEnabled {
+                        SettingsHairline(scheme: scheme)
+
+                        SettingsToggleRow(
+                            title: "bookmarks.zen_toolbar_only_title",
+                            systemImage: "menubar.rectangle",
+                            scheme: scheme,
+                            subtitle: "bookmarks.zen_toolbar_only_subtitle",
+                            isOn: $model.bookmarksZenToolbarOnly
+                        )
+                    }
                 }
                 .groupedCard(scheme)
 

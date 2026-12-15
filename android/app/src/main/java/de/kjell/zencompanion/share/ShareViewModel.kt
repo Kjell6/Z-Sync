@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import de.kjell.zencompanion.R
+import de.kjell.zencompanion.data.ZEN_TOOLBAR_ID
 import de.kjell.zencompanion.data.AccountStore
 import de.kjell.zencompanion.data.BookmarkDestination
 import de.kjell.zencompanion.data.BookmarksSaving
@@ -413,6 +414,7 @@ class ShareViewModel(
     private fun isAvailable(destination: BookmarkDestination, trees: Map<BookmarksSource, List<BookmarkNode>>): Boolean {
         val tree = trees[destination.source] ?: return true
         val folderId = destination.folderId ?: return true
+        if (destination.source == BookmarksSource.ZEN && folderId == ZEN_TOOLBAR_ID) return true
         return BookmarksModel.node(tree, folderId)?.kind == BookmarkNodeKind.FOLDER
     }
 

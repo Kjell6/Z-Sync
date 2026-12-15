@@ -482,6 +482,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
         .sheet(item: $bookmarkDraft) { draft in
             BrowserBookmarkSheet(draft: draft, model: model, scheme: scheme)
         }
+        // A private page that locks takes its bookmark sheet along: its
+        // title and address stay under the cover.
+        .onReceive(NotificationCenter.default.publisher(for: PrivateTabLock.didLock)) { _ in
+            if PrivateTabLock.shared.isLocked(page: model.privateLockID) { bookmarkDraft = nil }
+        }
         .animation(motion, value: overviewShown)
         .animation(motion, value: model.menuExpanded)
         .animation(motion, value: model.menuSiteSettings)
@@ -1317,7 +1322,11 @@ struct MiniBrowserChrome<NavBar: View>: View {
     private func beginBookmark() {
         Task { @MainActor in
             guard let draft = await model.prepareBookmarkDraft() else { return }
-            closeMenu { bookmarkDraft = draft }
+            closeMenu {
+                // Locked while the draft was made: it is not shown.
+                guard !PrivateTabLock.shared.isLocked(page: model.privateLockID) else { return }
+                bookmarkDraft = draft
+            }
         }
     }
 
@@ -2457,7 +2466,9 @@ struct MiniBrowserTopBar: View {
     /// when the swipe ends, the real bar takes over without a visible change.
     private func peekBar(_ page: OpenPage) -> some View {
         let peek = page.model
-        let url = page.url
+        // A locked private page keeps its address to itself as it slides in.
+        let locked = PrivateTabLock.shared.isLocked(page: peek.privateLockID)
+        let url = locked ? nil : page.url
         let back = peek.canGoBack || page.openerID != nil
         return HStack(spacing: Self.glyphSpacing) {
             if back {
@@ -2473,7 +2484,8 @@ struct MiniBrowserTopBar: View {
         .frame(width: barWidth, height: barHeight)
         .overlay(alignment: .leading) {
             AddressLabel(
-                text: url.map(Self.domain(of:)) ?? String(localized: "browser.search_placeholder"),
+                text: locked ? String(localized: "kept.private_tab")
+                    : url.map(Self.domain(of:)) ?? String(localized: "browser.search_placeholder"),
                 symbol: Self.symbol(for: url, notSecure: peek.loadedUnderCertificateException),
                 barWidth: barWidth,
                 leadingInset: Self.leadingInset(back: back, forward: peek.canGoForward),

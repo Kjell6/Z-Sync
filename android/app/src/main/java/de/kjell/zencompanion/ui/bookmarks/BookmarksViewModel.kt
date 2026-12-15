@@ -7,6 +7,7 @@ import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.AppEvents
 import de.kjell.zencompanion.data.BookmarksSaving
 import de.kjell.zencompanion.data.BookmarksSource
+import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.LocalBookmarks
 import de.kjell.zencompanion.data.localBookmarkTree
 import de.kjell.zencompanion.sync.BookmarkMovePlacement
@@ -79,6 +80,12 @@ internal class BookmarksState(
     /** Where the file work of the app's own list runs; IO unless a test says otherwise. */
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    /**
+     * Zen only: the page shows just the Bookmarks Toolbar's contents. Read
+     * again on every [BookmarksSaving.changes], which the setting emits.
+     */
+    private var toolbarOnly = source == BookmarksSource.ZEN && BrowserSettings.getBookmarksZenToolbarOnly(context)
+
     private val _state = MutableStateFlow(
         BookmarksUiState(source = source, expanded = BookmarksExpansion.get(source)),
     )
@@ -147,7 +154,10 @@ internal class BookmarksState(
         if (started) return
         started = true
         scope.launch {
-            BookmarksSaving.changes.collect { load(fetchNetwork = active) }
+            BookmarksSaving.changes.collect {
+                refreshToolbarOnly()
+                load(fetchNetwork = active)
+            }
         }
         if (source == BookmarksSource.ZEN) {
             // A sign-out drops this account's tree from the cache. A fetch
@@ -175,6 +185,14 @@ internal class BookmarksState(
             }
         }
         scope.launch { load(fetchNetwork = false) }
+    }
+
+    /** Re-reads the setting; the rows follow it at once, without waiting for a load. */
+    private fun refreshToolbarOnly() {
+        val next = source == BookmarksSource.ZEN && BrowserSettings.getBookmarksZenToolbarOnly(context)
+        if (next == toolbarOnly) return
+        toolbarOnly = next
+        publish(_state.value.tree)
     }
 
     /** The page came into view (true) or went one page away (false). */
@@ -220,7 +238,7 @@ internal class BookmarksState(
         val current = _state.value.expanded
         val next = if (id in current) current - id else current + id
         BookmarksExpansion.set(source, next)
-        _state.value = _state.value.copy(expanded = next, rows = BookmarksModel.rows(_state.value.tree, next))
+        _state.value = _state.value.copy(expanded = next, rows = BookmarksModel.rows(_state.value.tree, next, toolbarOnly))
     }
 
     // MARK: - Writes
@@ -293,7 +311,7 @@ internal class BookmarksState(
 
     /** Move destinations for [row] from its menu. */
     fun moveDestinations(row: BookmarkRow, topLevelName: String, folderFallback: String): List<BookmarkFolderEntry> =
-        BookmarksModel.moveDestinations(_state.value.tree, source, row.id, topLevelName, folderFallback)
+        BookmarksModel.moveDestinations(_state.value.tree, source, row.id, topLevelName, folderFallback, toolbarOnly)
 
     /**
      * The sibling relation [index] means among [parentId]'s displayed children,
@@ -525,7 +543,7 @@ internal class BookmarksState(
 
     private fun publish(tree: List<BookmarkNode>) {
         val expanded = _state.value.expanded
-        _state.value = _state.value.copy(tree = tree, rows = BookmarksModel.rows(tree, expanded))
+        _state.value = _state.value.copy(tree = tree, rows = BookmarksModel.rows(tree, expanded, toolbarOnly))
     }
 
     private fun errorRes(error: Throwable): Int =

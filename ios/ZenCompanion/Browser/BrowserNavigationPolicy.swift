@@ -89,110 +89,76 @@ enum BrowserNavigationPolicy {
         return appNames[scheme]
     }
 
-    /// A non-web link: `mailto:`, `tel:` and their kind open at once; every
-    /// other app opens at once too, or is asked about first when
-    /// [askBeforeApps] is on. Only a tap in the main frame counts; script,
-    /// redirect and iframe navigations are dropped, as on Android.
+    /// A non-web link, as Safari treats it: `mailto:`, `tel:` and their kind
+    /// open at once; every other app is asked about first. Only a tap in the
+    /// main frame counts; script, redirect and iframe navigations are dropped,
+    /// as on Android.
+    ///
+    /// Android deliberately differs in having an "Ask before opening apps"
+    /// switch: it can see which installed app claims a link. iOS can't, so
+    /// there is no switch here and links behave as in Safari.
     ///
     /// http(s) is never handed off here: `loadsInWebView` keeps it in the web
-    /// view (see `webLinkAction` for the apps that own a site).
+    /// view. A tapped web link to another site whose app is installed (a
+    /// universal link) goes to that app all the same: WebKit and iOS do that
+    /// themselves when the tap is allowed.
     static func externalSchemeAction(
         _ url: URL,
         tapped: Bool,
-        mainFrame: Bool,
-        askBeforeApps: Bool
+        mainFrame: Bool
     ) -> ExternalSchemeAction {
         guard !loadsInWebView(url) else { return .block }
         guard opensExternally(userTapped: tapped, isMainFrame: mainFrame),
               let scheme = url.scheme?.lowercased() else { return .block }
-        if directSchemes.contains(scheme) || !askBeforeApps { return .openNow }
+        if directSchemes.contains(scheme) { return .openNow }
         return .ask(appName: appNames[scheme])
     }
+}
 
-    /// What a tapped web link to another site does.
-    enum WebLinkAction: Equatable {
-        /// WebKit loads it. For a tap, iOS itself first hands it to an
-        /// installed app that owns the site (a universal link), unasked.
-        case allow
-        /// Loaded here as the app's own load, which iOS never hands to an
-        /// app: "Ask before opening apps" is on.
-        case stayInBrowser
-        /// As `stayInBrowser`, and the app named is offered in a notice when
-        /// `scheme` shows it is installed.
-        case offer(appName: String, scheme: String)
+/// "HTTPS-only mode": a page on `http://` is loaded over `https://` instead.
+/// Where the site has no HTTPS the reader is asked before it is opened as it
+/// was typed (see `BrowserPageError.httpsUnavailable`).
+enum HTTPSOnly {
+    /// Names that can only be reached on the reader's own network, where no
+    /// certificate can exist.
+    private static let localSuffixes = [".local", ".localhost", ".internal", ".lan", ".home.arpa"]
+
+    /// The `https://` address that stands in for `url`, or nil when `url`
+    /// loads as it is: it is not `http://`, its host is local or a bare IP
+    /// address, it names a port of its own (a development server), or the
+    /// reader chose to continue over HTTP for its host.
+    static func upgrade(_ url: URL, except exceptions: Set<String>) -> URL? {
+        guard url.scheme?.lowercased() == "http",
+              let host = url.host?.lowercased(), !host.isEmpty,
+              !isLocal(host), !exceptions.contains(exceptionKey(host)),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.port == nil || parts.port == 80
+        else { return nil }
+        parts.scheme = "https"
+        parts.port = nil
+        return parts.url
     }
 
-    /// An app that owns a site, known by name so the reader can be asked.
-    struct KnownApp: Equatable {
-        let name: String
-        /// A scheme the app registers, asked with `canOpenURL` to see whether
-        /// it is installed. Listed in `LSApplicationQueriesSchemes`.
-        let scheme: String
+    /// The same address over HTTP: where "Continue over HTTP" goes.
+    static func downgrade(_ url: URL) -> URL? {
+        guard url.scheme?.lowercased() == "https",
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = "http"
+        return parts.url
     }
 
-    /// Apps whose site links iOS hands over, and that are worth asking about.
-    /// iOS doesn't tell an app which other app owns a web address, so only
-    /// these are offered; any other stays in the browser while asking is on.
-    static let knownApps: [String: KnownApp] = {
-        let apps: [(domains: [String], app: KnownApp)] = [
-            (["youtube.com", "youtu.be"], KnownApp(name: "YouTube", scheme: "youtube")),
-            (["instagram.com"], KnownApp(name: "Instagram", scheme: "instagram")),
-            (["x.com", "twitter.com"], KnownApp(name: "X", scheme: "twitter")),
-            (["facebook.com", "fb.com", "fb.me"], KnownApp(name: "Facebook", scheme: "fb")),
-            (["threads.net", "threads.com"], KnownApp(name: "Threads", scheme: "barcelona")),
-            (["spotify.com"], KnownApp(name: "Spotify", scheme: "spotify")),
-            (["wa.me", "whatsapp.com"], KnownApp(name: "WhatsApp", scheme: "whatsapp")),
-            (["t.me", "telegram.me"], KnownApp(name: "Telegram", scheme: "tg")),
-            (["reddit.com"], KnownApp(name: "Reddit", scheme: "reddit")),
-            (["linkedin.com"], KnownApp(name: "LinkedIn", scheme: "linkedin")),
-            (["pinterest.com", "pin.it"], KnownApp(name: "Pinterest", scheme: "pinterest")),
-            (["tiktok.com"], KnownApp(name: "TikTok", scheme: "tiktok")),
-            (["discord.com", "discord.gg"], KnownApp(name: "Discord", scheme: "discord")),
-            (["twitch.tv"], KnownApp(name: "Twitch", scheme: "twitch")),
-            (["netflix.com"], KnownApp(name: "Netflix", scheme: "nflx")),
-            (["soundcloud.com"], KnownApp(name: "SoundCloud", scheme: "soundcloud")),
-            (["github.com"], KnownApp(name: "GitHub", scheme: "github")),
-            (["zoom.us"], KnownApp(name: "Zoom", scheme: "zoomus")),
-            (["music.apple.com"], KnownApp(name: "Music", scheme: "music")),
-            (["apps.apple.com"], KnownApp(name: "App Store", scheme: "itms-apps")),
-            (["maps.apple.com"], KnownApp(name: "Maps", scheme: "maps")),
-            (["maps.app.goo.gl", "maps.google.com"], KnownApp(name: "Google Maps", scheme: "comgooglemaps")),
-        ]
-        var byDomain: [String: KnownApp] = [:]
-        for entry in apps {
-            for domain in entry.domains { byDomain[domain] = entry.app }
-        }
-        return byDomain
-    }()
-
-    /// The known app for a host: its own domain or any name under it.
-    static func knownApp(forHost host: String?) -> KnownApp? {
-        guard var name = host?.lowercased() else { return nil }
-        if name.hasSuffix(".") { name.removeLast() }
-        while true {
-            if let app = knownApps[name] { return app }
-            guard let dot = name.firstIndex(of: ".") else { return nil }
-            name = String(name[name.index(after: dot)...])
-        }
+    /// What an exception for a site is stored under.
+    static func exceptionKey(_ host: String) -> String {
+        var key = host.lowercased()
+        while key.hasSuffix(".") { key.removeLast() }
+        return key
     }
 
-    /// A tapped web link while "Ask before opening apps" is on: iOS would
-    /// hand it to the app that owns its site, unasked, so it is loaded here
-    /// instead and a known app is offered. Off, or for anything but a main
-    /// frame tap to another site, WebKit and iOS go on as always.
-    ///
-    /// Loading it anew is how this avoids the undocumented
-    /// `WKNavigationActionPolicy` `+2`: iOS only hands a tap to an app, never
-    /// a load the app itself starts.
-    static func webLinkAction(from page: URL?, to target: URL, tapped: Bool, mainFrame: Bool, askBeforeApps: Bool) -> WebLinkAction {
-        guard askBeforeApps, tapped, mainFrame else { return .allow }
-        guard let scheme = target.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let targetHost = target.host, !targetHost.isEmpty
-        else { return .allow }
-        if let pageHost = page?.host, !pageHost.isEmpty, BlockList.isSameSite(pageHost, targetHost) {
-            return .allow
-        }
-        guard let app = knownApp(forHost: targetHost) else { return .stayInBrowser }
-        return .offer(appName: app.name, scheme: app.scheme)
+    /// A single-label name, a local suffix, or an IP address.
+    private static func isLocal(_ host: String) -> Bool {
+        let name = exceptionKey(host)
+        if !name.contains(".") || name.contains(":") { return true }
+        if localSuffixes.contains(where: { name.hasSuffix($0) }) { return true }
+        return name.split(separator: ".").allSatisfy { Int($0) != nil }
     }
 }

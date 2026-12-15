@@ -56,31 +56,6 @@ targets:
               - http
               - https
         UILaunchScreen: {}
-        # Asked with canOpenURL only while "Ask before opening apps" is on, to
-        # offer a known app for a link (BrowserNavigationPolicy.knownApps).
-        LSApplicationQueriesSchemes:
-          - youtube
-          - instagram
-          - twitter
-          - fb
-          - barcelona
-          - spotify
-          - whatsapp
-          - tg
-          - reddit
-          - linkedin
-          - pinterest
-          - tiktok
-          - discord
-          - twitch
-          - nflx
-          - soundcloud
-          - github
-          - zoomus
-          - music
-          - itms-apps
-          - maps
-          - comgooglemaps
         CFBundleDevelopmentRegion: en
         ITSAppUsesNonExemptEncryption: false
         # Tips are consumables; this keeps them in the purchase history (iOS 18+),
@@ -93,6 +68,8 @@ targets:
           NSAllowsArbitraryLoadsInWebContent: true
         NSLocalNetworkUsageDescription: Tara Browser loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
         # Asked only after a website in the browser wants them and the reader allows it.
+        # Asked only when "Lock with Face ID" is turned on in Settings → Tabs.
+        NSFaceIDUsageDescription: Tara Browser uses Face ID to unlock your private tabs.
         NSCameraUsageDescription: Websites you allow in the browser can use your camera.
         NSMicrophoneUsageDescription: Websites you allow in the browser can use your microphone.
         NSLocationWhenInUseUsageDescription: Websites you allow in the browser can use your location.
@@ -128,8 +105,8 @@ targets:
         INFOPLIST_FILE: ZenCompanion/Info.plist
         CODE_SIGN_ENTITLEMENTS: ZenCompanion/ZenCompanion.entitlements
         GENERATE_INFOPLIST_FILE: false
-        MARKETING_VERSION: "2.0"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "2.1"
+        CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The supporter app icons, in the order of AppIconChoice.extras.
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconHalftone AppIconClay AppIconASCII AppIconEmbossed AppIconSpray AppIconFluted AppIconGlow AppIconPixel AppIconPlain
@@ -143,6 +120,8 @@ targets:
           - "_Translation_SwiftUI"
     dependencies:
       - target: ShareExtension
+        embed: true
+      - target: TaraWidgets
         embed: true
   ShareExtension:
     type: app-extension
@@ -188,9 +167,46 @@ targets:
         INFOPLIST_FILE: ShareExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
         GENERATE_INFOPLIST_FILE: false
-        MARKETING_VERSION: "2.0"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "2.1"
+        CURRENT_PROJECT_VERSION: "1"
         SKIP_INSTALL: true
+  TaraWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: TaraWidgets
+      - path: Shared
+      # Zen's line icons for the spaces and essentials, as in the app.
+      - path: ZenCompanion/Assets.xcassets
+        excludes:
+          - "AppIcon.appiconset"
+    info:
+      path: TaraWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Tara
+        CFBundleName: Z-Sync
+        CFBundlePackageType: XPC!
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: TaraWidgets/TaraWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.de.kjell.zencompanion
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)de.kjell.zencompanion
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.kjell.zencompanion.widgets
+        INFOPLIST_FILE: TaraWidgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: TaraWidgets/TaraWidgets.entitlements
+        GENERATE_INFOPLIST_FILE: false
+        MARKETING_VERSION: "2.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SKIP_INSTALL: true
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
   ZenCompanionTests:
     type: bundle.unit-test
     platform: iOS

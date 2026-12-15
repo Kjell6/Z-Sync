@@ -43,6 +43,7 @@ import de.kjell.zencompanion.ui.screens.sameTabUrl
 import de.kjell.zencompanion.ui.sendtab.ReceivedTabs
 import de.kjell.zencompanion.ui.sendtab.SendTabReceiver
 import de.kjell.zencompanion.util.FriendlyError
+import de.kjell.zencompanion.widget.WidgetLink
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -201,6 +202,8 @@ data class PreferencesState(
     val bookmarksCustomEnabled: Boolean = true,
     /** Zen (Firefox Sync) bookmarks are on; effective only with an account or demo. */
     val bookmarksZenEnabled: Boolean = false,
+    /** The Zen bookmarks page lists only the Bookmarks Toolbar's contents. */
+    val bookmarksZenToolbarOnly: Boolean = false,
     /** What a cold start opens: the tab switcher (default), search, last tab or spaces. */
     val launchDestination: LaunchDestination = LaunchDestination.TABS,
     /** The spaces open over the whole width, with a handle at the start edge to go back. */
@@ -237,6 +240,7 @@ interface PreferencesRepository {
     fun setEssentialsColumns(columns: EssentialsColumns)
     fun setSaveKind(kind: SaveKind)
     fun setBookmarkSourceEnabled(source: BookmarksSource, enabled: Boolean)
+    fun setBookmarksZenToolbarOnly(enabled: Boolean)
     fun setLaunchDestination(destination: LaunchDestination)
     fun setSpacesFullScreen(enabled: Boolean)
     fun setPeekSpaceTabs(enabled: Boolean)
@@ -268,6 +272,7 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
         saveKind = BrowserSettings.getSaveKind(context),
         bookmarksCustomEnabled = BrowserSettings.getBookmarkSourceSwitches(context).customEnabled,
         bookmarksZenEnabled = BrowserSettings.getBookmarkSourceSwitches(context).zenEnabled,
+        bookmarksZenToolbarOnly = BrowserSettings.getBookmarksZenToolbarOnly(context),
         launchDestination = BrowserSettings.getLaunchDestination(context),
         spacesFullScreen = BrowserSettings.getSpacesFullScreen(context),
         peekSpaceTabs = BrowserSettings.getPeekSpaceTabs(context),
@@ -296,6 +301,9 @@ internal class AndroidPreferencesRepository(private val context: Context) : Pref
 
     override fun setBookmarkSourceEnabled(source: BookmarksSource, enabled: Boolean) =
         BrowserSettings.setBookmarkSourceEnabled(context, source, enabled)
+
+    override fun setBookmarksZenToolbarOnly(enabled: Boolean) =
+        BrowserSettings.setBookmarksZenToolbarOnly(context, enabled)
 
     override fun setLaunchDestination(destination: LaunchDestination) =
         BrowserSettings.setLaunchDestination(context, destination)
@@ -435,6 +443,11 @@ class AppViewModel(
     // soon as it is up — signed in or not. Never kept for a later sign-in.
     private val _incomingLink = MutableStateFlow<String?>(null)
     val incomingLink: StateFlow<String?> = _incomingLink
+
+    // Where a tap on a home-screen widget asked to go; the spaces screen takes
+    // it once it is up, like a link from another app.
+    private val _widgetLink = MutableStateFlow<WidgetLink?>(null)
+    val widgetLink: StateFlow<WidgetLink?> = _widgetLink
 
     private var reloadJob: Job? = null
     /** A reload asked for while one was running; it runs right after. */
@@ -985,6 +998,12 @@ class AppViewModel(
         _preferences.value = _preferences.value.copy(saveKind = kind)
     }
 
+    fun setBookmarksZenToolbarOnly(enabled: Boolean) {
+        preferencesRepository.setBookmarksZenToolbarOnly(enabled)
+        _preferences.value = _preferences.value.copy(bookmarksZenToolbarOnly = enabled)
+        BookmarksSaving.notifyChanged()
+    }
+
     fun setBookmarkSourceEnabled(source: BookmarksSource, enabled: Boolean) {
         preferencesRepository.setBookmarkSourceEnabled(source, enabled)
         _preferences.value = when (source) {
@@ -1141,6 +1160,16 @@ class AppViewModel(
     /** The spaces screen took the link: it opens exactly once. */
     fun consumeIncomingLink() {
         _incomingLink.value = null
+    }
+
+    /** A widget was tapped. A page it names opens like a link from another app. */
+    fun openWidgetLink(link: WidgetLink) {
+        if (link is WidgetLink.Open) openLinkFromAnotherApp(link.url) else _widgetLink.value = link
+    }
+
+    /** The spaces screen acted on the widget's tap: exactly once. */
+    fun consumeWidgetLink() {
+        _widgetLink.value = null
     }
 
     /** Loads (or retries) the synced browsing history into [activity]. */

@@ -85,7 +85,7 @@ final class BrowserNavigationPolicyTests: XCTestCase {
         for raw in urls {
             XCTAssertEqual(
                 BrowserNavigationPolicy.externalSchemeAction(
-                    URL(string: raw)!, tapped: true, mainFrame: true, askBeforeApps: true
+                    URL(string: raw)!, tapped: true, mainFrame: true
                 ),
                 .openNow,
                 raw
@@ -110,7 +110,7 @@ final class BrowserNavigationPolicyTests: XCTestCase {
         for (raw, app) in known {
             XCTAssertEqual(
                 BrowserNavigationPolicy.externalSchemeAction(
-                    URL(string: raw)!, tapped: true, mainFrame: true, askBeforeApps: true
+                    URL(string: raw)!, tapped: true, mainFrame: true
                 ),
                 .ask(appName: app),
                 raw
@@ -119,7 +119,7 @@ final class BrowserNavigationPolicyTests: XCTestCase {
         }
         XCTAssertEqual(
             BrowserNavigationPolicy.externalSchemeAction(
-                URL(string: "someapp://open")!, tapped: true, mainFrame: true, askBeforeApps: true
+                URL(string: "someapp://open")!, tapped: true, mainFrame: true
             ),
             .ask(appName: nil)
         )
@@ -131,15 +131,15 @@ final class BrowserNavigationPolicyTests: XCTestCase {
     func testAppLinksWithoutATapInTheMainFrameStayPut() {
         let url = URL(string: "instagram://app")!
         XCTAssertEqual(
-            BrowserNavigationPolicy.externalSchemeAction(url, tapped: false, mainFrame: true, askBeforeApps: true),
+            BrowserNavigationPolicy.externalSchemeAction(url, tapped: false, mainFrame: true),
             .block
         )
         XCTAssertEqual(
-            BrowserNavigationPolicy.externalSchemeAction(url, tapped: true, mainFrame: false, askBeforeApps: true),
+            BrowserNavigationPolicy.externalSchemeAction(url, tapped: true, mainFrame: false),
             .block
         )
         XCTAssertEqual(
-            BrowserNavigationPolicy.externalSchemeAction(url, tapped: false, mainFrame: false, askBeforeApps: true),
+            BrowserNavigationPolicy.externalSchemeAction(url, tapped: false, mainFrame: false),
             .block
         )
     }
@@ -150,7 +150,7 @@ final class BrowserNavigationPolicyTests: XCTestCase {
         for raw in ["https://example.com", "http://example.com", "about:blank"] {
             XCTAssertEqual(
                 BrowserNavigationPolicy.externalSchemeAction(
-                    URL(string: raw)!, tapped: true, mainFrame: true, askBeforeApps: true
+                    URL(string: raw)!, tapped: true, mainFrame: true
                 ),
                 .block,
                 raw
@@ -186,74 +186,44 @@ final class BrowserNavigationPolicyTests: XCTestCase {
         XCTAssertFalse(agent.contains("Mobile"))
     }
 
-    /// Off, the default: a tapped link to another app opens it at once.
-    func testAppSchemesOpenAtOnceUnlessAskingIsOn() {
-        let url = URL(string: "instagram://app")!
+    // MARK: - HTTPS-only mode
+
+    func testHTTPSOnlyUpgradesPlainHTTP() {
+        let upgraded = HTTPSOnly.upgrade(URL(string: "http://example.com/a?b=1#c")!, except: [])
+        XCTAssertEqual(upgraded?.absoluteString, "https://example.com/a?b=1#c")
         XCTAssertEqual(
-            BrowserNavigationPolicy.externalSchemeAction(url, tapped: true, mainFrame: true, askBeforeApps: false),
-            .openNow
-        )
-        XCTAssertEqual(
-            BrowserNavigationPolicy.externalSchemeAction(url, tapped: false, mainFrame: true, askBeforeApps: false),
-            .block
+            HTTPSOnly.upgrade(URL(string: "http://example.com:80/")!, except: [])?.absoluteString,
+            "https://example.com/"
         )
     }
 
-    private func webAction(
-        _ target: String,
-        from page: String? = "https://www.google.com/search?q=cats",
-        tapped: Bool = true,
-        mainFrame: Bool = true,
-        askBeforeApps: Bool = true
-    ) -> BrowserNavigationPolicy.WebLinkAction {
-        BrowserNavigationPolicy.webLinkAction(
-            from: page.flatMap(URL.init(string:)),
-            to: URL(string: target)!,
-            tapped: tapped,
-            mainFrame: mainFrame,
-            askBeforeApps: askBeforeApps
-        )
-    }
-
-    /// Off, WebKit and iOS go on as always: iOS hands the tap to its app.
-    func testWebLinksAreLeftToIOSUnlessAskingIsOn() {
-        XCTAssertEqual(webAction("https://www.youtube.com/watch?v=1", askBeforeApps: false), .allow)
-    }
-
-    /// On, a tap to a known app's site stays here and the app is offered.
-    func testAKnownAppIsOfferedWhileAskingIsOn() {
-        XCTAssertEqual(
-            webAction("https://www.youtube.com/watch?v=1"),
-            .offer(appName: "YouTube", scheme: "youtube")
-        )
-        XCTAssertEqual(webAction("https://youtu.be/abc"), .offer(appName: "YouTube", scheme: "youtube"))
-        XCTAssertEqual(webAction("https://open.spotify.com/track/1"), .offer(appName: "Spotify", scheme: "spotify"))
-        // Any other site stays in the browser: iOS doesn't say which app owns it.
-        XCTAssertEqual(webAction("https://www.example.com/"), .stayInBrowser)
-    }
-
-    /// Only a main frame tap to another site is held back.
-    func testOnlyATapToAnotherSiteIsHeldBack() {
-        let video = "https://www.youtube.com/watch?v=1"
-        XCTAssertEqual(webAction(video, tapped: false), .allow)
-        XCTAssertEqual(webAction(video, mainFrame: false), .allow)
-        XCTAssertEqual(webAction(video, from: "https://m.youtube.com/"), .allow)
-        XCTAssertEqual(webAction("mailto:a@example.com"), .allow)
-    }
-
-    /// A subdomain finds its app; a lookalike domain does not.
-    func testKnownAppsMatchWholeDomains() {
-        XCTAssertEqual(BrowserNavigationPolicy.knownApp(forHost: "m.youtube.com")?.name, "YouTube")
-        XCTAssertEqual(BrowserNavigationPolicy.knownApp(forHost: "www.youtube.com.")?.name, "YouTube")
-        XCTAssertNil(BrowserNavigationPolicy.knownApp(forHost: "notyoutube.com"))
-        XCTAssertNil(BrowserNavigationPolicy.knownApp(forHost: nil))
-    }
-
-    /// Every known app's scheme is declared, or `canOpenURL` always says no.
-    func testEveryKnownAppSchemeIsDeclared() {
-        let declared = Bundle.main.object(forInfoDictionaryKey: "LSApplicationQueriesSchemes") as? [String] ?? []
-        for app in Set(BrowserNavigationPolicy.knownApps.values.map(\.scheme)) {
-            XCTAssertTrue(declared.contains(app), app)
+    func testHTTPSOnlyLeavesOtherAddressesAlone() {
+        let untouched = [
+            "https://example.com",
+            "about:blank",
+            "http://localhost/",
+            "http://intranet/",
+            "http://printer.local/",
+            "http://192.168.1.1/",
+            "http://[::1]/",
+            "http://example.com:8080/",
+        ]
+        for raw in untouched {
+            XCTAssertNil(HTTPSOnly.upgrade(URL(string: raw)!, except: []), raw)
         }
+    }
+
+    func testHTTPSOnlyHonoursTheReadersException() {
+        let url = URL(string: "http://Example.com./page")!
+        XCTAssertNil(HTTPSOnly.upgrade(url, except: [HTTPSOnly.exceptionKey("example.com")]))
+        XCTAssertNotNil(HTTPSOnly.upgrade(url, except: [HTTPSOnly.exceptionKey("other.com")]))
+    }
+
+    func testHTTPSOnlyDowngradeIsTheSameAddressOverHTTP() {
+        XCTAssertEqual(
+            HTTPSOnly.downgrade(URL(string: "https://example.com/a?b=1")!)?.absoluteString,
+            "http://example.com/a?b=1"
+        )
+        XCTAssertNil(HTTPSOnly.downgrade(URL(string: "http://example.com")!))
     }
 }

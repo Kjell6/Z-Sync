@@ -1,5 +1,8 @@
 package de.kjell.zencompanion.ui.sheets
 
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +24,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
@@ -28,6 +32,9 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
@@ -54,9 +61,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +95,8 @@ import de.kjell.zencompanion.data.TabLayout
 import de.kjell.zencompanion.data.TranslationSettings
 import de.kjell.zencompanion.ui.PreferencesState
 import de.kjell.zencompanion.ui.browser.BrowserDefaults
+import de.kjell.zencompanion.ui.browser.PrivateTabLock
+import de.kjell.zencompanion.ui.browser.fragmentActivity
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageEnglishName
 import de.kjell.zencompanion.ui.browser.translation.translationLanguageName
 import de.kjell.zencompanion.ui.components.BookmarkSourceIcon
@@ -98,8 +109,9 @@ import de.kjell.zencompanion.ui.theme.ZenMenuCheck
 import de.kjell.zencompanion.ui.theme.ZenMenuGroup
 import de.kjell.zencompanion.ui.theme.ZenSelectableMenuItem
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
-import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
 import de.kjell.zencompanion.ui.theme.ZenType
+import de.kjell.zencompanion.ui.theme.rememberAnchoredMenuPositionProvider
+import kotlinx.coroutines.launch
 
 /** Small label above a card: 13.5 semibold rounded, iOS `SettingsSection`. */
 @Composable
@@ -347,7 +359,62 @@ internal fun SettingsTabsBody(
                 )
             }
         }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionLabel(stringResource(R.string.settings_private_tabs_section))
+
+            ZenListGroup {
+                PrivateTabLockRow()
+                // Only with the lock on: whether the prompt comes up by itself.
+                val lock by PrivateTabLock.state.collectAsState()
+                if (lock.enabled) {
+                    val context = LocalContext.current
+                    ZenSwitchListItem(
+                        headline = stringResource(R.string.settings_unlock_private_tabs_manually),
+                        supportingText = stringResource(R.string.settings_unlock_private_tabs_manually_subtitle),
+                        icon = Icons.Outlined.TouchApp,
+                        checked = lock.manual,
+                        onCheckedChange = { PrivateTabLock.setUnlocksManually(context, it) },
+                    )
+                }
+            }
+        }
     }
+}
+
+/**
+ * "Lock with biometrics". Off until turned on here, and the switch moves
+ * only once the system prompt has passed; turning it off asks again.
+ */
+@Composable
+private fun PrivateTabLockRow() {
+    val context = LocalContext.current
+    val activity = remember(context) { context.fragmentActivity() }
+    val lock by PrivateTabLock.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var pending by remember { mutableStateOf<Boolean?>(null) }
+    // Without a screen lock it cannot be turned on; turned on before the
+    // screen lock was removed, it can still be turned off.
+    val canCheck = PrivateTabLock.isAvailable(context)
+    val available = lock.enabled || canCheck
+    ZenSwitchListItem(
+        headline = stringResource(R.string.settings_lock_private_tabs),
+        supportingText = stringResource(
+            if (canCheck) R.string.settings_lock_private_tabs_subtitle
+            else R.string.settings_lock_private_tabs_unavailable,
+        ),
+        icon = Icons.Outlined.Lock,
+        checked = pending ?: lock.enabled,
+        enabled = available && activity != null,
+        onCheckedChange = { on ->
+            if (pending != null || activity == null) return@ZenSwitchListItem
+            pending = on
+            scope.launch {
+                PrivateTabLock.setEnabled(activity, on)
+                pending = null
+            }
+        },
+    )
 }
 
 /**
@@ -456,6 +523,21 @@ internal fun SettingsGlobalBody(
                     onCheckedChange = {
                         askBeforeApps = it
                         BrowserSettings.setAskBeforeOpeningApps(context, it)
+                    },
+                )
+
+                // Applies to pages opened after the change.
+                var passkeys by remember {
+                    mutableStateOf(BrowserSettings.getBrowserPasskeys(context))
+                }
+                ZenSwitchListItem(
+                    headline = stringResource(R.string.settings_passkeys),
+                    supportingText = stringResource(R.string.settings_passkeys_subtitle),
+                    icon = Icons.Outlined.Key,
+                    checked = passkeys,
+                    onCheckedChange = {
+                        passkeys = it
+                        BrowserSettings.setBrowserPasskeys(context, it)
                     },
                 )
 
@@ -617,12 +699,38 @@ internal fun SettingsKeptLifetimeRow(
 }
 
 /**
- * The Privacy & blocking sub-screen: the blocking switches for every site.
+ * The Privacy & blocking sub-screen: HTTPS-only mode and the blocking
+ * switches for every site.
  * Website data lives on Global site settings.
  */
 @Composable
 internal fun SettingsPrivacyBody() {
-    SettingsContentBlockingBody()
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionLabel(stringResource(R.string.settings_connection_section))
+
+            ZenListGroup {
+                // Read and written straight away: the browser asks it on every load.
+                var httpsOnly by remember { mutableStateOf(BrowserSettings.httpsOnly(context)) }
+                ZenSwitchListItem(
+                    headline = stringResource(R.string.settings_https_only),
+                    supportingText = stringResource(R.string.settings_https_only_subtitle),
+                    icon = Icons.Outlined.Lock,
+                    checked = httpsOnly,
+                    onCheckedChange = {
+                        httpsOnly = it
+                        BrowserSettings.setHttpsOnly(context, it)
+                    },
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionLabel(stringResource(R.string.settings_blocking_section))
+            SettingsContentBlockingBody()
+        }
+    }
 }
 
 /** Row that opens a sub-screen: icon, title, chevron. */
@@ -731,6 +839,7 @@ internal fun SettingsBookmarksBody(
     /** Signed in or in demo: Zen bookmarks can be read. */
     signedIn: Boolean,
     onSetEnabled: (BookmarksSource, Boolean) -> Unit,
+    onSetZenToolbarOnly: (Boolean) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ZenListGroup {
@@ -755,6 +864,16 @@ internal fun SettingsBookmarksBody(
                 enabled = signedIn,
                 onCheckedChange = { onSetEnabled(BookmarksSource.ZEN, it) },
             )
+            // Only while Zen's bookmarks are actually in use.
+            if (signedIn && preferences.bookmarksZenEnabled) {
+                ZenSwitchListItem(
+                    headline = stringResource(R.string.settings_bookmarks_toolbar_only),
+                    supportingText = stringResource(R.string.settings_bookmarks_toolbar_only_detail),
+                    icon = Icons.Outlined.Bookmarks,
+                    checked = preferences.bookmarksZenToolbarOnly,
+                    onCheckedChange = onSetZenToolbarOnly,
+                )
+            }
         }
         // Only while Zen's bookmarks are actually in use.
         if (signedIn && preferences.bookmarksZenEnabled) {

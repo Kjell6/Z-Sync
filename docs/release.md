@@ -9,8 +9,8 @@ without guessing.
 
 | Platform | Channel     | Version | Last build |
 | -------- | ----------- | ------- | ---------- |
-| iOS      | App Store   | 2.0     | 4 (in review) |
-| iOS      | TestFlight  | 2.0     | 4          |
+| iOS      | App Store   | 2.0     | 4          |
+| iOS      | TestFlight  | 2.1     | 1          |
 | Android  | Google Play | 2.0     | 16 (in review) |
 
 Keep this table current when a build ships. iOS is the only platform using

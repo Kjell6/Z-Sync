@@ -4,7 +4,7 @@ import android.webkit.WebViewClient
 import de.kjell.zencompanion.util.PageTitle
 
 /** Why the quick browser shows a panel instead of the page. Same cases as the iOS `BrowserPageError`. */
-enum class BrowserPageError { OFFLINE, HOST_NOT_FOUND, NOT_RESPONDING, INSECURE, CRASHED }
+enum class BrowserPageError { OFFLINE, HOST_NOT_FOUND, NOT_RESPONDING, INSECURE, HTTPS_UNAVAILABLE, CRASHED }
 
 /**
  * The panel for a main-frame load that failed, or null when the failure
@@ -12,8 +12,16 @@ enum class BrowserPageError { OFFLINE, HOST_NOT_FOUND, NOT_RESPONDING, INSECURE,
  * network is down or the host doesn't exist, so [isOnline] and Chromium's
  * error name in [description] tell them apart.
  */
-internal fun pageErrorFor(errorCode: Int, description: String?, isOnline: Boolean): BrowserPageError? {
+internal fun pageErrorFor(
+    errorCode: Int,
+    description: String?,
+    isOnline: Boolean,
+    upgraded: Boolean = false,
+): BrowserPageError? {
     if (description?.contains(INTERNET_DISCONNECTED) == true) return BrowserPageError.OFFLINE
+    // A site that doesn't answer on HTTPS, or fails the handshake, has none.
+    // A missing host and no network read as they always do.
+    if (upgraded && isOnline && errorCode in NO_HTTPS_ERRORS) return BrowserPageError.HTTPS_UNAVAILABLE
     return when (errorCode) {
         WebViewClient.ERROR_HOST_LOOKUP ->
             if (isOnline) BrowserPageError.HOST_NOT_FOUND else BrowserPageError.OFFLINE
@@ -50,3 +58,9 @@ internal fun browserErrorExit(currentUrl: String?, failedUrl: String?, canGoBack
 }
 
 private const val INTERNET_DISCONNECTED = "ERR_INTERNET_DISCONNECTED"
+
+private val NO_HTTPS_ERRORS = setOf(
+    WebViewClient.ERROR_CONNECT,
+    WebViewClient.ERROR_TIMEOUT,
+    WebViewClient.ERROR_FAILED_SSL_HANDSHAKE,
+)

@@ -92,6 +92,8 @@ struct HomeView: View {
             sessionNotice: model.sessionNotice,
             incomingLink: model.pendingOpenURL,
             onConsumeIncomingLink: { model.consumePendingOpenURL() },
+            incomingWidgetLink: model.pendingWidgetLink,
+            onConsumeWidgetLink: { model.consumePendingWidgetLink() },
             onPresentSignIn: { model.presentSignIn() },
             onPresentSignInHelp: { model.presentSignInHelp() },
             onDemoTap: { model.registerDemoTap() },
@@ -116,6 +118,7 @@ struct HomeView: View {
         .id(model.account?.uid)
         .onAppear {
             model.load()
+            if let link = WidgetLinkInbox.take() { model.pendingWidgetLink = link }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.reloadIfSignedOut() }
@@ -128,6 +131,10 @@ struct HomeView: View {
         // in the in-app browser at once, signed in or out.
         .onOpenURL { url in
             model.openLinkFromAnotherApp(url)
+        }
+        // The Search control in Control Center (an App Intent run in this app).
+        .onReceive(NotificationCenter.default.publisher(for: WidgetLinkInbox.arrived)) { _ in
+            if let link = WidgetLinkInbox.take() { model.arrived(link) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .zenCompanionSignedOut)) { _ in
             model.signedOut()

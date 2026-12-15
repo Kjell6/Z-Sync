@@ -664,6 +664,10 @@ final class MiniBrowserModel {
     /// is still new, before anything has loaded in it; it stays like any other.
     private(set) var privateDataID: UUID?
     var isPrivate: Bool { privateDataID != nil }
+    /// What the private tab lock opens: this page alone, even when a popup
+    /// shares its opener's website data.
+    var privateLockID: UUID? { isPrivate ? lockKey : nil }
+    private let lockKey = UUID()
 
     /// A preview card's model, not a page yet: it leaves no history while it
     /// is only being looked at. Becomes false when the preview opens as a page,
@@ -754,6 +758,21 @@ final class MiniBrowserModel {
     var pinNotice: String?
     /// The page's open questions, oldest first. The view shows the first.
     private(set) var dialogs: [BrowserDialog] = []
+
+    /// A locked private page asks nothing: its questions are answered as
+    /// dismissed, the way a page going to sleep answers them.
+    func dropDialogs() {
+        dialogs = []
+    }
+
+    /// A locked private page shows nothing of itself: the find bar goes,
+    /// and with it the hidden dock comes back.
+    func endFindOnPage() {
+        guard findBarShown else { return }
+        webView?.findInteraction?.dismissFindNavigator()
+        findBarShown = false
+        translation.findInPageClosed()
+    }
     /// SF Symbol shown with `pinNotice`.
     private(set) var pinNoticeSymbol = "pin.slash.fill"
     /// A notice with a button, for something the page tried on its own.
@@ -1010,6 +1029,8 @@ final class MiniBrowserModel {
         guard isPrivate != on, opensWithSearch else { return }
         let previous = privateDataID
         makePrivate(on ? UUID() : nil)
+        // Made private by the one holding the phone: it opens without Face ID.
+        if let id = privateLockID { PrivateTabLock.shared.didOpenPrivately(id) }
         if webView != nil {
             sleep()
             wake()
@@ -1023,6 +1044,9 @@ final class MiniBrowserModel {
     func inheritPrivacy(from opener: MiniBrowserModel?, sharingData: Bool) {
         guard let id = opener?.privateDataID else { return }
         makePrivate(sharingData ? id : UUID())
+        if let own = privateLockID, let openerLock = opener?.privateLockID {
+            PrivateTabLock.shared.didOpenPrivately(own, from: openerLock)
+        }
     }
 
     /// A private page read back as the app starts, or made private now. Its
@@ -1181,19 +1205,39 @@ final class MiniBrowserModel {
         })
     }
 
-    /// "Ask before opening apps" in Settings, read on every tap. Off by
-    /// default: a tapped link opens its app at once.
-    var asksBeforeOpeningApps: Bool {
-        preferences.bool(PreferenceKeys.askBeforeOpeningApps, scope: .standard)
+    /// "HTTPS-only mode" in Settings, read on every navigation.
+    var httpsOnly: Bool {
+        preferences.bool(PreferenceKeys.httpsOnly, scope: .standard)
     }
 
-    /// A tapped link to a known app's site, loaded here while asking is on:
-    /// the app is offered in a notice when it is installed.
-    func offerApp(for url: URL, appName: String, scheme: String) {
-        guard let probe = URL(string: "\(scheme)://"), UIApplication.shared.canOpenURL(probe) else { return }
-        showActionNotice(BrowserActionNotice(message: "Open in \(appName)?", actionTitle: "Open") { [weak self] in
-            self?.openInApp(url)
-        })
+    /// Hosts the reader chose to open over HTTP, for as long as this page lives.
+    @ObservationIgnored private var httpsExceptions: Set<String> = []
+
+    /// The address HTTPS-only mode loaded in place of an `http://` one. A load
+    /// that fails on it says the site has no HTTPS rather than that it is down.
+    @ObservationIgnored private var upgradedLoad: URL?
+
+    /// The `https://` address to load instead of `url`, or nil when the page
+    /// loads as asked. Remembers the upgrade for `loadDidFail`.
+    func httpsUpgrade(for url: URL) -> URL? {
+        guard httpsOnly else {
+            upgradedLoad = nil
+            return nil
+        }
+        guard let secure = HTTPSOnly.upgrade(url, except: httpsExceptions) else { return nil }
+        upgradedLoad = secure
+        return secure
+    }
+
+    /// The reader chose to open a site that has no HTTPS as it was typed: its
+    /// host loads over HTTP from now on in this page.
+    func continueOverHTTP() {
+        guard pageError == .httpsUnavailable,
+              let url = failedURL, let host = url.host, !host.isEmpty,
+              let plain = HTTPSOnly.downgrade(url) else { return }
+        httpsExceptions.insert(HTTPSOnly.exceptionKey(host))
+        upgradedLoad = nil
+        load(url: plain)
     }
 
     /// An app link the reader tapped, handed over after they agreed. [appName]
@@ -1929,6 +1973,13 @@ final class MiniBrowserModel {
         return pageURL != nil || webView?.url != nil
     }
 
+    /// A loaded web page that is not private: a Home Screen icon would outlive
+    /// the private page it came from.
+    var canAddToHomeScreen: Bool {
+        guard !isPrivate, pageError == nil, let url = webView?.url ?? pageURL else { return false }
+        return ShareLink.httpURL(from: url) != nil
+    }
+
     /// The system share sheet for the page. A printable page also hands its
     /// print formatter and job name over, so the sheet offers Print the way
     /// Safari's does.
@@ -1940,6 +1991,12 @@ final class MiniBrowserModel {
             info.jobName = Self.printJobName(title: pageTitle, url: pageURL ?? webView.url)
             info.outputType = .general
             items += [info, webView.viewPrintFormatter()]
+        }
+        // The system builds "Add to Home Screen" from the web view itself:
+        // manifest, icon and web app. It offers it only to an app with the
+        // default-browser entitlement (docs/pending-approvals.md).
+        if canAddToHomeScreen, let webView {
+            items.append(webView)
         }
         guard let presenter = BrowserDownloads.topViewController() else { return }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
@@ -2239,11 +2296,13 @@ final class MiniBrowserModel {
     /// A load failed before the page appeared.
     func loadDidFail(_ error: Error) {
         let nsError = error as NSError
-        guard let kind = BrowserPageError.forLoadFailure(domain: nsError.domain, code: nsError.code) else {
-            return
-        }
         let failing = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL
             ?? (nsError.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap(URL.init(string:))
+        let upgraded = failing?.scheme?.lowercased() == "https" && PageTitle.sameDocument(failing, upgradedLoad)
+        let found = upgraded
+            ? BrowserPageError.forUpgradedLoadFailure(domain: nsError.domain, code: nsError.code)
+            : BrowserPageError.forLoadFailure(domain: nsError.domain, code: nsError.code)
+        guard let kind = found else { return }
         pageError = kind
         failedURL = failing ?? webView?.url ?? currentURL
     }
@@ -2258,6 +2317,7 @@ final class MiniBrowserModel {
     /// document's commit says otherwise for itself.
     func pageDidCommit(loadedUnderCertificateException: Bool) {
         self.loadedUnderCertificateException = loadedUnderCertificateException
+        upgradedLoad = nil
         clearPageError()
         countedResources.removeAll()
         checkedResources = 0

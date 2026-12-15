@@ -135,12 +135,16 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.security:security-crypto:1.1.0")
+    // The system's face / fingerprint / screen-lock prompt for locked private tabs.
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("com.google.android.play:review-ktx:2.0.2")
     implementation("com.caverock:androidsvg-aar:1.4")
     // Adds the cookie banner script before a page's own scripts run.
     implementation("androidx.webkit:webkit:1.18.0")
     // The page's pull-to-refresh indicator.
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    // The home-screen widgets.
+    implementation("androidx.glance:glance-appwidget:1.2.0")
     // On-device page translation: page text never leaves the phone, no key.
     implementation("com.google.mlkit:translate:17.0.3")
     // The page's language id; unbundled, so the model is not in the APK.

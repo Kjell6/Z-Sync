@@ -500,6 +500,11 @@ struct MiniBrowserView: View {
             if let page = pages.active, pages.emptyAddressEnding(of: page.id) != nil {
                 fadeOverviewIn()
                 pages.endEmptyAddress(page.id)
+                // An empty tab behind it would open its own search over the
+                // overview: it goes the same way.
+                while let next = pages.active, pages.emptyAddressEnding(of: next.id) != nil {
+                    pages.endEmptyAddress(next.id)
+                }
                 return
             }
         }

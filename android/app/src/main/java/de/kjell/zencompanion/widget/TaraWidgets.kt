@@ -58,9 +58,9 @@ object TaraWidgets {
     private val all: List<TaraWidget>
         get() = listOf(SearchWidget(), ActionsWidget(), EssentialsWidget(), SpacesWidget(), SpaceWidget())
 
-    suspend fun updateAll(context: Context) {
-        all.forEach { runCatching { it.refreshAll(context) } }
-    }
+    /** Redraws every placed widget; false when one of them could not be. */
+    suspend fun updateAll(context: Context): Boolean =
+        all.map { widget -> runCatching { widget.refreshAll(context) }.getOrDefault(false) }.all { it }
 }
 
 /** A widget at least this wide takes its wide layout (iOS: medium). */
@@ -92,9 +92,11 @@ abstract class TaraWidget : GlanceAppWidget() {
         update(context, id)
     }
 
-    suspend fun refreshAll(context: Context) {
-        GlanceAppWidgetManager(context).getGlanceIds(javaClass).forEach { refresh(context, it) }
-    }
+    /** One widget that fails does not keep the others from their redraw. */
+    suspend fun refreshAll(context: Context): Boolean =
+        GlanceAppWidgetManager(context).getGlanceIds(javaClass)
+            .map { id -> runCatching { refresh(context, id) }.isSuccess }
+            .all { it }
 
     /** Anything a widget looks up once per draw, e.g. its configured space. */
     open suspend fun prepare(context: Context, id: GlanceId, data: WidgetData): String? = null

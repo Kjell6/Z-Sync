@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import UIKit
 import WidgetKit
@@ -51,16 +52,16 @@ final class WidgetPublisher {
     }
 
     private static func key(essentials: [SearchEssential], signedIn: Bool) -> String {
-        let tiles = essentials.map { "\($0.id)|\($0.url)|\($0.title)|\($0.tab?.icon ?? "")|\($0.tab?.iconURL ?? "")" }
+        let tiles = essentials.map { "\($0.id)|\($0.url)|\($0.title)|\($0.tab?.icon ?? "")|\($0.tab?.iconURL ?? "")|\($0.tab?.hasStaticIcon == true)" }
         return tiles.joined(separator: "\n") + "#\(signedIn)"
     }
 
     private static func renderTiles(_ essentials: [SearchEssential]) async -> [WidgetData.Essential] {
         var result: [WidgetData.Essential] = []
         for essential in essentials {
-            let file = fileName(for: essential)
             var iconFile: String?
             if let image = await icon(for: essential), let png = image.pngData() {
+                let file = fileName(for: png)
                 do {
                     try FileManager.default.createDirectory(
                         at: WidgetData.iconsDirectory, withIntermediateDirectories: true
@@ -108,9 +109,10 @@ final class WidgetPublisher {
         return ZenIconView.assetName(for: icon) != nil
     }
 
-    private static func fileName(for essential: SearchEssential) -> String {
-        let safe = essential.id.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : "_" }
-        return String(safe) + ".png"
+    /// Named after the picture itself, so a file the widgets still show is
+    /// never overwritten with another picture before the data is saved.
+    private static func fileName(for png: Data) -> String {
+        SHA256.hash(data: png).prefix(8).map { String(format: "%02x", $0) }.joined() + ".png"
     }
 
     private static func pruneIcons(keeping files: Set<String>) {

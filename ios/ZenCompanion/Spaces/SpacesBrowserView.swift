@@ -64,6 +64,8 @@ struct SpacesBrowserView: View {
     }
 
     @State private var activeSheet: ActiveSheet?
+    /// A widget's Search tapped with a sheet up: it opens once the sheet is gone.
+    @State private var searchAfterSheet = false
     /// Settings › About asked for the onboarding: it is shown once the sheet
     /// has finished dismissing.
     @State private var replayOnboardingAfterSettings = false
@@ -556,6 +558,10 @@ struct SpacesBrowserView: View {
         // Keyboard from the mini-browser sheet must not lift the space switcher.
         .ignoresSafeArea(.keyboard)
         .sheet(item: $activeSheet, onDismiss: {
+            if searchAfterSheet {
+                searchAfterSheet = false
+                showSearch()
+            }
             if let signOut = signOutAfterSettings {
                 signOutAfterSettings = nil
                 signOut()
@@ -906,13 +912,16 @@ struct SpacesBrowserView: View {
     private func takeWidgetLink(_ link: WidgetLink?) {
         guard !isCovered, let link else { return }
         onConsumeWidgetLink()
+        searchAfterSheet = false
         switch link {
         case .search:
-            // A new tab still waiting for its address is that search already.
-            if activeSheet == nil, let page = openPages.active?.model, page.opensWithSearch, !page.isPrivate {
-                drawer.close()
+            // A closing sheet moves the keyboard, which would end a search
+            // opened under it.
+            if activeSheet != nil {
+                searchAfterSheet = true
+                activeSheet = nil
             } else {
-                openNewTab()
+                showSearch()
             }
         case .tabs:
             openPages.endPeek()
@@ -948,6 +957,15 @@ struct SpacesBrowserView: View {
             drawer.open()
         case .open(let url):
             presentBrowser(url: url, title: nil)
+        }
+    }
+
+    /// A new tab still waiting for its address is that search already.
+    private func showSearch() {
+        if let page = openPages.active?.model, page.opensWithSearch, !page.isPrivate {
+            drawer.showRequestedPage()
+        } else {
+            openNewTab()
         }
     }
 

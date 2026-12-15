@@ -30,7 +30,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 
 /**
@@ -47,6 +49,8 @@ object WidgetPublisher {
 
     private val lock = Mutex()
     private var lastKey: String? = null
+    /** The last redraw did not reach every widget: the next call tries again. */
+    private var redrawPending = false
 
     suspend fun update(
         context: Context,
@@ -57,7 +61,10 @@ object WidgetPublisher {
         val app = context.applicationContext
         val shownSpaces = if (signedIn) spaces else emptyList()
         val key = key(essentials, signedIn, shownSpaces)
-        if (key == lastKey) return@withLock
+        if (key == lastKey) {
+            if (redrawPending) redraw(app)
+            return@withLock
+        }
         val icons = WidgetData.iconsDirectory(app)
         val data = withContext(Dispatchers.IO) {
             icons.mkdirs()
@@ -81,17 +88,21 @@ object WidgetPublisher {
             // the next change tries again.
             if (!saved) return@withContext
             lastKey = key
-            TaraWidgets.updateAll(app)
+            redraw(app)
         }
     }
 
-    private fun key(essentials: List<SearchEssential>, signedIn: Boolean, spaces: List<ZenSpaces.ZenSpace>): String {
+    private suspend fun redraw(context: Context) = withContext(NonCancellable) {
+        redrawPending = !TaraWidgets.updateAll(context)
+    }
+
+    internal fun key(essentials: List<SearchEssential>, signedIn: Boolean, spaces: List<ZenSpaces.ZenSpace>): String {
         val tiles = essentials.joinToString("\n") {
-            "${it.id}|${it.url}|${it.title}|${it.tab?.icon.orEmpty()}|${it.tab?.iconURL.orEmpty()}"
+            "${it.id}|${it.url}|${it.title}|${it.tab?.icon.orEmpty()}|${it.tab?.iconURL.orEmpty()}|${it.tab?.hasStaticIcon}"
         }
         val cards = spaces.joinToString("\n") { space ->
-            val dots = space.theme?.dots.orEmpty().joinToString(",") { it.color.hexString }
-            "${space.id}|${space.name}|${space.icon.orEmpty()}|$dots|${space.theme?.opacity}"
+            val dots = space.theme?.dots.orEmpty().joinToString(",") { "${it.color.hexString}:${it.isCustom}:${it.isPrimary}" }
+            "${space.id}|${space.name}|${space.icon.orEmpty()}|$dots|${space.theme?.opacity}|${space.theme?.isDarkTheme}"
         }
         return "$tiles#$signedIn#$cards"
     }
@@ -100,7 +111,6 @@ object WidgetPublisher {
 
     private suspend fun essential(context: Context, dir: File, essential: SearchEssential): WidgetData.Essential {
         val tab = essential.tab
-        val name = "e_" + hash(essential.id + "|" + essential.url + "|" + tab?.icon.orEmpty())
         var tints = false
         val bitmap: Bitmap? = if (tab != null && tab.hasStaticIcon == true && !tab.icon.isNullOrBlank()) {
             val drawn = zenIcon(context, tab.icon)
@@ -113,7 +123,7 @@ object WidgetPublisher {
                 dataURL = tab?.icon?.trim()?.takeIf { it.startsWith("data:image/") },
             )
         }
-        val file = bitmap?.let { write(dir, name, it) }
+        val file = bitmap?.let { write(dir, "e_", it) }
         return WidgetData.Essential(
             id = essential.id,
             url = essential.url,
@@ -127,14 +137,11 @@ object WidgetPublisher {
     // ---- Spaces -------------------------------------------------------------
 
     private fun space(context: Context, dir: File, space: ZenSpaces.ZenSpace): WidgetData.Space {
-        val base = "s_" + hash(space.id + "|" + space.icon.orEmpty())
         val icon = space.icon?.takeIf { it.isNotBlank() }?.let { zenIcon(context, it) }
-        val iconFile = icon?.first?.let { write(dir, base, it) }
+        val iconFile = icon?.first?.let { write(dir, "s_", it) }
         val theme = space.theme
         val isDark = theme?.isDarkTheme
-        val backdropFile = backdrop(theme, darken = isDark == true)?.let {
-            write(dir, "b_" + hash(key(emptyList(), true, listOf(space))), it)
-        }
+        val backdropFile = backdrop(theme, darken = isDark == true)?.let { write(dir, "b_", it) }
         return WidgetData.Space(
             id = space.id,
             name = space.name,
@@ -211,17 +218,26 @@ object WidgetPublisher {
         return bitmap
     }
 
-    private fun write(dir: File, name: String, bitmap: Bitmap): String? {
-        val fileName = "$name.png"
-        val file = File(dir, fileName)
-        return runCatching {
-            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            fileName
-        }.getOrNull()
-    }
+    /**
+     * Named after the picture itself, so a file the widgets still show is
+     * never overwritten with another picture: a write that fails later on
+     * leaves everything they point at as it was.
+     */
+    private fun write(dir: File, prefix: String, bitmap: Bitmap): String? = runCatching {
+        val png = ByteArrayOutputStream()
+            .also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            .toByteArray()
+        val file = File(dir, prefix + hash(png) + ".png")
+        if (!file.exists()) {
+            val temp = File(dir, file.name + ".tmp")
+            temp.writeBytes(png)
+            if (!temp.renameTo(file)) throw IOException("Could not write ${file.name}")
+        }
+        file.name
+    }.getOrNull()
 
-    private fun hash(text: String): String =
-        MessageDigest.getInstance("SHA-1").digest(text.toByteArray())
+    private fun hash(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-1").digest(bytes)
             .joinToString("") { "%02x".format(it) }
             .take(16)
 }

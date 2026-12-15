@@ -94,6 +94,10 @@ enum BrowserNavigationPolicy {
     /// main frame counts; script, redirect and iframe navigations are dropped,
     /// as on Android.
     ///
+    /// Android deliberately differs in having an "Ask before opening apps"
+    /// switch: it can see which installed app claims a link. iOS can't, so
+    /// there is no switch here and links behave as in Safari.
+    ///
     /// http(s) is never handed off here: `loadsInWebView` keeps it in the web
     /// view. A tapped web link to another site whose app is installed (a
     /// universal link) goes to that app all the same: WebKit and iOS do that

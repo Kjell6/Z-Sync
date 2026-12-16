@@ -29,8 +29,12 @@ class CosmeticFilters(
     val exceptions: Map<String, Set<String>>,
     /** Domain-scoped procedural cosmetic rules. */
     val proceduralByDomain: Map<String, List<ProceduralRule>> = emptyMap(),
+    /** `#@#` / `#@?#` exceptions for procedural rules, by domain. */
+    val proceduralExceptions: Map<String, Set<ProceduralRule>> = emptyMap(),
     /** Domain-scoped scriptlet rules. */
     val scriptletsByDomain: Map<String, List<ScriptletRule>> = emptyMap(),
+    /** `#@#` exceptions for scriptlets, by domain. */
+    val scriptletExceptions: Map<String, Set<ScriptletRule>> = emptyMap(),
 ) {
     /** A domain-scoped procedural cosmetic rule (`:has-text()`, `:upward()`, `:style()`). */
     data class ProceduralRule(
@@ -48,26 +52,32 @@ class CosmeticFilters(
 
     private val genericSet = generic.toHashSet()
 
-    /** Procedural rules that apply to [host] (and its parent domains). */
+    /** Procedural rules that apply to [host] (and its parent domains), minus exceptions. */
     fun proceduralRules(host: String): List<ProceduralRule> {
         if (proceduralByDomain.isEmpty()) return emptyList()
+        val hostSuffixes = BlockList.suffixes(normalize(host)).toList()
+        val excepted = HashSet<ProceduralRule>()
+        for (domain in hostSuffixes) excepted.addAll(proceduralExceptions[domain].orEmpty())
         val seen = HashSet<ProceduralRule>()
         val result = ArrayList<ProceduralRule>()
-        for (domain in BlockList.suffixes(normalize(host))) {
+        for (domain in hostSuffixes) {
             val rules = proceduralByDomain[domain] ?: continue
-            for (rule in rules) if (seen.add(rule)) result.add(rule)
+            for (rule in rules) if (rule !in excepted && seen.add(rule)) result.add(rule)
         }
         return result
     }
 
-    /** Scriptlets that apply to [host] (and its parent domains). */
+    /** Scriptlets that apply to [host] (and its parent domains), minus exceptions. */
     fun scriptlets(host: String): List<ScriptletRule> {
         if (scriptletsByDomain.isEmpty()) return emptyList()
+        val hostSuffixes = BlockList.suffixes(normalize(host)).toList()
+        val excepted = HashSet<ScriptletRule>()
+        for (domain in hostSuffixes) excepted.addAll(scriptletExceptions[domain].orEmpty())
         val seen = HashSet<ScriptletRule>()
         val result = ArrayList<ScriptletRule>()
-        for (domain in BlockList.suffixes(normalize(host))) {
+        for (domain in hostSuffixes) {
             val rules = scriptletsByDomain[domain] ?: continue
-            for (rule in rules) if (seen.add(rule)) result.add(rule)
+            for (rule in rules) if (rule !in excepted && seen.add(rule)) result.add(rule)
         }
         return result
     }
@@ -316,7 +326,9 @@ class CosmeticFilters(
                 byDomain = keptByDomain,
                 exceptions = exceptions.mapValues { it.value.toSet() },
                 proceduralByDomain = keptProcedural,
+                proceduralExceptions = proceduralExceptions.mapValues { it.value.toSet() },
                 scriptletsByDomain = keptScriptlets,
+                scriptletExceptions = scriptletExceptions.mapValues { it.value.toSet() },
             )
         }
 

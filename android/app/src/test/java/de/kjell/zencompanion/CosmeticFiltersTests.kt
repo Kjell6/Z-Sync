@@ -259,5 +259,22 @@ class CosmeticFiltersTests {
         val payload = filters.runtimePayloadJSON("news.example")
         assertTrue(payload.contains("json-prune"))
         assertTrue(payload.contains("Sponsored"))
+
+        // Subdomain `#@#` exceptions and negated-domain exclusions cancel inherited parent rules.
+        val inherited = CosmeticFilters.parse(
+            listOf(
+                """
+                news.example##+js(set, flag, true)
+                login.news.example#@#+js(set, flag, true)
+                news.example,~shop.news.example##article:has-text(Promo)
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(1, inherited.scriptlets("news.example").size)
+        assertEquals(1, inherited.scriptlets("sub.news.example").size)
+        assertTrue(inherited.scriptlets("login.news.example").isEmpty())
+        assertTrue(inherited.scriptlets("a.login.news.example").isEmpty())
+        assertEquals(1, inherited.proceduralRules("news.example").size)
+        assertTrue(inherited.proceduralRules("shop.news.example").isEmpty())
     }
 }

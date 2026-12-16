@@ -338,5 +338,23 @@ final class CosmeticFiltersTests: XCTestCase {
         XCTAssertTrue(frameAware?.contains("\"news.example\"") == true)
         XCTAssertTrue(frameAware?.contains("location.hostname") == true)
         XCTAssertNil(CosmeticFilters.parse(["##.plain-only\n"]).runtimeScript())
+
+        // Subdomain `#@#` exceptions and negated-domain exclusions cancel inherited parent rules.
+        let inherited = CosmeticFilters.parse([
+            """
+            news.example##+js(set, flag, true)
+            login.news.example#@#+js(set, flag, true)
+            news.example,~shop.news.example##article:has-text(Promo)
+            """,
+        ])
+        XCTAssertEqual(inherited.scriptlets(forHost: "news.example").count, 1)
+        XCTAssertEqual(inherited.scriptlets(forHost: "sub.news.example").count, 1)
+        XCTAssertTrue(inherited.scriptlets(forHost: "login.news.example").isEmpty)
+        XCTAssertTrue(inherited.scriptlets(forHost: "a.login.news.example").isEmpty)
+        XCTAssertEqual(inherited.proceduralRules(forHost: "news.example").count, 1)
+        XCTAssertTrue(inherited.proceduralRules(forHost: "shop.news.example").isEmpty)
+        let inheritedJS = inherited.runtimeScript()
+        XCTAssertTrue(inheritedJS?.contains("\"login.news.example\"") == true)
+        XCTAssertTrue(inheritedJS?.contains("\"shop.news.example\"") == true)
     }
 }

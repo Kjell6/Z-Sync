@@ -34,8 +34,12 @@ struct CosmeticFilters: Sendable {
     let exceptions: [String: Set<String>]
     /// Domain-scoped procedural cosmetic rules.
     let proceduralByDomain: [String: [ProceduralRule]]
+    /// `#@#` / `#@?#` exceptions for procedural rules, by domain.
+    let proceduralExceptions: [String: Set<ProceduralRule>]
     /// Domain-scoped scriptlet rules.
     let scriptletsByDomain: [String: [ScriptletRule]]
+    /// `#@#` exceptions for scriptlets, by domain.
+    let scriptletExceptions: [String: Set<ScriptletRule>]
 
     init(
         generic: [String],
@@ -43,38 +47,52 @@ struct CosmeticFilters: Sendable {
         byDomain: [String: [String]],
         exceptions: [String: Set<String>],
         proceduralByDomain: [String: [ProceduralRule]] = [:],
-        scriptletsByDomain: [String: [ScriptletRule]] = [:]
+        proceduralExceptions: [String: Set<ProceduralRule>] = [:],
+        scriptletsByDomain: [String: [ScriptletRule]] = [:],
+        scriptletExceptions: [String: Set<ScriptletRule>] = [:]
     ) {
         self.generic = generic
         self.genericExcluded = genericExcluded
         self.byDomain = byDomain
         self.exceptions = exceptions
         self.proceduralByDomain = proceduralByDomain
+        self.proceduralExceptions = proceduralExceptions
         self.scriptletsByDomain = scriptletsByDomain
+        self.scriptletExceptions = scriptletExceptions
     }
 
-    /// Procedural rules that apply to `host` (and its parent domains).
+    /// Procedural rules that apply to `host` (and its parent domains), minus
+    /// any cancelled by a `#@#` / `#@?#` exception on `host` or its parents.
     func proceduralRules(forHost host: String) -> [ProceduralRule] {
         guard !proceduralByDomain.isEmpty else { return [] }
         let hostSuffixes = BlockList.suffixes(of: Self.normalized(host))
+        var excepted = Set<ProceduralRule>()
+        for domain in hostSuffixes {
+            if let rules = proceduralExceptions[domain] { excepted.formUnion(rules) }
+        }
         var seen = Set<ProceduralRule>()
         var result: [ProceduralRule] = []
         for domain in hostSuffixes {
             guard let rules = proceduralByDomain[domain] else { continue }
-            for rule in rules where seen.insert(rule).inserted { result.append(rule) }
+            for rule in rules where !excepted.contains(rule) && seen.insert(rule).inserted { result.append(rule) }
         }
         return result
     }
 
-    /// Scriptlets that apply to `host` (and its parent domains).
+    /// Scriptlets that apply to `host` (and its parent domains), minus any
+    /// cancelled by a `#@#` exception on `host` or its parents.
     func scriptlets(forHost host: String) -> [ScriptletRule] {
         guard !scriptletsByDomain.isEmpty else { return [] }
         let hostSuffixes = BlockList.suffixes(of: Self.normalized(host))
+        var excepted = Set<ScriptletRule>()
+        for domain in hostSuffixes {
+            if let rules = scriptletExceptions[domain] { excepted.formUnion(rules) }
+        }
         var seen = Set<ScriptletRule>()
         var result: [ScriptletRule] = []
         for domain in hostSuffixes {
             guard let rules = scriptletsByDomain[domain] else { continue }
-            for rule in rules where seen.insert(rule).inserted { result.append(rule) }
+            for rule in rules where !excepted.contains(rule) && seen.insert(rule).inserted { result.append(rule) }
         }
         return result
     }
@@ -90,18 +108,24 @@ struct CosmeticFilters: Sendable {
 
     /// Frame-aware document-start JS covering every domain in this filter set.
     /// Each frame selects only the rules matching its own `location.hostname`
-    /// (and parent domains), so top-level rules never leak into unrelated
-    /// iframes and iframe-scoped rules apply even when the top frame has none.
+    /// (and parent domains), subtracting exceptions on that frame's host or
+    /// its parents.
     func runtimeScript() -> String? {
         guard !proceduralByDomain.isEmpty || !scriptletsByDomain.isEmpty else { return nil }
         let procMap: [String: [[String: String]]] = proceduralByDomain.mapValues { rules in
             rules.map { Self.encodeProcedural($0) }
         }
+        let procExcMap: [String: [[String: String]]] = proceduralExceptions.mapValues { rules in
+            rules.map { Self.encodeProcedural($0) }
+        }
         let scrMap: [String: [[String: Any]]] = scriptletsByDomain.mapValues { rules in
             rules.map { ["n": $0.name, "a": $0.args] }
         }
-        let payload: [String: Any] = ["p": procMap, "s": scrMap]
-        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+        let scrExcMap: [String: [[String: Any]]] = scriptletExceptions.mapValues { rules in
+            rules.map { ["n": $0.name, "a": $0.args] }
+        }
+        let payload: [String: Any] = ["p": procMap, "pe": procExcMap, "s": scrMap, "se": scrExcMap]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return nil }
         return "(function(cfg){" + Self.runtimeEngineJS + "})(\(json));"
     }
@@ -339,7 +363,9 @@ struct CosmeticFilters: Sendable {
             byDomain: keptByDomain,
             exceptions: exceptions,
             proceduralByDomain: keptProcedural,
-            scriptletsByDomain: keptScriptlets
+            proceduralExceptions: proceduralExceptions,
+            scriptletsByDomain: keptScriptlets,
+            scriptletExceptions: scriptletExceptions
         )
     }
 
@@ -460,20 +486,37 @@ struct CosmeticFilters: Sendable {
     try{
     if(window.__taraRuntimeApplied)return;
     Object.defineProperty(window,'__taraRuntimeApplied',{value:true});
-    function pickForHost(map){
+    function pickForHost(map,excMap){
       if(!map)return [];
       if(Array.isArray(map))return map;
       var host=(location.hostname||'').toLowerCase().replace(/\.+$/,'');
       if(!host)return [];
-      var out=[],rest=host;
+      var suffixes=[],rest=host;
       while(rest.indexOf('.')!==-1){
-        var list=map[rest];
-        if(list)for(var i=0;i<list.length;i++)out.push(list[i]);
+        suffixes.push(rest);
         rest=rest.slice(rest.indexOf('.')+1);
+      }
+      var excepted={};
+      if(excMap){
+        for(var e=0;e<suffixes.length;e++){
+          var elist=excMap[suffixes[e]];
+          if(elist)for(var j=0;j<elist.length;j++)excepted[JSON.stringify(elist[j])]=1;
+        }
+      }
+      var out=[],seen={};
+      for(var s=0;s<suffixes.length;s++){
+        var list=map[suffixes[s]];
+        if(!list)continue;
+        for(var i=0;i<list.length;i++){
+          var key=JSON.stringify(list[i]);
+          if(excepted[key]||seen[key])continue;
+          seen[key]=1;
+          out.push(list[i]);
+        }
       }
       return out;
     }
-    var S=pickForHost(cfg.s),P=pickForHost(cfg.p);
+    var S=pickForHost(cfg.s,cfg.se),P=pickForHost(cfg.p,cfg.pe);
     if(!S.length&&!P.length)return;
     function toVal(v){
       if(v==='true')return true;if(v==='false')return false;if(v==='null')return null;

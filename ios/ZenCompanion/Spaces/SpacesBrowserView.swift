@@ -1204,7 +1204,7 @@ struct SpacesBrowserView: View {
 
             // The first screen names Zen, so it says up front that the app
             // is not Zen's own.
-            Text("affiliation.disclaimer \(AppBrand.shortName)")
+            Text("affiliation.disclaimer \(AppBrand.name)")
                 .zenFont(12, design: .rounded)
                 .foregroundStyle(Palette.ink(scheme).opacity(0.4))
                 .fixedSize(horizontal: false, vertical: true)

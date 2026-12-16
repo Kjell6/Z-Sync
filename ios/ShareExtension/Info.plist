@@ -43,6 +43,6 @@
 		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Tara Browser loads the icon of a synced tab from the tab's own address, which may be a device on your local network.</string>
+	<string>Tara loads the icon of a synced tab from the tab's own address, which may be a device on your local network.</string>
 </dict>
 </plist>

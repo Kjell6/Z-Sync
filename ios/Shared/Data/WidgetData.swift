@@ -143,7 +143,7 @@ enum WidgetLinkInbox {
 @available(iOS 18.0, *)
 struct OpenTaraSearchIntent: AppIntent {
     static let title: LocalizedStringResource = "Search in Tara"
-    static let description = IntentDescription("Opens Tara Browser's search.")
+    static let description = IntentDescription("Opens Tara's search.")
     static let isDiscoverable = false
     static let openAppWhenRun = true
 

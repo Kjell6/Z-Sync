@@ -156,7 +156,7 @@ internal fun SettingsEssentialsBody(
                 SettingsSectionLabel(stringResource(R.string.essentials_source))
                 ZenListGroup {
                     SourceRow(
-                        title = stringResource(R.string.app_name),
+                        title = stringResource(R.string.launcher_label),
                         icon = Icons.Outlined.GridView,
                         selected = source == SearchEssentialsSource.CUSTOM,
                         enabled = true,

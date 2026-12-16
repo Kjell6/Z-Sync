@@ -88,6 +88,24 @@ struct CosmeticFilters: Sendable {
         return Self.buildRuntimeScript(procedural: proc, scriptlets: scr)
     }
 
+    /// Frame-aware document-start JS covering every domain in this filter set.
+    /// Each frame selects only the rules matching its own `location.hostname`
+    /// (and parent domains), so top-level rules never leak into unrelated
+    /// iframes and iframe-scoped rules apply even when the top frame has none.
+    func runtimeScript() -> String? {
+        guard !proceduralByDomain.isEmpty || !scriptletsByDomain.isEmpty else { return nil }
+        let procMap: [String: [[String: String]]] = proceduralByDomain.mapValues { rules in
+            rules.map { Self.encodeProcedural($0) }
+        }
+        let scrMap: [String: [[String: Any]]] = scriptletsByDomain.mapValues { rules in
+            rules.map { ["n": $0.name, "a": $0.args] }
+        }
+        let payload: [String: Any] = ["p": procMap, "s": scrMap]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return "(function(cfg){" + Self.runtimeEngineJS + "})(\(json));"
+    }
+
     /// The selectors that apply to `host`: the domain-scoped ones for the host
     /// and every parent domain (`sub.a.com` → `sub.a.com`, `a.com`), plus any
     /// negated-domain generic rules that do not exclude `host`, deduplicated,
@@ -415,17 +433,19 @@ struct CosmeticFilters: Sendable {
         return nil
     }
 
+    private static func encodeProcedural(_ rule: ProceduralRule) -> [String: String] {
+        var dict: [String: String] = ["s": rule.selector]
+        if let t = rule.hasText { dict["t"] = t }
+        if let u = rule.upward { dict["u"] = u }
+        if let st = rule.style { dict["st"] = st }
+        return dict
+    }
+
     /// Builds a self-contained document-start JS snippet that executes
     /// `scriptlets` synchronously and applies `procedural` rules via a
     /// throttled `MutationObserver`.
     static func buildRuntimeScript(procedural: [ProceduralRule], scriptlets: [ScriptletRule]) -> String {
-        let procArray: [[String: String]] = procedural.map { rule in
-            var dict: [String: String] = ["s": rule.selector]
-            if let t = rule.hasText { dict["t"] = t }
-            if let u = rule.upward { dict["u"] = u }
-            if let st = rule.style { dict["st"] = st }
-            return dict
-        }
+        let procArray = procedural.map { encodeProcedural($0) }
         let scrArray: [[String: Any]] = scriptlets.map { ["n": $0.name, "a": $0.args] }
         let payload: [String: Any] = ["p": procArray, "s": scrArray]
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -434,11 +454,27 @@ struct CosmeticFilters: Sendable {
     }
 
     /// Minimal JS runtime for top uBO scriptlets and `:has-text` / `:upward` / `:style`.
+    /// Accepts either flat `{p:[...],s:[...]}` or domain-keyed `{p:{host:[...]},s:{host:[...]}}`
+    /// and selects rules for the current frame's own `location.hostname`.
     static let runtimeEngineJS = #"""
     try{
     if(window.__taraRuntimeApplied)return;
     Object.defineProperty(window,'__taraRuntimeApplied',{value:true});
-    var S=cfg.s||[],P=cfg.p||[];
+    function pickForHost(map){
+      if(!map)return [];
+      if(Array.isArray(map))return map;
+      var host=(location.hostname||'').toLowerCase().replace(/\.+$/,'');
+      if(!host)return [];
+      var out=[],rest=host;
+      while(rest.indexOf('.')!==-1){
+        var list=map[rest];
+        if(list)for(var i=0;i<list.length;i++)out.push(list[i]);
+        rest=rest.slice(rest.indexOf('.')+1);
+      }
+      return out;
+    }
+    var S=pickForHost(cfg.s),P=pickForHost(cfg.p);
+    if(!S.length&&!P.length)return;
     function toVal(v){
       if(v==='true')return true;if(v==='false')return false;if(v==='null')return null;
       if(v==='undefined'||v==='')return undefined;if(v==='noopFunc')return function(){};

@@ -331,5 +331,12 @@ final class CosmeticFiltersTests: XCTestCase {
         XCTAssertNotNil(script)
         XCTAssertTrue(script?.contains("json-prune") == true)
         XCTAssertTrue(script?.contains("Sponsored") == true)
+
+        // Frame-aware script keys rules by domain so each frame selects only its own hostname.
+        let frameAware = filters.runtimeScript()
+        XCTAssertNotNil(frameAware)
+        XCTAssertTrue(frameAware?.contains("\"news.example\"") == true)
+        XCTAssertTrue(frameAware?.contains("location.hostname") == true)
+        XCTAssertNil(CosmeticFilters.parse(["##.plain-only\n"]).runtimeScript())
     }
 }

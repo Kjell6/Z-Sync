@@ -400,8 +400,8 @@ struct BlockingConfiguration: Equatable {
     var ruleLists: [String]
     var consentMode: CookieBannerMode = .decline
     var consentSkip: Set<String>?
-    /// Document-start JS for domain-scoped procedural rules and scriptlets.
-    var cosmeticScript: String? = nil
+    /// Hash of the active frame-aware cosmetic runtime script, or nil when off.
+    var cosmeticRuntimeVersion: String? = nil
 }
 
 /// The app's content blocker: the switches, the parsed lists and their
@@ -421,7 +421,8 @@ final class ContentBlocker {
     /// The element-hiding rules compiled from the ad list, separate from the
     /// request rules so a failure in it never costs network blocking.
     @ObservationIgnored private var cosmeticRuleList: WKContentRuleList?
-    @ObservationIgnored private var cosmeticFilters: CosmeticFilters?
+    @ObservationIgnored private var cosmeticRuntimeScript: WKUserScript?
+    @ObservationIgnored private var cosmeticRuntimeVersion: String?
     @ObservationIgnored private var consentBundle: String?
     @ObservationIgnored private let preferences: PreferencesStoring
     @ObservationIgnored private var started = false
@@ -556,15 +557,15 @@ final class ContentBlocker {
         if settings.cosmetic, settings.isOn(.ads, host: host), let cosmetic = cosmeticRuleList {
             wanted.append(cosmetic.identifier)
         }
-        let cosmeticScript = settings.cosmetic && settings.isOn(.ads, host: host)
-            ? host.flatMap { cosmeticFilters?.runtimeScript(forHost: $0) }
+        let runtimeVersion = settings.cosmetic && settings.isOn(.ads, host: host)
+            ? cosmeticRuntimeVersion
             : nil
         let skip = settings.isOn(.cookieBanners) && consentBundle != nil ? settings.cookieBannerSitesOff : nil
         return BlockingConfiguration(
             ruleLists: wanted,
             consentMode: settings.cookieBannerMode,
             consentSkip: skip,
-            cosmeticScript: cosmeticScript
+            cosmeticRuntimeVersion: runtimeVersion
         )
     }
 
@@ -588,13 +589,8 @@ final class ContentBlocker {
             if let list = ruleList(identifier: identifier) { controller.add(list) }
         }
         controller.removeAllUserScripts()
-        if let cosmeticScript = configuration.cosmeticScript {
-            controller.addUserScript(WKUserScript(
-                source: cosmeticScript,
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: false,
-                in: .page
-            ))
+        if configuration.cosmeticRuntimeVersion != nil, let script = cosmeticRuntimeScript {
+            controller.addUserScript(script)
         }
         if let skip = configuration.consentSkip, let consentBundle {
             controller.addUserScript(WKUserScript(
@@ -669,11 +665,27 @@ final class ContentBlocker {
                 clearsCosmetic = true
             }
         }
+        let builtRuntimeSource: String? = if let cosmeticFilters {
+            await Task.detached(priority: .utility) { cosmeticFilters.runtimeScript() }.value
+        } else {
+            nil
+        }
         // A newer load started meanwhile: its results are the ones to publish.
         guard generation == loadGeneration else { return }
         lists = loaded
         ruleLists = compiled
-        self.cosmeticFilters = cosmeticFilters
+        if let source = builtRuntimeSource {
+            cosmeticRuntimeScript = WKUserScript(
+                source: source,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false,
+                in: .page
+            )
+            cosmeticRuntimeVersion = filterListHash(source)
+        } else {
+            cosmeticRuntimeScript = nil
+            cosmeticRuntimeVersion = nil
+        }
         for (id, shards) in compiled {
             let ids = shards.compactMap(\.identifier).joined(separator: ",")
             preferences.setString(ids, Keys.compiled(id), scope: .standard)

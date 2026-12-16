@@ -16,7 +16,7 @@ struct SpacesBrowserView: View {
     /// opens at once, signed in or out.
     var incomingLink: URL? = nil
     /// The link was taken: it opens once, like a tab tapped here.
-    var onConsumeIncomingLink: () -> Void = {}
+    var onConsumeIncomingLink: (URL) -> Void = { _ in }
     /// What a widget was tapped for. Acted on once, like `incomingLink`.
     var incomingWidgetLink: WidgetLink? = nil
     var onConsumeWidgetLink: () -> Void = {}
@@ -124,7 +124,7 @@ struct SpacesBrowserView: View {
         account: AccountSnapshot?,
         sessionNotice: String? = nil,
         incomingLink: URL? = nil,
-        onConsumeIncomingLink: @escaping () -> Void = {},
+        onConsumeIncomingLink: @escaping (URL) -> Void = { _ in },
         incomingWidgetLink: WidgetLink? = nil,
         onConsumeWidgetLink: @escaping () -> Void = {},
         onPresentSignIn: @escaping () -> Void = {},
@@ -222,6 +222,74 @@ struct SpacesBrowserView: View {
                 pendingStaleReload = false
                 Task { await model.reload() }
             }
+        }
+        // What depends on `isCovered` and the links belongs out here, not on the
+        // spaces inside the geometry reader: signed out, SwiftUI did not update
+        // those when the onboarding went away, and links stayed unopened until
+        // the next launch.
+        .task { await receiveSendTabs() }
+        .task { await presentWhatsNew() }
+        // Waiting from before this screen was up: a cold start, a new session.
+        .task(id: incomingLink) {
+            takeIncomingLink(incomingLink)
+        }
+        .task(id: incomingWidgetLink) {
+            takeWidgetLink(incomingWidgetLink)
+        }
+        // Arriving while this screen is up, taken on the spot.
+        .onReceive(LinkArrival.arrived) { arrival in
+            switch arrival {
+            case .page(let url): takeIncomingLink(url)
+            case .widget(let link): takeWidgetLink(link)
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                // The app may be ended in the background, with the browser up.
+                openPages.saveStayingPages()
+            }
+            // Returning to the foreground (e.g. after sharing via the share
+            // extension) refreshes what's on screen against the server. The
+            // launch choice is for a cold start only, so it stays spent.
+            guard phase == .active else { return }
+            openPages.closeExpired()
+            Task { await model.sceneBecameActive() }
+            // Other devices' tabs arrive the same way: the app asks whenever
+            // it comes back, and what it finds opens in the browser.
+            Task { await receiveSendTabs() }
+        }
+        .onChange(of: model.launchPending) { _, pending in
+            guard let pending, !isCovered else { return }
+            // Leave an open browser or settings sheet where the user left it.
+            // A link from another app is the page this launch is for.
+            if activeSheet == nil || activeSheet == .whatsNew, incomingLink == nil, incomingWidgetLink == nil {
+                applyLaunchDestination(pending)
+            }
+            model.consumeLaunchDestination()
+        }
+        .onChange(of: isCovered) { _, covered in
+            guard !covered else { return }
+            // What waited behind the onboarding. A link is the page this
+            // launch is for; otherwise the launch opens what was just chosen.
+            let hadLink = incomingLink != nil || incomingWidgetLink != nil
+            takeIncomingLink(incomingLink)
+            takeWidgetLink(incomingWidgetLink)
+            if takeLaunchAfterOnboarding(), !hadLink, activeSheet == nil {
+                // Saved spaces opened the drawer underneath; with another
+                // choice it must not stay over the open pages.
+                if !openPages.pages.isEmpty, drawer.isOpen,
+                   LaunchDestination.stored(in: AppServices.preferences) == .tabs {
+                    drawer.closeQuietly()
+                }
+                model.reconsiderLaunchDestination()
+                if let pending = model.launchPending {
+                    applyLaunchDestination(pending)
+                    model.consumeLaunchDestination()
+                }
+            } else {
+                model.skipLaunchDestination()
+            }
+            Task { await receiveSendTabs() }
         }
     }
 
@@ -641,29 +709,12 @@ struct SpacesBrowserView: View {
             }
         }
         .task(id: model.isSignedIn) { await model.initialLoad() }
-        .task { await presentWhatsNew() }
-        .task { await receiveSendTabs() }
         .onChange(of: account?.uid) { _, _ in
             // The sign-in sheet can replace the session under this screen.
             // The browser model follows the account; the open pages do not go
             // anywhere, they just cannot be saved into a space without one.
             model.accountChanged(isSignedIn: isSignedIn, isDemo: isDemo)
             openPages.canSave = isSignedIn
-        }
-        // Waiting from before this screen was up: a cold start, a new session.
-        .task(id: incomingLink) {
-            takeIncomingLink(incomingLink)
-        }
-        .task(id: incomingWidgetLink) {
-            takeWidgetLink(incomingWidgetLink)
-        }
-        // Arriving while this screen is up, taken on the spot: signed out, the
-        // tasks above started only with the next touch on the tab switcher.
-        .onReceive(LinkArrival.arrived) { arrival in
-            switch arrival {
-            case .page(let url): takeIncomingLink(url)
-            case .widget(let link): takeWidgetLink(link)
-            }
         }
         .onChange(of: model.snapshot.spaces.map(\.id)) { _, ids in
             // A widget asked for a space before the spaces were loaded.
@@ -705,54 +756,6 @@ struct SpacesBrowserView: View {
                 pendingStaleReload = false
                 Task { await model.reload() }
             }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
-                // The app may be ended in the background, with the browser up.
-                openPages.saveStayingPages()
-            }
-            // Returning to the foreground (e.g. after sharing via the share
-            // extension) refreshes what's on screen against the server. The
-            // launch choice is for a cold start only, so it stays spent.
-            guard phase == .active else { return }
-            openPages.closeExpired()
-            Task { await model.sceneBecameActive() }
-            // Other devices' tabs arrive the same way: the app asks whenever
-            // it comes back, and what it finds opens in the browser.
-            Task { await receiveSendTabs() }
-        }
-        .onChange(of: model.launchPending) { _, pending in
-            guard let pending, !isCovered else { return }
-            // Leave an open browser or settings sheet where the user left it.
-            // A link from another app is the page this launch is for.
-            if activeSheet == nil || activeSheet == .whatsNew, incomingLink == nil, incomingWidgetLink == nil {
-                applyLaunchDestination(pending)
-            }
-            model.consumeLaunchDestination()
-        }
-        .onChange(of: isCovered) { _, covered in
-            guard !covered else { return }
-            // What waited behind the onboarding. A link is the page this
-            // launch is for; otherwise the launch opens what was just chosen.
-            let hadLink = incomingLink != nil || incomingWidgetLink != nil
-            takeIncomingLink(incomingLink)
-            takeWidgetLink(incomingWidgetLink)
-            if takeLaunchAfterOnboarding(), !hadLink, activeSheet == nil {
-                // Saved spaces opened the drawer underneath; with another
-                // choice it must not stay over the open pages.
-                if !openPages.pages.isEmpty, drawer.isOpen,
-                   LaunchDestination.stored(in: AppServices.preferences) == .tabs {
-                    drawer.closeQuietly()
-                }
-                model.reconsiderLaunchDestination()
-                if let pending = model.launchPending {
-                    applyLaunchDestination(pending)
-                    model.consumeLaunchDestination()
-                }
-            } else {
-                model.skipLaunchDestination()
-            }
-            Task { await receiveSendTabs() }
         }
         .onChange(of: model.reviewPromptPending) { _, pending in
             guard pending else { return }
@@ -1001,7 +1004,7 @@ struct SpacesBrowserView: View {
         guard let url else { return }
         WhatsNewStore.noteLink()
         guard !isCovered else { return }
-        onConsumeIncomingLink()
+        onConsumeIncomingLink(url)
         // A search still waiting for a sheet must not cover this page.
         searchAfterSheet = false
         presentBrowser(url: url, title: nil)

@@ -226,11 +226,12 @@ struct SettingsSheet: View {
     // MARK: Default browser
 
     /// Opens the page in the Settings app where the default browser is picked.
-    /// Gone once Tara Browser is the default, as on Android.
+    /// Gone once Tara Browser is known to be the default, as on Android.
     @ViewBuilder
     private var defaultBrowserRow: some View {
         if !isDefaultBrowser, let url = ExternalBrowser.defaultBrowserSettingsURL {
             Button {
+                DefaultBrowser().willChoose()
                 choosingDefaultBrowser = true
                 UIApplication.shared.open(url)
             } label: {

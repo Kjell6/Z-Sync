@@ -126,8 +126,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** A web link another app handed over that has not opened yet. */
-private const val PENDING_LINK_KEY = "pendingIncomingLink"
+/** Web links other apps handed over that have not opened yet. */
+private const val PENDING_LINKS_KEY = "pendingIncomingLinks"
 
 /**
  * Entry point: the spaces browser, signed in or not (port of `HomeView`).
@@ -153,7 +153,7 @@ class MainActivity : FragmentActivity() {
         if (savedInstanceState == null) {
             openIncomingLink(intent)
         } else {
-            savedInstanceState.getString(PENDING_LINK_KEY)?.let(appViewModel::openLinkFromAnotherApp)
+            savedInstanceState.getStringArrayList(PENDING_LINKS_KEY)?.forEach(appViewModel::openLinkFromAnotherApp)
         }
         setContent {
             ZenTheme {
@@ -169,7 +169,7 @@ class MainActivity : FragmentActivity() {
         super.onSaveInstanceState(outState)
         // Only a link that has not opened yet is kept; consuming it clears the
         // value, so a restart never reopens the page.
-        outState.putString(PENDING_LINK_KEY, appViewModel.incomingLink.value)
+        outState.putStringArrayList(PENDING_LINKS_KEY, ArrayList(appViewModel.waitingIncomingLinks))
     }
 
     /**

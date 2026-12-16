@@ -444,6 +444,14 @@ class AppViewModel(
     private val _incomingLink = MutableStateFlow<String?>(null)
     val incomingLink: StateFlow<String?> = _incomingLink
 
+    // Links that arrived behind it, oldest first: more than one can come in
+    // while the onboarding covers the spaces screen.
+    private val laterIncomingLinks = ArrayDeque<String>()
+
+    /** Every link that has not opened yet, in order, for the saved state. */
+    val waitingIncomingLinks: List<String>
+        get() = listOfNotNull(_incomingLink.value) + laterIncomingLinks
+
     // Where a tap on a home-screen widget asked to go; the spaces screen takes
     // it once it is up, like a link from another app.
     private val _widgetLink = MutableStateFlow<WidgetLink?>(null)
@@ -1169,12 +1177,13 @@ class AppViewModel(
     fun openLinkFromAnotherApp(url: String) {
         val address = sameTabUrl(url) ?: return
         launchHasLink = true
-        _incomingLink.value = address
+        if (address in waitingIncomingLinks) return
+        if (_incomingLink.value == null) _incomingLink.value = address else laterIncomingLinks.add(address)
     }
 
-    /** The spaces screen took the link: it opens exactly once. */
+    /** The spaces screen took the link: it opens exactly once, and the next one follows. */
     fun consumeIncomingLink() {
-        _incomingLink.value = null
+        _incomingLink.value = laterIncomingLinks.removeFirstOrNull()
     }
 
     /** A widget was tapped. A page it names opens like a link from another app. */

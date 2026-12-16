@@ -167,12 +167,16 @@ Apple's requirements for default-browser apps, to keep meeting:
   through `onOpenURL` becomes a normal page in the in-app browser. A link the
   app itself sends out is recognised when iOS hands it back and opens in-app.
 - **No redirects to unexpected locations.** Only `http`/`https` links are
-  accepted, opened like a typed address and never rewritten.
+  accepted and opened like a typed address. The one change is the reader's own
+  choice: with HTTPS-only mode on, an `http` link is loaded over HTTPS.
 
-Settings → Default browser opens the system's Default Apps page and is gone
-once Tara Browser is the default. `UIApplication.isDefault` answers only about
-four times a year, so `DefaultBrowser` keeps the last answer, asks again after
-the reader was on that page, and takes an arriving web link as a "yes".
+Settings → Default browser opens the system's Default Apps page, before iOS 18.3
+the app's own page in Settings. The row is gone while Tara Browser is known to be
+the default. That is a remembered answer, because `UIApplication.isDefault`
+answers only about four times a year (`DefaultBrowser`): the app asks after the
+reader was on that page and takes an arriving web link as a "yes". So the row
+can stay away for up to 120 days after switching to another browser, and before
+iOS 18.2, where there is nothing to ask, it goes with the first link.
 
 ## Password manager and passkeys in the browser
 

@@ -131,6 +131,7 @@ struct WhatsNewSheet: View {
     private func primaryAction() {
         if page == .defaultBrowser {
             guard let url = ExternalBrowser.defaultBrowserSettingsURL else { return dismiss() }
+            DefaultBrowser().willChoose()
             choosingDefaultBrowser = true
             UIApplication.shared.open(url)
         } else if offersDefaultBrowser {

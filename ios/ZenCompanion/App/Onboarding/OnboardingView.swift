@@ -274,6 +274,7 @@ struct OnboardingView: View {
             }
         } else if page == .defaultBrowser {
             guard let url = ExternalBrowser.defaultBrowserSettingsURL else { return next() }
+            DefaultBrowser().willChoose()
             choosingDefaultBrowser = true
             UIApplication.shared.open(url)
         } else {

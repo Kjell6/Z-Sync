@@ -1616,6 +1616,26 @@ private struct BookmarksSettingsPage: View {
                     note("affiliation.disclaimer \(AppBrand.name)")
                 }
             }
+
+            // Last on the page: most people need it once, if ever.
+            if BrowserImportTransfer.isAvailable {
+                Button { BrowserImportTransfer.start() } label: {
+                    SettingsRow(
+                        title: "import.title",
+                        systemImage: "square.and.arrow.down",
+                        scheme: scheme,
+                        subtitle: "import.subtitle"
+                    ) {
+                        SettingsChevron(scheme: scheme)
+                    }
+                }
+                .buttonStyle(PressedButtonStyle())
+                .groupedCard(scheme)
+            }
+        }
+        // An import switches the app's own bookmarks on under this page.
+        .onReceive(NotificationCenter.default.publisher(for: .bookmarksDidChange)) { _ in
+            model.reloadCustomBookmarksSwitch()
         }
     }
 

@@ -76,6 +76,8 @@ struct HomeView: View {
                     )
                     if !isReplayingOnboarding {
                         OnboardingStore().markCompleted()
+                        // It told what is new already.
+                        WhatsNewStore().markPresented()
                     }
                     isReplayingOnboarding = false
                     withAnimation(.easeOut(duration: 0.3)) { showsOnboarding = false }

@@ -663,6 +663,8 @@ final class BrowserModel {
     /// card covers the spaces.
     func requestReviewIfEligible() {
         guard !isDemo else { return }
+        // Not over the What's New sheet, nor right after it.
+        guard !WhatsNewStore.shownThisLaunch else { return }
         guard !preferences.bool(PreferenceKeys.didRequestReview, scope: .standard) else { return }
         guard snapshot.hasSyncedTabs else { return }
         guard !showSyncSetupHint else { return }

@@ -2244,6 +2244,56 @@
         }
       }
     },
+    "onboarding.default.not_now": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now"
+          }
+        }
+      }
+    },
+    "onboarding.default.set": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set as default browser"
+          }
+        }
+      }
+    },
+    "onboarding.default.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Links you tap in other apps will open right here."
+          }
+        }
+      }
+    },
+    "whats_new.default.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finally, you can make Tara your default!"
+          }
+        }
+      }
+    },
+    "onboarding.default.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make Tara your default"
+          }
+        }
+      }
+    },
     "onboarding.more.bookmarks": {
       "localizations": {
         "en": {

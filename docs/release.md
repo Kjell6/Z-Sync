@@ -50,6 +50,13 @@ stop before submitting if anything besides the build, What's New and the
 release settings changed. Every write is appended to `release-log.txt` next to
 each script. Run every step with `--dry-run` first.
 
+The app has notes of its own: the What's New sheet, once after an update
+(`WhatsNewRelease` in `ios/ZenCompanion/App/WhatsNew.swift`; in
+`android/.../data/WhatsNew.kt` with its `whats_new_*` strings). For a release
+with news, replace the items and set its version there first; the maintainer
+approves the texts. Without news, leave it: readers who have seen it see
+nothing.
+
 Steps, from the main checkout (it has `ios/Config/Team.local.xcconfig` and
 `android/keystore.properties`), on a clean, tagged `main`:
 

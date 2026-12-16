@@ -489,6 +489,10 @@ class AppViewModel(
     /** The onboarding ran at this launch: the review waits for a later one. */
     private var onboardingShownThisLaunch = false
 
+    /** A link or a widget opened the app: the release notes wait for a plain start. */
+    private var launchHasLink = false
+    private var whatsNewShownThisLaunch = false
+
     // A cold start is the only open that counts: one process launch, one
     // consideration of where the app should open.
     private var launchArmed = true
@@ -854,6 +858,8 @@ class AppViewModel(
 
     internal fun requestReviewIfEligible() {
         if (browserRepository.isDemo()) return
+        // Not over the What's New sheet, nor right after it.
+        if (whatsNewShownThisLaunch) return
         val firstAsk = !preferencesRepository.didRequestReview()
         if (!firstAsk) {
             val lastAskedAt = preferencesRepository.lastReviewRequestedAt() ?: return
@@ -1059,6 +1065,14 @@ class AppViewModel(
         onboardingShownThisLaunch = true
     }
 
+    val mayShowWhatsNew: Boolean
+        get() = !launchHasLink && !onboardingShownThisLaunch && !whatsNewShownThisLaunch
+
+    /** The What's New sheet came up: the review prompt waits for a later launch. */
+    fun noteWhatsNewShown() {
+        whatsNewShownThisLaunch = true
+    }
+
     fun setSpacesFullScreen(enabled: Boolean) {
         preferencesRepository.setSpacesFullScreen(enabled)
         _preferences.value = _preferences.value.copy(spacesFullScreen = enabled)
@@ -1162,6 +1176,7 @@ class AppViewModel(
      */
     fun openLinkFromAnotherApp(url: String) {
         val address = sameTabUrl(url) ?: return
+        launchHasLink = true
         if (address in waitingIncomingLinks) return
         if (_incomingLink.value == null) _incomingLink.value = address else laterIncomingLinks.add(address)
     }
@@ -1173,6 +1188,7 @@ class AppViewModel(
 
     /** A widget was tapped. A page it names opens like a link from another app. */
     fun openWidgetLink(link: WidgetLink) {
+        launchHasLink = true
         if (link is WidgetLink.Open) openLinkFromAnotherApp(link.url) else _widgetLink.value = link
     }
 

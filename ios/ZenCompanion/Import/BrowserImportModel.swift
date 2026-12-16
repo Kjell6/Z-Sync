@@ -15,8 +15,10 @@ final class BrowserImportModel {
         case finished(BrowserImport.Summary)
         /// The other browser's data did not arrive in full.
         case readFailed
-        /// The phone could not store the bookmarks.
+        /// The phone could not store the bookmarks; nothing was changed.
         case saveFailed
+        /// The bookmarks are stored, the history could not be.
+        case historyFailed
     }
 
     private(set) var phase: Phase = .reading
@@ -72,11 +74,15 @@ final class BrowserImportModel {
     func save() {
         guard case .review = phase, let batch else { return }
         self.batch = nil
-        let summary = summary(of: batch)
+        var summary = summary(of: batch)
         if summary.bookmarks.new + summary.readingList.new > 0 {
             do {
                 try bookmarks.rewrite { items in
-                    items = BrowserImport.merge(batch, into: items, readingListTitle: Self.readingListTitle).items
+                    let merged = BrowserImport.merge(batch, into: items, readingListTitle: Self.readingListTitle)
+                    items = merged.items
+                    // The share extension may have saved one of them since.
+                    summary.bookmarks = merged.bookmarks
+                    summary.readingList = merged.readingList
                 }
             } catch {
                 phase = .saveFailed
@@ -84,8 +90,12 @@ final class BrowserImportModel {
             }
             bookmarksAdded()
         }
-        history.add(batch.history)
-        phase = .finished(summary)
+        do {
+            try history.add(batch.history)
+            phase = .finished(summary)
+        } catch {
+            phase = .historyFailed
+        }
     }
 
     private func show(_ batch: BrowserImportBatch) {

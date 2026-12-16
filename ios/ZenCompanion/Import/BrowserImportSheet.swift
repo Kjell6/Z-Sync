@@ -68,6 +68,8 @@ struct BrowserImportSheet: View {
             message("exclamationmark.circle", title: "import.failed", detail: "import.failed.detail")
         case .saveFailed:
             message("exclamationmark.circle", title: "import.failed", detail: "import.save_failed.detail")
+        case .historyFailed:
+            message("exclamationmark.circle", title: "import.failed", detail: "import.history_failed.detail")
         }
     }
 
@@ -152,7 +154,7 @@ struct BrowserImportSheet: View {
     /// has no row.
     private func rows(_ summary: BrowserImport.Summary) -> [Row] {
         func row(_ id: String, _ title: LocalizedStringKey, _ symbol: String, _ count: BrowserImport.Count, cut: Bool = false) -> Row? {
-            guard count.total > 0 else { return nil }
+            guard count.total > 0 || cut else { return nil }
             var detail: Text?
             if cut {
                 detail = Text("import.history_limit \(BrowserHistoryStore.maxEntries)")

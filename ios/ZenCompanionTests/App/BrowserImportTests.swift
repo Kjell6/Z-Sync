@@ -150,18 +150,18 @@ final class BrowserImportTests: XCTestCase {
         XCTAssertEqual(batch.history.values.first?.lastVisited, date(100))
     }
 
-    func testHistoryIsSortedInByDateAndCountsNothingTwice() {
+    func testHistoryIsSortedInByDateAndKnownPagesStayAsTheyAre() throws {
         let store = BrowserHistoryStore(fileURL: makeFolder().appendingPathComponent("history.json"), saveDelay: .zero)
         store.record(URL(string: "https://a.example/"), title: "A", at: date(10))
         let imported = [
-            "https://a.example/": BrowserVisit(url: "https://a.example/", title: "Older A", lastVisited: date(5), visits: 3),
+            "https://a.example/": BrowserVisit(url: "https://a.example/", title: "Other A", lastVisited: date(30), visits: 3),
             "https://b.example/": BrowserVisit(url: "https://b.example/", title: "B", lastVisited: date(20), visits: 1),
         ]
-        store.add(imported)
+        try store.add(imported)
         let once = store.visits
         XCTAssertEqual(once.map(\.title), ["B", "A"])
-        XCTAssertEqual(once.map(\.visits), [1, 3])
-        store.add(imported)
+        XCTAssertEqual(once.map(\.visits), [1, 1])
+        try store.add(imported)
         XCTAssertEqual(store.visits, once)
     }
 
@@ -268,6 +268,35 @@ final class BrowserImportTests: XCTestCase {
         model.save()
         XCTAssertEqual(model.phase, .saveFailed)
         XCTAssertTrue(stores.history.visits.isEmpty)
+    }
+
+    func testUnsavableHistoryIsReportedAndStaysAsItWas() async throws {
+        let blocked = makeFolder()
+        try Data().write(to: blocked)
+        let stores = Stores(
+            bookmarks: makeStores().bookmarks,
+            history: BrowserHistoryStore(fileURL: blocked.appendingPathComponent("history.json"), saveDelay: .zero)
+        )
+        let sample = sample()
+        let model = BrowserImportModel(bookmarks: stores.bookmarks, history: stores.history, bookmarksAdded: {}) { _ in sample }
+        await model.start().value
+        model.save()
+        XCTAssertEqual(model.phase, .historyFailed)
+        XCTAssertEqual(stores.bookmarks.items().count, 4)
+        XCTAssertTrue(stores.history.visits.isEmpty)
+    }
+
+    func testTheResultCountsWhatWasReallyAdded() async throws {
+        let stores = makeStores()
+        let sample = sample()
+        let model = BrowserImportModel(bookmarks: stores.bookmarks, history: stores.history, bookmarksAdded: {}) { _ in sample }
+        await model.start().value
+        // Saved from the share sheet while the import waits for its button.
+        try stores.bookmarks.rewrite { $0 = self.merge(self.batch([self.page("one")])) }
+        model.save()
+        guard case .finished(let summary) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(summary.bookmarks, BrowserImport.Count(new: 0, known: 1))
+        XCTAssertEqual(summary.readingList, BrowserImport.Count(new: 1, known: 0))
     }
 
     // MARK: - Apple's types

@@ -128,29 +128,31 @@ final class BrowserHistoryStore {
     }
 
     /// Adds the pages another browser knows, by the address they are kept as.
-    func add(_ imported: [String: BrowserVisit]) {
+    /// Written at once, as the app may be closed right after an import. If
+    /// that fails the history stays as it was, and the import can be repeated.
+    func add(_ imported: [String: BrowserVisit]) throws {
         guard !imported.isEmpty else { return }
-        visits = Self.merged(visits, with: imported)
-        scheduleSave()
-        // Not left to the delay: the app may be closed right after an import.
-        saveNow()
+        let merged = Self.merged(visits, with: imported)
+        guard write(merged) else { throw CocoaError(.fileWriteUnknown) }
+        visits = merged
+        // The file holds everything, also what was still waiting.
+        saveTask?.cancel()
+        saveTask = nil
     }
 
-    /// `visits` with `imported` sorted in by date, newest first, cut to what
-    /// the history holds.
+    /// `visits` with the pages it does not know yet sorted in by date, newest
+    /// first, cut to what the history holds.
     nonisolated static func merged(_ visits: [BrowserVisit], with imported: [String: BrowserVisit]) -> [BrowserVisit] {
         var pages = imported
-        for visit in visits {
-            pages[visit.url] = pages[visit.url].map { merged(visit, $0) } ?? visit
-        }
+        for visit in visits { pages[visit.url] = visit }
         let sorted = pages.values.sorted {
             $0.lastVisited != $1.lastVisited ? $0.lastVisited > $1.lastVisited : $0.url < $1.url
         }
         return Array(sorted.prefix(maxEntries))
     }
 
-    /// Two records of one page. The higher count, not the sum: the same
-    /// history imported again must not make its pages look visited more.
+    /// Two records of one page. Each already counts all its visits, so the
+    /// higher count is kept, not the sum.
     nonisolated static func merged(_ a: BrowserVisit, _ b: BrowserVisit) -> BrowserVisit {
         let (newer, older) = a.lastVisited >= b.lastVisited ? (a, b) : (b, a)
         return BrowserVisit(
@@ -229,17 +231,19 @@ final class BrowserHistoryStore {
         }
     }
 
-    private func write(_ visits: [BrowserVisit]) {
-        guard let data = try? JSONEncoder().encode(visits) else { return }
+    @discardableResult
+    private func write(_ visits: [BrowserVisit]) -> Bool {
+        guard let data = try? JSONEncoder().encode(visits) else { return false }
         try? FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        guard (try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil else { return }
+        guard (try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil else { return false }
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var url = fileURL
         try? url.setResourceValues(values)
+        return true
     }
 
     private nonisolated static let minimumTypedLetters = 2

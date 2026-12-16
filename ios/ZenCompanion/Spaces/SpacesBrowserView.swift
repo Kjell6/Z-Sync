@@ -789,7 +789,9 @@ struct SpacesBrowserView: View {
     }
 
     private var mayPresentWhatsNew: Bool {
-        !isDemo && !isCovered && activeSheet == nil
+        // Away already: the next plain start shows them, they count as shown once up.
+        UIApplication.shared.applicationState == .active
+            && !isDemo && !isCovered && activeSheet == nil
             && !WhatsNewStore.launchHasLink && !WhatsNewStore.shownThisLaunch && !OnboardingStore.shownThisLaunch
             && WhatsNewStore().shouldPresent
     }

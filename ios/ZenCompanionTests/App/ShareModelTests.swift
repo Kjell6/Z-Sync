@@ -870,6 +870,89 @@ final class ShareModelTests: XCTestCase {
     private func zenFolder(_ id: String, title: String) -> ZenCompanion.BookmarkNode {
         ZenCompanion.BookmarkNode(id: id, kind: .folder, title: title, children: [])
     }
+
+    // MARK: - Already saved
+
+    private let link = "https://example.com/a"
+
+    private func pinned(_ id: String, _ url: String? = nil) -> ZenCompanion.ZenSpace {
+        ZenCompanion.ZenSpace(
+            id: id,
+            name: id,
+            pinned: url.map { [.tab(ZenCompanion.ZenTab(id: "t-\(id)", url: $0, title: "T"))] } ?? []
+        )
+    }
+
+    private func bookmark(_ url: String) -> ZenCompanion.BookmarkNode {
+        ZenCompanion.BookmarkNode(id: "b", kind: .bookmark, title: "B", url: url)
+    }
+
+    func testOnlyTheChosenSpacesPinIsMentioned() async {
+        let all = snapshot([pinned("s1"), pinned("s2", link + "/?utm_source=x")])
+        let session = FakeShareSession(signedIn: true, cached: all, fresh: all)
+        let model = makeModel(session: session, url: URL(string: link))
+        await model.bootstrap()
+
+        XCTAssertNil(model.alreadySaved)
+        model.selectDestination(ZenCompanion.PinDestination(spaceId: "s2"))
+        XCTAssertEqual(model.alreadySaved, .pinned)
+        model.selectDestination(ZenCompanion.PinDestination(spaceId: "s1"))
+        XCTAssertNil(model.alreadySaved)
+    }
+
+    /// The extension reads the link while the spaces are loading already.
+    func testALinkThatComesInLateIsLookedUp() async {
+        let all = snapshot([pinned("s1", link)])
+        let model = makeModel(session: FakeShareSession(signedIn: true, cached: all, fresh: all), url: nil)
+        await model.bootstrap()
+        XCTAssertNil(model.alreadySaved)
+        model.url = URL(string: link)
+        XCTAssertEqual(model.alreadySaved, .pinned)
+    }
+
+    func testTheFreshSpacesCorrectTheCachedHint() async {
+        let session = FakeShareSession(
+            signedIn: true, cached: snapshot([pinned("s1")]), fresh: snapshot([pinned("s1", link)])
+        )
+        let model = makeModel(session: session, url: URL(string: link))
+        await model.bootstrap()
+        XCTAssertEqual(model.alreadySaved, .pinned)
+
+        session.fresh = snapshot([pinned("s1")])
+        await model.refreshSpaces()
+        XCTAssertNil(model.alreadySaved)
+    }
+
+    /// The refreshed spaces may hold the very tab being saved.
+    func testARefreshMidSaveDoesNotCallTheNewTabADuplicate() async {
+        let before = snapshot([pinned("s1")])
+        let session = FakeShareSession(signedIn: true, cached: before, fresh: before)
+        let model = makeModel(session: session, url: URL(string: link))
+        await model.bootstrap()
+        session.duringAddTab = {
+            session.fresh = self.snapshot([self.pinned("s1", self.link)])
+            await model.refreshSpaces()
+            XCTAssertNil(model.alreadySaved)
+        }
+        await model.save()
+        XCTAssertEqual(session.added.count, 1)
+        XCTAssertNil(model.alreadySaved)
+    }
+
+    func testTheChosenSourcesBookmarkIsMentioned() async {
+        let session = FakeShareSession(signedIn: false, cached: nil, fresh: snapshot([]))
+        session.sources = [.local, .zen]
+        session.trees = [.zen: [
+            ZenCompanion.BookmarkNode(id: "f", kind: .folder, title: "F", url: nil, children: [bookmark(link)]),
+        ]]
+        let model = makeModel(session: session, url: URL(string: link))
+        model.startBookmark()
+        await model.waitForBookmarkedSources()
+
+        XCTAssertNil(model.alreadySaved)
+        model.selectBookmarkDestination(ZenCompanion.BookmarkDestination(source: .zen))
+        XCTAssertEqual(model.alreadySaved, .bookmarked)
+    }
 }
 
 @MainActor

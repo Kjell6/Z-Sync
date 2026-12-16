@@ -75,6 +75,7 @@ class ShareActivity : ComponentActivity() {
                     onSave = viewModel::save,
                     canBookmark = state.canBookmark,
                     bookmarkMode = state.bookmarkMode,
+                    alreadySaved = state.alreadySaved,
                     bookmarkSources = state.bookmarkSources,
                     bookmarkDestination = state.bookmarkDestination,
                     bookmarkTrees = state.bookmarkTrees,

@@ -413,6 +413,7 @@ object ContentBlocking {
     private var appContext: Context? = null
     private var store: ContentBlockingStore? = null
     private val updateMutex = Mutex()
+    private val refreshPending = java.util.concurrent.atomic.AtomicBoolean(false)
     private var observingForeground = false
 
     private val _settings = MutableStateFlow(ContentBlockingSettings())
@@ -477,9 +478,13 @@ object ContentBlocking {
     fun update(settings: ContentBlockingSettings) {
         val previousRegional = _settings.value.enabledRegionalLists
         val regionalChanged = previousRegional != settings.enabledRegionalLists
-        // A list turned off takes its element rules and scriptlets along at
-        // once: until the lists are read again, pages hear "loading".
-        if (!settings.enabledRegionalLists.containsAll(previousRegional)) cosmeticRules = null
+        synchronized(publishLock) {
+            // A load already running read the old selection: it must not publish.
+            if (regionalChanged) loadGeneration.incrementAndGet()
+            // A list turned off takes its element rules and scriptlets along
+            // at once: until the lists are read again, pages hear "loading".
+            if (!settings.enabledRegionalLists.containsAll(previousRegional)) cosmeticRules = null
+        }
         _settings.value = settings
         store?.save(settings)
         if (regionalChanged) {
@@ -569,7 +574,12 @@ object ContentBlocking {
         // Nothing to keep current while both list switches are off.
         val settings = _settings.value
         if (!settings.ads && !settings.trackers) return
-        if (!updateMutex.tryLock()) return
+        if (!updateMutex.tryLock()) {
+            // The running batch has its own list, e.g. without a regional
+            // list just turned on: one more round follows it.
+            refreshPending.set(true)
+            return
+        }
         try {
             val now = System.currentTimeMillis()
             // Each list is decided alone: the one that failed is retried, the
@@ -581,6 +591,7 @@ object ContentBlocking {
         } finally {
             updateMutex.unlock()
         }
+        if (refreshPending.getAndSet(false)) updateIfDue(context, store)
     }
 
     /**

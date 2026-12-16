@@ -190,6 +190,19 @@ final class BlockListTests: XCTestCase {
         XCTAssertTrue(BlockList.matchesPattern("*banner|", url: "https://a.example/banner/x/banner"))
     }
 
+    /// A rule whose word can sit inside a longer word of the URL is still found.
+    func testRulesWithoutAWholeWordTokenStillMatch() {
+        let list = BlockList.parse("""
+            *banner|
+            /adframe
+            ||cdn.example/promo^
+            """)
+        XCTAssertTrue(list.blocks(requestHost: "a.example", pageHost: "a.example", requestURL: "https://a.example/mybanner"))
+        XCTAssertTrue(list.blocks(requestHost: "a.example", pageHost: "a.example", requestURL: "https://a.example/adframes.js"))
+        XCTAssertTrue(list.blocks(requestHost: "cdn.example", pageHost: "a.example", requestURL: "https://cdn.example/promo?x=1"))
+        XCTAssertFalse(list.blocks(requestHost: "a.example", pageHost: "a.example", requestURL: "https://a.example/banners/x"))
+    }
+
     /// The regional lists for the phone's languages are on by default.
     func testDefaultRegionalListsFollowPreferredLanguages() {
         XCTAssertEqual(FilterList.defaultRegionalLists(preferredLanguages: ["de-DE", "en-US"]), ["easylist-de"])

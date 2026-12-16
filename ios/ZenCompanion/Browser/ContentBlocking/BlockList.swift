@@ -194,7 +194,9 @@ struct BlockList: Sendable {
     ) -> Bool {
         guard !urlIndex.isEmpty else { return false }
         var checked = Set<String>()
-        for token in Self.tokens(in: url) where checked.insert(token).inserted {
+        // The "" bucket holds the few rules with no token that is a whole
+        // word of the URL; they are tried for every request.
+        for token in [""] + Self.tokens(in: url) where checked.insert(token).inserted {
             guard let bucket = urlIndex[token] else { continue }
             for rule in bucket {
                 if let anchor = rule.anchorDomain, !Self.matchesDomain(requestHost, anchor) { continue }
@@ -447,19 +449,43 @@ struct BlockList: Sendable {
     }
 
     /// Picks the longest alphanumeric token for indexing; requires length >= 4
-    /// for unanchored patterns so broad junk like `/a/` is never kept.
+    /// for unanchored patterns so broad junk like `/a/` is never kept. Only a
+    /// token with a separator on both sides is a whole word of every URL the
+    /// rule matches (`*banner|` also matches `/mybanner`); a rule without one
+    /// gets "", the bucket tried for every request.
     private static func bestToken(in pattern: String, hasAnchor: Bool) -> String? {
         let minLength = hasAnchor ? 3 : 4
+        let all = boundedTokens(in: pattern).filter { $0.token.count >= minLength }
+        guard !all.isEmpty else { return nil }
         var best: String?
         var fallback: String?
-        for token in tokens(in: pattern) where token.count >= minLength {
+        for (token, bounded) in all where bounded {
             if !commonTokens.contains(token) {
                 if best == nil || token.count > best!.count { best = token }
             } else if fallback == nil || token.count > fallback!.count {
                 fallback = token
             }
         }
-        return best ?? fallback
+        return best ?? fallback ?? ""
+    }
+
+    /// The tokens of a pattern, each with whether a separator (not `*`, not
+    /// the pattern's end) stands on both sides.
+    private static func boundedTokens(in pattern: String) -> [(token: String, bounded: Bool)] {
+        let bytes = Array(pattern.utf8)
+        func isAlnum(_ b: UInt8) -> Bool { (b >= 97 && b <= 122) || (b >= 48 && b <= 57) }
+        var result: [(String, Bool)] = []
+        var i = 0
+        while i < bytes.count {
+            guard isAlnum(bytes[i]) else { i += 1; continue }
+            let start = i
+            while i < bytes.count && isAlnum(bytes[i]) { i += 1 }
+            guard i - start >= 3 else { continue }
+            let before = start > 0 && bytes[start - 1] != UInt8(ascii: "*")
+            let after = i < bytes.count && bytes[i] != UInt8(ascii: "*")
+            result.append((String(decoding: bytes[start..<i], as: UTF8.self), before && after))
+        }
+        return result
     }
 
     /// Extracts lowercase ASCII alphanumeric runs (length >= 3).

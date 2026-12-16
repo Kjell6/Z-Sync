@@ -211,7 +211,9 @@ class BlockList(
     ): Boolean {
         if (urlIndex.isEmpty()) return false
         val checked = HashSet<String>()
-        for (token in tokens(url)) {
+        // The "" bucket holds the few rules with no token that is a whole
+        // word of the URL; they are tried for every request.
+        for (token in listOf("") + tokens(url)) {
             if (!checked.add(token)) continue
             val bucket = urlIndex[token] ?: continue
             for (rule in bucket) {
@@ -466,19 +468,44 @@ class BlockList(
         private fun isDomainChar(c: Char): Boolean =
             c in 'a'..'z' || c in '0'..'9' || c == '.' || c == '-' || c == '_'
 
+        /**
+         * Only a token with a separator on both sides is a whole word of every
+         * URL the rule matches (`*banner|` also matches `/mybanner`); a rule
+         * without one gets "", the bucket tried for every request.
+         */
         private fun bestToken(pattern: String, hasAnchor: Boolean): String? {
             val minLength = if (hasAnchor) 3 else 4
+            val all = boundedTokens(pattern).filter { it.first.length >= minLength }
+            if (all.isEmpty()) return null
             var best: String? = null
             var fallback: String? = null
-            for (token in tokens(pattern)) {
-                if (token.length < minLength) continue
+            for ((token, bounded) in all) {
+                if (!bounded) continue
                 if (token !in commonTokens) {
                     if (best == null || token.length > best.length) best = token
                 } else if (fallback == null || token.length > fallback.length) {
                     fallback = token
                 }
             }
-            return best ?: fallback
+            return best ?: fallback ?: ""
+        }
+
+        /** The tokens of a pattern, each with whether a separator (not `*`,
+         * not the pattern's end) stands on both sides. */
+        private fun boundedTokens(pattern: String): List<Pair<String, Boolean>> {
+            fun isAlnum(c: Char) = c in 'a'..'z' || c in '0'..'9'
+            val result = ArrayList<Pair<String, Boolean>>()
+            var i = 0
+            while (i < pattern.length) {
+                if (!isAlnum(pattern[i])) { i++; continue }
+                val start = i
+                while (i < pattern.length && isAlnum(pattern[i])) i++
+                if (i - start < 3) continue
+                val before = start > 0 && pattern[start - 1] != '*'
+                val after = i < pattern.length && pattern[i] != '*'
+                result.add(pattern.substring(start, i) to (before && after))
+            }
+            return result
         }
 
         internal fun tokens(text: String): List<String> {

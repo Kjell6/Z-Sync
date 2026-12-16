@@ -449,6 +449,9 @@ final class ContentBlocker {
     @ObservationIgnored private let preferences: PreferencesStoring
     @ObservationIgnored private var started = false
     @ObservationIgnored private var updating = false
+    /// A refresh asked for while one ran, e.g. a regional list just turned
+    /// on: the running batch has its own list, so one more round follows.
+    @ObservationIgnored private var refreshPending = false
     /// A list's text is on disk but its rules could not compile: the next
     /// daily check tries again even when the server sends no new copy (a 304).
     @ObservationIgnored private var needsCompile = false
@@ -489,7 +492,10 @@ final class ContentBlocker {
     /// Downloads what changed, at most once a day per list, and swaps in the
     /// new rules. The rules in use stay in place while the new ones compile.
     private func updateIfDue() async {
-        guard !updating else { return }
+        guard !updating else {
+            refreshPending = true
+            return
+        }
         // Nothing to keep current while both list switches are off.
         guard settings.ads || settings.trackers else { return }
         let now = Date()
@@ -500,7 +506,13 @@ final class ContentBlocker {
         let due = active.filter { FilterListUpdates.isDue(lastCheck: states[$0.id]?.checkedAt, now: now) }
         guard !due.isEmpty else { return }
         updating = true
-        defer { updating = false }
+        defer {
+            updating = false
+            if refreshPending {
+                refreshPending = false
+                Task { await updateIfDue() }
+            }
+        }
         let result = await Self.download(due, states: states, now: now) { list in
             // A regional list turned off while the batch runs is not asked for.
             !list.isOptional || ContentBlocker.shared.settings.enabledRegionalLists.contains(list.id)
@@ -544,11 +556,16 @@ final class ContentBlocker {
         // Rules from a list that is no longer selected stay unused.
         let sources = preferences.string(Keys.compiledCosmeticSources, scope: .standard)
             .map { Set($0.split(separator: "\n").map(String.init)) }
-        let selected = Set(FilterList.all.filter { $0.category == .ads && settings.isListActive($0) }.map(\.id))
+        func stillSelected() -> Bool {
+            let selected = Set(FilterList.all.filter { $0.category == .ads && settings.isListActive($0) }.map(\.id))
+            return sources.map { $0.isSubset(of: selected) } ?? true
+        }
         if let identifier = preferences.string(Keys.compiledCosmetic, scope: .standard),
-           sources.map({ $0.isSubset(of: selected) }) ?? true,
+           stillSelected(),
            let ruleList = await store.lookUp(identifier),
-           cosmeticRuleList == nil {
+           cosmeticRuleList == nil,
+           // The selection may have changed during the look-up.
+           stillSelected() {
             cosmeticRuleList = ruleList
             cosmeticSources = sources
         }
@@ -559,6 +576,8 @@ final class ContentBlocker {
         let regionalChanged = self.settings.enabledRegionalLists != settings.enabledRegionalLists
         // A list turned off takes its scriptlets and element rules along at
         // once; the lists that stay on come back when the reload publishes.
+        // A load already running read the old selection: it must not publish.
+        if regionalChanged { loadGeneration += 1 }
         if !removed.isEmpty {
             cosmeticRuntimeScript = nil
             cosmeticRuntimeVersion = nil

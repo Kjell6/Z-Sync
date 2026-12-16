@@ -273,6 +273,16 @@ class BlockListTests {
         assertTrue(BlockList.matchesPattern("*banner|", "https://a.example/banner/x/banner"))
     }
 
+    /** A rule whose word can sit inside a longer word of the URL is still found. */
+    @Test
+    fun rulesWithoutAWholeWordTokenStillMatch() {
+        val list = BlockList.parse("*banner|\n/adframe\n||cdn.example/promo^\n")
+        assertTrue(list.blocks("a.example", "a.example", requestUrl = "https://a.example/mybanner"))
+        assertTrue(list.blocks("a.example", "a.example", requestUrl = "https://a.example/adframes.js"))
+        assertTrue(list.blocks("cdn.example", "a.example", requestUrl = "https://cdn.example/promo?x=1"))
+        assertFalse(list.blocks("a.example", "a.example", requestUrl = "https://a.example/banners/x"))
+    }
+
     /** The regional lists for the phone's languages are on by default. */
     @Test
     fun defaultRegionalListsFollowPreferredLanguages() {

@@ -294,13 +294,13 @@ final class BrowserImportTests: XCTestCase {
         XCTAssertEqual(BrowserImportTransfer.activityType, BEBrowserDataImportManager.userActivityType)
     }
 
-    /// Without the entry the system never lists the app as a destination.
     func testSafariIsNamedThoughItsExportRunsInSettings() {
-        XCTAssertEqual(BrowserImportBatch.sourceName(bundleID: "com.apple.Preferences", name: "Settings"), "Safari")
+        XCTAssertEqual(BrowserImportBatch.sourceName(bundleID: "com.apple.mobilesafari", name: "Settings"), "Safari")
         XCTAssertEqual(BrowserImportBatch.sourceName(bundleID: "org.example", name: "Example"), "Example")
         XCTAssertNil(BrowserImportBatch.sourceName(bundleID: nil, name: nil))
     }
 
+    /// Without the entry the system never lists the app as a destination.
     func testTheAppIsRegisteredForTheTransfer() {
         let types = Bundle.main.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String]
         XCTAssertEqual(types, [BrowserImportTransfer.activityType])

@@ -30,10 +30,10 @@ struct BrowserImportBatch: Equatable, Sendable {
     /// Everything that arrived, for the progress line.
     private(set) var received = 0
 
-    /// Safari exports from its page in the Settings app, which is then named
-    /// as the sender.
+    /// Safari exports from its page in the Settings app, whose name then comes
+    /// with Safari's identifier.
     static func sourceName(bundleID: String?, name: String?) -> String? {
-        bundleID == "com.apple.Preferences" ? "Safari" : name
+        bundleID == "com.apple.mobilesafari" ? "Safari" : name
     }
 
     mutating func add(_ bookmark: Bookmark) {

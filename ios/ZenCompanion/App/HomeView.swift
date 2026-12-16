@@ -171,7 +171,6 @@ private struct SignInHelpSheet: View {
                 VStack(alignment: .leading, spacing: 20) {
                     helpBlock(bodyKey: "signin.help.why")
                     helpBlock(titleKey: "signin.help.how_title", bodyKey: "signin.help.how")
-                    helpBlock(titleKey: "signin.help.passkey_title", bodyKey: "signin.help.passkey")
                     helpBlock(titleKey: "signin.help.hide_title", bodyKey: "signin.help.hide")
                     Button {
                         if let url = URL(string: "https://accounts.firefox.com") {

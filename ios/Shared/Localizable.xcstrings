@@ -3798,28 +3798,6 @@
         }
       }
     },
-    "signin.help.passkey": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Signing in with a passkey does not work in the in-app sign-in window yet. Use your Mozilla account email address and password instead."
-          }
-        }
-      }
-    },
-    "signin.help.passkey_title": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Passkeys are not supported here"
-          }
-        }
-      }
-    },
     "signin.help.title": {
       "localizations": {
         "en": {

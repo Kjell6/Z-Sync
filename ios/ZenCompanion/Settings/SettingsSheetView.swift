@@ -617,6 +617,12 @@ struct SettingsSheet: View {
     /// One row on the main page; tips and the supporter app icons live on
     /// their own subpage. iOS 18 and later only (`SupporterStore.isAvailable`).
     private var supportRow: some View {
+        SettingsSection(title: "Support", scheme: scheme) {
+            supportLink
+        }
+    }
+
+    private var supportLink: some View {
         NavigationLink {
             SupporterPage(scheme: scheme)
         } label: {

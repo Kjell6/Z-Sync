@@ -12,6 +12,7 @@ import de.kjell.zencompanion.data.BookmarksSaving
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.BrowserSettings
 import de.kjell.zencompanion.data.SaveKind
+import de.kjell.zencompanion.data.SavedPage
 import de.kjell.zencompanion.data.SnapshotCache
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.sync.BookmarkNodeKind
@@ -27,6 +28,7 @@ import de.kjell.zencompanion.ui.components.PinDestinationModel
 import de.kjell.zencompanion.util.FriendlyError
 import de.kjell.zencompanion.util.PageTitle
 import de.kjell.zencompanion.util.fetchRemotePageTitle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -75,6 +77,13 @@ interface ShareRepository {
      */
     suspend fun cachedBookmarkTrees(sources: List<BookmarksSource>): Map<BookmarksSource, List<BookmarkNode>> =
         bookmarkTrees(sources)
+    /** Reads the Zen tree again (and caches it). Null when that failed. */
+    suspend fun refreshZenBookmarks(): List<BookmarkNode>? = null
+    /** The sources that hold [url] already, in whatever folder. */
+    suspend fun bookmarkSourcesHolding(
+        url: String,
+        trees: Map<BookmarksSource, List<BookmarkNode>>,
+    ): Set<BookmarksSource> = SavedPage.sourcesHolding(url, trees)
     /** Saves [url] as a bookmark at [destination]. */
     suspend fun saveBookmark(url: String, title: String, destination: BookmarkDestination): BookmarkSaveResult
     /** A bookmark write's failure, as the sheet shows it. */
@@ -131,6 +140,20 @@ internal class AndroidShareRepository(context: Context) : ShareRepository {
             BookmarksSaving.tree(appContext, source)?.let { source to it }
         }.toMap()
     }
+    override suspend fun refreshZenBookmarks(): List<BookmarkNode>? = withContext(Dispatchers.IO) {
+        try {
+            BookmarksSyncService.fetchTree(appContext)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+    /** Off the main thread: a tree can hold thousands of bookmarks. */
+    override suspend fun bookmarkSourcesHolding(
+        url: String,
+        trees: Map<BookmarksSource, List<BookmarkNode>>,
+    ): Set<BookmarksSource> = withContext(Dispatchers.Default) { SavedPage.sourcesHolding(url, trees) }
     override suspend fun saveBookmark(
         url: String,
         title: String,
@@ -194,7 +217,23 @@ class ShareViewModel(
         val bookmarkTrees: Map<BookmarksSource, List<BookmarkNode>> = emptyMap(),
         /** The bookmark form's title field; seeded from the page's name. */
         val bookmarkTitle: String = "",
+        /** What each space holds of this link already, by space id. */
+        val savedPlaces: Map<String, SavedPage> = emptyMap(),
+        /** The bookmark sources that hold this link already. */
+        val bookmarkedSources: Set<BookmarksSource> = emptySet(),
     ) {
+        /**
+         * The chosen space, or the chosen bookmark source, has this link
+         * already. It only says so: saving works as ever. Another space's pin
+         * of the same link is fine and not mentioned.
+         */
+        val alreadySaved: SavedPage?
+            get() = if (bookmarkMode) {
+                SavedPage.BOOKMARKED.takeIf { bookmarkDestination?.source in bookmarkedSources }
+            } else {
+                savedPlaces[destination?.spaceId]
+            }
+
         /** Whether "Add to Bookmarks" is offered at all. */
         val canBookmark: Boolean get() = bookmarkSources.isNotEmpty()
 
@@ -244,6 +283,9 @@ class ShareViewModel(
     val events: Flow<Event> = _events.receiveAsFlow()
 
     private var resolveJob: Job? = null
+    private var bookmarkedSourcesJob: Job? = null
+    /** Bumped by every opening of the bookmark form: only the newest one may publish a Zen folder list. */
+    private var bookmarkPickingGeneration = 0
     /** True once the user picks a kind for this share; never persisted. */
     private var hasChosenSaveKind = false
     /** The title the bookmark form's field started from; edited means saved as typed. */
@@ -360,6 +402,8 @@ class ShareViewModel(
         if (sources.isEmpty()) return
         val title = headlineTitle(_state.value.pageTitle, _state.value.url)
         bookmarkTitleSeed = title
+        bookmarkPickingGeneration += 1
+        val generation = bookmarkPickingGeneration
         _state.update {
             it.copy(
                 bookmarkMode = true,
@@ -369,14 +413,18 @@ class ShareViewModel(
             )
         }
         viewModelScope.launch {
+            // Only the newest opening publishes what it read, hence the check
+            // after every read: a slower older one must not replace it.
             // What the cache already knows goes up first: with both sources on
             // and no Zen cache, waiting for the Zen read would leave Custom's
             // root unusable (Save stays disabled until a destination is set).
             val cached = repository.cachedBookmarkTrees(sources)
+            if (generation != bookmarkPickingGeneration) return@launch
             if (cached.isNotEmpty()) {
-                _state.update { it.copy(bookmarkTrees = cached) }
+                showBookmarkTrees(cached)
             }
             val remembered = repository.defaultBookmarkDestination()
+            if (generation != bookmarkPickingGeneration) return@launch
             _state.update { current ->
                 val picked = current.bookmarkDestination?.takeIf { it.source in sources }
                 if (picked != null) current else current.copy(bookmarkDestination = remembered)
@@ -384,8 +432,9 @@ class ShareViewModel(
             // Only a source with no cached tree costs a network read (Zen
             // before the first fetch). A destination picked meanwhile stays.
             val trees = repository.bookmarkTrees(sources)
+            if (generation != bookmarkPickingGeneration) return@launch
             if (trees.isNotEmpty()) {
-                _state.update { it.copy(bookmarkTrees = trees) }
+                showBookmarkTrees(trees)
             }
             // The remembered place may only be known now (a Zen folder and no
             // cache before the read): resolve the automatic destination once
@@ -397,6 +446,7 @@ class ShareViewModel(
             if (!hasChosenBookmarkDestination) {
                 val resolved = (repository.defaultBookmarkDestination() ?: remembered)
                     ?.takeIf { isAvailable(it, _state.value.bookmarkTrees) }
+                if (generation != bookmarkPickingGeneration) return@launch
                 _state.update { current ->
                     if (hasChosenBookmarkDestination || current.phase == SharePhase.bookmarkSaving ||
                         current.phase == SharePhase.saved ||
@@ -407,6 +457,35 @@ class ShareViewModel(
                     }
                 }
             }
+            // The Zen tree came from the cache: read it again, as iOS does. A
+            // tree that had to be fetched just now is fresh already.
+            if (BookmarksSource.ZEN in cached) refreshZenTree(generation)
+        }
+    }
+
+    /** Port of the Zen read in iOS's `startBookmark()`. */
+    private suspend fun refreshZenTree(generation: Int) {
+        val fresh = repository.refreshZenBookmarks() ?: return
+        // Only the newest opening publishes its folder list: a slower older
+        // read must not bring back a deleted folder.
+        if (generation != bookmarkPickingGeneration) return
+        showBookmarkTrees(_state.value.bookmarkTrees + (BookmarksSource.ZEN to fresh))
+        val remembered = if (hasChosenBookmarkDestination) null else repository.defaultBookmarkDestination()
+        if (generation != bookmarkPickingGeneration) return
+        _state.update { current ->
+            // Once Save started, the place shown is the one written.
+            if (current.phase == SharePhase.bookmarkSaving || current.phase == SharePhase.saved ||
+                current.phase == SharePhase.failed
+            ) {
+                return@update current
+            }
+            val place = if (hasChosenBookmarkDestination) {
+                current.bookmarkDestination
+            } else {
+                remembered ?: current.bookmarkDestination
+            }
+            // A folder the fresh tree no longer has needs a new choice.
+            current.copy(bookmarkDestination = place?.takeIf { isAvailable(it, current.bookmarkTrees) })
         }
     }
 
@@ -484,6 +563,7 @@ class ShareViewModel(
                 _state.update {
                     it.copy(
                         spaces = cached.spaces,
+                        savedPlaces = savedPlaces(it, cached),
                         destination = lastDestination(cached.spaces),
                         phase = SharePhase.pick,
                     )
@@ -531,6 +611,7 @@ class ShareViewModel(
             _state.update {
                 it.copy(
                     spaces = fresh.spaces,
+                    savedPlaces = savedPlaces(it, fresh),
                     destination = destination,
                     // A refresh that lands mid-save must not re-enable the
                     // button, and one that lands after a failed write must
@@ -554,6 +635,31 @@ class ShareViewModel(
             if (_state.value.spaces.isEmpty()) {
                 val phase = if (repository.isSignedIn()) SharePhase.failed else SharePhase.signedOut
                 showSpacesFailure(repository.errorText(e), phase)
+            }
+        }
+    }
+
+    /** What [snapshot] holds of the shared link, or what is known while a save runs. */
+    private fun savedPlaces(current: State, snapshot: ZenSpaces.ZenSnapshot): Map<String, SavedPage> {
+        // A refresh that lands mid-save may hold the tab being saved.
+        if (current.phase == SharePhase.saving || current.phase == SharePhase.saved) return current.savedPlaces
+        return current.url?.let { SavedPage.places(it, snapshot) }.orEmpty()
+    }
+
+    /** Takes over [trees], then looks the shared link up in them. */
+    private fun showBookmarkTrees(trees: Map<BookmarksSource, List<BookmarkNode>>) {
+        _state.update { it.copy(bookmarkTrees = trees) }
+        bookmarkedSourcesJob?.cancel()
+        val url = _state.value.url ?: return
+        bookmarkedSourcesJob = viewModelScope.launch {
+            val holding = repository.bookmarkSourcesHolding(url, trees)
+            _state.update {
+                // As above: the tree may hold the bookmark being saved.
+                if (it.phase == SharePhase.bookmarkSaving || it.phase == SharePhase.saved) {
+                    it
+                } else {
+                    it.copy(bookmarkedSources = holding)
+                }
             }
         }
     }

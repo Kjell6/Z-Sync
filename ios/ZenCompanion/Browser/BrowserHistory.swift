@@ -35,7 +35,7 @@ struct BrowserVisit: Codable, Equatable, Identifiable {
 @Observable
 final class BrowserHistoryStore {
     static let shared = BrowserHistoryStore()
-    static let maxEntries = 5_000
+    nonisolated static let maxEntries = 5_000
 
     /// Newest first.
     private(set) var visits: [BrowserVisit]
@@ -127,6 +127,43 @@ final class BrowserHistoryStore {
         scheduleSave()
     }
 
+    /// Adds the pages another browser knows, by the address they are kept as.
+    /// Written at once, as the app may be closed right after an import. If
+    /// that fails the history stays as it was, and the import can be repeated.
+    func add(_ imported: [String: BrowserVisit]) throws {
+        guard !imported.isEmpty else { return }
+        let merged = Self.merged(visits, with: imported)
+        guard write(merged) else { throw CocoaError(.fileWriteUnknown) }
+        visits = merged
+        // The file holds everything, also what was still waiting.
+        saveTask?.cancel()
+        saveTask = nil
+    }
+
+    /// `visits` with the pages it does not know yet sorted in by date, newest
+    /// first. An import only fills the room that is left, with its newest
+    /// pages: it never pushes out what the reader visited here.
+    nonisolated static func merged(_ visits: [BrowserVisit], with imported: [String: BrowserVisit]) -> [BrowserVisit] {
+        func newestFirst(_ a: BrowserVisit, _ b: BrowserVisit) -> Bool {
+            a.lastVisited != b.lastVisited ? a.lastVisited > b.lastVisited : a.url < b.url
+        }
+        let known = Set(visits.map(\.url))
+        let new = imported.values.filter { !known.contains($0.url) }.sorted(by: newestFirst)
+        return (visits + new.prefix(max(0, maxEntries - visits.count))).sorted(by: newestFirst)
+    }
+
+    /// Two records of one page. Each already counts all its visits, so the
+    /// higher count is kept, not the sum.
+    nonisolated static func merged(_ a: BrowserVisit, _ b: BrowserVisit) -> BrowserVisit {
+        let (newer, older) = a.lastVisited >= b.lastVisited ? (a, b) : (b, a)
+        return BrowserVisit(
+            url: newer.url,
+            title: newer.title.isEmpty ? older.title : newer.title,
+            lastVisited: newer.lastVisited,
+            visits: max(a.visits, b.visits)
+        )
+    }
+
     /// Titles often arrive after the page has finished.
     func updateTitle(_ title: String, of address: String) {
         guard !title.isEmpty, let index = visits.firstIndex(where: { $0.url == address }),
@@ -195,17 +232,19 @@ final class BrowserHistoryStore {
         }
     }
 
-    private func write(_ visits: [BrowserVisit]) {
-        guard let data = try? JSONEncoder().encode(visits) else { return }
+    @discardableResult
+    private func write(_ visits: [BrowserVisit]) -> Bool {
+        guard let data = try? JSONEncoder().encode(visits) else { return false }
         try? FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        guard (try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil else { return }
+        guard (try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil else { return false }
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var url = fileURL
         try? url.setResourceValues(values)
+        return true
     }
 
     private nonisolated static let minimumTypedLetters = 2

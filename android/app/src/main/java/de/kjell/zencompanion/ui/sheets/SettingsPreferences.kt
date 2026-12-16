@@ -708,6 +708,11 @@ internal fun SettingsPrivacyBody() {
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionLabel(stringResource(R.string.settings_blocking_section))
+            SettingsContentBlockingBody()
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsSectionLabel(stringResource(R.string.settings_connection_section))
 
             ZenListGroup {
@@ -724,11 +729,6 @@ internal fun SettingsPrivacyBody() {
                     },
                 )
             }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingsSectionLabel(stringResource(R.string.settings_blocking_section))
-            SettingsContentBlockingBody()
         }
     }
 }

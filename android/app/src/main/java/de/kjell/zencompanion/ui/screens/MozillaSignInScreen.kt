@@ -260,10 +260,9 @@ object FxAWeb {
         });
       } catch (err) {}
 
-      // Passkey sign-in cannot work in this embedded WebView: platform
-      // passkeys need an app<->accounts.firefox.com association, and
-      // Mozilla's AASA/assetlinks do not list this app. Hide the CTA so
-      // nobody lands in a dead end.
+      // Passkeys need Google's privileged-browser approval, which is still
+      // pending (docs/pending-approvals.md). Until then every attempt fails
+      // for Google Password Manager users, so hide the CTA. iOS shows it.
       function zenHidePasskeys() {
         try {
           var nodes = document.querySelectorAll('button, a');

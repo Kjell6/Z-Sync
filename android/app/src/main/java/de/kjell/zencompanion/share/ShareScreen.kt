@@ -5,6 +5,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,9 +37,13 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -55,6 +61,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +74,7 @@ import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BookmarkDestination
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.SaveKind
+import de.kjell.zencompanion.data.SavedPage
 import de.kjell.zencompanion.sync.BookmarkNode
 import de.kjell.zencompanion.ui.bookmarks.BookmarkDestinationNames
 import de.kjell.zencompanion.ui.components.BookmarkFolderPicker
@@ -131,6 +140,8 @@ fun ShareScreen(
     canBookmark: Boolean = true,
     /** The sheet shows the bookmark form instead of the pin form. */
     bookmarkMode: Boolean = false,
+    /** The chosen space or bookmark source has this link already. */
+    alreadySaved: SavedPage? = null,
     bookmarkSources: List<BookmarksSource> = emptyList(),
     bookmarkDestination: BookmarkDestination? = null,
     bookmarkTrees: Map<BookmarksSource, List<BookmarkNode>> = emptyMap(),
@@ -206,6 +217,7 @@ fun ShareScreen(
             if (showsBookmarkForm) {
                 BookmarkPicker(
                     url = url,
+                    alreadySaved = alreadySaved,
                     bookmarkTitle = bookmarkTitle,
                     onBookmarkTitleChange = onBookmarkTitleChange,
                     sources = bookmarkSources,
@@ -299,6 +311,7 @@ fun ShareScreen(
 
                     SharePhase.pick, SharePhase.saving -> Picker(
                         url = url,
+                        alreadySaved = alreadySaved,
                         pageTitle = pageTitle,
                         spaces = spaces,
                         selected = selected,
@@ -415,6 +428,7 @@ private fun StatusView(
 @Composable
 private fun Picker(
     url: String?,
+    alreadySaved: SavedPage?,
     pageTitle: String,
     spaces: List<ZenSpaces.ZenSpace>,
     selected: PinDestination?,
@@ -442,13 +456,7 @@ private fun Picker(
     ) {
         // The sheet's own actions, in one menu: a bookmark when a source is
         // on, and the device list only when there is somewhere to send the tab.
-        Row(
-            horizontalArrangement = Arrangement.End,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .padding(start = 20.dp, end = 20.dp, top = 16.dp),
-        ) {
+        ShareTopRow(alreadySaved) {
             if (bookmarkAvailable || (sendAvailable && url != null)) {
                 ShareActionsButton(
                     bookmarkMode = false,
@@ -618,6 +626,77 @@ internal fun headlineTitle(pageTitle: String, url: String?): String =
     PageTitle.headline(pageTitle, url)
 
 /**
+ * The sheet's top line: its menu in the corner and, centred on the same line
+ * where nothing else is, the pill that says the link is saved already. It
+ * moves nothing when it comes or goes.
+ */
+@Composable
+private fun ShareTopRow(alreadySaved: SavedPage?, menu: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp),
+    ) {
+        // Kept while it fades out.
+        var shown by remember { mutableStateOf(alreadySaved) }
+        if (alreadySaved != null) shown = alreadySaved
+        AnimatedVisibility(
+            visible = alreadySaved != null,
+            enter = fadeIn() + scaleIn(initialScale = 0.92f),
+            exit = fadeOut() + scaleOut(targetScale = 0.92f),
+            modifier = Modifier
+                .align(Alignment.Center)
+                // Clear of the menu on the one side, and even on the other.
+                .padding(horizontal = 56.dp),
+        ) {
+            shown?.let { SavedPill(it) }
+        }
+        Box(Modifier.align(Alignment.CenterEnd)) { menu() }
+    }
+}
+
+/** "Already pinned" and its kin: a note on a tonal pill, not a button. */
+@Composable
+private fun SavedPill(saved: SavedPage) {
+    Surface(
+        shape = Capsule,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        // It can come in after the sheet opened, or with another space.
+        modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Icon(
+                imageVector = when (saved) {
+                    SavedPage.PINNED -> Icons.Filled.PushPin
+                    SavedPage.ESSENTIAL -> Icons.Filled.Star
+                    SavedPage.BOOKMARKED -> Icons.Filled.Bookmark
+                },
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = stringResource(
+                    when (saved) {
+                        SavedPage.PINNED -> R.string.share_already_pinned
+                        SavedPage.ESSENTIAL -> R.string.share_already_essential
+                        SavedPage.BOOKMARKED -> R.string.bookmark_already_title
+                    },
+                ),
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
  * The sheet's corner chip: one menu for what the sheet can do besides a save.
  * In Pin mode "Add to Bookmarks" (where a source is on) switches to the
  * bookmark form; in bookmark mode "Pin Tab" goes back to the space picker,
@@ -747,6 +826,7 @@ private fun ShareActionsButton(
 @Composable
 private fun BookmarkPicker(
     url: String?,
+    alreadySaved: SavedPage?,
     bookmarkTitle: String,
     onBookmarkTitleChange: (String) -> Unit,
     sources: List<BookmarksSource>,
@@ -779,13 +859,7 @@ private fun BookmarkPicker(
             .imePadding(),
     ) {
         // The corner menu stays in both modes: it is the only way to switch.
-        Row(
-            horizontalArrangement = Arrangement.End,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .padding(start = 20.dp, end = 20.dp, top = 16.dp),
-        ) {
+        ShareTopRow(alreadySaved) {
             if (canReturnToPin || sendAvailable) {
                 ShareActionsButton(
                     bookmarkMode = true,

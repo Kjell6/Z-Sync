@@ -342,7 +342,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Already in Bookmarks"
+            "value": "Already bookmarked"
           }
         }
       }
@@ -3566,6 +3566,28 @@
         }
       }
     },
+    "share.already_essential": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already in Essentials"
+          }
+        }
+      }
+    },
+    "share.already_pinned": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already pinned"
+          }
+        }
+      }
+    },
     "share.failed.title": {
       "extractionState": "stale",
       "localizations": {
@@ -3834,28 +3856,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Open Firefox Accounts in your browser"
-          }
-        }
-      }
-    },
-    "signin.help.passkey": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Signing in with a passkey does not work in the in-app sign-in window yet. Use your Mozilla account email address and password instead."
-          }
-        }
-      }
-    },
-    "signin.help.passkey_title": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Passkeys are not supported here"
           }
         }
       }
@@ -5356,6 +5356,156 @@
           "stringUnit": {
             "state": "translated",
             "value": "Step %1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "import.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import from Another Browser"
+          }
+        }
+      }
+    },
+    "import.subtitle" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bookmarks, reading list and history"
+          }
+        }
+      }
+    },
+    "import.from %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import from %@"
+          }
+        }
+      }
+    },
+    "import.reading" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading browser data…"
+          }
+        }
+      }
+    },
+    "import.reading_list" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading List"
+          }
+        }
+      }
+    },
+    "import.history_limit %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History holds up to %lld pages, so only the newest that fit are added"
+          }
+        }
+      }
+    },
+    "import.note" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kept on this phone. Nothing is added to your Zen account."
+          }
+        }
+      }
+    },
+    "import.add" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import"
+          }
+        }
+      }
+    },
+    "import.finished" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import finished"
+          }
+        }
+      }
+    },
+    "import.nothing_new" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing New to Import"
+          }
+        }
+      }
+    },
+    "import.nothing_new.detail" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These bookmarks and pages are already here."
+          }
+        }
+      }
+    },
+    "import.failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import Didn’t Finish"
+          }
+        }
+      }
+    },
+    "import.failed.detail" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing was changed. Start the import again to retry."
+          }
+        }
+      }
+    },
+    "import.save_failed.detail" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The bookmarks couldn’t be saved. Nothing was changed."
+          }
+        }
+      }
+    },
+    "import.history_failed.detail" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The browsing history couldn’t be saved. Start the import again to retry."
           }
         }
       }

@@ -25,6 +25,8 @@ protocol ShareSessioning {
     func bookmarkTree(for source: BookmarksSource) -> [BookmarkNode]
     /// Reads the Zen tree again (and caches it), for the folder menu.
     func refreshZenBookmarks() async -> [BookmarkNode]?
+    /// The sources that hold `url` already, in whatever folder.
+    func bookmarkSources(holding url: URL, in trees: [BookmarksSource: [BookmarkNode]]) async -> Set<BookmarksSource>
     /// Where the last bookmark went, or the first source's root.
     func defaultBookmarkDestination() -> BookmarkDestination?
     /// Saves the link as a bookmark at `destination`.
@@ -37,6 +39,13 @@ protocol ShareSessioning {
 }
 
 extension ShareSessioning {
+    func bookmarkSources(
+        holding url: URL,
+        in trees: [BookmarksSource: [BookmarkNode]]
+    ) async -> Set<BookmarksSource> {
+        SavedPage.sources(holding: url.absoluteString, in: trees)
+    }
+
     /// The read-only Zen case says what it is; the rest is the usual friendly
     /// message.
     func bookmarkErrorText(_ error: Error) -> String {
@@ -114,6 +123,17 @@ struct LiveShareSession: ShareSessioning {
 
     func refreshZenBookmarks() async -> [BookmarkNode]? {
         try? await BookmarksSyncService.fetchTree()
+    }
+
+    /// Off the main thread: a tree can hold thousands of bookmarks.
+    func bookmarkSources(
+        holding url: URL,
+        in trees: [BookmarksSource: [BookmarkNode]]
+    ) async -> Set<BookmarksSource> {
+        let address = url.absoluteString
+        return await Task.detached(priority: .userInitiated) {
+            SavedPage.sources(holding: address, in: trees)
+        }.value
     }
 
     func defaultBookmarkDestination() -> BookmarkDestination? { BookmarksSaving.lastDestination() }
@@ -232,7 +252,9 @@ final class ShareModel {
         case loading, pick, saving, saved, failed, signedOut, bookmarkSaving
     }
 
-    var url: URL?
+    var url: URL? {
+        didSet { if url != oldValue { updateSavedPlaces() } }
+    }
     var pageTitle: String
     var spaces: [ZenSpace] = []
     var destination = PinDestination(spaceId: "")
@@ -259,7 +281,13 @@ final class ShareModel {
     /// replace that choice.
     @ObservationIgnored private var hasChosenBookmarkDestination = false
     private(set) var bookmarkSources: [BookmarksSource] = []
-    private(set) var bookmarkTrees: [BookmarksSource: [BookmarkNode]] = [:]
+    private(set) var bookmarkTrees: [BookmarksSource: [BookmarkNode]] = [:] {
+        didSet { updateBookmarkedSources() }
+    }
+    /// What each space holds of this link already, by space id.
+    private var savedPlaces: [String: SavedPage] = [:]
+    /// The bookmark sources that hold this link already.
+    private var bookmarkedSources: Set<BookmarksSource> = []
     /// The synced browser's normal-tabs capability. Normal is impossible
     /// unless this is `.enabled` (SPEC §7), so the per-share choice is hidden
     /// until the browser proves it can write normal records.
@@ -270,6 +298,15 @@ final class ShareModel {
     var allowsNormalTabs: Bool { normalTabsCapability.allowsNormalTabs }
 
     var hideFolders: Bool { saveKind == .normal }
+
+    /// The chosen space, or the chosen bookmark source, has this link
+    /// already. It only says so: saving works as ever. Another space's pin of
+    /// the same link is fine and not mentioned.
+    var alreadySaved: SavedPage? {
+        guard isPickingBookmark else { return savedPlaces[destination.spaceId] }
+        guard let source = bookmarkDestination?.source, bookmarkedSources.contains(source) else { return nil }
+        return .bookmarked
+    }
 
     var selectedSpace: ZenSpace? {
         spaces.first(where: { $0.id == destination.spaceId })
@@ -335,6 +372,9 @@ final class ShareModel {
     /// Bumped by every opening of the bookmark picker: only the newest one
     /// may publish a Zen folder list.
     @ObservationIgnored private var bookmarkPickingGeneration = 0
+    /// The spaces `savedPlaces` was read from: the cache, then the server.
+    @ObservationIgnored private var snapshot: ZenSnapshot?
+    @ObservationIgnored private var bookmarkedSourcesTask: Task<Void, Never>?
 
     init(
         session: ShareSessioning,
@@ -420,6 +460,8 @@ final class ShareModel {
 
         if let cached = session.cachedSnapshot(), !cached.spaces.isEmpty {
             spaces = cached.spaces
+            snapshot = cached
+            updateSavedPlaces()
             destination = lastDestination(fallback: cached.spaces)
             phase = .pick
         }
@@ -437,6 +479,8 @@ final class ShareModel {
                 return
             }
             spaces = fresh.spaces
+            snapshot = fresh
+            updateSavedPlaces()
             deferredSpacesError = nil
             applyCapability(fresh.normalTabsCapability)
             if !fresh.spaces.contains(where: { $0.id == destination.spaceId }) {
@@ -461,6 +505,34 @@ final class ShareModel {
                 )
             }
         }
+    }
+
+    private func updateSavedPlaces() {
+        // A refresh that lands mid-save may hold the tab being saved.
+        guard phase != .saving, phase != .saved else { return }
+        guard let url, let snapshot else {
+            savedPlaces = [:]
+            return
+        }
+        savedPlaces = SavedPage.places(of: url.absoluteString, in: snapshot)
+    }
+
+    private func updateBookmarkedSources() {
+        bookmarkedSourcesTask?.cancel()
+        guard let url else { return }
+        let trees = bookmarkTrees
+        bookmarkedSourcesTask = Task { [weak self, session] in
+            let holding = await session.bookmarkSources(holding: url, in: trees)
+            guard !Task.isCancelled, let self else { return }
+            // As above: the tree may hold the bookmark being saved.
+            guard self.phase != .bookmarkSaving, self.phase != .saved else { return }
+            self.bookmarkedSources = holding
+        }
+    }
+
+    /// Test seam: production never waits.
+    func waitForBookmarkedSources() async {
+        await bookmarkedSourcesTask?.value
     }
 
     /// The spaces request failed or came back empty. The Pin view says why,

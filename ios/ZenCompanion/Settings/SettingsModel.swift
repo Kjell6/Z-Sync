@@ -186,6 +186,11 @@ final class SettingsModel {
         }
     }
 
+    /// Follows a change made outside the settings, such as an import.
+    func reloadCustomBookmarksSwitch() {
+        bookmarksCustomEnabled = Self.loadBookmarkSwitch(.local, preferences)
+    }
+
     /// The Zen (Firefox Sync) bookmarks: off by default, and only effective
     /// while signed in. The switch is kept on sign-out.
     var bookmarksZenEnabled: Bool {

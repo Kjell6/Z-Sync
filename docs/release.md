@@ -138,12 +138,9 @@ Guideline 4.8 and the trademark disclaimer; keep those parts.
 
 ## Default browser on iOS
 
-**iOS cannot be selected as the default browser yet.** Apple only allows it for
-apps that hold the `com.apple.developer.web-browser` entitlement, which the
-developer account has to request; until it is granted, declaring `http`/`https`
-URL types has no effect and the app is not offered as a browser. The code for
-receiving a link is already in place, so the remaining work is configuration
-and review.
+Apple granted `com.apple.developer.web-browser` for `de.kjell.zencompanion` on
+2026-12-16, and builds sign with it. What it allows and forbids:
+[pending-approvals.md](pending-approvals.md).
 
 Tara Browser's own link form works today, without the entitlement:
 `tara://open?url=<percent-encoded address>`, e.g.
@@ -155,45 +152,31 @@ must keep working for existing Shortcuts; both schemes are listed in
 or extra parameter, and any target that is not `http`/`https` with a host are
 ignored silently.
 
-Remaining maintainer steps, in order:
+Apple's requirements for default-browser apps, to keep meeting:
 
-1. Request the entitlement from Apple (done around 2026-11-17, pending):
-   <https://developer.apple.com/contact/request/default-browser-entitlement/>.
-   It is tied to the app's bundle id (`de.kjell.zencompanion`) and the team.
-2. Add `com.apple.developer.web-browser` (Boolean, `true`) to the app's
-   entitlements — both `ios/ZenCompanion/ZenCompanion.entitlements` and the
-   `entitlements.properties` block in `ios/project.yml`, so a later `xcodegen`
-   run keeps it. Re-issue the provisioning profile afterwards.
-3. Done since 1.6: the `http` and `https` URL schemes are declared in
-   `CFBundleURLTypes` in `ios/project.yml` and `ios/ZenCompanion/Info.plist`,
-   so the build Apple looks at for the request already has them. They do
-   nothing until the entitlement is granted. `HomeView` already routes
-   `onOpenURL` links into the in-app browser.
-4. Check Apple's requirements for default-browser apps before submitting:
-   - **A text field for a URL on launch, or search tools.** Met: the app opens
-     on the home screen, whose action bar has a search field, signed in or out;
-     one tap opens the address field. With "Open app to" set to "New search",
-     that search tab comes up at launch.
-   - **Navigate directly to the URL it is given.** Met: an `http`/`https` link
-     arriving through `onOpenURL` becomes a normal page in the in-app browser.
-     A link the app itself sends out is recognised when iOS hands it back and
-     opens in-app instead of being sent out again.
-   - **No redirects to unexpected locations.** Met: only `http`/`https` links
-     from another app are accepted, the address is opened like a typed one, and
-     it is not rewritten or handed to another app.
-5. Add a Settings row that opens the app's page in the Settings app, where the
-   reader can pick the default browser (`UIApplication.openSettingsURLString`).
+- **A text field for a URL on launch, or search tools.** The app opens on the
+  home screen, whose action bar has a search field, signed in or out.
+- **Navigate directly to the URL it is given.** An `http`/`https` link arriving
+  through `onOpenURL` becomes a normal page in the in-app browser. A link the
+  app itself sends out is recognised when iOS hands it back and opens in-app.
+- **No redirects to unexpected locations.** Only `http`/`https` links are
+  accepted and opened like a typed address. The one change is the reader's own
+  choice: with HTTPS-only mode on, an `http` link is loaded over HTTPS.
 
-Until steps 1 and 2 are done, Tara Browser is not a selectable browser on iOS; only its
-own `tara://open?url=` (and `zsync://open?url=`) links reach it.
+Settings → Default browser opens the system's Default Apps page, before iOS 18.3
+the app's own page in Settings. The row is gone while Tara Browser is known to be
+the default. That is a remembered answer, because `UIApplication.isDefault`
+answers only about four times a year (`DefaultBrowser`): the app asks after the
+reader was on that page and takes an arriving web link as a "yes". So the row
+can stay away for up to 120 days after switching to another browser, and before
+iOS 18.2, where there is nothing to ask, it goes with the first link.
 
 ## Password manager and passkeys in the browser
 
-Site-matched password suggestions and passkeys in the mini-browser wait on two
-outside approvals: Apple's default-browser entitlement and Google Password
-Manager privileged-browser access. Status, dates and the exact steps for the
-day one arrives: [pending-approvals.md](pending-approvals.md). Nothing needs to
-be built, researched or re-implemented before then.
+Site-matched password suggestions and passkeys in the mini-browser depend on two
+outside approvals: Apple's default-browser entitlement (granted) and Google
+Password Manager privileged-browser access (pending). Status, dates and the
+remaining steps: [pending-approvals.md](pending-approvals.md).
 
 ## Related
 

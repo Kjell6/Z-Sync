@@ -34,6 +34,15 @@ enum ExternalBrowser {
         }
     }
 
+    /// The Settings page where the default browser is picked: Default Apps from
+    /// iOS 18.3, before that the app's own page, which carries the choice.
+    static var defaultBrowserSettingsURL: URL? {
+        if #available(iOS 18.3, *) {
+            return URL(string: UIApplication.openDefaultApplicationsSettingsURLString)
+        }
+        return URL(string: UIApplication.openSettingsURLString)
+    }
+
     /// Remembers a web address the app is about to send out. Only those can
     /// come back to Tara Browser once it holds the browser role.
     static func recordHandOff(_ url: URL, at date: Date = Date()) {
@@ -54,5 +63,74 @@ enum ExternalBrowser {
         guard handOff.url.absoluteString == url.absoluteString else { return false }
         lastHandOff = nil
         return true
+    }
+}
+
+/// What the app knows about being the system's default browser.
+///
+/// iOS answers the question itself (`UIApplication.isDefault`) only about four
+/// times a year, so the last answer is kept and asked for again only when it
+/// can have changed. A web link handed over by the system is an answer for
+/// free: only the default browser gets one.
+@MainActor
+struct DefaultBrowser {
+    /// How long a "yes" counts. After that the app asks again, as the reader
+    /// may have picked another browser in the meantime.
+    static let answerLifetime: TimeInterval = 120 * 24 * 60 * 60
+
+    private static let isDefaultKey = "default_browser_is_default"
+    private static let answeredAtKey = "default_browser_answered_at"
+
+    var defaults: UserDefaults = .standard
+    /// The system's answer, nil when it gives none (asked too often, or a
+    /// system before iOS 18.2).
+    var ask: () -> Bool? = DefaultBrowser.askSystem
+
+    /// The last answer, as long as it counts. Never asks the system.
+    func isKnownDefault(now: Date = Date()) -> Bool {
+        guard defaults.bool(forKey: Self.isDefaultKey) else { return false }
+        return now.timeIntervalSince1970 - defaults.double(forKey: Self.answeredAtKey) < Self.answerLifetime
+    }
+
+    /// For a screen that offers the choice: asks the system only when there is
+    /// no answer yet or a "yes" has grown old. A "no" stays until the reader
+    /// comes back from the system's page (`refresh`) or a link arrives.
+    func current(now: Date = Date()) -> Bool {
+        if isKnownDefault(now: now) { return true }
+        let neverAnswered = defaults.object(forKey: Self.isDefaultKey) == nil
+        guard neverAnswered || defaults.bool(forKey: Self.isDefaultKey) else { return false }
+        return refresh(now: now)
+    }
+
+    /// The reader leaves for the system's page: an earlier "no" may be wrong
+    /// from here on, also when the app is ended before they come back.
+    func willChoose() {
+        guard !defaults.bool(forKey: Self.isDefaultKey) else { return }
+        defaults.removeObject(forKey: Self.isDefaultKey)
+    }
+
+    /// Asks the system, after the reader was on its Default Apps page.
+    @discardableResult
+    func refresh(now: Date = Date()) -> Bool {
+        guard let answer = ask() else { return isKnownDefault(now: now) }
+        record(answer, now: now)
+        return answer
+    }
+
+    /// The system handed [url] to this app. Its own `tara://` links say
+    /// nothing, any app can open those.
+    func linkArrived(_ url: URL, now: Date = Date()) {
+        guard BrowserInput.isWebAddress(url) else { return }
+        record(true, now: now)
+    }
+
+    private func record(_ isDefault: Bool, now: Date) {
+        defaults.set(isDefault, forKey: Self.isDefaultKey)
+        defaults.set(now.timeIntervalSince1970, forKey: Self.answeredAtKey)
+    }
+
+    private static func askSystem() -> Bool? {
+        guard #available(iOS 18.2, *) else { return nil }
+        return try? UIApplication.shared.isDefault(.webBrowser)
     }
 }

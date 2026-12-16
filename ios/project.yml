@@ -40,8 +40,8 @@ targets:
         # The app's own link form, tara://open?url=<address> (zsync:// is the
         # older name and keeps working), works without
         # the browser entitlement: a Shortcut can open a page here today.
-        # http/https are declared for the default-browser entitlement request;
-        # iOS ignores them until Apple grants it (see docs/release.md).
+        # http/https make the app a choice for the default browser, together
+        # with the web-browser entitlement below.
         CFBundleURLTypes:
           - CFBundleTypeRole: Viewer
             CFBundleURLName: de.kjell.zencompanion.zsync
@@ -90,6 +90,9 @@ targets:
     entitlements:
       path: ZenCompanion/ZenCompanion.entitlements
       properties:
+        # Granted by Apple for de.kjell.zencompanion in December 2026. Only the
+        # app has it: the extensions must not carry it.
+        com.apple.developer.web-browser: true
         com.apple.security.application-groups:
           - group.de.kjell.zencompanion
         keychain-access-groups:

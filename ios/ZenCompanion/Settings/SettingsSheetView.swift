@@ -38,6 +38,10 @@ struct SettingsSheet: View {
     @Environment(\.colorScheme) private var scheme
     @State private var model = SettingsModel()
     @State private var isShowingSignOutConfirm: Bool = false
+    @State private var isDefaultBrowser = DefaultBrowser().isKnownDefault()
+    /// The reader went to the system's Default Apps page from here.
+    @State private var choosingDefaultBrowser = false
+    @Environment(\.scenePhase) private var scenePhase
 
     private var access: SettingsAccess {
         SettingsAccess(isSignedIn: account != nil)
@@ -59,6 +63,7 @@ struct SettingsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
+                    defaultBrowserRow
                     zenSyncRow
                     controlsCard
                     savedSection
@@ -81,6 +86,12 @@ struct SettingsSheet: View {
                     }
                 }
             }
+        }
+        .onAppear { isDefaultBrowser = DefaultBrowser().current() }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, choosingDefaultBrowser else { return }
+            choosingDefaultBrowser = false
+            isDefaultBrowser = DefaultBrowser().refresh()
         }
     }
 
@@ -209,6 +220,32 @@ struct SettingsSheet: View {
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                 )
             }
+        }
+    }
+
+    // MARK: Default browser
+
+    /// Opens the page in the Settings app where the default browser is picked.
+    /// Gone once Tara Browser is known to be the default, as on Android.
+    @ViewBuilder
+    private var defaultBrowserRow: some View {
+        if !isDefaultBrowser, let url = ExternalBrowser.defaultBrowserSettingsURL {
+            Button {
+                DefaultBrowser().willChoose()
+                choosingDefaultBrowser = true
+                UIApplication.shared.open(url)
+            } label: {
+                SettingsRow(
+                    title: "settings.default_browser",
+                    systemImage: "globe",
+                    scheme: scheme,
+                    subtitle: "settings.default_browser.subtitle \(AppBrand.name)"
+                ) {
+                    SettingsExternalMark(scheme: scheme)
+                }
+            }
+            .buttonStyle(PressedButtonStyle())
+            .groupedCard(scheme)
         }
     }
 

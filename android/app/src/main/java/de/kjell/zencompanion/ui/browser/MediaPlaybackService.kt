@@ -38,14 +38,14 @@ class MediaPlaybackService : Service() {
             return START_NOT_STICKY
         }
         val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
-            ?: getString(R.string.app_name)
+            ?: getString(R.string.launcher_label)
         // A private page's title never reaches the lock screen.
         val isPrivate = intent?.getBooleanExtra(EXTRA_PRIVATE, false) == true
         createChannel()
         ServiceCompat.startForeground(
             this,
             NOTIFICATION_ID,
-            notification(if (isPrivate) getString(R.string.app_name) else title, isPrivate),
+            notification(if (isPrivate) getString(R.string.launcher_label) else title, isPrivate),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
         )
         return START_NOT_STICKY
@@ -85,7 +85,7 @@ class MediaPlaybackService : Service() {
     private fun genericNotification(): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.zen_video)
-            .setContentTitle(getString(R.string.app_name))
+            .setContentTitle(getString(R.string.launcher_label))
             .setContentText(getString(R.string.browser_media_playing))
             .setContentIntent(openApp())
             .setOngoing(true)

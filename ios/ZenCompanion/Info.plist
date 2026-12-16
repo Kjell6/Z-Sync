@@ -59,9 +59,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Websites you allow in the browser can use your camera.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Tara Browser uses Face ID to unlock your private tabs.</string>
+	<string>Tara uses Face ID to unlock your private tabs.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Tara Browser loads the icon of a synced tab from the tab's own address, which may be a device on your local network.</string>
+	<string>Tara loads the icon of a synced tab from the tab's own address, which may be a device on your local network.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Websites you allow in the browser can use your location.</string>
 	<key>NSMicrophoneUsageDescription</key>

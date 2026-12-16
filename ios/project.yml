@@ -61,10 +61,10 @@ targets:
           # Google result clicks 302 from https://www.google.com/goto to cleartext
           # http hosts. WKWebView drops that hop unless web content is exempt.
           NSAllowsArbitraryLoadsInWebContent: true
-        NSLocalNetworkUsageDescription: Tara Browser loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
+        NSLocalNetworkUsageDescription: Tara loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
         # Asked only after a website in the browser wants them and the reader allows it.
         # Asked only when "Lock with Face ID" is turned on in Settings → Tabs.
-        NSFaceIDUsageDescription: Tara Browser uses Face ID to unlock your private tabs.
+        NSFaceIDUsageDescription: Tara uses Face ID to unlock your private tabs.
         NSCameraUsageDescription: Websites you allow in the browser can use your camera.
         NSMicrophoneUsageDescription: Websites you allow in the browser can use your microphone.
         NSLocationWhenInUseUsageDescription: Websites you allow in the browser can use your location.
@@ -150,7 +150,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Tara Browser loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
+        NSLocalNetworkUsageDescription: Tara loads the icon of a synced tab from the tab's own address, which may be a device on your local network.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController

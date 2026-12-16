@@ -13,10 +13,12 @@ final class SessionModel {
     /// Explains an automatic sign-out in the signed-out home's sign-in card
     /// (e.g. the Mozilla account password changed on another device).
     var sessionNotice: String?
-    /// A web link another app handed over. The home screen takes it once,
-    /// signed in or out, so the link opens even without an account. If that
+    /// Web links another app handed over, oldest first: more than one can
+    /// arrive while the onboarding covers the home screen. It takes each one
+    /// once, signed in or out, so a link opens even without an account. If that
     /// never happens in this launch, the app being left ends it with the model.
-    var pendingOpenURL: URL?
+    private(set) var pendingOpenURLs: [URL] = []
+    var pendingOpenURL: URL? { pendingOpenURLs.first }
     /// What a widget was tapped for (search, tab switcher, a space, ...).
     /// Taken once by the home screen, like `pendingOpenURL`.
     var pendingWidgetLink: WidgetLink?
@@ -29,6 +31,7 @@ final class SessionModel {
     private let preferences: PreferencesStoring
     private let haptics: HapticsPlaying
     private let signerOut: SessionSigningOut
+    private let defaultBrowser: DefaultBrowser
     private let now: () -> Date
 
     init(
@@ -37,6 +40,7 @@ final class SessionModel {
         preferences: PreferencesStoring = AppServices.preferences,
         haptics: HapticsPlaying = AppServices.haptics,
         signerOut: SessionSigningOut = AppServices.sessionSignerOut,
+        defaultBrowser: DefaultBrowser? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.accounts = accounts
@@ -44,6 +48,7 @@ final class SessionModel {
         self.preferences = preferences
         self.haptics = haptics
         self.signerOut = signerOut
+        self.defaultBrowser = defaultBrowser ?? DefaultBrowser()
         self.now = now
         // Read the stored session now, not only in `load()`: `HomeView` builds
         // its first view from this model before any `.onAppear` runs, so a
@@ -117,7 +122,7 @@ final class SessionModel {
             return
         }
         guard let address = BrowserInput.incomingWebAddress(url) else { return }
-        DefaultBrowser().linkArrived(url)
+        defaultBrowser.linkArrived(url)
         // iOS hands back what this app just sent out once Tara Browser holds the
         // browser role. Consuming the record here keeps that arrival from
         // matching a later link; the URL goes to the in-app browser and is
@@ -129,7 +134,7 @@ final class SessionModel {
     /// Kept for a screen that is not up yet or still covered, and handed at
     /// once to one that is.
     private func arrived(_ address: URL) {
-        pendingOpenURL = address
+        if !pendingOpenURLs.contains(address) { pendingOpenURLs.append(address) }
         LinkArrival.arrived.send(.page(address))
     }
 
@@ -138,9 +143,9 @@ final class SessionModel {
         LinkArrival.arrived.send(.widget(link))
     }
 
-    /// The spaces screen opened the pending link: it happens exactly once.
-    func consumePendingOpenURL() {
-        pendingOpenURL = nil
+    /// The spaces screen opened this pending link: it happens exactly once.
+    func consumePendingOpenURL(_ url: URL) {
+        pendingOpenURLs.removeAll { $0 == url }
     }
 
     /// The home screen acted on the widget's tap: it happens exactly once.

@@ -8,7 +8,7 @@ import androidx.compose.ui.platform.LocalContext
  * The app's short launcher label (the manifest's `android:label`), for lines
  * that must stay on one row, such as the not-affiliated note.
  *
- * iOS: `AppBrand.shortName` in `Shared/Data/AppBrand.swift`.
+ * iOS: `AppBrand.name` in `Shared/Data/AppBrand.swift`.
  */
 @Composable
 internal fun appShortName(): String {

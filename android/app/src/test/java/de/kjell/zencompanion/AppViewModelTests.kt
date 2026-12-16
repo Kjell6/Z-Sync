@@ -548,6 +548,22 @@ class AppViewModelTests {
     }
 
     @Test
+    fun linksWaitingTogetherAreAllKeptInOrder() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = newViewModel()
+        val first = "https://example.com/1"
+        val second = "https://example.com/2"
+
+        listOf(first, second, first).forEach(vm::openLinkFromAnotherApp)
+
+        assertEquals(listOf(first, second), vm.waitingIncomingLinks)
+        assertEquals(first, vm.incomingLink.value)
+        vm.consumeIncomingLink()
+        assertEquals(second, vm.incomingLink.value)
+        vm.consumeIncomingLink()
+        assertNull(vm.incomingLink.value)
+    }
+
+    @Test
     fun incomingLinkDropsWhatIsNotAWebAddress() = runTest(mainDispatcherRule.testDispatcher) {
         val vm = newViewModel()
 

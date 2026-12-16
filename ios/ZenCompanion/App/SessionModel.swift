@@ -117,6 +117,7 @@ final class SessionModel {
             return
         }
         guard let address = BrowserInput.incomingWebAddress(url) else { return }
+        DefaultBrowser().linkArrived(url)
         // iOS hands back what this app just sent out once Tara Browser holds the
         // browser role. Consuming the record here keeps that arrival from
         // matching a later link; the URL goes to the in-app browser and is

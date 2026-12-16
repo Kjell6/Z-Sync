@@ -162,9 +162,10 @@ Apple's requirements for default-browser apps, to keep meeting:
 - **No redirects to unexpected locations.** Only `http`/`https` links are
   accepted, opened like a typed address and never rewritten.
 
-Settings → Default browser opens the system's Default Apps page. The row stays
-when Tara Browser is the default: `UIApplication.isDefault` answers only about
-four times a year.
+Settings → Default browser opens the system's Default Apps page and is gone
+once Tara Browser is the default. `UIApplication.isDefault` answers only about
+four times a year, so `DefaultBrowser` keeps the last answer, asks again after
+the reader was on that page, and takes an arriving web link as a "yes".
 
 ## Password manager and passkeys in the browser
 

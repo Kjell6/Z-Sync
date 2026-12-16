@@ -38,6 +38,10 @@ struct SettingsSheet: View {
     @Environment(\.colorScheme) private var scheme
     @State private var model = SettingsModel()
     @State private var isShowingSignOutConfirm: Bool = false
+    @State private var isDefaultBrowser = DefaultBrowser().isKnownDefault()
+    /// The reader went to the system's Default Apps page from here.
+    @State private var choosingDefaultBrowser = false
+    @Environment(\.scenePhase) private var scenePhase
 
     private var access: SettingsAccess {
         SettingsAccess(isSignedIn: account != nil)
@@ -82,6 +86,12 @@ struct SettingsSheet: View {
                     }
                 }
             }
+        }
+        .onAppear { isDefaultBrowser = DefaultBrowser().current() }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, choosingDefaultBrowser else { return }
+            choosingDefaultBrowser = false
+            isDefaultBrowser = DefaultBrowser().refresh()
         }
     }
 
@@ -216,13 +226,12 @@ struct SettingsSheet: View {
     // MARK: Default browser
 
     /// Opens the page in the Settings app where the default browser is picked.
-    /// Unlike on Android the row stays once Tara Browser is the default: iOS
-    /// answers that question only about four times a year, so the app could
-    /// not bring the row back when another browser takes over.
+    /// Gone once Tara Browser is the default, as on Android.
     @ViewBuilder
     private var defaultBrowserRow: some View {
-        if let url = ExternalBrowser.defaultBrowserSettingsURL {
+        if !isDefaultBrowser, let url = ExternalBrowser.defaultBrowserSettingsURL {
             Button {
+                choosingDefaultBrowser = true
                 UIApplication.shared.open(url)
             } label: {
                 SettingsRow(

@@ -454,6 +454,42 @@ final class SessionModelTests: XCTestCase {
             "too late to be the system handing this app's own link back"
         )
     }
+
+    func testDefaultBrowserAsksTheSystemOnlyWhenTheAnswerCanHaveChanged() {
+        let suite = "DefaultBrowserTests"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var answer: Bool? = false
+        var asked = 0
+        let browser = DefaultBrowser(defaults: defaults, ask: { asked += 1; return answer })
+        let start = Date(timeIntervalSince1970: 1_000_000)
+
+        // First look asks, a "no" is then kept.
+        XCTAssertFalse(browser.current(now: start))
+        XCTAssertFalse(browser.current(now: start))
+        XCTAssertEqual(asked, 1)
+
+        // Back from the system's page with the choice made.
+        answer = true
+        XCTAssertTrue(browser.refresh(now: start))
+        XCTAssertTrue(browser.current(now: start))
+        XCTAssertEqual(asked, 2)
+
+        // Asked too often: the last answer stands.
+        answer = nil
+        XCTAssertTrue(browser.refresh(now: start))
+
+        // An old "yes" is checked again, and without an answer the row returns.
+        let later = start.addingTimeInterval(DefaultBrowser.answerLifetime + 1)
+        XCTAssertFalse(browser.current(now: later))
+
+        // Only a web link proves the role; anyone can open the app's own links.
+        browser.linkArrived(URL(string: "tara://open?url=https%3A%2F%2Fexample.com")!, now: later)
+        XCTAssertFalse(browser.isKnownDefault(now: later))
+        browser.linkArrived(URL(string: "https://example.com")!, now: later)
+        XCTAssertTrue(browser.isKnownDefault(now: later))
+    }
 }
 
 @MainActor

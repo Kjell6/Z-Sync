@@ -520,8 +520,10 @@ struct BlockList: Sendable {
             return matchAt(pBytes, 1, pEnd, uBytes, 0, anchorEnd: anchorEnd)
         }
 
-        // A leading `*` already tries every start position itself.
-        if pEnd > pStart && pBytes[pStart] == UInt8(ascii: "*") {
+        // A leading `*` already tries every start position itself, unless the
+        // pattern is anchored at the end: `matchAt` gives up on the first
+        // occurrence that does not end the URL.
+        if !anchorEnd && pEnd > pStart && pBytes[pStart] == UInt8(ascii: "*") {
             return matchAt(pBytes, pStart, pEnd, uBytes, 0, anchorEnd: anchorEnd)
         }
         for pos in 0...uBytes.count {

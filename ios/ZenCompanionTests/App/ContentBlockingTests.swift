@@ -187,6 +187,7 @@ final class BlockListTests: XCTestCase {
         XCTAssertFalse(BlockList.matchesPattern("*/ads^", url: "https://a.example/adsense"))
         XCTAssertTrue(BlockList.matchesPattern("*.js|", url: "https://a.example/a.js"))
         XCTAssertFalse(BlockList.matchesPattern("*.js|", url: "https://a.example/a.json"))
+        XCTAssertTrue(BlockList.matchesPattern("*banner|", url: "https://a.example/banner/x/banner"))
     }
 
     /// The regional lists for the phone's languages are on by default.

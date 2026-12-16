@@ -270,6 +270,7 @@ class BlockListTests {
         assertFalse(BlockList.matchesPattern("*/ads^", "https://a.example/adsense"))
         assertTrue(BlockList.matchesPattern("*.js|", "https://a.example/a.js"))
         assertFalse(BlockList.matchesPattern("*.js|", "https://a.example/a.json"))
+        assertTrue(BlockList.matchesPattern("*banner|", "https://a.example/banner/x/banner"))
     }
 
     /** The regional lists for the phone's languages are on by default. */

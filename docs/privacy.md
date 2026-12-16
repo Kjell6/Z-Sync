@@ -32,7 +32,7 @@ The app contains:
 - **No social plug-ins**
 - **No developer-operated endpoints** of any kind
 
-Nothing about you is transmitted to, stored by, or visible to the developer. Data that leaves the device goes only to the recipients named in sections 5 and 6: Mozilla; the websites whose tabs you sync, the websites you open in the mini-browser and the other hosts their pages load from; Google (its public favicon service, and on Android the translation models and the language-identification model); Apple (the translation language packs on iPhone); the EasyList project, Peter Lowe, AdGuard, GitHub (for HaGeZi's, uBlock Origin's and, if you turn it on, RU AdList's list) and, for regional lists you turn on, eyeo (Adblock Plus) for the daily list downloads; and, while you type a search, the suggestion endpoint of the search engine you selected.
+Nothing about you is transmitted to, stored by, or visible to the developer. Data that leaves the device goes only to the recipients named in sections 5 and 6: Mozilla; the websites whose tabs you sync, the websites you open in the mini-browser and the other hosts their pages load from; Google (its public favicon service, and on Android the translation models and the language-identification model); Apple (the translation language packs on iPhone); the EasyList project, Peter Lowe, AdGuard, GitHub (for HaGeZi's, uBlock Origin's and, when it is on, RU AdList's list) and, for regional lists that are on, eyeo (Adblock Plus) for the daily list downloads; and, while you type a search, the suggestion endpoint of the search engine you selected.
 
 The app also shows the store's own review prompt: StoreKit on iPhone and Google Play In-App Review on Android. The store shows it and decides when; nothing about it reaches the developer.
 
@@ -155,7 +155,7 @@ The mini-browser can block ads, trackers and cookie banners. The EasyList ad and
 - `https://filters.adtidy.org/extension/chromium/filters/11.txt` (AdGuard Mobile Ads, AdGuard)
 - `https://ublockorigin.github.io/uAssets/filters/filters.txt` (uBlock filters, served by GitHub)
 
-The regional lists in Settings are off by default. Each one is checked only after you turn it on, and no longer once you turn it off:
+The regional lists in Settings → Privacy & Blocking → Regional filters are on for the languages your phone prefers (for example the German list when German is among them) and off for the others, until you change a blocking setting; from then on your own choice counts. Each one is checked only while it is on, and no longer once you turn it off:
 
 - `https://easylist.to/easylistgermany/easylistgermany.txt` (German, EasyList project)
 - `https://easylist-downloads.adblockplus.org/liste_fr.txt` (French, eyeo)
@@ -227,7 +227,7 @@ Their notices:
 
 Page translation downloads language packs: on iPhone from Apple Inc., on Android from Google LLC and Google Play services. Both are US companies that state they participate in the EU–U.S. Data Privacy Framework. The download carries the language pair and the usual connection data; the page's text stays on the device (section 5.7).
 
-The daily list download goes to `easylist.to` (the EasyList project), `pgl.yoyo.org` (Peter Lowe), `filters.adtidy.org` (AdGuard Software Ltd, Cyprus), and `raw.githubusercontent.com` and `ublockorigin.github.io` (GitHub, serving HaGeZi's list, uBlock Origin's list and, if you turn it on, RU AdList). Regional lists you turn on in Settings also go to `easylist-downloads.adblockplus.org` (eyeo GmbH, Germany). Each receives only the request for its list file and your IP address. GitHub is run by Microsoft, a US company that states it participates in the EU–U.S. Data Privacy Framework.
+The daily list download goes to `easylist.to` (the EasyList project), `pgl.yoyo.org` (Peter Lowe), `filters.adtidy.org` (AdGuard Software Ltd, Cyprus), and `raw.githubusercontent.com` and `ublockorigin.github.io` (GitHub, serving HaGeZi's list, uBlock Origin's list and, when it is on, RU AdList). Regional lists that are on also go to `easylist-downloads.adblockplus.org` (eyeo GmbH, Germany). Each receives only the request for its list file and your IP address. GitHub is run by Microsoft, a US company that states it participates in the EU–U.S. Data Privacy Framework.
 
 ---
 

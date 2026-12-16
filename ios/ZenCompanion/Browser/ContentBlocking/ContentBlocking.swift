@@ -501,7 +501,10 @@ final class ContentBlocker {
         guard !due.isEmpty else { return }
         updating = true
         defer { updating = false }
-        let result = await Self.download(due, states: states, now: now)
+        let result = await Self.download(due, states: states, now: now) { list in
+            // A regional list turned off while the batch runs is not asked for.
+            !list.isOptional || ContentBlocker.shared.settings.enabledRegionalLists.contains(list.id)
+        }
         states = result.states
         Self.stateStore().save(states)
         // An unchanged list still needs a load when an earlier compile of it
@@ -552,7 +555,18 @@ final class ContentBlocker {
     }
 
     func update(_ settings: ContentBlockingSettings) {
+        let removed = self.settings.enabledRegionalLists.subtracting(settings.enabledRegionalLists)
         let regionalChanged = self.settings.enabledRegionalLists != settings.enabledRegionalLists
+        // A list turned off takes its scriptlets and element rules along at
+        // once; the lists that stay on come back when the reload publishes.
+        if !removed.isEmpty {
+            cosmeticRuntimeScript = nil
+            cosmeticRuntimeVersion = nil
+            if cosmeticSources.map({ !$0.isDisjoint(with: removed) }) ?? false {
+                cosmeticRuleList = nil
+                cosmeticSources = nil
+            }
+        }
         self.settings = settings
         saveSettings(settings)
         if regionalChanged, started {
@@ -658,7 +672,12 @@ final class ContentBlocker {
         for list in FilterList.all {
             if list.isOptional && !enabledRegional.contains(list.id) { continue }
             let read = await Task.detached(priority: .utility, operation: { Self.readList(list) }).value
-            guard let parsed = read.list else { continue }
+            guard let parsed = read.list else {
+                // No readable text this time: the list keeps the rules it had.
+                if let prev = lists[list.id] { loaded[list.id] = prev }
+                if let prevShards = ruleLists[list.id] { compiled[list.id] = prevShards }
+                continue
+            }
             if list.category == .ads, let text = read.text {
                 adTexts.append(text)
                 adSources.insert(list.id)
@@ -876,11 +895,13 @@ final class ContentBlocker {
     /// list's own file only, so one list that fails doesn't touch the others.
     /// `checkedAt` moves only when a server answered, so a failure is retried.
     private nonisolated static func download(
-        _ lists: [FilterList], states: [String: FilterListState], now: Date
+        _ lists: [FilterList], states: [String: FilterListState], now: Date,
+        stillWanted: @MainActor @Sendable (FilterList) -> Bool = { _ in true }
     ) async -> (states: [String: FilterListState], changed: Bool) {
         var states = states
         var changed = false
         for list in lists {
+            guard await stillWanted(list) else { continue }
             let file = downloadedFile(list)
             // Validators only count while the file they describe is usable: a
             // cache that is missing or rejected is asked for in full, so a 200

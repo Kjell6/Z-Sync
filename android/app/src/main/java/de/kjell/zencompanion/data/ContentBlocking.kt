@@ -475,7 +475,11 @@ object ContentBlocking {
     }
 
     fun update(settings: ContentBlockingSettings) {
-        val regionalChanged = _settings.value.enabledRegionalLists != settings.enabledRegionalLists
+        val previousRegional = _settings.value.enabledRegionalLists
+        val regionalChanged = previousRegional != settings.enabledRegionalLists
+        // A list turned off takes its element rules and scriptlets along at
+        // once: until the lists are read again, pages hear "loading".
+        if (!settings.enabledRegionalLists.containsAll(previousRegional)) cosmeticRules = null
         _settings.value = settings
         store?.save(settings)
         if (regionalChanged) {
@@ -593,6 +597,8 @@ object ContentBlocking {
     ): Boolean {
         var changed = false
         for (list in lists) {
+            // A regional list turned off while the batch runs is not asked for.
+            if (list.isOptional && list.id !in _settings.value.enabledRegionalLists) continue
             val target = downloadedFile(context, list)
             val state = store.listState(list.id)
             // Validators only count while the file they describe is usable: a

@@ -46,7 +46,12 @@ for own domains (associated domains `applinks:`), and these Info.plist keys:
    place.
 2. Check on Android 14+ with a current WebView: webauthn.io → Register, then
    Authenticate, using Google Password Manager.
-3. Update the status table above.
+3. Show the passkey button in the Mozilla sign-in, as iOS does: turn on the same
+   browser-mode WebAuthn support in that WebView (`MozillaSignInScreen.kt`),
+   remove `zenHidePasskeys` there and the passkey block in `SignInHelpSheet.kt`.
+   Mozilla asks for the account password after the passkey, because the Sync keys
+   come from it; that is expected.
+4. Update the status table above.
 
 It is off by default until then on purpose: with it on but no approval from
 Google, sites offer passkeys and every attempt fails for Google Password Manager

@@ -102,6 +102,13 @@ struct DefaultBrowser {
         return refresh(now: now)
     }
 
+    /// The reader leaves for the system's page: an earlier "no" may be wrong
+    /// from here on, also when the app is ended before they come back.
+    func willChoose() {
+        guard !defaults.bool(forKey: Self.isDefaultKey) else { return }
+        defaults.removeObject(forKey: Self.isDefaultKey)
+    }
+
     /// Asks the system, after the reader was on its Default Apps page.
     @discardableResult
     func refresh(now: Date = Date()) -> Bool {

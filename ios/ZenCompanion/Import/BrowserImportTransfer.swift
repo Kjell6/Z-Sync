@@ -75,7 +75,7 @@ enum BrowserImportTransfer {
     /// with the settings sheet the import was started from.
     private static func present(_ model: BrowserImportModel) async {
         let host = UIHostingController(rootView: AnyView(EmptyView()))
-        host.rootView = AnyView(BrowserImportSheet(model: model) { [weak host] in
+        host.rootView = AnyView(BrowserImportSheet(model: model, isSignedIn: AccountStore.load() != nil) { [weak host] in
             host?.dismiss(animated: true)
         })
         if let sheet = host.sheetPresentationController {

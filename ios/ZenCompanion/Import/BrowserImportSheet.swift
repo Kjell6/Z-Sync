@@ -4,6 +4,8 @@ import SwiftUI
 /// it. Closing the sheet before that leaves everything as it was.
 struct BrowserImportSheet: View {
     let model: BrowserImportModel
+    /// Only then is there a Zen account to mention.
+    let isSignedIn: Bool
     let onClose: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -48,7 +50,7 @@ struct BrowserImportSheet: View {
             }
             .accessibilityElement(children: .combine)
         case .review(let summary) where summary.hasNews:
-            page(summary, note: "import.note") {
+            page(summary, note: isSignedIn ? "import.note" : nil) {
                 PrimaryCapsuleButton(titleKey: "import.add", scheme: scheme) {
                     model.save()
                     if case .finished = model.phase { AppServices.haptics.mediumImpact() }

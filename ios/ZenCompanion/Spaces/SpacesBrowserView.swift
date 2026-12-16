@@ -49,12 +49,14 @@ struct SpacesBrowserView: View {
         case account
         case syncSetup
         case bookmarks
+        case whatsNew
 
         var id: String {
             switch self {
             case .account: return "account"
             case .syncSetup: return "syncSetup"
             case .bookmarks: return "bookmarks"
+            case .whatsNew: return "whatsNew"
             }
         }
 
@@ -558,6 +560,7 @@ struct SpacesBrowserView: View {
         // Keyboard from the mini-browser sheet must not lift the space switcher.
         .ignoresSafeArea(.keyboard)
         .sheet(item: $activeSheet, onDismiss: {
+            openPages.holdsAddressKeyboard = false
             if searchAfterSheet {
                 searchAfterSheet = false
                 showSearch()
@@ -633,9 +636,12 @@ struct SpacesBrowserView: View {
                 }
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
+            case .whatsNew:
+                WhatsNewSheet()
             }
         }
         .task(id: model.isSignedIn) { await model.initialLoad() }
+        .task { await presentWhatsNew() }
         .task { await receiveSendTabs() }
         .onChange(of: account?.uid) { _, _ in
             // The sign-in sheet can replace the session under this screen.
@@ -719,7 +725,7 @@ struct SpacesBrowserView: View {
             guard let pending, !isCovered else { return }
             // Leave an open browser or settings sheet where the user left it.
             // A link from another app is the page this launch is for.
-            if activeSheet == nil, incomingLink == nil, incomingWidgetLink == nil {
+            if activeSheet == nil || activeSheet == .whatsNew, incomingLink == nil, incomingWidgetLink == nil {
                 applyLaunchDestination(pending)
             }
             model.consumeLaunchDestination()
@@ -757,6 +763,34 @@ struct SpacesBrowserView: View {
 
     private var openPages: OpenPagesStore { .shared }
 
+    /// The release notes, once, at a plain start of the app. After a moment,
+    /// so the first frame has settled and a link that opened the app is in.
+    private func presentWhatsNew() async {
+        // Left over if a new session replaced the screen under the sheet.
+        openPages.holdsAddressKeyboard = false
+        guard (try? await Task.sleep(for: .milliseconds(600))) != nil, mayPresentWhatsNew else { return }
+        // A launch into the search has its keyboard up, over half the notes.
+        // It goes first: a sheet coming up over it would keep it.
+        if openPages.active?.model.opensWithSearch == true {
+            openPages.holdsAddressKeyboard = true
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, mayPresentWhatsNew else {
+                openPages.holdsAddressKeyboard = false
+                return
+            }
+        }
+        WhatsNewStore().markPresented()
+        WhatsNewStore.noteShownAtLaunch()
+        openPages.holdsAddressKeyboard = true
+        activeSheet = .whatsNew
+    }
+
+    private var mayPresentWhatsNew: Bool {
+        !isDemo && !isCovered && activeSheet == nil
+            && !WhatsNewStore.launchHasLink && !WhatsNewStore.shownThisLaunch && !OnboardingStore.shownThisLaunch
+            && WhatsNewStore().shouldPresent
+    }
+
     /// Polls the account for tabs other devices sent here and opens them.
     /// Signed out there is no account and demo mode has no server to ask;
     /// every failure is silent, since a missing tab is not worth a message.
@@ -770,7 +804,8 @@ struct SpacesBrowserView: View {
         let opened = await SendTabInbox.shared.receive(pages: openPages, provider: SendTabProviders.current())
         guard opened > 0, openPages.active != nil else { return }
         // A sheet would cover the page, like every other way into the browser.
-        if activeSheet != nil { activeSheet = nil }
+        // What's New comes only once and stays: the page waits under it.
+        if activeSheet != .whatsNew { activeSheet = nil }
         drawer.showRequestedPage()
     }
 
@@ -900,7 +935,9 @@ struct SpacesBrowserView: View {
     /// Acts on a widget's tap, exactly once. Each one lands where the same
     /// action in the app leads.
     private func takeWidgetLink(_ link: WidgetLink?) {
-        guard !isCovered, let link else { return }
+        guard let link else { return }
+        WhatsNewStore.noteLink()
+        guard !isCovered else { return }
         onConsumeWidgetLink()
         searchAfterSheet = false
         switch link {
@@ -961,7 +998,9 @@ struct SpacesBrowserView: View {
 
     /// Opens the link another app handed over, exactly once.
     private func takeIncomingLink(_ url: URL?) {
-        guard !isCovered, let url else { return }
+        guard let url else { return }
+        WhatsNewStore.noteLink()
+        guard !isCovered else { return }
         onConsumeIncomingLink()
         // A search still waiting for a sheet must not cover this page.
         searchAfterSheet = false

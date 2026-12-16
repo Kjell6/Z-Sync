@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,8 +29,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,7 +57,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -303,7 +299,8 @@ fun OnboardingFlow(
                 ) {
                     val container by animateColorAsState(if (onWelcome) WelcomeInk else zen.accent, tween(800), label = "button")
                     val content by animateColorAsState(if (onWelcome) WelcomeButtonInk else zen.paper, tween(800), label = "buttonInk")
-                    Button(
+                    OnboardingPrimaryButton(
+                        text = stringResource(primary),
                         onClick = {
                             when (step) {
                                 OnboardingStep.FORK -> { usesZen = true; go(OnboardingStep.SPACES) }
@@ -314,31 +311,19 @@ fun OnboardingFlow(
                             }
                         },
                         enabled = chromeShown,
-                        shapes = ButtonDefaults.shapes(),
-                        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                    ) {
-                        Text(stringResource(primary), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                    }
+                        container = container,
+                        content = content,
+                    )
                     if (secondary != null) {
-                        TextButton(
+                        OnboardingSecondaryButton(
+                            text = stringResource(secondary),
                             onClick = {
                                 if (step == OnboardingStep.FORK) {
                                     usesZen = false
                                     go(if (isDefaultBrowser) OnboardingStep.START else OnboardingStep.DEFAULT_BROWSER)
                                 } else next()
                             },
-                            shapes = ButtonDefaults.shapes(),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(top = 4.dp),
-                        ) {
-                            Text(
-                                stringResource(secondary),
-                                color = zen.ink.copy(alpha = 0.7f),
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
+                        )
                     }
                     AnimatedVisibility(step == OnboardingStep.SPACES && signInTried && !isSignedIn) {
                         TextButton(onClick = onSignInHelp) {

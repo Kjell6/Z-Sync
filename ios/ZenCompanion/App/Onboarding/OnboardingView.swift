@@ -50,7 +50,6 @@ struct OnboardingView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.scenePhase) private var scenePhase
 
     enum Page: Hashable {
         case welcome, search, privacy, archive, fork, spaces, defaultBrowser, start, more
@@ -150,11 +149,9 @@ struct OnboardingView: View {
         }
         // Back from the Settings app: on to the next page if the choice was
         // made there, otherwise still on this one.
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active, choosingDefaultBrowser else { return }
-            choosingDefaultBrowser = false
+        .onReturnFromDefaultBrowserSettings(away: $choosingDefaultBrowser) { isDefault in
             returnedFromSettings = true
-            guard DefaultBrowser().refresh() else { return }
+            guard isDefault else { return }
             if page == .defaultBrowser { next() }
             offersDefaultBrowser = false
         }
@@ -306,7 +303,9 @@ struct OnboardingView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, secondaryTitle == nil ? 12 : 0)
             if let secondaryTitle {
-                secondary(secondaryTitle, action: secondaryAction)
+                OnboardingSecondaryButton(title: secondaryTitle, action: secondaryAction)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 6)
             }
             if offersSignInHelp { signInHelp }
         }
@@ -349,19 +348,6 @@ struct OnboardingView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
-    }
-
-    private func secondary(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .zenFont(17, weight: .semibold, design: .rounded)
-                .foregroundStyle(ink.opacity(0.65))
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(PressedButtonStyle())
-        .padding(.horizontal, 24)
-        .padding(.top, 6)
     }
 
     private var dots: some View {

@@ -581,7 +581,6 @@
     <string name="onboarding_default_subtitle">Links you tap in other apps will open right here.</string>
     <string name="onboarding_default_set">Set as default browser</string>
     <string name="onboarding_default_not_now">Not now</string>
-    <string name="onboarding_default_messages">Messages</string>
     <string name="onboarding_start_title">Where should Tara start?</string>
     <string name="onboarding_start_subtitle">Choose what you see first when the app starts up.</string>
     <string name="onboarding_start_zen_spaces">Zen Spaces</string>
@@ -596,4 +595,16 @@
     <string name="onboarding_more_gestures">Familiar gestures</string>
     <string name="onboarding_more_gestures_hint">Swipe the bar</string>
     <string name="onboarding_progress">Step %1$d of %2$d</string>
+
+    <!-- What's New sheet: replaced as a whole for a release that has news. -->
+    <string name="whats_new_title">What’s new in Tara</string>
+    <string name="whats_new_subtitle">Your tabs now reach your home screen, and private ones stay private.</string>
+    <string name="whats_new_widgets">Widgets</string>
+    <string name="whats_new_widgets_detail">Search, essentials and spaces on your home screen.</string>
+    <string name="whats_new_private_lock">Locked private tabs</string>
+    <string name="whats_new_private_lock_detail">Only you can open them again.</string>
+    <string name="whats_new_home_screen">Add to home screen</string>
+    <string name="whats_new_home_screen_detail">Keep a website next to your apps.</string>
+    <string name="whats_new_https">HTTPS-only mode</string>
+    <string name="whats_new_https_detail">Asks before opening a site that isn’t secure.</string>
 </resources>

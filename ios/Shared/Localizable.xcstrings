@@ -2244,16 +2244,6 @@
         }
       }
     },
-    "onboarding.default.messages": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Messages"
-          }
-        }
-      }
-    },
     "onboarding.default.not_now": {
       "localizations": {
         "en": {

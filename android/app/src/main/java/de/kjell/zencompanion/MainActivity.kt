@@ -103,12 +103,19 @@ import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.reachable
 import de.kjell.zencompanion.data.OnboardingOpening
 import de.kjell.zencompanion.data.OnboardingStore
+import de.kjell.zencompanion.data.WhatsNewStore
 import de.kjell.zencompanion.ui.onboarding.OnboardingChoicesSaver
 import de.kjell.zencompanion.ui.onboarding.OnboardingFlow
 import de.kjell.zencompanion.ui.screens.Legal
 import de.kjell.zencompanion.ui.sendtab.SendTabHintBanner
 import de.kjell.zencompanion.ui.sendtab.SendTabHints
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.unit.dp
+import de.kjell.zencompanion.ui.sheets.WhatsNewSheet
 import de.kjell.zencompanion.ui.sheets.ZenSheet
 import de.kjell.zencompanion.ui.theme.ZenTheme
 import de.kjell.zencompanion.ui.theme.ZenLayout
@@ -317,6 +324,23 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     // The Settings row shows the same screens again: it must not count as the
     // first run, so finishing it leaves the "seen" flag untouched.
     var onboardingFromSettings by rememberSaveable { mutableStateOf(false) }
+    // The release notes, once, at a plain start of the app. After a moment, so
+    // the first frame has settled and the launch went where it goes. A debug
+    // build shows them again when started with `--ez showWhatsNew true`.
+    val keyboardScope = rememberCoroutineScope()
+    var showWhatsNew by rememberSaveable { mutableStateOf(false) }
+    val whatsNewStore = remember { WhatsNewStore(context.applicationContext, BuildConfig.VERSION_NAME) }
+    LaunchedEffect(Unit) {
+        delay(600)
+        val forced = BuildConfig.DEBUG &&
+            (context as? Activity)?.intent?.getBooleanExtra("showWhatsNew", false) == true
+        val covered = showOnboarding || showSettings || showSignIn || showBookmarksSheet
+        if (covered || session?.isDemo == true || !viewModel.mayShowWhatsNew) return@LaunchedEffect
+        if (!forced && !whatsNewStore.shouldPresent()) return@LaunchedEffect
+        whatsNewStore.markPresented()
+        viewModel.noteWhatsNewShown()
+        showWhatsNew = true
+    }
     val pages = remember { BrowserPages.shared(context, viewModel.browserRepository) }
     // The Settings zoom and desktop default for every page opened from now on.
     // Keyed, so they are written only when they change, and in a LaunchedEffect
@@ -582,6 +606,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         viewModel.consumeIncomingLink()
         // A sheet would cover the page; openPage closes it too.
         showSettings = false
+        showWhatsNew = false
         openBrowser(url, null, fromAnotherApp = true)
     }
 
@@ -596,6 +621,7 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         // A launch destination still waiting would undo where the widget leads.
         viewModel.consumeLaunchDestination()
         showSettings = false
+        showWhatsNew = false
         when (link) {
             // A new tab with the field focused and the keyboard up.
             WidgetLink.Search -> {
@@ -843,7 +869,11 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
                     // Only a changed choice is written, like every other setting.
                     val blocking = choices.blocking(ContentBlocking.settings.value, onboardingStart)
                     if (blocking != ContentBlocking.settings.value) ContentBlocking.update(blocking)
-                    if (!onboardingFromSettings) onboardingStore.markCompleted()
+                    if (!onboardingFromSettings) {
+                        onboardingStore.markCompleted()
+                        // It told what is new already.
+                        whatsNewStore.markPresented()
+                    }
                     onboardingFromSettings = false
                     showOnboarding = false
                 },
@@ -1005,6 +1035,24 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
         }
     }
 
+
+    if (showWhatsNew) {
+        WhatsNewSheet(onDismiss = { showWhatsNew = false })
+        // A launch into the search: its field kept the focus, but the sheet
+        // took its keyboard.
+        val window = LocalWindowInfo.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        DisposableEffect(Unit) {
+            onDispose {
+                if (pages.active?.viewModel?.state?.value?.isAddressFocused == true) {
+                    keyboardScope.launch {
+                        snapshotFlow { window.isWindowFocused }.first { it }
+                        keyboard?.show()
+                    }
+                }
+            }
+        }
+    }
 
     if (showSettings) {
         SettingsSheet(

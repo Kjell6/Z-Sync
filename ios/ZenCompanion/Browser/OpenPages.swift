@@ -217,6 +217,9 @@ final class OpenPagesStore: MiniBrowserPageHost {
     private(set) var pages: [OpenPage] = []
     /// The page on screen; nil while the browser is closed.
     private(set) var activeID: String?
+    /// A sheet that came up on its own covers the browser: the address field
+    /// gives up the keyboard, but its search stays open and goes on after.
+    var holdsAddressKeyboard = false
 
     /// A tab from a space, floating over the spaces instead of opening: not a
     /// page yet. It never enters `pages`, is never saved and keeps out of the

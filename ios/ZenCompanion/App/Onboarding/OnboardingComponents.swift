@@ -187,6 +187,24 @@ extension View {
     }
 }
 
+/// The second choice under the main button: its name alone.
+struct OnboardingSecondaryButton: View {
+    let title: LocalizedStringKey
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .zenFont(17, weight: .semibold, design: .rounded)
+                .foregroundStyle(Palette.ink(scheme).opacity(0.65))
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressedButtonStyle())
+    }
+}
+
 let onboardingCardShape = RoundedRectangle(cornerRadius: 26, style: .continuous)
 
 /// A choice that is its own glass element: icon, title, one line under it,

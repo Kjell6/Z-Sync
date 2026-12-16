@@ -1,0 +1,142 @@
+import SwiftUI
+
+/// The What's New sheet: the release's notes, and for readers whose default
+/// browser is another one, the onboarding's "Make Tara your default" after
+/// them.
+struct WhatsNewSheet: View {
+    var release: WhatsNewRelease = .latest
+
+    private enum Page { case notes, defaultBrowser }
+
+    @State private var page: Page = .notes
+    @State private var offersDefaultBrowser = !DefaultBrowser().isKnownDefault()
+    /// The reader went to the system's Default Apps page from here.
+    @State private var choosingDefaultBrowser = false
+    /// They came back and the app could not see a yes.
+    @State private var returnedFromSettings = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                switch page {
+                case .notes:
+                    notes.transition(.move(edge: .leading).combined(with: .opacity))
+                case .defaultBrowser:
+                    OnboardingPage(title: "onboarding.default.title", subtitle: "onboarding.default.subtitle") {
+                        DefaultBrowserDemo()
+                    }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            buttons
+        }
+        .padding(.top, 36)
+        .frame(maxWidth: verticalSizeClass == .compact ? .infinity : SpacesLayout.maxWidth)
+        .frame(maxWidth: .infinity)
+        .background { OnboardingBackdrop().ignoresSafeArea() }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .onAppear { offersDefaultBrowser = !DefaultBrowser().current() }
+        .onReturnFromDefaultBrowserSettings(away: $choosingDefaultBrowser) { isDefault in
+            returnedFromSettings = true
+            if isDefault { dismiss() }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: page)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+
+    // MARK: Notes
+
+    private var notes: some View {
+        let ink = Palette.ink(scheme)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(verbatim: release.title)
+                        .zenFont(30, weight: .bold, design: .rounded)
+                        .foregroundStyle(ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(verbatim: release.subtitle)
+                        .zenFont(16, design: .rounded)
+                        .foregroundStyle(ink.opacity(0.58))
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(release.items) { item in
+                        row(item, ink: ink)
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func row(_ item: WhatsNewItem, ink: Color) -> some View {
+        HStack(spacing: 16) {
+            Image(systemName: item.symbol)
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(width: 34)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: item.title)
+                    .zenFont(17, weight: .semibold, design: .rounded)
+                    .foregroundStyle(ink)
+                Text(verbatim: item.detail)
+                    .zenFont(15, design: .rounded)
+                    .foregroundStyle(ink.opacity(0.62))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 15)
+        .onboardingGlass(onboardingCardShape)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Buttons
+
+    private var buttons: some View {
+        // Sideways the sheet is short: both share one row.
+        let layout = verticalSizeClass == .compact
+            ? AnyLayout(HStackLayout(spacing: 12))
+            : AnyLayout(VStackLayout(spacing: 6))
+        return layout {
+            PrimaryCapsuleButton(titleKey: primaryTitle, scheme: scheme, action: primaryAction)
+            if page == .defaultBrowser {
+                // Where the system does not tell whether the choice was made,
+                // "Not now" would be wrong after the trip.
+                OnboardingSecondaryButton(title: returnedFromSettings ? "common.done" : "onboarding.default.not_now") {
+                    dismiss()
+                }
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 24)
+        .padding(.bottom, page == .notes ? 12 : 0)
+    }
+
+    private var primaryTitle: LocalizedStringKey {
+        if page == .defaultBrowser { return "onboarding.default.set" }
+        return offersDefaultBrowser ? "onboarding.continue" : "common.done"
+    }
+
+    private func primaryAction() {
+        if page == .defaultBrowser {
+            guard let url = ExternalBrowser.defaultBrowserSettingsURL else { return dismiss() }
+            choosingDefaultBrowser = true
+            UIApplication.shared.open(url)
+        } else if offersDefaultBrowser {
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) { page = .defaultBrowser }
+        } else {
+            dismiss()
+        }
+    }
+}

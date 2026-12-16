@@ -413,14 +413,18 @@ class ShareViewModel(
             )
         }
         viewModelScope.launch {
+            // Only the newest opening publishes what it read, hence the check
+            // after every read: a slower older one must not replace it.
             // What the cache already knows goes up first: with both sources on
             // and no Zen cache, waiting for the Zen read would leave Custom's
             // root unusable (Save stays disabled until a destination is set).
             val cached = repository.cachedBookmarkTrees(sources)
+            if (generation != bookmarkPickingGeneration) return@launch
             if (cached.isNotEmpty()) {
                 showBookmarkTrees(cached)
             }
             val remembered = repository.defaultBookmarkDestination()
+            if (generation != bookmarkPickingGeneration) return@launch
             _state.update { current ->
                 val picked = current.bookmarkDestination?.takeIf { it.source in sources }
                 if (picked != null) current else current.copy(bookmarkDestination = remembered)
@@ -428,6 +432,7 @@ class ShareViewModel(
             // Only a source with no cached tree costs a network read (Zen
             // before the first fetch). A destination picked meanwhile stays.
             val trees = repository.bookmarkTrees(sources)
+            if (generation != bookmarkPickingGeneration) return@launch
             if (trees.isNotEmpty()) {
                 showBookmarkTrees(trees)
             }
@@ -441,6 +446,7 @@ class ShareViewModel(
             if (!hasChosenBookmarkDestination) {
                 val resolved = (repository.defaultBookmarkDestination() ?: remembered)
                     ?.takeIf { isAvailable(it, _state.value.bookmarkTrees) }
+                if (generation != bookmarkPickingGeneration) return@launch
                 _state.update { current ->
                     if (hasChosenBookmarkDestination || current.phase == SharePhase.bookmarkSaving ||
                         current.phase == SharePhase.saved ||
@@ -465,6 +471,7 @@ class ShareViewModel(
         if (generation != bookmarkPickingGeneration) return
         showBookmarkTrees(_state.value.bookmarkTrees + (BookmarksSource.ZEN to fresh))
         val remembered = if (hasChosenBookmarkDestination) null else repository.defaultBookmarkDestination()
+        if (generation != bookmarkPickingGeneration) return
         _state.update { current ->
             // Once Save started, the place shown is the one written.
             if (current.phase == SharePhase.bookmarkSaving || current.phase == SharePhase.saved ||

@@ -22,10 +22,27 @@ final class SavedPageTests: XCTestCase {
             ("https://open.spotify.com/track/1?si=xyz", "https://open.spotify.com/track/1"),
             ("https://x.com/a/status/1?s=20&t=xyz", "https://x.com/a/status/1"),
             ("https://de.wikipedia.org/wiki/K\u{f6}ln", "https://de.wikipedia.org/wiki/K%c3%b6ln"),
-            ("https://example.com/a?q=a|b", "https://www.example.com/a?q=a|b"),
+            ("https://example.com/a?q=a|b", "https://www.example.com/a?q=a%7Cb"),
+            ("https://example.com/a?q[]={\"b c\"}", "https://example.com/a?q%5B%5D=%7B%22b%20c%22%7D"),
         ]
         for (left, right) in pairs {
+            XCTAssertFalse(Address.key(left).isEmpty, left)
             XCTAssertEqual(Address.key(left), Address.key(right), "\(left) is \(right)")
+        }
+    }
+
+    /// A shared link has been through `URL`, which escapes; a synced one has not.
+    func testASharedURLIsItsSyncedSpelling() throws {
+        for raw in [
+            "https://example.com/a?q=a|b",
+            "https://example.com/a?q=a b",
+            "https://example.com/a?q[]={\"b\"}",
+            "https://example.com/a^b`c?q=<d>",
+            "https://example.com/a%20b?q=a|b",
+            "https://example.com/K\u{f6}ln?q=\u{fc}",
+        ] {
+            let shared = try XCTUnwrap(URL(string: raw), raw).absoluteString
+            XCTAssertEqual(Address.key(shared), Address.key(raw), raw)
         }
     }
 

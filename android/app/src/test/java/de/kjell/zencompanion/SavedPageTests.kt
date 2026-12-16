@@ -26,9 +26,11 @@ class SavedPageTests {
             "https://open.spotify.com/track/1?si=xyz" to "https://open.spotify.com/track/1",
             "https://x.com/a/status/1?s=20&t=xyz" to "https://x.com/a/status/1",
             "https://de.wikipedia.org/wiki/K\u00f6ln" to "https://de.wikipedia.org/wiki/K%c3%b6ln",
-            "https://example.com/a?q=a|b" to "https://www.example.com/a?q=a|b",
+            "https://example.com/a?q=a|b" to "https://www.example.com/a?q=a%7Cb",
+            "https://example.com/a?q[]={\"b c\"}" to "https://example.com/a?q%5B%5D=%7B%22b%20c%22%7D",
         )
         for ((left, right) in pairs) {
+            assertNotEquals(left, "", PageAddress.key(left))
             assertEquals("$left is $right", PageAddress.key(left), PageAddress.key(right))
         }
     }

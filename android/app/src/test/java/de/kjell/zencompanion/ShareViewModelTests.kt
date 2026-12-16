@@ -1163,6 +1163,30 @@ class ShareViewModelTests {
     }
 
     @Test
+    fun aSlowerOlderOpeningDoesNotReplaceTheNewerTree() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(false, null, ZenSpaces.ZenSnapshot(emptyList()))
+        repository.sources = listOf(BookmarksSource.ZEN)
+        val slow = CompletableDeferred<Unit>()
+        repository.treesGate = slow
+        val vm = ShareViewModel(repository, link, "A")
+        vm.enterBookmarkMode()
+        runCurrent()
+        vm.exitBookmarkMode()
+
+        repository.treesGate = null
+        repository.trees = mapOf(BookmarksSource.ZEN to listOf(bookmark(link)))
+        vm.enterBookmarkMode()
+        runCurrent()
+        assertEquals(SavedPage.BOOKMARKED, vm.state.value.alreadySaved)
+
+        repository.trees = mapOf(BookmarksSource.ZEN to emptyList())
+        slow.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(bookmark(link)), vm.state.value.bookmarkTrees[BookmarksSource.ZEN])
+        assertEquals(SavedPage.BOOKMARKED, vm.state.value.alreadySaved)
+    }
+
+    @Test
     fun aCachedZenTreeIsReadAgain() = runTest(mainDispatcherRule.testDispatcher) {
         val repository = FakeShareRepository(false, null, ZenSpaces.ZenSnapshot(emptyList()))
         repository.sources = listOf(BookmarksSource.ZEN)

@@ -128,9 +128,13 @@ object PageAddress {
         return trackingBySite.any { (site, names) -> name in names && (host == site || host.endsWith(".$site")) }
     }
 
-    /** One spelling for the same characters: `ü` and `%c3%bc` are `%C3%BC`. */
+    /**
+     * One spelling for the same characters: `ü` and `%c3%bc` are `%C3%BC`, and
+     * `|` is `%7C`, as some apps share a link while a synced one keeps its own
+     * spelling.
+     */
     private fun escaped(text: String): String {
-        if (text.none { it == '%' || it.code >= 0x80 }) return text
+        if (text.all { it in PLAIN }) return text
         val bytes = text.toByteArray(Charsets.UTF_8)
         fun hexAt(index: Int): Char? =
             bytes.getOrNull(index)?.toInt()?.toChar()?.takeIf { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
@@ -145,10 +149,10 @@ object PageAddress {
                     index += 3
                     continue
                 }
-                if (byte >= 0x80) {
-                    append('%').append(HEX[byte shr 4]).append(HEX[byte and 15])
-                } else {
+                if (byte.toChar() in PLAIN) {
                     append(byte.toChar())
+                } else {
+                    append('%').append(HEX[byte shr 4]).append(HEX[byte and 15])
                 }
                 index += 1
             }
@@ -156,4 +160,8 @@ object PageAddress {
     }
 
     private const val HEX = "0123456789ABCDEF"
+
+    /** What an address may spell out; everything else is escaped. */
+    private val PLAIN =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#@!$&'()*+,;=".toSet()
 }

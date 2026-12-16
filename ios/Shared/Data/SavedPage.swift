@@ -120,7 +120,14 @@ enum PageAddress {
         }
     }
 
-    /// One spelling for the same characters: `ü` and `%c3%bc` are `%C3%BC`.
+    /// What an address may spell out; everything else is escaped.
+    private static let plain = Set(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#@!$&'()*+,;=".utf8
+    )
+
+    /// One spelling for the same characters: `ü` and `%c3%bc` are `%C3%BC`,
+    /// and `|` is `%7C`, as `URL` writes a shared link while a synced one
+    /// keeps its own spelling.
     private static func escaped(_ text: String) -> String {
         let digits = Array("0123456789ABCDEF".utf8)
         func isHex(_ byte: UInt8) -> Bool {
@@ -139,10 +146,10 @@ enum PageAddress {
                 index += 3
                 continue
             }
-            if byte >= 0x80 {
-                out += [37, digits[Int(byte >> 4)], digits[Int(byte & 15)]]
-            } else {
+            if plain.contains(byte) {
                 out.append(byte)
+            } else {
+                out += [37, digits[Int(byte >> 4)], digits[Int(byte & 15)]]
             }
             index += 1
         }

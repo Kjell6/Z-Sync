@@ -1,19 +1,8 @@
-import Foundation
-
-/// The app's name as the UI uses it: the name for the bookmarks and
-/// essentials the app keeps itself ("Tara Browser Bookmarks"). Change it here and
-/// every label follows. The home-screen label (`CFBundleDisplayName`) is the
-/// shorter "Tara".
+/// The app's short name for labels, also for the bookmarks and essentials the
+/// app keeps itself ("Tara Bookmarks"). Same as the home-screen label
+/// (`CFBundleDisplayName`). Full sentences spell out "Tara Browser".
 ///
-/// Android port: `R.string.app_name` (`res/values/strings.xml`).
+/// Android port: `R.string.launcher_label` (`res/values/strings.xml`).
 enum AppBrand {
-    static let name = "Tara Browser"
-
-    /// The short home-screen name (`CFBundleDisplayName`), for lines that
-    /// must stay on one row, such as the not-affiliated note.
-    ///
-    /// Android port: the app's label (`AppLabel.kt`).
-    static var shortName: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? name
-    }
+    static let name = "Tara"
 }

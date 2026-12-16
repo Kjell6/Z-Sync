@@ -844,7 +844,7 @@ internal fun SettingsBookmarksBody(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ZenListGroup {
             ZenSwitchListItem(
-                headline = stringResource(R.string.bookmarks_app_title, stringResource(R.string.app_name)),
+                headline = stringResource(R.string.bookmarks_app_title, stringResource(R.string.launcher_label)),
                 supportingText = stringResource(R.string.settings_bookmarks_custom_detail),
                 icon = Icons.Outlined.BookmarkBorder,
                 checked = preferences.bookmarksCustomEnabled,

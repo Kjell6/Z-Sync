@@ -1217,7 +1217,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Camera access is off for Tara Browser"
+            "value": "Camera access is off for Tara"
           }
         }
       }
@@ -1247,7 +1247,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Location access is off for Tara Browser"
+            "value": "Location access is off for Tara"
           }
         }
       }
@@ -1277,7 +1277,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Microphone access is off for Tara Browser"
+            "value": "Microphone access is off for Tara"
           }
         }
       }
@@ -2569,7 +2569,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Where should Tara Browser start?"
+            "value": "Where should Tara start?"
           }
         }
       }

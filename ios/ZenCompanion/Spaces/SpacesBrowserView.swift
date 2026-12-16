@@ -1022,7 +1022,9 @@ struct SpacesBrowserView: View {
         openPages.endPeek()
         // The card's own fade state starts from nothing for the next peek.
         resetPeekChrome()
-        activeSheet = nil
+        // What's New comes only once: a launch that waited for the spaces opens
+        // its page under it.
+        if animated || activeSheet != .whatsNew { activeSheet = nil }
         openPage(url: url, title: title, openedFromSpace: openedFromSpace, animated: animated)
     }
 

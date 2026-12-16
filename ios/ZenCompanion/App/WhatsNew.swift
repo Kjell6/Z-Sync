@@ -87,7 +87,10 @@ struct WhatsNewStore {
 
     /// Call when the sheet comes up, not when it goes: an app killed under it
     /// must not show it at every launch.
+    /// A build older than the notes has not shown them, whatever its onboarding
+    /// told.
     func markPresented() {
+        guard !Self.isVersion(currentVersion, before: release.version) else { return }
         preferences.setString(release.version, PreferenceKeys.whatsNewShownVersion, scope: .standard)
     }
 

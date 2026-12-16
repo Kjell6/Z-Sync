@@ -57,6 +57,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
 import de.kjell.zencompanion.review.PlayInAppReview
 import de.kjell.zencompanion.sync.ZenSpaces
 import de.kjell.zencompanion.ui.AppViewModel
@@ -330,16 +331,20 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
     val keyboardScope = rememberCoroutineScope()
     var showWhatsNew by rememberSaveable { mutableStateOf(false) }
     val whatsNewStore = remember { WhatsNewStore(context.applicationContext, BuildConfig.VERSION_NAME) }
+    val whatsNewLifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
         delay(600)
-        val forced = BuildConfig.DEBUG &&
-            (context as? Activity)?.intent?.getBooleanExtra("showWhatsNew", false) == true
-        val covered = showOnboarding || showSettings || showSignIn || showBookmarksSheet
-        if (covered || session?.isDemo == true || !viewModel.mayShowWhatsNew) return@LaunchedEffect
-        if (!forced && !whatsNewStore.shouldPresent()) return@LaunchedEffect
-        whatsNewStore.markPresented()
-        viewModel.noteWhatsNewShown()
-        showWhatsNew = true
+        // Not while the reader is away: the notes count as shown from here on.
+        whatsNewLifecycle.withResumed {
+            val forced = BuildConfig.DEBUG &&
+                (context as? Activity)?.intent?.getBooleanExtra("showWhatsNew", false) == true
+            val covered = showOnboarding || showSettings || showSignIn || showBookmarksSheet
+            if (covered || session?.isDemo == true || !viewModel.mayShowWhatsNew) return@withResumed
+            if (!forced && !whatsNewStore.shouldPresent()) return@withResumed
+            whatsNewStore.markPresented()
+            viewModel.noteWhatsNewShown()
+            showWhatsNew = true
+        }
     }
     val pages = remember { BrowserPages.shared(context, viewModel.browserRepository) }
     // The Settings zoom and desktop default for every page opened from now on.
@@ -1037,6 +1042,8 @@ private fun SpacesBrowserRoot(viewModel: AppViewModel) {
 
 
     if (showWhatsNew) {
+        // Also for a sheet that came back with the saved state.
+        LaunchedEffect(Unit) { viewModel.noteWhatsNewShown() }
         WhatsNewSheet(onDismiss = { showWhatsNew = false })
         // A launch into the search: its field kept the focus, but the sheet
         // took its keyboard.

@@ -74,9 +74,11 @@ class WhatsNewStore(context: Context, private val currentVersion: String) {
 
     /**
      * Call when the sheet comes up, not when it goes: an app killed under it
-     * must not show it at every launch.
+     * must not show it at every launch. A build older than the notes has not
+     * shown them, whatever its onboarding told.
      */
     fun markPresented() {
+        if (isVersionBefore(currentVersion, WhatsNewRelease.VERSION)) return
         preferences.edit().putString(KEY_SHOWN_VERSION, WhatsNewRelease.VERSION).apply()
     }
 

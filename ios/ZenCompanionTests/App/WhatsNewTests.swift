@@ -41,7 +41,12 @@ final class WhatsNewTests: XCTestCase {
     }
 
     func testNothingBeforeTheirRelease() {
-        XCTAssertFalse(presents(preferences(), running: "2.0"))
+        let preferences = preferences()
+        XCTAssertFalse(presents(preferences, running: "2.0"))
+
+        // The onboarding finished in that build says nothing about later notes.
+        WhatsNewStore(preferences: preferences, currentVersion: "2.0", release: release).markPresented()
+        XCTAssertTrue(presents(preferences))
     }
 
     func testFreshInstallSkipsThem() {

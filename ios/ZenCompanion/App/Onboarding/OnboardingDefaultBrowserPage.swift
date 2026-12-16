@@ -39,16 +39,17 @@ struct DefaultBrowserDemo: View {
             }
         }
         .padding(.horizontal, 24)
-        .task { await play() }
+        .task(id: reduceMotion) { await play() }
     }
 
     private func play() async {
-        if reduceMotion {
-            opened = true
-            barsShown = true
-            captionShown = false
-            return
-        }
+        // The setting may change in the middle of a round: start clean.
+        opened = reduceMotion
+        barsShown = reduceMotion
+        captionShown = !reduceMotion
+        pressed = false
+        fingerShown = false
+        if reduceMotion { return }
         do {
             while true {
                 try await Task.sleep(for: .seconds(1.1))

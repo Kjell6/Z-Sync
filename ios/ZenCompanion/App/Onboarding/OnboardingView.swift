@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The first-run onboarding: a welcome, the browser's few big choices
 /// (search engine, blocking, tidying up tabs, where the app starts), the Zen
-/// question with its sign-in, and a tour of what else there is.
+/// question with its sign-in, the default browser, and a tour of what else
+/// there is.
 ///
 /// Design rules for these pages: choices are plain Liquid Glass elements, one
 /// per option or one per group with hairline dividers. Content hangs at the
@@ -49,9 +50,19 @@ struct OnboardingView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
 
     enum Page: Hashable {
-        case welcome, search, privacy, archive, fork, spaces, start, more
+        case welcome, search, privacy, archive, fork, spaces, defaultBrowser, start, more
+
+        /// The pages in order. The default browser comes late: its button
+        /// leaves the app, and by then the rest is chosen.
+        static func path(usesZen: Bool, offersDefaultBrowser: Bool) -> [Page] {
+            [.welcome, .search, .privacy, .archive, .fork]
+                + (usesZen ? [.spaces] : [])
+                + (offersDefaultBrowser ? [.defaultBrowser] : [])
+                + [.start, .more]
+        }
     }
 
     @State private var choices: OnboardingChoices
@@ -65,12 +76,16 @@ struct OnboardingView: View {
     /// Sign-in was opened once: the help link shows from then on.
     @State private var signInTried = false
     @State private var feature: OnboardingFeature = .peek
+    /// Not the default browser yet, as far as the app knows: its page is in
+    /// the path.
+    @State private var offersDefaultBrowser = !DefaultBrowser().isKnownDefault()
+    /// The reader went to the system's Default Apps page from here.
+    @State private var choosingDefaultBrowser = false
+    /// They came back and the app could not see a yes.
+    @State private var returnedFromSettings = false
 
-    /// The pages in order. There is no default-browser page yet.
     private var path: [Page] {
-        [.welcome, .search, .privacy, .archive, .fork]
-            + (usesZen ? [.spaces] : [])
-            + [.start, .more]
+        Page.path(usesZen: usesZen, offersDefaultBrowser: offersDefaultBrowser)
     }
 
     /// Spaces need the Zen account.
@@ -129,7 +144,20 @@ struct OnboardingView: View {
         .onChange(of: isSignedIn) { _, signed in
             if signed && page == .spaces { next() }
         }
-        .onAppear { OrientationLock.portrait(true) }
+        .onAppear {
+            OrientationLock.portrait(true)
+            offersDefaultBrowser = !DefaultBrowser().current()
+        }
+        // Back from the Settings app: on to the next page if the choice was
+        // made there, otherwise still on this one.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, choosingDefaultBrowser else { return }
+            choosingDefaultBrowser = false
+            returnedFromSettings = true
+            guard DefaultBrowser().refresh() else { return }
+            if page == .defaultBrowser { next() }
+            offersDefaultBrowser = false
+        }
         .onDisappear { OrientationLock.portrait(false) }
         // A tap on Continue, Back or Skip, and every choice, is felt.
         .sensoryFeedback(.impact(weight: .light), trigger: page)
@@ -156,12 +184,12 @@ struct OnboardingView: View {
     }
 
     /// On to the next question: the Zen question first, then (past it) the
-    /// start page from the Zen pages, and the last page from everywhere else.
+    /// page after the Zen pages, and the last page from everywhere else.
     private func skip() {
         if let fork = path.firstIndex(of: .fork), index < fork {
             go(.fork)
         } else if page == .spaces {
-            go(.start)
+            next()
         } else {
             go(.more)
         }
@@ -184,7 +212,7 @@ struct OnboardingView: View {
                 .accessibilityLabel(Text("onboarding.back"))
             }
             Spacer(minLength: 8)
-            if ![Page.welcome, .fork, .spaces, .more].contains(page) {
+            if ![Page.welcome, .fork, .spaces, .defaultBrowser, .more].contains(page) {
                 // Just two chevrons: "skip ahead" without the word.
                 Button(action: skip) {
                     Image(systemName: "chevron.forward.2")
@@ -216,6 +244,7 @@ struct OnboardingView: View {
         case .fork: "onboarding.zen.yes"
         // Signed in already, it simply goes on.
         case .spaces: isSignedIn ? "onboarding.continue" : "onboarding.zen.sign_in"
+        case .defaultBrowser: "onboarding.default.set"
         default: "onboarding.continue"
         }
     }
@@ -224,6 +253,9 @@ struct OnboardingView: View {
         switch page {
         case .fork: "onboarding.zen.no"
         case .spaces: isSignedIn ? nil : "onboarding.zen.later"
+        // Before iOS 18.2, or asked too often, the system does not tell
+        // whether the choice was made: after the trip it simply goes on.
+        case .defaultBrowser: returnedFromSettings ? "onboarding.continue" : "onboarding.default.not_now"
         default: nil
         }
     }
@@ -243,6 +275,10 @@ struct OnboardingView: View {
                 playedSignIn = true
                 next()
             }
+        } else if page == .defaultBrowser {
+            guard let url = ExternalBrowser.defaultBrowserSettingsURL else { return next() }
+            choosingDefaultBrowser = true
+            UIApplication.shared.open(url)
         } else {
             next()
         }
@@ -251,7 +287,7 @@ struct OnboardingView: View {
     private func secondaryAction() {
         if page == .fork {
             usesZen = false
-            go(.start)
+            go(offersDefaultBrowser ? .defaultBrowser : .start)
         } else {
             next()
         }
@@ -385,6 +421,10 @@ struct OnboardingView: View {
         case .spaces:
             OnboardingPage(title: "onboarding.sync.title", subtitle: "onboarding.sync.subtitle") {
                 ZenSyncPreview()
+            }
+        case .defaultBrowser:
+            OnboardingPage(title: "onboarding.default.title", subtitle: "onboarding.default.subtitle") {
+                DefaultBrowserDemo()
             }
         case .start:
             OnboardingPage(title: "onboarding.start.title", subtitle: "onboarding.start.subtitle") {

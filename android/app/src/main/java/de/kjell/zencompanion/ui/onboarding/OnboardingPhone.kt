@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -162,6 +164,23 @@ private fun AuroraPicture(modifier: Modifier) {
             lineTo(w * 0.62f, h * 0.70f); lineTo(w * 0.80f, h * 0.62f); lineTo(w, h * 0.74f); lineTo(w, h); lineTo(0f, h); close()
         }
         drawPath(ridge, Color(0xFF030812))
+    }
+}
+
+/** The top of the article, as wide as [width]: it fills the box it stands in. */
+@Composable
+internal fun ArticleTop(width: Dp) {
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        Box(
+            Modifier
+                .wrapContentSize(Alignment.TopStart, unbounded = true)
+                .requiredSize(W.dp, H.dp)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = width / W.dp
+                    scaleY = scaleX
+                },
+        ) { AuroraArticle() }
     }
 }
 

@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -70,10 +71,25 @@ import de.kjell.zencompanion.data.LaunchDestination
 import de.kjell.zencompanion.data.OnboardingChoices
 import de.kjell.zencompanion.data.OnboardingOpening
 import de.kjell.zencompanion.data.SearchEngine
+import de.kjell.zencompanion.ui.components.DefaultBrowser
+import de.kjell.zencompanion.ui.components.rememberDefaultBrowserRequest
+import de.kjell.zencompanion.ui.components.rememberIsDefaultBrowser
 import de.kjell.zencompanion.ui.theme.LocalZenColors
 import de.kjell.zencompanion.ui.theme.ZenLayout
 
-internal enum class OnboardingStep { WELCOME, SEARCH, PRIVACY, ARCHIVE, FORK, SPACES, START, MORE }
+internal enum class OnboardingStep { WELCOME, SEARCH, PRIVACY, ARCHIVE, FORK, SPACES, DEFAULT_BROWSER, START, MORE }
+
+/**
+ * The pages in order. The default browser comes late: its button can leave
+ * the app, and by then the rest is chosen.
+ */
+internal fun onboardingPath(usesZen: Boolean, offersDefaultBrowser: Boolean): List<OnboardingStep> = buildList {
+    addAll(listOf(OnboardingStep.WELCOME, OnboardingStep.SEARCH, OnboardingStep.PRIVACY, OnboardingStep.ARCHIVE, OnboardingStep.FORK))
+    if (usesZen) add(OnboardingStep.SPACES)
+    if (offersDefaultBrowser) add(OnboardingStep.DEFAULT_BROWSER)
+    add(OnboardingStep.START)
+    add(OnboardingStep.MORE)
+}
 
 /**
  * The onboarding, the Android way: the same pages and pictures as iOS, but
@@ -110,12 +126,18 @@ fun OnboardingFlow(
     var signInTried by rememberSaveable { mutableStateOf(false) }
     var feature by rememberSaveable { mutableStateOf(OnboardingFeature.PEEK) }
 
-    val path = buildList {
-        addAll(listOf(OnboardingStep.WELCOME, OnboardingStep.SEARCH, OnboardingStep.PRIVACY, OnboardingStep.ARCHIVE, OnboardingStep.FORK))
-        if (usesZen) add(OnboardingStep.SPACES)
-        add(OnboardingStep.START)
-        add(OnboardingStep.MORE)
-    }
+    // Read again on every return to the app, so a choice made in the Settings
+    // app counts too. The page itself stays in the path until it is left.
+    val context = LocalContext.current
+    var isDefaultBrowser by rememberIsDefaultBrowser()
+    val requestDefaultBrowser = rememberDefaultBrowserRequest(
+        onChanged = { isDefaultBrowser = DefaultBrowser.isDefault(context) },
+    )
+
+    val path = onboardingPath(
+        usesZen = usesZen,
+        offersDefaultBrowser = !isDefaultBrowser || step == OnboardingStep.DEFAULT_BROWSER,
+    )
     val index = path.indexOf(step).coerceAtLeast(0)
 
     fun go(target: OnboardingStep) {
@@ -131,7 +153,7 @@ fun OnboardingFlow(
         val fork = path.indexOf(OnboardingStep.FORK)
         when {
             index < fork -> go(OnboardingStep.FORK)
-            step == OnboardingStep.SPACES -> go(OnboardingStep.START)
+            step == OnboardingStep.SPACES -> next()
             else -> go(OnboardingStep.MORE)
         }
     }
@@ -142,6 +164,12 @@ fun OnboardingFlow(
     LaunchedEffect(isSignedIn) {
         if (isSignedIn && !wasSignedIn && step == OnboardingStep.SPACES) next()
         wasSignedIn = isSignedIn
+    }
+
+    // The choice was made, in the prompt or in the Settings app: on to the
+    // start page.
+    LaunchedEffect(isDefaultBrowser) {
+        if (isDefaultBrowser && step == OnboardingStep.DEFAULT_BROWSER) next()
     }
 
     BackHandler(enabled = index > 0) { back() }
@@ -203,7 +231,7 @@ fun OnboardingFlow(
                             Box(Modifier.width(width).height(6.dp).background(dotInk.copy(alpha = alpha), CircleShape))
                         }
                     }
-                    if (step !in listOf(OnboardingStep.WELCOME, OnboardingStep.FORK, OnboardingStep.SPACES, OnboardingStep.MORE)) {
+                    if (step !in listOf(OnboardingStep.WELCOME, OnboardingStep.FORK, OnboardingStep.SPACES, OnboardingStep.DEFAULT_BROWSER, OnboardingStep.MORE)) {
                         TextButton(onClick = ::skip, modifier = Modifier.align(Alignment.CenterEnd)) {
                             Text(
                                 stringResource(R.string.onboarding_skip),
@@ -255,11 +283,13 @@ fun OnboardingFlow(
                     OnboardingStep.FORK -> R.string.onboarding_zen_yes
                     // Signed in already, it simply goes on.
                     OnboardingStep.SPACES -> if (isSignedIn) R.string.onboarding_continue else R.string.onboarding_zen_sign_in
+                    OnboardingStep.DEFAULT_BROWSER -> R.string.onboarding_default_set
                     else -> R.string.onboarding_continue
                 }
                 val secondary = when (step) {
                     OnboardingStep.FORK -> R.string.onboarding_zen_no
                     OnboardingStep.SPACES -> if (isSignedIn) null else R.string.onboarding_zen_later
+                    OnboardingStep.DEFAULT_BROWSER -> R.string.onboarding_default_not_now
                     else -> null
                 }
                 Column(
@@ -279,6 +309,7 @@ fun OnboardingFlow(
                                 OnboardingStep.FORK -> { usesZen = true; go(OnboardingStep.SPACES) }
                                 OnboardingStep.SPACES ->
                                     if (isSignedIn) next() else { signInTried = true; onSignIn() }
+                                OnboardingStep.DEFAULT_BROWSER -> requestDefaultBrowser()
                                 else -> next()
                             }
                         },
@@ -292,7 +323,10 @@ fun OnboardingFlow(
                     if (secondary != null) {
                         TextButton(
                             onClick = {
-                                if (step == OnboardingStep.FORK) { usesZen = false; go(OnboardingStep.START) } else next()
+                                if (step == OnboardingStep.FORK) {
+                                    usesZen = false
+                                    go(if (isDefaultBrowser) OnboardingStep.START else OnboardingStep.DEFAULT_BROWSER)
+                                } else next()
                             },
                             shapes = ButtonDefaults.shapes(),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(top = 4.dp),
@@ -377,6 +411,11 @@ private fun StepContent(
             subtitle = stringResource(R.string.onboarding_sync_subtitle),
             disclaimer = true,
             art = { ZenSyncPreview() },
+        )
+        OnboardingStep.DEFAULT_BROWSER -> OnboardingPage(
+            title = stringResource(R.string.onboarding_default_title),
+            subtitle = stringResource(R.string.onboarding_default_subtitle),
+            art = { DefaultBrowserDemo() },
         )
         OnboardingStep.START -> OnboardingPage(
             title = stringResource(R.string.onboarding_start_title),

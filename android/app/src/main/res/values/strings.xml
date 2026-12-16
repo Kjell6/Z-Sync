@@ -577,6 +577,11 @@
     <string name="onboarding_zen_sign_in_help">Need help signing in?</string>
     <string name="onboarding_sync_title">Everything in sync with Zen</string>
     <string name="onboarding_sync_subtitle">Your spaces, pinned tabs, essentials and bookmarks. Tabs you pin here show up in Zen too.</string>
+    <string name="onboarding_default_title">Make Tara your default</string>
+    <string name="onboarding_default_subtitle">Links you tap in other apps will open right here.</string>
+    <string name="onboarding_default_set">Set as default browser</string>
+    <string name="onboarding_default_not_now">Not now</string>
+    <string name="onboarding_default_messages">Messages</string>
     <string name="onboarding_start_title">Where should Tara Browser start?</string>
     <string name="onboarding_start_subtitle">Choose what you see first when the app starts up.</string>
     <string name="onboarding_start_zen_spaces">Zen Spaces</string>

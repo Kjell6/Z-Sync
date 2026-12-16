@@ -2274,6 +2274,16 @@
         }
       }
     },
+    "whats_new.default.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finally make Tara your default"
+          }
+        }
+      }
+    },
     "onboarding.default.title": {
       "localizations": {
         "en": {

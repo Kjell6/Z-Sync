@@ -7,6 +7,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,6 +18,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
@@ -33,14 +37,18 @@ private const val ScreenSpan = 520f
 private val Out = CubicBezierEasing(0.25f, 1f, 0.5f, 1f)
 private val InOut = CubicBezierEasing(0.65f, 0f, 0.35f, 1f)
 private val AppShape = RoundedCornerShape(ScreenCorner.dp)
+/** The room the sheet leaves at the top, and its height below that. */
+private const val SheetTop = 52f
+private const val SheetHeight = H - SheetTop
+private val SheetShape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
 /** Behind the app while it steps back. */
 private val Behind = Color(0xFF294033)
 
 /**
  * What being the default browser means, in one picture: a link in Messages,
  * in the mail and in a note. Each is a screen of its own: a tap on the link,
- * and Tara comes up over the app until it fills the screen. Then the whole
- * screen is swiped away for the next one.
+ * and Tara comes up over the app like a sheet, the app's edge still showing
+ * above it. Then the whole screen is swiped away for the next one.
  */
 @Composable
 internal fun DefaultBrowserDemo() {
@@ -76,16 +84,14 @@ internal fun DefaultBrowserDemo() {
             launch { press.animateTo(1f, tween(140, easing = LinearEasing)) }
             delay(140)
             launch { press.animateTo(0f, tween(140, easing = LinearEasing)) }
-            delay(70)
-            launch { open.animateTo(1f, tween(650, easing = Out)) }
-            delay(110)
-            launch { finger.animateTo(0f, tween(220, easing = InOut)) }
-            delay(190)
-            launch { bars.animateTo(1f, tween(550, easing = Out)) }
-            delay(1400)
-            // Tara goes down again while the screen starts to leave.
-            launch { open.animateTo(0f, tween(400, easing = InOut)) }
             delay(200)
+            launch { finger.animateTo(0f, tween(250, easing = InOut)) }
+            // Time to take in the tap before anything opens.
+            delay(350)
+            launch { open.animateTo(1f, tween(650, easing = Out)) }
+            delay(300)
+            launch { bars.animateTo(1f, tween(550, easing = Out)) }
+            delay(1600)
             launch { swipe.animateTo(1f, tween(600, easing = InOut)) }
             delay(650)
             show((current + 1) % samples.size, opened = false)
@@ -105,7 +111,7 @@ internal fun DefaultBrowserDemo() {
                                 val position = order - swipe.value
                                 translationX = (position * ScreenSpan).dp.toPx()
                                 // Where the display is wider than the way out, it fades before it stops.
-                                alpha = ((1f - abs(position)) * 4f).coerceIn(0f, 1f)
+                                alpha = ((1f - abs(position)) * 10f).coerceIn(0f, 1f)
                                 shape = AppShape
                                 clip = true
                                 shadowElevation = 16.dp.toPx()
@@ -119,7 +125,7 @@ internal fun DefaultBrowserDemo() {
                             Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    val scale = 1f - 0.05f * opened()
+                                    val scale = 1f - 0.08f * opened()
                                     scaleX = scale
                                     scaleY = scale
                                     shape = AppShape
@@ -133,9 +139,9 @@ internal fun DefaultBrowserDemo() {
                             LinkAppScreen(sample, isDark) { if (inFront) press.value else 0f }
                         }
                         Box(
-                            Modifier.fillMaxSize().graphicsLayer {
-                                translationY = ((H + 40f) * (1f - opened())).dp.toPx()
-                                shape = AppShape
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(SheetHeight.dp).graphicsLayer {
+                                translationY = ((SheetHeight + 40f) * (1f - opened())).dp.toPx()
+                                shape = SheetShape
                                 clip = true
                                 shadowElevation = 16.dp.toPx()
                             },
@@ -145,7 +151,8 @@ internal fun DefaultBrowserDemo() {
                                 domains = listOf(sample.domain),
                                 swipe = 0f,
                                 overview = 0f,
-                                modifier = Modifier.graphicsLayer {
+                                // Drawn at the full screen's height, centred: up by half the difference.
+                                modifier = Modifier.offset(y = (-SheetTop / 2).dp).graphicsLayer {
                                     translationY = (150f * (1f - if (inFront) bars.value else 0f)).dp.toPx()
                                 },
                                 pageCount = 1,

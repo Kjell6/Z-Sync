@@ -2,11 +2,14 @@ import SwiftUI
 
 /// What being the default browser means, in one picture: a link in Messages,
 /// in Mail and in Notes. Each is a screen of its own: a tap on the link, and
-/// Tara comes up over the app until it fills the screen. Then the whole
-/// screen is swiped away for the next one.
+/// Tara comes up over the app like a sheet, the app's edge still showing
+/// above it. Then the whole screen is swiped away for the next one.
 struct DefaultBrowserDemo: View {
     private static let samples = LinkSample.allCases
     private static let shape = RoundedRectangle(cornerRadius: 54, style: .continuous)
+    /// The room the sheet leaves at the top, and its height below that.
+    private static let sheetTop: CGFloat = 52
+    private static let sheetHeight = MockScreenSize.height - sheetTop
 
     /// The screen in front, and how far the next one has pushed it away.
     @State private var current = 0
@@ -46,17 +49,18 @@ struct DefaultBrowserDemo: View {
             LinkAppScreen(sample: sample, pressed: inFront && pressed)
                 .overlay(Color.black.opacity(opened ? 0.28 : 0))
                 .clipShape(Self.shape)
-                .scaleEffect(opened ? 0.95 : 1)
+                .scaleEffect(opened ? 0.92 : 1)
             sample.page
+                .frame(height: Self.sheetHeight, alignment: .top)
                 .overlay(alignment: .bottom) {
                     BrowserChromeMock(domains: [sample.domain], pageCount: 1)
                         // The pages are light; dark glass turns gray on them.
                         .environment(\.colorScheme, .light)
                         .offset(y: inFront && barsShown ? 0 : 150)
                 }
-                .clipShape(Self.shape)
+                .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
                 .shadow(color: .black.opacity(0.3), radius: 20)
-                .offset(y: opened ? 0 : MockScreenSize.height + 40)
+                .offset(y: Self.sheetTop / 2 + (opened ? 0 : Self.sheetHeight + 40))
             MockFingertip(color: scheme == .dark ? .white : .black)
                 .scaleEffect(!fingerShown ? 1.25 : pressed ? 0.8 : 1)
                 .opacity(inFront && fingerShown ? 1 : 0)
@@ -80,16 +84,14 @@ struct DefaultBrowserDemo: View {
                 withAnimation(.linear(duration: 0.14)) { pressed = true }
                 try await Task.sleep(for: .seconds(0.14))
                 withAnimation(.linear(duration: 0.14)) { pressed = false }
-                try await Task.sleep(for: .seconds(0.07))
-                withAnimation(Self.out(0.65)) { opened = true }
-                try await Task.sleep(for: .seconds(0.11))
-                withAnimation(Self.inOut(0.22)) { fingerShown = false }
-                try await Task.sleep(for: .seconds(0.19))
-                withAnimation(Self.out(0.55)) { barsShown = true }
-                try await Task.sleep(for: .seconds(1.4))
-                // Tara goes down again while the screen starts to leave.
-                withAnimation(Self.inOut(0.4)) { opened = false }
                 try await Task.sleep(for: .seconds(0.2))
+                withAnimation(Self.inOut(0.25)) { fingerShown = false }
+                // Time to take in the tap before anything opens.
+                try await Task.sleep(for: .seconds(0.35))
+                withAnimation(Self.out(0.65)) { opened = true }
+                try await Task.sleep(for: .seconds(0.3))
+                withAnimation(Self.out(0.55)) { barsShown = true }
+                try await Task.sleep(for: .seconds(1.6))
                 withAnimation(Self.inOut(0.6)) { swipe = 1 }
                 try await Task.sleep(for: .seconds(0.65))
                 show(next, opened: false)
@@ -135,7 +137,7 @@ private struct ScreenSwipe: ViewModifier, Animatable {
     func body(content: Content) -> some View {
         content
             .offset(x: position * 520)
-            .opacity(min(1, max(0, (1 - abs(position)) * 4)))
+            .opacity(min(1, max(0, (1 - abs(position)) * 10)))
     }
 }
 

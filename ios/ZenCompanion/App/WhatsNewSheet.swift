@@ -25,7 +25,8 @@ struct WhatsNewSheet: View {
                 case .notes:
                     notes.transition(.move(edge: .leading).combined(with: .opacity))
                 case .defaultBrowser:
-                    OnboardingPage(title: "onboarding.default.title", subtitle: "onboarding.default.subtitle") {
+                    // These readers have waited for it. The longer title does without a line below.
+                    OnboardingPage(title: "whats_new.default.title", subtitle: nil) {
                         DefaultBrowserDemo()
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))

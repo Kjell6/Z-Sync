@@ -107,7 +107,22 @@ final class LocalBookmarksStore {
         bookmark(forURL: url) != nil
     }
 
+    /// Every entry, in saved order.
+    func items() -> [BookmarkItem] {
+        load()
+    }
+
     // MARK: - Writing
+
+    /// Changes the whole list in one write, for an import: all of it lands or
+    /// none of it.
+    func rewrite(_ change: (inout [BookmarkItem]) -> Void) throws {
+        try coordinateWrite { fileURL in
+            var items = load(from: fileURL)
+            change(&items)
+            try save(items, to: fileURL)
+        }
+    }
 
     /// Saves a page at the end of its folder. An address already saved
     /// anywhere is returned as it is, so no duplicate is made. An empty title

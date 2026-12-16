@@ -5319,6 +5319,166 @@
           }
         }
       }
+    },
+    "import.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import from Another Browser"
+          }
+        }
+      }
+    },
+    "import.subtitle" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bookmarks, reading list and history"
+          }
+        }
+      }
+    },
+    "import.from %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import from %@"
+          }
+        }
+      }
+    },
+    "import.reading" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading browser data…"
+          }
+        }
+      }
+    },
+    "import.reading_list" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading List"
+          }
+        }
+      }
+    },
+    "import.already_saved %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld already saved"
+          }
+        }
+      }
+    },
+    "import.history_limit %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only the newest %lld pages are kept"
+          }
+        }
+      }
+    },
+    "import.note" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kept on this phone. Nothing is added to your Zen account."
+          }
+        }
+      }
+    },
+    "import.extensions %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extensions can’t be used in %@."
+          }
+        }
+      }
+    },
+    "import.add" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import"
+          }
+        }
+      }
+    },
+    "import.finished" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import finished"
+          }
+        }
+      }
+    },
+    "import.nothing_new" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing New to Import"
+          }
+        }
+      }
+    },
+    "import.nothing_new.detail" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These bookmarks and pages are already here."
+          }
+        }
+      }
+    },
+    "import.failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import Didn’t Finish"
+          }
+        }
+      }
+    },
+    "import.failed.detail" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing was changed. Start the import again to retry."
+          }
+        }
+      }
+    },
+    "import.save_failed.detail" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The bookmarks couldn’t be saved. Nothing was changed."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

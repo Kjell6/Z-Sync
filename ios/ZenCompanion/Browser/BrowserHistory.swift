@@ -35,7 +35,7 @@ struct BrowserVisit: Codable, Equatable, Identifiable {
 @Observable
 final class BrowserHistoryStore {
     static let shared = BrowserHistoryStore()
-    static let maxEntries = 5_000
+    nonisolated static let maxEntries = 5_000
 
     /// Newest first.
     private(set) var visits: [BrowserVisit]
@@ -125,6 +125,40 @@ final class BrowserHistoryStore {
             visits.removeLast(visits.count - Self.maxEntries)
         }
         scheduleSave()
+    }
+
+    /// Adds the pages another browser knows, by the address they are kept as.
+    func add(_ imported: [String: BrowserVisit]) {
+        guard !imported.isEmpty else { return }
+        visits = Self.merged(visits, with: imported)
+        scheduleSave()
+        // Not left to the delay: the app may be closed right after an import.
+        saveNow()
+    }
+
+    /// `visits` with `imported` sorted in by date, newest first, cut to what
+    /// the history holds.
+    nonisolated static func merged(_ visits: [BrowserVisit], with imported: [String: BrowserVisit]) -> [BrowserVisit] {
+        var pages = imported
+        for visit in visits {
+            pages[visit.url] = pages[visit.url].map { merged(visit, $0) } ?? visit
+        }
+        let sorted = pages.values.sorted {
+            $0.lastVisited != $1.lastVisited ? $0.lastVisited > $1.lastVisited : $0.url < $1.url
+        }
+        return Array(sorted.prefix(maxEntries))
+    }
+
+    /// Two records of one page. The higher count, not the sum: the same
+    /// history imported again must not make its pages look visited more.
+    nonisolated static func merged(_ a: BrowserVisit, _ b: BrowserVisit) -> BrowserVisit {
+        let (newer, older) = a.lastVisited >= b.lastVisited ? (a, b) : (b, a)
+        return BrowserVisit(
+            url: newer.url,
+            title: newer.title.isEmpty ? older.title : newer.title,
+            lastVisited: newer.lastVisited,
+            visits: max(a.visits, b.visits)
+        )
     }
 
     /// Titles often arrive after the page has finished.

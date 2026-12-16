@@ -132,6 +132,10 @@ struct HomeView: View {
         .onOpenURL { url in
             model.openLinkFromAnotherApp(url)
         }
+        // Another browser has its data ready (Settings › Bookmarks › Import).
+        .onContinueUserActivity(BrowserImportTransfer.activityType) { activity in
+            BrowserImportTransfer.receive(activity)
+        }
         // The Search control in Control Center (an App Intent run in this app).
         .onReceive(NotificationCenter.default.publisher(for: WidgetLinkInbox.arrived)) { _ in
             if let link = WidgetLinkInbox.take() { model.arrived(link) }

@@ -76,6 +76,10 @@ targets:
         # Downloads land in Documents, which Files shows under On My iPhone.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # Another browser's data arrives with this activity (iOS 26.4). The
+        # export counterpart is not listed: the app does not send data yet.
+        NSUserActivityTypes:
+          - BEBrowserDataExchangeImportActivity
         # iPhone turns to landscape too (no upside-down portrait, as on
         # Apple's own iPhone apps); the wide-window layout from iPad applies.
         UISupportedInterfaceOrientations:
@@ -107,13 +111,16 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # On-device page translation is iOS 18; the app still runs on 17, so
-        # both the framework and its SwiftUI overlay are linked weakly.
+        # both the framework and its SwiftUI overlay are linked weakly. The
+        # same goes for BrowserKit, whose browser data transfer is iOS 26.4.
         OTHER_LDFLAGS:
           - "$(inherited)"
           - "-weak_framework"
           - "Translation"
           - "-weak_framework"
           - "_Translation_SwiftUI"
+          - "-weak_framework"
+          - "BrowserKit"
     dependencies:
       - target: ShareExtension
         embed: true
@@ -240,6 +247,8 @@ targets:
           - "Translation"
           - "-weak_framework"
           - "_Translation_SwiftUI"
+          - "-weak_framework"
+          - "BrowserKit"
 schemes:
   ZenCompanion:
     build:

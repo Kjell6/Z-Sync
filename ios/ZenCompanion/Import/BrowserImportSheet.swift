@@ -99,31 +99,33 @@ struct BrowserImportSheet: View {
                         .foregroundStyle(Palette.ink(scheme))
                         .padding(.horizontal, 4)
                 }
-                VStack(spacing: 0) {
-                    let rows = rows(summary)
-                    ForEach(rows) { row in
-                        if row.id != rows.first?.id {
-                            Rectangle()
-                                .fill(Palette.separator(scheme))
-                                .frame(height: 0.5)
-                                .padding(.leading, ListRowMetrics.hairlineLeading)
+                let rows = rows(summary)
+                if !rows.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(rows) { row in
+                            if row.id != rows.first?.id {
+                                Rectangle()
+                                    .fill(Palette.separator(scheme))
+                                    .frame(height: 0.5)
+                                    .padding(.leading, ListRowMetrics.hairlineLeading)
+                            }
+                            ListRow(
+                                title: Text(row.title),
+                                systemImage: row.symbol,
+                                subtitle: row.detail,
+                                tint: Palette.ink(scheme),
+                                secondary: Palette.ink(scheme).opacity(0.5)
+                            ) {
+                                Text(row.count, format: .number)
+                                    .zenFont(16, weight: .semibold, design: .rounded)
+                                    .monospacedDigit()
+                                    .foregroundStyle(Palette.ink(scheme))
+                            }
+                            .accessibilityElement(children: .combine)
                         }
-                        ListRow(
-                            title: Text(row.title),
-                            systemImage: row.symbol,
-                            subtitle: row.detail,
-                            tint: Palette.ink(scheme),
-                            secondary: Palette.ink(scheme).opacity(0.5)
-                        ) {
-                            Text(row.count, format: .number)
-                                .zenFont(16, weight: .semibold, design: .rounded)
-                                .monospacedDigit()
-                                .foregroundStyle(Palette.ink(scheme))
-                        }
-                        .accessibilityElement(children: .combine)
                     }
+                    .groupedCard(scheme)
                 }
-                .groupedCard(scheme)
 
                 if let note {
                     Text(note)

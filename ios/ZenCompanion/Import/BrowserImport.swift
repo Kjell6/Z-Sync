@@ -68,8 +68,6 @@ enum BrowserImport {
         var new = 0
         /// Already there, or twice in the import itself: left alone.
         var known = 0
-
-        var total: Int { new + known }
     }
 
     struct Summary: Equatable, Sendable {

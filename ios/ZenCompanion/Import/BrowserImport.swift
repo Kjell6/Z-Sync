@@ -48,11 +48,15 @@ struct BrowserImportBatch: Equatable, Sendable {
 
     /// A visit, under the address the history would keep it as. Pages that
     /// never loaded and addresses that are not web pages stay out.
+    static let maxVisitCount = 1_000_000
+
     mutating func addVisit(_ url: URL, title: String, at date: Date, visits: Int, loaded: Bool, now: Date = Date()) {
         received += 1
         guard loaded, let address = BrowserHistoryStore.address(of: url) else { return }
-        // A wrong clock must not pin a page to the top of the list for good.
-        let visit = BrowserVisit(url: address, title: title, lastVisited: min(date, now), visits: max(1, visits))
+        // A wrong clock must not pin a page to the top of the list for good,
+        // and a wild count must leave room for the visits Tara adds to it.
+        let count = min(max(1, visits), Self.maxVisitCount)
+        let visit = BrowserVisit(url: address, title: title, lastVisited: min(date, now), visits: count)
         history[address] = history[address].map { BrowserHistoryStore.merged($0, visit) } ?? visit
     }
 

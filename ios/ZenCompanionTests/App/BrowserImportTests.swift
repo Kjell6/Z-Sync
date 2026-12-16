@@ -144,6 +144,12 @@ final class BrowserImportTests: XCTestCase {
         XCTAssertEqual(batch.received, 4)
     }
 
+    func testAHugeVisitCountIsCapped() {
+        var batch = BrowserImportBatch()
+        batch.addVisit(URL(string: "https://a.example")!, title: "", at: date(1), visits: .max, loaded: true)
+        XCTAssertEqual(batch.history.values.first?.visits, BrowserImportBatch.maxVisitCount)
+    }
+
     func testAVisitFromTheFutureCountsAsNow() {
         var batch = BrowserImportBatch()
         batch.addVisit(URL(string: "https://a.example/")!, title: "", at: date(900), visits: 1, loaded: true, now: date(100))

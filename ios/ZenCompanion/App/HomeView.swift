@@ -91,7 +91,7 @@ struct HomeView: View {
             account: model.account,
             sessionNotice: model.sessionNotice,
             incomingLink: model.pendingOpenURL,
-            onConsumeIncomingLink: { model.consumePendingOpenURL() },
+            onConsumeIncomingLink: { model.consumePendingOpenURL($0) },
             incomingWidgetLink: model.pendingWidgetLink,
             onConsumeWidgetLink: { model.consumePendingWidgetLink() },
             onPresentSignIn: { model.presentSignIn() },

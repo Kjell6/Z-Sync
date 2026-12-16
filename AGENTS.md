@@ -5,8 +5,10 @@ Kotlin/Compose in `android/`. `shared/contract/` is the sync contract — spec a
 golden JSON only, never code.
 
 The app is called Tara Browser (formerly Z-Sync). The rename is visual only:
-user-facing text says Tara Browser (home-screen/launcher label: just "Tara"),
-but everything that could change behavior keeps the old name: the
+user-facing text says Tara Browser in full sentences and wherever the app is
+introduced, and just "Tara" in short labels and titles ("Tara Bookmarks"), on
+the home screen/launcher and next to system UI that already says "Tara". But
+everything that could change behavior keeps the old name: the
 `zencompanion` bundle/package ids, `CFBundleName`, the `Z-Sync/1.0` User-Agent
 sent to Mozilla, the `zsync://` link scheme (shipped; `tara://` is accepted
 alongside it), `ZSYNC_*` env vars, the `zsync-` content-rule-list ids and

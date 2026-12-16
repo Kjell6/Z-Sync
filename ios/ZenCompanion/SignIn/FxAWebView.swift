@@ -50,9 +50,7 @@ struct FxAWebView: UIViewRepresentable {
 
     /// WebKit content blocker (not page JS). Page scripts never reliably hid
     /// Mozilla's Apple/Google buttons; css-display-none is applied by WebKit
-    /// itself and ignores the site CSP. The passkey button is matched by its
-    /// icon path because it carries no stable label; the bridge JS removes it
-    /// anyway (this just avoids a first-paint flash on modern iOS).
+    /// itself and ignores the site CSP.
     static let socialHideRulesJSON = """
     [
       {
@@ -62,7 +60,7 @@ struct FxAWebView: UIViewRepresentable {
         },
         "action": {
           "type": "css-display-none",
-          "selector": "button[aria-label*='Apple'], button[aria-label*='Google'], button[aria-label*='apple'], button[aria-label*='google'], div:has(> button[aria-label*='Apple']), div:has(> button[aria-label*='Google']), button:has(path[d^='M5.625 9.063']), button:has(path[d^='M4.627 4.774'])"
+          "selector": "button[aria-label*='Apple'], button[aria-label*='Google'], button[aria-label*='apple'], button[aria-label*='google'], div:has(> button[aria-label*='Apple']), div:has(> button[aria-label*='Google'])"
         }
       }
     ]
@@ -222,61 +220,6 @@ struct FxAWebView: UIViewRepresentable {
           attributes: true
         });
       } catch (err) {}
-
-      // Passkey sign-in cannot work in this embedded WebView: platform
-      // passkeys need an app<->accounts.firefox.com association, and
-      // Mozilla's AASA/assetlinks do not list this app. Hide the CTA so
-      // nobody lands in a dead end; the help sheet explains why.
-      function zenHidePasskeys() {
-        try {
-          var nodes = document.querySelectorAll('button, a');
-          for (var i = 0; i < nodes.length; i++) {
-            var el = nodes[i];
-            var text = (el.innerText || el.textContent || '').toLowerCase();
-            var html = el.innerHTML || '';
-            // Text covers most locales; the passkey icon path covers the rest.
-            var passkey = /passkey/.test(text) ||
-              html.indexOf('M5.625 9.063') >= 0 ||
-              html.indexOf('M4.627 4.774') >= 0;
-            if (!passkey) continue;
-            var container = el.parentElement;
-            var root = container ? container.parentElement : null;
-            try { el.remove(); } catch (err) {}
-            var removedContainer = false;
-            if (container && container.children.length === 0) {
-              try { container.remove(); removedContainer = true; } catch (err2) {}
-            }
-            if (removedContainer && root && root.querySelectorAll('button, a, input').length === 0) {
-              try { root.remove(); } catch (err3) {}
-            }
-          }
-          // Drop an orphaned "or" divider once every alternative button is gone.
-          var lines = document.querySelectorAll('div.flex-1.h-px');
-          for (var j = 0; j < lines.length; j++) {
-            var divider = lines[j].parentElement;
-            var box = divider ? divider.parentElement : null;
-            if (!box || box.querySelector('button, a')) continue;
-            try { divider.remove(); } catch (err4) {}
-            if (box.children.length === 0) {
-              try { box.remove(); } catch (err5) {}
-            }
-          }
-        } catch (err) {}
-      }
-      window.__zenHidePasskeys = zenHidePasskeys;
-      zenHidePasskeys();
-      var passkeyTicks = 0;
-      var passkeyIv = setInterval(function() {
-        zenHidePasskeys();
-        if (++passkeyTicks > 80) clearInterval(passkeyIv);
-      }, 250);
-      try {
-        new MutationObserver(zenHidePasskeys).observe(document.documentElement, {
-          childList: true,
-          subtree: true,
-          attributes: true
-        });
-      } catch (err) {}
     })();
     """
 
@@ -307,7 +250,7 @@ struct FxAWebView: UIViewRepresentable {
                 return
             }
             store.compileContentRuleList(
-                forIdentifier: "zen-hide-fxa-social-v4",
+                forIdentifier: "zen-hide-fxa-social-v5",
                 encodedContentRuleList: json
             ) { [weak self] list, error in
                 if let list {
@@ -322,7 +265,7 @@ struct FxAWebView: UIViewRepresentable {
                 [{"trigger":{"url-filter":".*","if-domain":["*accounts.firefox.com"]},"action":{"type":"css-display-none","selector":"button[aria-label*='Apple'], button[aria-label*='Google'], button[aria-label*='apple'], button[aria-label*='google']"}}]
                 """
                 store.compileContentRuleList(
-                    forIdentifier: "zen-hide-fxa-social-v4-fallback",
+                    forIdentifier: "zen-hide-fxa-social-v5-fallback",
                     encodedContentRuleList: fallback
                 ) { list2, _ in
                     DispatchQueue.main.async {
@@ -405,9 +348,6 @@ struct FxAWebView: UIViewRepresentable {
             guard let url = webView.url, Self.isAllowedAuthHost(url) else { return }
             webView.evaluateJavaScript(
                 "try { window.__zenHideSocial && window.__zenHideSocial(); } catch (e) {}"
-            )
-            webView.evaluateJavaScript(
-                "try { window.__zenHidePasskeys && window.__zenHidePasskeys(); } catch (e) {}"
             )
             webView.evaluateJavaScript(
                 "try { var r = sessionStorage.getItem('zencompanion.login'); if (r) window.webkit.messageHandlers.fxa.postMessage(JSON.parse(r)); } catch (e) {}"

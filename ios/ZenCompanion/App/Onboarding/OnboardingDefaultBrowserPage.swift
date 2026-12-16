@@ -1,171 +1,147 @@
 import SwiftUI
 
-/// What being the default browser means, in one picture: a friend sends a
-/// link, a tap on its preview, and the preview grows into the page, open in
-/// Tara.
+/// What being the default browser means, in one picture: a link in Messages,
+/// in Mail and in Notes. Each is a screen of its own: a tap on the link
+/// switches over to Tara inside it, the way iOS switches between apps, then
+/// the whole screen is swiped away for the next one.
 struct DefaultBrowserDemo: View {
-    /// The preview card has grown into the page.
+    private static let samples = LinkSample.allCases
+
+    /// The screen in front, and how far the next one has pushed it away.
+    @State private var current = 0
+    @State private var swipe: CGFloat = 0
+    /// Both apps are drawn back a little while they change places.
+    @State private var drawnBack = false
+    /// Tara is in front of the app the link was in.
     @State private var opened = false
-    /// The browser's bars are in. They follow the page a moment later.
-    @State private var barsShown = false
-    @State private var captionShown = true
     @State private var pressed = false
     @State private var fingerShown = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The link's preview in the chat.
-    private static let card = CGRect(x: 18, y: 180, width: 270, height: 196)
-    private static let cardScale = card.width / MockScreenSize.width
-    /// The article's picture is the preview's too, at the card's scale.
-    private static let cardPictureHeight = AuroraArticle.pictureHeight * cardScale
-    private static let fingertip = CGPoint(x: 196, y: 316)
-
-    private var colors: ChatColors { ChatColors(scheme) }
+    private var next: Int { (current + 1) % Self.samples.count }
 
     var body: some View {
-        MockScreen {
-            ZStack(alignment: .topLeading) {
-                chat
-                page
-                BrowserChromeMock(domains: ["aurora-guide.com"], pageCount: 1)
-                    .frame(width: MockScreenSize.width, height: MockScreenSize.height, alignment: .bottom)
-                    .offset(y: barsShown ? 0 : 150)
-                    .opacity(barsShown ? 1 : 0)
-                MockFingertip(color: scheme == .dark ? .white : .black)
-                    .scaleEffect(pressed ? 1 : 1.4)
-                    .opacity(fingerShown ? 1 : 0)
-                    .position(Self.fingertip)
+        OnboardingFitScaled(size: MockScreenSize.screen) {
+            ZStack {
+                ForEach(Array(Self.samples.enumerated()), id: \.element) { index, sample in
+                    screen(sample, inFront: index == current)
+                        .modifier(ScreenSwipe(position: index == current ? -swipe : 1 - swipe))
+                        .opacity(index == current || index == next ? 1 : 0)
+                }
             }
         }
         .padding(.horizontal, 24)
+        .accessibilityHidden(true)
         .task(id: reduceMotion) { await play() }
+    }
+
+    /// One phone screen with the app and, beside it, Tara.
+    private func screen(_ sample: LinkSample, inFront: Bool) -> some View {
+        let opened = inFront && opened
+        let drawnBack = inFront && drawnBack
+        return ZStack {
+            // Behind the apps while they are drawn back.
+            LinearGradient(
+                colors: [Color(red: 0.36, green: 0.49, blue: 0.42), Color(red: 0.16, green: 0.25, blue: 0.20)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            LinkAppScreen(sample: sample, pressed: inFront && pressed)
+                .modifier(AppCard(side: opened ? -1 : 0, drawnBack: drawnBack))
+            sample.page
+                .overlay(alignment: .bottom) {
+                    BrowserChromeMock(domains: [sample.domain], pageCount: 1)
+                        // The pages are light; dark glass turns gray on them.
+                        .environment(\.colorScheme, .light)
+                }
+                .modifier(AppCard(side: opened ? 0 : 1, drawnBack: drawnBack))
+            MockFingertip(color: scheme == .dark ? .white : .black)
+                .scaleEffect(pressed ? 1 : 1.4)
+                .opacity(inFront && fingerShown ? 1 : 0)
+                .position(sample.fingertip)
+        }
+        .frame(width: MockScreenSize.width, height: MockScreenSize.height)
+        .clipShape(RoundedRectangle(cornerRadius: AppCard.corner, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 30, y: 14)
     }
 
     private func play() async {
         // The setting may change in the middle of a round: start clean.
-        opened = reduceMotion
-        barsShown = reduceMotion
-        captionShown = !reduceMotion
-        pressed = false
-        fingerShown = false
+        show(0, opened: reduceMotion)
+        // Standing still, the page in Tara says the most.
         if reduceMotion { return }
         do {
             while true {
-                try await Task.sleep(for: .seconds(1.1))
+                try await Task.sleep(for: .seconds(1.3))
                 withAnimation(.easeOut(duration: 0.2)) { fingerShown = true }
                 withAnimation(.easeOut(duration: 0.28)) { pressed = true }
-                try await Task.sleep(for: .seconds(0.34))
-                withAnimation(.easeIn(duration: 0.18)) { fingerShown = false }
-                withAnimation(.easeOut(duration: 0.18)) { captionShown = false }
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.88)) {
-                    opened = true
-                    pressed = false
-                }
-                try await Task.sleep(for: .seconds(0.3))
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { barsShown = true }
-                try await Task.sleep(for: .seconds(3))
-                withAnimation(.easeIn(duration: 0.22)) { barsShown = false }
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.95)) { opened = false }
-                withAnimation(.easeIn(duration: 0.2).delay(0.22)) { captionShown = true }
-                try await Task.sleep(for: .seconds(0.8))
+                try await Task.sleep(for: .seconds(0.36))
+                withAnimation(.easeIn(duration: 0.14)) { fingerShown = false }
+                // Back a little, over to Tara, and up to full size again.
+                withAnimation(.spring(response: 0.32, dampingFraction: 1)) { drawnBack = true }
+                try await Task.sleep(for: .seconds(0.2))
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.95)) { opened = true }
+                try await Task.sleep(for: .seconds(0.32))
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { drawnBack = false }
+                try await Task.sleep(for: .seconds(2.2))
+                withAnimation(.spring(response: 0.6, dampingFraction: 0.95)) { swipe = 1 }
+                try await Task.sleep(for: .seconds(0.9))
+                show(next, opened: false)
             }
         } catch {}
     }
 
-    /// The article inside the preview's frame, under the preview's caption.
-    private var page: some View {
-        let screen = MockScreenSize.screen
-        let size = opened ? screen : Self.card.size
-        let shape = RoundedRectangle(cornerRadius: opened ? 0 : 24, style: .continuous)
-        return AuroraArticle()
-            .overlay(alignment: .topLeading) {
-                caption
-                    .frame(width: Self.card.width, height: Self.card.height - Self.cardPictureHeight, alignment: .leading)
-                    .background(colors.incoming)
-                    .scaleEffect(1 / Self.cardScale, anchor: .topLeading)
-                    .offset(y: AuroraArticle.pictureHeight)
-                    .opacity(captionShown ? 1 : 0)
-            }
-            // Fades as one picture: the caption covers the article's text.
-            .compositingGroup()
-            .scaleEffect(opened ? 1 : Self.cardScale, anchor: .topLeading)
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
-            .clipShape(shape)
-            .shadow(color: .black.opacity(opened ? 0.22 : 0.08), radius: opened ? 24 : 6, y: 4)
-            .scaleEffect(pressed ? 0.96 : 1)
-            .offset(x: opened ? 0 : Self.card.minX, y: opened ? 0 : Self.card.minY)
-    }
-
-    private var caption: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: "Chasing the northern lights")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(colors.ink)
-            Text(verbatim: "aurora-guide.com")
-                .font(.system(size: 14))
-                .foregroundStyle(colors.ink.opacity(0.6))
+    /// Puts a screen in front, at rest, without any movement.
+    private func show(_ index: Int, opened: Bool) {
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            current = index
+            swipe = 0
+            drawnBack = false
+            self.opened = opened
+            pressed = false
+            fingerShown = false
         }
-        .lineLimit(1)
-        .padding(.horizontal, 14)
+    }
+}
+
+/// An app in the app switch: in front at 0, beside it at -1 or 1, and
+/// smaller while it is drawn back.
+private struct AppCard: ViewModifier {
+    let side: CGFloat
+    let drawnBack: Bool
+
+    static let corner: CGFloat = 54
+    /// Two apps keep a little room between them.
+    private static let span = MockScreenSize.width + 24
+    private static let smaller: CGFloat = 0.84
+
+    func body(content: Content) -> some View {
+        content
+            .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
+            .shadow(color: .black.opacity(drawnBack ? 0.3 : 0), radius: 18, y: 8)
+            .offset(x: side * Self.span)
+            .scaleEffect(drawnBack ? Self.smaller : 1)
+    }
+}
+
+/// A whole screen on its way: in front at 0, gone to the left at -1, waiting
+/// on the right at 1. Where the display is wider than that, it fades out
+/// before it stops.
+private struct ScreenSwipe: ViewModifier, Animatable {
+    var position: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { position }
+        set { position = newValue }
     }
 
-    // MARK: The chat
-
-    private var chat: some View {
-        ZStack(alignment: .topLeading) {
-            colors.background
-            VStack(spacing: 5) {
-                Text(verbatim: "M")
-                    .font(.system(size: 22, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .frame(width: 46, height: 46)
-                    .background(Color(red: 0.55, green: 0.68, blue: 0.62), in: Circle())
-                Text(verbatim: "Mia")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(colors.ink)
-            }
-            .padding(.top, 8)
-            .frame(width: MockScreenSize.width, height: 104)
-            .background(colors.header)
-            bubble("We have to go here!", ink: colors.ink, fill: colors.incoming)
-                .offset(x: Self.card.minX, y: 124)
-            bubble("Booking flights now", ink: .white, fill: colors.outgoing)
-                .frame(width: MockScreenSize.width - 2 * Self.card.minX, alignment: .trailing)
-                .offset(x: Self.card.minX, y: 392)
-            Text(verbatim: "Message")
-                .font(.system(size: 17))
-                .foregroundStyle(colors.ink.opacity(0.45))
-                .padding(.horizontal, 18)
-                .frame(width: MockScreenSize.width - 36, height: 46, alignment: .leading)
-                .background(colors.header, in: Capsule())
-                .offset(x: 18, y: MockScreenSize.height - 72)
-        }
-        .frame(width: MockScreenSize.width, height: MockScreenSize.height)
-    }
-
-    private func bubble(_ text: String, ink: Color, fill: Color) -> some View {
-        Text(verbatim: text)
-            .font(.system(size: 17))
-            .foregroundStyle(ink)
-            .lineLimit(1)
-            .padding(.horizontal, 16)
-            .frame(height: 44)
-            .background(fill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-    }
-
-    private struct ChatColors {
-        let background, header, incoming, outgoing, ink: Color
-
-        init(_ scheme: ColorScheme) {
-            let dark = scheme == .dark
-            background = dark ? Color(red: 0.06, green: 0.08, blue: 0.08) : .white
-            header = dark ? Color(red: 0.11, green: 0.14, blue: 0.13) : Color(red: 0.95, green: 0.96, blue: 0.955)
-            incoming = dark ? Color(red: 0.17, green: 0.20, blue: 0.19) : Color(red: 0.905, green: 0.92, blue: 0.912)
-            // The app icon's green, lifted in the dark.
-            outgoing = dark ? Color(red: 0.24, green: 0.42, blue: 0.38) : Color(red: 0.15, green: 0.27, blue: 0.25)
-            ink = dark ? Color(white: 0.94) : Color(white: 0.1)
-        }
+    func body(content: Content) -> some View {
+        content
+            .offset(x: position * 520)
+            .opacity(min(1, max(0, (1 - abs(position)) * 4)))
     }
 }
 

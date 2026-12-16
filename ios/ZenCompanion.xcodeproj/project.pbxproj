@@ -97,6 +97,7 @@
 		2BE81B6E9012277A21366136 /* ShareModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 941564EED33EF0B69C4F9B8F /* ShareModel.swift */; };
 		2C74CBABC074C017F71E2C3C /* OnboardingArchivePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D84E39D730C69DFDE4DBAB74 /* OnboardingArchivePage.swift */; };
 		017DE3794DD0F692AD7A4573 /* OnboardingDefaultBrowserPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 367A4304270ED185BE076A19 /* OnboardingDefaultBrowserPage.swift */; };
+		017DE3794DD0F692AD7A4574 /* OnboardingLinkScenes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 367A4304270ED185BE076A1A /* OnboardingLinkScenes.swift */; };
 		2CB2EB5BF153AAEACFEBE3FC /* BookmarkDestinationNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 804B1C37E06FE288720E2FC7 /* BookmarkDestinationNames.swift */; };
 		2D14BA37FD63D905CB68DB79 /* wire-prefs-normal-tabs-capability.json in Resources */ = {isa = PBXBuildFile; fileRef = B5946DA13B8727F921C1E1B4 /* wire-prefs-normal-tabs-capability.json */; };
 		2D4B011EF4993411319E3318 /* PageTranslatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D3DE8B3C7C03063A2F4090B /* PageTranslatorTests.swift */; };
@@ -728,6 +729,7 @@
 		D71248965573979D3C282707 /* bookmarks-write-add-no-mobile.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "bookmarks-write-add-no-mobile.json"; sourceTree = "<group>"; };
 		D84E39D730C69DFDE4DBAB74 /* OnboardingArchivePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingArchivePage.swift; sourceTree = "<group>"; };
 		367A4304270ED185BE076A19 /* OnboardingDefaultBrowserPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingDefaultBrowserPage.swift; sourceTree = "<group>"; };
+		367A4304270ED185BE076A1A /* OnboardingLinkScenes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingLinkScenes.swift; sourceTree = "<group>"; };
 		D991CDB3425DDE875A599914 /* ClosedPagesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClosedPagesTests.swift; sourceTree = "<group>"; };
 		D9D7D2899C862DA0ADA5489E /* hawk-authorization-resource.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "hawk-authorization-resource.json"; sourceTree = "<group>"; };
 		DA674B7079A37F4AB7EA1B01 /* BlockedResourceReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockedResourceReport.swift; sourceTree = "<group>"; };
@@ -1085,6 +1087,7 @@
 				AB7EC794EE0280189EFD3DC8 /* OnboardingAppMocks.swift */,
 				D84E39D730C69DFDE4DBAB74 /* OnboardingArchivePage.swift */,
 				367A4304270ED185BE076A19 /* OnboardingDefaultBrowserPage.swift */,
+				367A4304270ED185BE076A1A /* OnboardingLinkScenes.swift */,
 				F202A2A1ACEB02414CCCEF9C /* OnboardingChoices.swift */,
 				507FC1BF70120CEA3A004B08 /* OnboardingComponents.swift */,
 				97CAFD1F0CD0A57814BAE904 /* OnboardingMorePage.swift */,
@@ -1663,6 +1666,7 @@
 				0F54F5C4FE262E67552752C8 /* OnboardingAppMocks.swift in Sources */,
 				2C74CBABC074C017F71E2C3C /* OnboardingArchivePage.swift in Sources */,
 				017DE3794DD0F692AD7A4573 /* OnboardingDefaultBrowserPage.swift in Sources */,
+				017DE3794DD0F692AD7A4574 /* OnboardingLinkScenes.swift in Sources */,
 				057030D671AD4D886A9B42BE /* OnboardingChoices.swift in Sources */,
 				FB281A897139F4CB72B8B94D /* OnboardingComponents.swift in Sources */,
 				25DD906916F9230270F8BD74 /* OnboardingMorePage.swift in Sources */,

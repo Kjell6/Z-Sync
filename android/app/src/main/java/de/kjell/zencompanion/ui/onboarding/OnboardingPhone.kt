@@ -103,7 +103,7 @@ import kotlin.math.pow
 /** The previews' screen: wider and less tall than a phone, so the scenes read at a small size. */
 internal const val W = 400f
 internal const val H = 620f
-private const val ScreenCorner = 44f
+internal const val ScreenCorner = 44f
 /** The spaces and bookmarks drawers move the browser this far aside (`SpacesDrawer.WidthShare`). */
 private const val Travel = W * 0.88f
 
@@ -166,7 +166,7 @@ private fun AuroraPicture(modifier: Modifier) {
 }
 
 /** How tall the picture on top of [AuroraArticle] is. */
-internal const val ArticlePictureHeight = 180f
+private const val ArticlePictureHeight = 180f
 
 /** The travel article the previews browse. */
 @Composable

@@ -34,6 +34,15 @@ enum ExternalBrowser {
         }
     }
 
+    /// The Settings page where the default browser is picked: Default Apps from
+    /// iOS 18.3, before that the app's own page, which carries the choice.
+    static var defaultBrowserSettingsURL: URL? {
+        if #available(iOS 18.3, *) {
+            return URL(string: UIApplication.openDefaultApplicationsSettingsURLString)
+        }
+        return URL(string: UIApplication.openSettingsURLString)
+    }
+
     /// Remembers a web address the app is about to send out. Only those can
     /// come back to Tara Browser once it holds the browser role.
     static func recordHandOff(_ url: URL, at date: Date = Date()) {

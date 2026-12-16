@@ -59,6 +59,7 @@ struct SettingsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
+                    defaultBrowserRow
                     zenSyncRow
                     controlsCard
                     savedSection
@@ -209,6 +210,32 @@ struct SettingsSheet: View {
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                 )
             }
+        }
+    }
+
+    // MARK: Default browser
+
+    /// Opens the page in the Settings app where the default browser is picked.
+    /// Unlike on Android the row stays once Tara Browser is the default: iOS
+    /// answers that question only about four times a year, so the app could
+    /// not bring the row back when another browser takes over.
+    @ViewBuilder
+    private var defaultBrowserRow: some View {
+        if let url = ExternalBrowser.defaultBrowserSettingsURL {
+            Button {
+                UIApplication.shared.open(url)
+            } label: {
+                SettingsRow(
+                    title: "settings.default_browser",
+                    systemImage: "globe",
+                    scheme: scheme,
+                    subtitle: "settings.default_browser.subtitle \(AppBrand.name)"
+                ) {
+                    SettingsExternalMark(scheme: scheme)
+                }
+            }
+            .buttonStyle(PressedButtonStyle())
+            .groupedCard(scheme)
         }
     }
 

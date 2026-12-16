@@ -66,8 +66,7 @@ struct OnboardingView: View {
     @State private var signInTried = false
     @State private var feature: OnboardingFeature = .peek
 
-    /// The pages in order. The default-browser page is left out on iOS until
-    /// Apple grants the entitlement.
+    /// The pages in order. There is no default-browser page yet.
     private var path: [Page] {
         [.welcome, .search, .privacy, .archive, .fork]
             + (usesZen ? [.spaces] : [])

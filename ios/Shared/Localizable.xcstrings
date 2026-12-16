@@ -3232,6 +3232,26 @@
         }
       }
     },
+    "settings.default_browser": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default browser"
+          }
+        }
+      }
+    },
+    "settings.default_browser.subtitle %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open links from other apps in %@"
+          }
+        }
+      }
+    },
     "settings.display": {
       "localizations": {
         "en": {

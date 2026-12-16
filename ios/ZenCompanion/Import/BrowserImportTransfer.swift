@@ -123,9 +123,8 @@ extension BrowserImportBatch {
                 visits: Int(clamping: visit.visitCount),
                 loaded: visit.loadedSuccessfully
             )
-        case is BEBrowserDataExtension:
-            addExtension()
         default:
+            // Extensions, which belong to the other browser.
             break
         }
     }

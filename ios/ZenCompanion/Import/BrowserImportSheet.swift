@@ -49,13 +49,10 @@ struct BrowserImportSheet: View {
             .accessibilityElement(children: .combine)
         case .review(let summary) where summary.hasNews:
             page(summary, note: "import.note") {
-                Button {
+                PrimaryCapsuleButton(titleKey: "import.add", scheme: scheme) {
                     model.save()
                     if case .finished = model.phase { AppServices.haptics.mediumImpact() }
-                } label: {
-                    buttonLabel("import.add")
                 }
-                .buttonStyle(LiquidPressButtonStyle())
             }
         case .review(let summary) where summary.historyWasCut:
             message(
@@ -67,8 +64,7 @@ struct BrowserImportSheet: View {
             message("checkmark.circle", title: "import.nothing_new", detail: "import.nothing_new.detail")
         case .finished(let summary):
             page(summary, heading: "import.finished") {
-                Button(action: onClose) { buttonLabel("common.done") }
-                    .buttonStyle(LiquidPressButtonStyle())
+                PrimaryCapsuleButton(titleKey: "common.done", scheme: scheme, action: onClose)
             }
         case .readFailed:
             message("exclamationmark.circle", title: "import.failed", detail: "import.failed.detail")
@@ -129,22 +125,23 @@ struct BrowserImportSheet: View {
                 }
                 .groupedCard(scheme)
 
-                if note != nil || model.hasExtensions {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let note { Text(note) }
-                        if model.hasExtensions { Text("import.extensions \(AppBrand.name)") }
-                    }
-                    .zenFont(13, design: .rounded)
-                    .foregroundStyle(Palette.ink(scheme).opacity(0.62))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
+                if let note {
+                    Text(note)
+                        .zenFont(13, design: .rounded)
+                        .foregroundStyle(Palette.ink(scheme).opacity(0.62))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
                 }
-
-                button()
             }
             .padding(.horizontal, 20)
-            .padding(.top, 16)
-            .padding(.bottom, 32)
+            .padding(.vertical, 16)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // At the bottom, where the onboarding and What's New have theirs.
+        .safeAreaInset(edge: .bottom) {
+            button()
+                .padding(.horizontal, 24)
+                .padding(.bottom, 12)
         }
     }
 
@@ -156,17 +153,12 @@ struct BrowserImportSheet: View {
         let detail: Text?
     }
 
-    /// The kinds that were sent. One the reader left out in the other browser
-    /// has no row.
+    /// The kinds that bring something new. What the app has already, or the
+    /// reader left out in the other browser, has no row.
     private func rows(_ summary: BrowserImport.Summary) -> [Row] {
         func row(_ id: String, _ title: LocalizedStringKey, _ symbol: String, _ count: BrowserImport.Count, cut: Bool = false) -> Row? {
-            guard count.total > 0 || cut else { return nil }
-            var detail: Text?
-            if cut {
-                detail = Text("import.history_limit \(BrowserHistoryStore.maxEntries)")
-            } else if count.known > 0 {
-                detail = Text("import.already_saved \(count.known)")
-            }
+            guard count.new > 0 || cut else { return nil }
+            let detail = cut ? Text("import.history_limit \(BrowserHistoryStore.maxEntries)") : nil
             return Row(id: id, title: title, symbol: symbol, count: count.new, detail: detail)
         }
         return [
@@ -174,18 +166,5 @@ struct BrowserImportSheet: View {
             row("readingList", "import.reading_list", "eyeglasses", summary.readingList),
             row("history", "history.title", "clock", summary.history, cut: summary.historyWasCut),
         ].compactMap { $0 }
-    }
-
-    private func buttonLabel(_ title: LocalizedStringKey) -> some View {
-        Text(title)
-            .zenFont(15.5, weight: .semibold, design: .rounded)
-            .foregroundStyle(Palette.onAccent(scheme))
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 48)
-            .modifier(DomedFill(
-                shape: RoundedRectangle(cornerRadius: 14, style: .continuous),
-                scheme: scheme,
-                fill: Palette.accent(scheme)
-            ))
     }
 }

@@ -334,13 +334,13 @@ final class BrowserImportTests: XCTestCase {
             redirectSourceURL: nil, redirectSourceDateOfVisit: nil,
             redirectDestinationURL: nil, redirectDestinationDateOfVisit: nil, visitCount: 3
         ))
+        // Belongs to the other browser: left out.
         batch.add(BEBrowserDataExtension(displayName: "E", developerName: "D", identifier: "e", storeIdentifier: "1"))
 
         XCTAssertEqual(batch.bookmarks, [folder("f", "F"), Bookmark(id: "p", parentID: "f", title: "P", url: url.absoluteString)])
         XCTAssertEqual(batch.readingList, [.init(title: "R", url: url.absoluteString)])
         XCTAssertEqual(Array(batch.history.values), [BrowserVisit(url: url.absoluteString, title: "", lastVisited: date(7), visits: 3)])
-        XCTAssertEqual(batch.extensions, 1)
-        XCTAssertEqual(batch.received, 5)
+        XCTAssertEqual(batch.received, 4)
         XCTAssertEqual(BrowserImportTransfer.activityType, BEBrowserDataImportManager.userActivityType)
     }
 

@@ -24,7 +24,6 @@ final class BrowserImportModel {
     private(set) var phase: Phase = .reading
     private(set) var sourceName: String?
     private(set) var received = 0
-    private(set) var hasExtensions = false
 
     @ObservationIgnored private let read: (@escaping Progress) async throws -> BrowserImportBatch
     @ObservationIgnored private let bookmarks: LocalBookmarksStore
@@ -101,7 +100,6 @@ final class BrowserImportModel {
     private func show(_ batch: BrowserImportBatch) {
         sourceName = batch.sourceName
         received = batch.received
-        hasExtensions = batch.extensions > 0
     }
 
     private func summary(of batch: BrowserImportBatch) -> BrowserImport.Summary {

@@ -25,8 +25,6 @@ struct BrowserImportBatch: Equatable, Sendable {
     private(set) var readingList: [ReadingListItem] = []
     /// One entry per address, so a long history does not pile up in memory.
     private(set) var history: [String: BrowserVisit] = [:]
-    /// Extensions belong to the other browser and are only counted.
-    private(set) var extensions = 0
     /// Everything that arrived, for the progress line.
     private(set) var received = 0
 
@@ -58,11 +56,6 @@ struct BrowserImportBatch: Equatable, Sendable {
         let count = min(max(1, visits), Self.maxVisitCount)
         let visit = BrowserVisit(url: address, title: title, lastVisited: min(date, now), visits: count)
         history[address] = history[address].map { BrowserHistoryStore.merged($0, visit) } ?? visit
-    }
-
-    mutating func addExtension() {
-        received += 1
-        extensions += 1
     }
 }
 

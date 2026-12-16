@@ -5370,16 +5370,6 @@
         }
       }
     },
-    "import.already_saved %lld" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld already saved"
-          }
-        }
-      }
-    },
     "import.history_limit %lld" : {
       "localizations" : {
         "en" : {
@@ -5396,16 +5386,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kept on this phone. Nothing is added to your Zen account."
-          }
-        }
-      }
-    },
-    "import.extensions %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Extensions can’t be used in %@."
           }
         }
       }

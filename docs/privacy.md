@@ -16,7 +16,7 @@ Tara Browser ("the app") is an independent mobile app. It lets you view the spac
 - To display favicon previews, the app asks **the website of the synced tab** for its own icon, sending the address without its query string. Only when a site offers no reachable icon does the bare domain go to Google's public favicon service (see section 5.2).
 - While you type in the mini-browser address field, that text is sent to the **suggestion service of the search engine you chose** (DuckDuckGo, Google, Ecosia, Brave, or Bing). An engine you added yourself has no suggestion service, so nothing is sent until you submit. Tara Browser does not run a suggestion server.
 - **Page translation runs on your device.** iPhone uses Apple's Translation, Android uses Google ML Kit. Only the language packs are downloaded from Apple or Google; the page's text stays on the phone (see section 5.7).
-- The mini-browser's ad and tracker lists are **checked once a day** with the **EasyList project** and two more list projects. The check names the copy the app already holds, so a new copy is downloaded only when the list changed; on first use it asks for the full list. The system web view checks pages against a list of unsafe sites (see sections 5.4 and 5.5).
+- The mini-browser's ad and tracker lists are **checked once a day** with the **EasyList project** and the other list projects named in section 5.4. The check names the copy the app already holds, so a new copy is downloaded only when the list changed; on first use it asks for the full list. The system web view checks pages against a list of unsafe sites (see sections 5.4 and 5.5).
 - All remaining data stays **on your device**: Keychain / Android Keystore and local app storage.
 - Signing out removes the account's local data — the stored credentials, the cached preview data, the cached website icons, the cached Zen bookmark tree, and the Send Tab keys with the tabs received — and clears the Mozilla sign-in page's own web session. It also asks Mozilla's server to end the session; if the phone is offline, that request fails and the local sign-out still completes. The mini-browser's open pages, history, website data and site permissions belong to the device, not to the account, and stay until you remove them or delete the app.
 
@@ -32,7 +32,7 @@ The app contains:
 - **No social plug-ins**
 - **No developer-operated endpoints** of any kind
 
-Nothing about you is transmitted to, stored by, or visible to the developer. Data that leaves the device goes only to the recipients named in sections 5 and 6: Mozilla; the websites whose tabs you sync, the websites you open in the mini-browser and the other hosts their pages load from; Google (its public favicon service, and on Android the translation models and the language-identification model); Apple (the translation language packs on iPhone); the EasyList project, Peter Lowe and GitHub (for HaGeZi's list) for the daily list downloads; and, while you type a search, the suggestion endpoint of the search engine you selected.
+Nothing about you is transmitted to, stored by, or visible to the developer. Data that leaves the device goes only to the recipients named in sections 5 and 6: Mozilla; the websites whose tabs you sync, the websites you open in the mini-browser and the other hosts their pages load from; Google (its public favicon service, and on Android the translation models and the language-identification model); Apple (the translation language packs on iPhone); the EasyList project, Peter Lowe, AdGuard, GitHub (for HaGeZi's, uBlock Origin's and, if you turn it on, RU AdList's list) and, for regional lists you turn on, eyeo (Adblock Plus) for the daily list downloads; and, while you type a search, the suggestion endpoint of the search engine you selected.
 
 The app also shows the store's own review prompt: StoreKit on iPhone and Google Play In-App Review on Android. The store shows it and decides when; nothing about it reaches the developer.
 
@@ -146,14 +146,24 @@ The mini-browser address field shows suggestions while you type, for a built-in 
 
 ### 5.4 Ad and tracker lists (content blocking)
 
-The mini-browser can block ads, trackers and cookie banners. The EasyList ad and tracker lists ship with the app. Once a day the app checks each of its four lists with the EasyList project, with `pgl.yoyo.org` (Peter Lowe's list) and with `raw.githubusercontent.com` (HaGeZi's Multi LIGHT list); a list already downloaded is asked for conditionally, with the validators stored for it, and a new copy is downloaded only when the server sends one:
+The mini-browser can block ads, trackers and cookie banners. The EasyList ad and tracker lists ship with the app. Once a day the app checks each list it uses with the server that publishes it; a list already downloaded is asked for conditionally, with the validators stored for it, and a new copy is downloaded only when the server sends one. These six lists are checked whenever ad or tracker blocking is on:
 
-- `https://easylist.to/easylist/easylist.txt`
-- `https://easylist.to/easylist/easyprivacy.txt`
-- `https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&mimetype=plaintext`
-- `https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt`
+- `https://easylist.to/easylist/easylist.txt` (EasyList project)
+- `https://easylist.to/easylist/easyprivacy.txt` (EasyList project)
+- `https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&mimetype=plaintext` (Peter Lowe)
+- `https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt` (HaGeZi, served by GitHub)
+- `https://filters.adtidy.org/extension/chromium/filters/11.txt` (AdGuard Mobile Ads, AdGuard)
+- `https://ublockorigin.github.io/uAssets/filters/filters.txt` (uBlock filters, served by GitHub)
 
-The two latter lists are not shipped with the app; they are only ever fetched this way. A conditional request carries a validator — the ETag or modification date — only when the app already holds a downloaded copy of that list together with the validator for it. On first use, and whenever no stored validator covers the copy in place, the request is unconditional and the server returns the full list. A `304 Not Modified` transfers no list and leaves the downloaded copy in use; a `200` returns a full copy, which replaces the old one. The answer carries no page, account or usage information. Apart from your IP address, the only thing that can identify the request over time is the validator the app stored for that list, and it is sent only when a downloaded copy exists. [content-blocking-lists.md](content-blocking-lists.md) names the source and license of each list.
+The regional lists in Settings are off by default. Each one is checked only after you turn it on, and no longer once you turn it off:
+
+- `https://easylist.to/easylistgermany/easylistgermany.txt` (German, EasyList project)
+- `https://easylist-downloads.adblockplus.org/liste_fr.txt` (French, eyeo)
+- `https://easylist-downloads.adblockplus.org/easylistspanish.txt` (Spanish, eyeo)
+- `https://easylist-downloads.adblockplus.org/easylistchina.txt` (Chinese, eyeo)
+- `https://raw.githubusercontent.com/dimisa-RUAdList/RUAdListCDN/main/lists/ruadlist.ubo.min.txt` (Russian, RU AdList, served by GitHub)
+
+Only EasyList and EasyPrivacy ship with the app; every other list is only ever fetched this way. A conditional request carries a validator — the ETag or modification date — only when the app already holds a downloaded copy of that list together with the validator for it. On first use, and whenever no stored validator covers the copy in place, the request is unconditional and the server returns the full list. A `304 Not Modified` transfers no list and leaves the downloaded copy in use; a `200` returns a full copy, which replaces the old one. The answer carries no page, account or usage information. Apart from your IP address, the only thing that can identify the request over time is the validator the app stored for that list, and it is sent only when a downloaded copy exists. [content-blocking-lists.md](content-blocking-lists.md) names the source and license of each list.
 
 - **Transmitted:** one request per list — with the stored ETag or modification date when a downloaded copy and its validator exist, otherwise without either — and your IP address as part of the HTTPS request. Only a `200` answer carries a body, the full list.
 - **Not transmitted:** the pages you visit, your Mozilla account, sync data, or anything to the developer. Which requests get blocked is decided on your device.
@@ -217,7 +227,7 @@ Their notices:
 
 Page translation downloads language packs: on iPhone from Apple Inc., on Android from Google LLC and Google Play services. Both are US companies that state they participate in the EU–U.S. Data Privacy Framework. The download carries the language pair and the usual connection data; the page's text stays on the device (section 5.7).
 
-The daily list download goes to `easylist.to` (the EasyList project), `pgl.yoyo.org` (Peter Lowe) and `raw.githubusercontent.com` (GitHub, serving HaGeZi's list). Each receives only the request for its list file and your IP address. GitHub is run by Microsoft, a US company that states it participates in the EU–U.S. Data Privacy Framework.
+The daily list download goes to `easylist.to` (the EasyList project), `pgl.yoyo.org` (Peter Lowe), `filters.adtidy.org` (AdGuard Software Ltd, Cyprus), and `raw.githubusercontent.com` and `ublockorigin.github.io` (GitHub, serving HaGeZi's list, uBlock Origin's list and, if you turn it on, RU AdList). Regional lists you turn on in Settings also go to `easylist-downloads.adblockplus.org` (eyeo GmbH, Germany). Each receives only the request for its list file and your IP address. GitHub is run by Microsoft, a US company that states it participates in the EU–U.S. Data Privacy Framework.
 
 ---
 

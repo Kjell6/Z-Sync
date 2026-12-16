@@ -19,6 +19,9 @@ each one comes from and under which license.
 | EasyPrivacy | Trackers | Bundled, refreshed daily | GPL-3.0 or later, and CC BY-SA 3.0 or later |
 | Peter Lowe's list | Ads | Runtime-only, refreshed daily | McRae GPL |
 | HaGeZi Multi LIGHT (DNS) | Ads | Runtime-only, refreshed daily | GPL-3.0 |
+| AdGuard Mobile Ads | Ads | Runtime-only, refreshed daily | GPL-3.0 |
+| uBlock filters | Ads | Runtime-only, refreshed daily | GPL-3.0 |
+| Regional lists (RU AdList, EasyList Germany, Liste FR, EasyList Spanish, EasyList China) | Ads | Optional (off by default), runtime-only, refreshed daily when enabled | GPL-3.0 / CC BY-SA 3.0 |
 
 ## EasyList and EasyPrivacy
 

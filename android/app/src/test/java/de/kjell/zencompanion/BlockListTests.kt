@@ -1,6 +1,7 @@
 package de.kjell.zencompanion
 
 import de.kjell.zencompanion.data.BlockList
+import de.kjell.zencompanion.data.BlockResourceType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,10 +43,130 @@ class BlockListTests {
 
     @Test
     fun keepsOnlyDomainRulesItCanApply() {
-        // `pixel.example` is limited to some request types, so it is skipped.
         assertEquals(setOf("ads.example", "own.tracker.example", "widget.example", "cdn2.example"), list.anywhere)
         assertEquals(setOf("tracker.example"), list.thirdParty)
-        assertEquals(5, list.ruleCount)
+        assertEquals(setOf("pixel.example", "one-site.example"), list.scoped.keys)
+        assertEquals(listOf("||path.example/ads/"), list.urlRules.map { it.pattern })
+        assertEquals(8, list.ruleCount)
+    }
+
+    @Test
+    fun urlAndPathRulesMatchAndRespectExceptions() {
+        val rules = BlockList.parse(
+            """
+            ||site.example/ads/*${'$'}script
+            /pagead/js/
+            ||video.example/api/stats/ads^
+            @@||site.example/ads/allowed.js
+            /[a-z0-9]{8}/
+            /a/
+            """.trimIndent(),
+        )
+        assertEquals(3, rules.urlRules.size)
+        assertEquals(1, rules.urlExceptions.size)
+
+        assertTrue(
+            rules.blocks(
+                "site.example",
+                "site.example",
+                BlockResourceType.SCRIPT,
+                "https://site.example/ads/banner.js",
+            ),
+        )
+        assertFalse(
+            rules.blocks(
+                "site.example",
+                "site.example",
+                BlockResourceType.IMAGE,
+                "https://site.example/ads/banner.png",
+            ),
+        )
+        assertFalse(
+            rules.blocks(
+                "site.example",
+                "site.example",
+                BlockResourceType.SCRIPT,
+                "https://site.example/ads/allowed.js",
+            ),
+        )
+        assertFalse(
+            rules.blocks(
+                "site.example",
+                "site.example",
+                BlockResourceType.SCRIPT,
+                "https://site.example/app/main.js",
+            ),
+        )
+
+        assertTrue(
+            rules.blocks(
+                "cdn.other.example",
+                "news.example",
+                requestUrl = "https://cdn.other.example/v2/pagead/js/loader.js",
+            ),
+        )
+        assertTrue(
+            rules.blocks(
+                "www.video.example",
+                "www.video.example",
+                requestUrl = "https://www.video.example/api/stats/ads?id=1",
+            ),
+        )
+        assertTrue(
+            rules.blocks(
+                "video.example",
+                "video.example",
+                requestUrl = "https://video.example/api/stats/ads",
+            ),
+        )
+        assertFalse(
+            rules.blocks(
+                "video.example",
+                "video.example",
+                requestUrl = "https://video.example/api/stats/adsense",
+            ),
+        )
+    }
+
+    @Test
+    fun scopedDomainAndResourceTypeRules() {
+        assertTrue(list.blocks("pixel.example", "news.example", BlockResourceType.SCRIPT))
+        assertTrue(list.blocks("pixel.example", "news.example", BlockResourceType.IMAGE))
+        assertFalse(list.blocks("pixel.example", "news.example", BlockResourceType.STYLESHEET))
+        assertFalse(list.blocks("pixel.example", "news.example", null))
+
+        assertTrue(list.blocks("one-site.example", "news.example"))
+        assertTrue(list.blocks("one-site.example", "sub.news.example"))
+        assertFalse(list.blocks("one-site.example", "other.example"))
+
+        val extra = BlockList.parse(
+            """
+            ||frame.example^${'$'}subdocument
+            ||noimg.example^${'$'}~image
+            ||firstonly.example^${'$'}~third-party
+            ||exceptshop.example^${'$'}domain=~shop.example
+            ||mixed.example^${'$'}domain=a.example|~b.example
+            """.trimIndent(),
+        )
+        assertTrue(extra.blocks("frame.example", "news.example", BlockResourceType.SUBDOCUMENT))
+        assertFalse(extra.blocks("frame.example", "news.example", BlockResourceType.SCRIPT))
+        assertTrue(extra.blocks("noimg.example", "news.example", BlockResourceType.SCRIPT))
+        assertFalse(extra.blocks("noimg.example", "news.example", BlockResourceType.IMAGE))
+        assertTrue(extra.blocks("firstonly.example", "www.firstonly.example"))
+        assertFalse(extra.blocks("firstonly.example", "news.example"))
+        assertTrue(extra.blocks("exceptshop.example", "news.example"))
+        assertFalse(extra.blocks("exceptshop.example", "www.shop.example"))
+        assertFalse(extra.blocks("mixed.example", "a.example"))
+    }
+
+    @Test
+    fun infersResourceTypeFromHeadersAndExtension() {
+        assertEquals(BlockResourceType.SCRIPT, BlockResourceType.infer("https://a.example/x", mapOf("Sec-Fetch-Dest" to "script")))
+        assertEquals(BlockResourceType.SUBDOCUMENT, BlockResourceType.infer("https://a.example/x", mapOf("sec-fetch-dest" to "iframe")))
+        assertEquals(BlockResourceType.XMLHTTPREQUEST, BlockResourceType.infer("https://a.example/api", mapOf("Sec-Fetch-Dest" to "empty")))
+        assertEquals(BlockResourceType.IMAGE, BlockResourceType.infer("https://a.example/x", mapOf("Accept" to "image/webp,*/*")))
+        assertEquals(BlockResourceType.STYLESHEET, BlockResourceType.infer("https://a.example/site.css?v=1", emptyMap()))
+        assertEquals(null, BlockResourceType.infer("https://a.example/unknown", emptyMap()))
     }
 
     @Test

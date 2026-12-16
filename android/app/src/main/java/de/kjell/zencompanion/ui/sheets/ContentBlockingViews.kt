@@ -1,13 +1,18 @@
 package de.kjell.zencompanion.ui.sheets
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Cookie
 import androidx.compose.material.icons.outlined.HideImage
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenu
@@ -29,6 +34,7 @@ import de.kjell.zencompanion.R
 import de.kjell.zencompanion.data.BlockCategory
 import de.kjell.zencompanion.data.ContentBlocking
 import de.kjell.zencompanion.data.CookieBannerMode
+import de.kjell.zencompanion.data.FilterList
 import de.kjell.zencompanion.ui.theme.ZenListGroup
 import de.kjell.zencompanion.ui.theme.ZenListItem
 import de.kjell.zencompanion.ui.theme.ZenSwitchListItem
@@ -101,25 +107,40 @@ private fun CookieModeRow(mode: CookieBannerMode, onChange: (CookieBannerMode) -
 @Composable
 internal fun SettingsContentBlockingBody() {
     val settings by ContentBlocking.settings.collectAsState()
-    ZenListGroup {
-        for (category in listOf(BlockCategory.ADS, BlockCategory.TRACKERS)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ZenListGroup {
+            for (category in listOf(BlockCategory.ADS, BlockCategory.TRACKERS)) {
+                ZenSwitchListItem(
+                    headline = stringResource(category.title),
+                    icon = category.icon,
+                    checked = settings.isOn(category),
+                    onCheckedChange = { ContentBlocking.update(settings.with(category, it)) },
+                )
+            }
+            CookieModeRow(settings.cookieBannerMode) { ContentBlocking.update(settings.copy(cookieBannerMode = it)) }
             ZenSwitchListItem(
-                headline = stringResource(category.title),
-                icon = category.icon,
-                checked = settings.isOn(category),
-                onCheckedChange = { ContentBlocking.update(settings.with(category, it)) },
+                headline = stringResource(R.string.blocking_cosmetic),
+                supportingText = stringResource(
+                    if (settings.ads) R.string.blocking_cosmetic_detail else R.string.blocking_off_in_settings,
+                ),
+                icon = Icons.Outlined.HideImage,
+                checked = settings.cosmetic,
+                onCheckedChange = { ContentBlocking.update(settings.copy(cosmetic = it)) },
+                enabled = settings.ads,
             )
         }
-        CookieModeRow(settings.cookieBannerMode) { ContentBlocking.update(settings.copy(cookieBannerMode = it)) }
-        ZenSwitchListItem(
-            headline = stringResource(R.string.blocking_cosmetic),
-            supportingText = stringResource(
-                if (settings.ads) R.string.blocking_cosmetic_detail else R.string.blocking_off_in_settings,
-            ),
-            icon = Icons.Outlined.HideImage,
-            checked = settings.cosmetic,
-            onCheckedChange = { ContentBlocking.update(settings.copy(cosmetic = it)) },
-            enabled = settings.ads,
-        )
+        Spacer(Modifier.height(6.dp))
+        SettingsSectionLabel("Regional filters")
+        ZenListGroup {
+            for (list in FilterList.regional) {
+                ZenSwitchListItem(
+                    headline = list.title ?: list.id,
+                    icon = Icons.Outlined.Language,
+                    checked = list.id in settings.enabledRegionalLists,
+                    onCheckedChange = { ContentBlocking.update(settings.withRegionalList(list.id, it)) },
+                    enabled = settings.ads,
+                )
+            }
+        }
     }
 }

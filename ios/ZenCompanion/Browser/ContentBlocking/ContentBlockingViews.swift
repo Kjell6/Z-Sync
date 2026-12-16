@@ -164,7 +164,7 @@ struct ContentBlockingSettingsView: View {
     private var blocker: ContentBlocker { .shared }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 14) {
             BlockingSwitches(
                 scheme: scheme,
                 isOn: { blocker.settings.isOn($0) },
@@ -178,6 +178,34 @@ struct ContentBlockingSettingsView: View {
                 onCosmeticChange: { blocker.update(blocker.settings.withCosmetic(on: $0)) },
                 fill: Palette.cell(scheme)
             )
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Regional filters")
+                    .zenFont(13, weight: .semibold, design: .rounded)
+                    .foregroundStyle(Palette.ink(scheme).opacity(0.55))
+                    .padding(.horizontal, 4)
+                VStack(spacing: 0) {
+                    ForEach(Array(FilterList.regional.enumerated()), id: \.element.id) { index, list in
+                        if index > 0 {
+                            Rectangle()
+                                .fill(Palette.separator(scheme))
+                                .frame(height: 0.5)
+                                .padding(.leading, ListRowMetrics.hairlineLeading)
+                        }
+                        ListToggleRow(
+                            title: Text(list.title ?? list.id),
+                            systemImage: "globe",
+                            tint: Palette.ink(scheme),
+                            secondary: Palette.ink(scheme).opacity(0.5),
+                            isOn: Binding(
+                                get: { blocker.settings.enabledRegionalLists.contains(list.id) },
+                                set: { blocker.update(blocker.settings.withRegionalList(list.id, on: $0)) }
+                            )
+                        )
+                        .disabled(!blocker.settings.ads)
+                    }
+                }
+                .groupedCard(scheme, fill: Palette.cell(scheme))
+            }
         }
     }
 }

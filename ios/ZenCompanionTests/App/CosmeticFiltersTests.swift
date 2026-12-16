@@ -47,6 +47,7 @@ final class CosmeticFiltersTests: XCTestCase {
             ".good:not(.bad)",
             ".quote[title='x]y']",
             #"[data-placement="rail:style"]"#,
+            ".ext:has(.inner)",
         ])
     }
 
@@ -59,7 +60,7 @@ final class CosmeticFiltersTests: XCTestCase {
 
     func testSkipsProceduralExtendedAndUnbalancedRules() {
         for selector in [
-            ".filter:has-text(Ad)", ".ext:has(.inner)", ".xpath:-abp-contains(Ad)",
+            ".filter:has-text(Ad)", ".xpath:-abp-contains(Ad)",
             ".procedural", ".styled", "//scriptlet()", ".procedural-exception",
             "script:has-text(ad)", "^script", ".braces", "div[unbalanced", ".back\\slash",
             ".x:style(color:red)",
@@ -69,9 +70,21 @@ final class CosmeticFiltersTests: XCTestCase {
         }
     }
 
-    func testNegatedDomainSkipsTheWholeRule() {
-        XCTAssertFalse(filters.byDomain.keys.contains("skip.example"))
-        XCTAssertFalse(filters.byDomain.values.contains { $0.contains(".negated") })
+    func testNegatedDomainAppliesEverywhereExceptExcludedSite() throws {
+        XCTAssertEqual(filters.genericExcluded[".negated"], ["skip.example"])
+        XCTAssertTrue(filters.selectors(forHost: "other.example").contains(".negated"))
+        XCTAssertFalse(filters.selectors(forHost: "skip.example").contains(".negated"))
+        XCTAssertFalse(filters.selectors(forHost: "sub.skip.example").contains(".negated"))
+
+        let json = filters.contentRuleListJSON()
+        let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
+        let negated = try XCTUnwrap(rules.first { ($0["action"] as? [String: Any])?["selector"] as? String == ".negated" })
+        XCTAssertEqual((negated["trigger"] as? [String: Any])?["unless-domain"] as? [String], ["*skip.example"])
+
+        let mixed = CosmeticFilters.parse(["example.com,~sub.example.com##.mixed\n"])
+        XCTAssertEqual(mixed.selectors(forHost: "example.com"), [".mixed"])
+        XCTAssertEqual(mixed.selectors(forHost: "other.example.com"), [".mixed"])
+        XCTAssertEqual(mixed.selectors(forHost: "sub.example.com"), [])
     }
 
     func testDomainRulesAreLowercasedAndDeduplicated() {
@@ -86,16 +99,16 @@ final class CosmeticFiltersTests: XCTestCase {
     }
 
     func testLookupIncludesParentDomains() {
-        XCTAssertEqual(filters.selectors(forHost: "deals.news.example"), [".promo"])
-        XCTAssertEqual(filters.selectors(forHost: "x.a.example.com"), [".banner"])
-        XCTAssertEqual(filters.selectors(forHost: "news.example"), [".promo"])
-        XCTAssertEqual(filters.selectors(forHost: "other.example"), [])
+        XCTAssertEqual(filters.selectors(forHost: "deals.news.example"), [".promo", ".negated"])
+        XCTAssertEqual(filters.selectors(forHost: "x.a.example.com"), [".banner", ".negated"])
+        XCTAssertEqual(filters.selectors(forHost: "news.example"), [".promo", ".negated"])
+        XCTAssertEqual(filters.selectors(forHost: "other.example"), [".negated"])
     }
 
     func testDomainExceptionCancelsTheDomainRule() {
-        XCTAssertEqual(filters.selectors(forHost: "example.com"), [])
-        XCTAssertEqual(filters.selectors(forHost: "shop.example"), [])
-        XCTAssertEqual(filters.selectors(forHost: "NEWS.Example."), [".promo"])
+        XCTAssertEqual(filters.selectors(forHost: "example.com"), [".negated"])
+        XCTAssertEqual(filters.selectors(forHost: "shop.example"), [".negated"])
+        XCTAssertEqual(filters.selectors(forHost: "NEWS.Example."), [".promo", ".negated"])
     }
 
     func testGenericExceptionHidesASelectorOnOneSiteAndItsSubdomains() {
@@ -291,5 +304,32 @@ final class CosmeticFiltersTests: XCTestCase {
         }
         XCTAssertNotNil(compiled)
         print("cosmetic rules compiled in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+    }
+
+    func testProceduralAndScriptletRulesParseAndGenerateRuntime() {
+        let filters = CosmeticFilters.parse([
+            """
+            news.example##article.card:has-text(Sponsored):upward(2)
+            news.example#?#.banner:style(opacity: 0 !important)
+            news.example##+js(set, adBlocked, false)
+            news.example##+js(json-prune, adPlacements playerAds)
+            news.example#@#+js(set, adBlocked, false)
+            news.example##+js(unknown-scriptlet, foo)
+            ##+js(set-constant, globalNotAllowed, true)
+            ##article:has-text(GlobalNotAllowed)
+            """,
+        ])
+        XCTAssertEqual(filters.proceduralRules(forHost: "sub.news.example"), [
+            CosmeticFilters.ProceduralRule(selector: "article.card", hasText: "Sponsored", upward: "2", style: nil),
+            CosmeticFilters.ProceduralRule(selector: ".banner", hasText: nil, upward: nil, style: "opacity: 0 !important"),
+        ])
+        XCTAssertEqual(filters.scriptlets(forHost: "news.example"), [
+            CosmeticFilters.ScriptletRule(name: "json-prune", args: ["adPlacements playerAds"]),
+        ])
+        XCTAssertNil(filters.runtimeScript(forHost: "other.example"))
+        let script = filters.runtimeScript(forHost: "news.example")
+        XCTAssertNotNil(script)
+        XCTAssertTrue(script?.contains("json-prune") == true)
+        XCTAssertTrue(script?.contains("Sponsored") == true)
     }
 }

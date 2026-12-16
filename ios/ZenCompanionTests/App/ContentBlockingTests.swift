@@ -36,10 +36,115 @@ final class BlockListTests: XCTestCase {
     }
 
     func testKeepsOnlyDomainRulesItCanApply() {
-        // `pixel.example` is limited to some request types, so it is skipped.
         XCTAssertEqual(list.anywhere, ["ads.example", "own.tracker.example", "widget.example", "cdn2.example"])
         XCTAssertEqual(list.thirdParty, ["tracker.example"])
-        XCTAssertEqual(list.ruleCount, 5)
+        XCTAssertEqual(Set(list.scoped.keys), ["pixel.example", "one-site.example"])
+        XCTAssertEqual(list.urlRules.map(\.pattern), ["||path.example/ads/"])
+        XCTAssertEqual(list.ruleCount, 8)
+    }
+
+    func testUrlAndPathRulesMatchAndRespectExceptions() throws {
+        let rules = BlockList.parse("""
+        ||site.example/ads/*$script
+        /pagead/js/
+        ||video.example/api/stats/ads^
+        @@||site.example/ads/allowed.js
+        /[a-z0-9]{8}/
+        /a/
+        """)
+        XCTAssertEqual(rules.urlRules.count, 3)
+        XCTAssertEqual(rules.urlExceptions.count, 1)
+
+        // First-party path rule with resource type + exception.
+        XCTAssertTrue(rules.blocks(
+            requestHost: "site.example",
+            pageHost: "site.example",
+            resourceType: .script,
+            requestURL: "https://site.example/ads/banner.js"
+        ))
+        XCTAssertFalse(rules.blocks(
+            requestHost: "site.example",
+            pageHost: "site.example",
+            resourceType: .image,
+            requestURL: "https://site.example/ads/banner.png"
+        ))
+        XCTAssertFalse(rules.blocks(
+            requestHost: "site.example",
+            pageHost: "site.example",
+            resourceType: .script,
+            requestURL: "https://site.example/ads/allowed.js"
+        ))
+        XCTAssertFalse(rules.blocks(
+            requestHost: "site.example",
+            pageHost: "site.example",
+            resourceType: .script,
+            requestURL: "https://site.example/app/main.js"
+        ))
+
+        // Unanchored path substring rule.
+        XCTAssertTrue(rules.blocks(
+            requestHost: "cdn.other.example",
+            pageHost: "news.example",
+            requestURL: "https://cdn.other.example/v2/pagead/js/loader.js"
+        ))
+
+        // Separator `^` at end matches query or end-of-URL, not longer word.
+        XCTAssertTrue(rules.blocks(
+            requestHost: "www.video.example",
+            pageHost: "www.video.example",
+            requestURL: "https://www.video.example/api/stats/ads?id=1"
+        ))
+        XCTAssertTrue(rules.blocks(
+            requestHost: "video.example",
+            pageHost: "video.example",
+            requestURL: "https://video.example/api/stats/ads"
+        ))
+        XCTAssertFalse(rules.blocks(
+            requestHost: "video.example",
+            pageHost: "video.example",
+            requestURL: "https://video.example/api/stats/adsense"
+        ))
+
+        // Backslashes in URL patterns must remain valid JSON for WebKit.
+        let slashRule = BlockList.parse(#"||ads.example/a\b/c"#)
+        XCTAssertNoThrow(try JSONSerialization.jsonObject(with: Data(slashRule.contentRuleListJSON().utf8)))
+
+        // Sharding splits large lists and repeats exceptions on every shard.
+        let shards = rules.contentRuleListJSONs(maxRulesPerList: 2)
+        XCTAssertGreaterThanOrEqual(shards.count, 1)
+        for shard in shards {
+            let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(shard.utf8)) as? [[String: Any]])
+            let types = parsed.compactMap { ($0["action"] as? [String: Any])?["type"] as? String }
+            XCTAssertTrue(types.contains("ignore-previous-rules"))
+        }
+    }
+
+    func testScopedDomainAndResourceTypeRules() {
+        XCTAssertTrue(list.blocks(requestHost: "pixel.example", pageHost: "news.example", resourceType: .script))
+        XCTAssertTrue(list.blocks(requestHost: "pixel.example", pageHost: "news.example", resourceType: .image))
+        XCTAssertFalse(list.blocks(requestHost: "pixel.example", pageHost: "news.example", resourceType: .stylesheet))
+        XCTAssertFalse(list.blocks(requestHost: "pixel.example", pageHost: "news.example", resourceType: nil))
+
+        XCTAssertTrue(list.blocks(requestHost: "one-site.example", pageHost: "news.example"))
+        XCTAssertTrue(list.blocks(requestHost: "one-site.example", pageHost: "sub.news.example"))
+        XCTAssertFalse(list.blocks(requestHost: "one-site.example", pageHost: "other.example"))
+
+        let extra = BlockList.parse("""
+        ||frame.example^$subdocument
+        ||noimg.example^$~image
+        ||firstonly.example^$~third-party
+        ||exceptshop.example^$domain=~shop.example
+        ||mixed.example^$domain=a.example|~b.example
+        """)
+        XCTAssertTrue(extra.blocks(requestHost: "frame.example", pageHost: "news.example", resourceType: .subdocument))
+        XCTAssertFalse(extra.blocks(requestHost: "frame.example", pageHost: "news.example", resourceType: .script))
+        XCTAssertTrue(extra.blocks(requestHost: "noimg.example", pageHost: "news.example", resourceType: .script))
+        XCTAssertFalse(extra.blocks(requestHost: "noimg.example", pageHost: "news.example", resourceType: .image))
+        XCTAssertTrue(extra.blocks(requestHost: "firstonly.example", pageHost: "www.firstonly.example"))
+        XCTAssertFalse(extra.blocks(requestHost: "firstonly.example", pageHost: "news.example"))
+        XCTAssertTrue(extra.blocks(requestHost: "exceptshop.example", pageHost: "news.example"))
+        XCTAssertFalse(extra.blocks(requestHost: "exceptshop.example", pageHost: "www.shop.example"))
+        XCTAssertFalse(extra.blocks(requestHost: "mixed.example", pageHost: "a.example"))
     }
 
     func testBlocksTheDomainAndItsSubdomains() {
@@ -110,11 +215,23 @@ final class BlockListTests: XCTestCase {
         let json = list.contentRuleListJSON()
         let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
         let actions = rules.compactMap { ($0["action"] as? [String: Any])?["type"] as? String }
-        XCTAssertEqual(actions.filter { $0 == "block" }.count, 5)
+        XCTAssertEqual(actions.filter { $0 == "block" }.count, 8)
         // Every exception comes after the last block.
         let lastBlock = try XCTUnwrap(actions.lastIndex(of: "block"))
         let firstException = try XCTUnwrap(actions.firstIndex(of: "ignore-previous-rules"))
         XCTAssertGreaterThan(firstException, lastBlock)
+
+        let pixelRule = try XCTUnwrap(rules.first { (($0["trigger"] as? [String: Any])?["url-filter"] as? String)?.contains("pixel\\.example") == true })
+        XCTAssertEqual((pixelRule["trigger"] as? [String: Any])?["resource-type"] as? [String], ["image", "script"])
+
+        let oneSiteRule = try XCTUnwrap(rules.first { (($0["trigger"] as? [String: Any])?["url-filter"] as? String)?.contains("one-site\\.example") == true })
+        XCTAssertEqual((oneSiteRule["trigger"] as? [String: Any])?["if-domain"] as? [String], ["*news.example"])
+
+        let subdocJSON = BlockList.parse("||frame.example^$subdocument").contentRuleListJSON()
+        let subdocRules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(subdocJSON.utf8)) as? [[String: Any]])
+        let subdocTrigger = try XCTUnwrap(subdocRules.first?["trigger"] as? [String: Any])
+        XCTAssertEqual(subdocTrigger["resource-type"] as? [String], ["document"])
+        XCTAssertEqual(subdocTrigger["load-context"] as? [String], ["child-frame"])
 
         let filters = rules.compactMap { ($0["trigger"] as? [String: Any])?["url-filter"] as? String }
         let adsFilter = try XCTUnwrap(filters.first { $0.contains("ads\\.example") })
@@ -143,26 +260,28 @@ final class BlockListTests: XCTestCase {
         }
     }
 
-    /// The only real check of the rule syntax: WebKit compiles both lists.
+    /// The only real check of the rule syntax: WebKit compiles both lists (all shards).
     @MainActor
     func testBundledListsCompileInWebKit() async throws {
         let store = try XCTUnwrap(WKContentRuleListStore.default())
         for name in ["easylist", "easyprivacy"] {
             let url = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "txt"), name)
-            let json = BlockList.parse(try String(contentsOf: url, encoding: .utf8)).contentRuleListJSON()
-            let identifier = "zsync-test-\(name)"
+            let shards = BlockList.parse(try String(contentsOf: url, encoding: .utf8)).contentRuleListJSONs()
             let started = Date()
-            let compiled: WKContentRuleList? = await withCheckedContinuation { continuation in
-                store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, error in
-                    if let error { XCTFail("\(name): \(error)") }
-                    continuation.resume(returning: list)
+            for (index, json) in shards.enumerated() {
+                let identifier = "zsync-test-\(name)-\(index)"
+                let compiled: WKContentRuleList? = await withCheckedContinuation { continuation in
+                    store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, error in
+                        if let error { XCTFail("\(name) shard \(index): \(error)") }
+                        continuation.resume(returning: list)
+                    }
+                }
+                XCTAssertNotNil(compiled, "\(name) shard \(index)")
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    store.removeContentRuleList(forIdentifier: identifier) { _ in continuation.resume() }
                 }
             }
-            XCTAssertNotNil(compiled, name)
-            print("\(name) compiled in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                store.removeContentRuleList(forIdentifier: identifier) { _ in continuation.resume() }
-            }
+            print("\(name) (\(shards.count) shards) compiled in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
         }
     }
 }
@@ -469,18 +588,50 @@ final class FilterListUpdatesTests: XCTestCase {
     }
 
     func testTheListTableNamesEachListOnce() {
-        XCTAssertEqual(FilterList.all.map(\.id), ["easylist", "easyprivacy", "peterlowe", "hagezi-light"])
+        XCTAssertEqual(
+            FilterList.all.map(\.id),
+            [
+                "easylist", "easyprivacy", "peterlowe", "hagezi-light", "adguard-mobile", "ublock-filters",
+                "ruadlist", "easylist-de", "easylist-fr", "easylist-es", "easylist-cn",
+            ]
+        )
         XCTAssertEqual(Set(FilterList.all.map(\.id)).count, FilterList.all.count)
-        XCTAssertEqual(FilterList.all.map(\.category), [.ads, .trackers, .ads, .ads])
         for list in FilterList.all {
             XCTAssertTrue(list.url.absoluteString.hasPrefix("https://"))
             XCTAssertEqual(list.fileName, "\(list.id).txt")
         }
-        // The two new lists are fetched at runtime only, never shipped.
-        XCTAssertEqual(FilterList.all.filter(\.isRuntimeOnly).map(\.id), ["peterlowe", "hagezi-light"])
         XCTAssertEqual(FilterList.all.filter { !$0.isRuntimeOnly }.map(\.id), ["easylist", "easyprivacy"])
+        XCTAssertEqual(FilterList.regional.map(\.id), ["ruadlist", "easylist-de", "easylist-fr", "easylist-es", "easylist-cn"])
+        XCTAssertTrue(FilterList.regional.allSatisfy(\.isOptional))
+        XCTAssertTrue(FilterList.regional.allSatisfy(\.isRuntimeOnly))
         XCTAssertEqual(FilterList.easylist.assetName, "easylist")
         XCTAssertNil(FilterList.peterLowe.assetName)
+    }
+
+    func testAcceptsAdGuardAndUBlockHeaders() {
+        let rules = (1...120).map { "||ad\($0).example^" }.joined(separator: "\n")
+        XCTAssertNotNil(FilterListUpdates.accept("! Title: AdGuard Mobile Ads filter\n\(rules)", minRules: 100))
+        XCTAssertNotNil(FilterListUpdates.accept("[uBlock Origin 1.0]\n! Title: RU AdList\n\(rules)", minRules: 100))
+        XCTAssertNil(FilterListUpdates.accept("<html>Not a list</html>\n\(rules)", minRules: 100))
+    }
+
+    @MainActor
+    func testOptionalRegionalListsOnlyActivateWhenEnabled() {
+        let compiled = ["easylist": "zsync-easylist-1", "ruadlist": "zsync-ruadlist-1"]
+        let off = ContentBlocker.wantedLists(host: "news.example", settings: ContentBlockingSettings(), compiled: compiled)
+        XCTAssertEqual(off, ["zsync-easylist-1"])
+        let on = ContentBlocker.wantedLists(
+            host: "news.example",
+            settings: ContentBlockingSettings().withRegionalList("ruadlist", on: true),
+            compiled: compiled
+        )
+        XCTAssertEqual(on, ["zsync-easylist-1", "zsync-ruadlist-1"])
+        let adsOff = ContentBlocker.wantedLists(
+            host: "news.example",
+            settings: ContentBlockingSettings().with(.ads, on: false).withRegionalList("ruadlist", on: true),
+            compiled: compiled
+        )
+        XCTAssertEqual(adsOff, [])
     }
 
     /// One category can hold several lists: both compiled rule lists are

@@ -1424,6 +1424,10 @@ private struct PrivacySettingsPage: View {
 
     var body: some View {
         SettingsSubpage(title: "settings.privacy_blocking", scheme: scheme) {
+            SettingsSection(title: "settings.blocking", scheme: scheme) {
+                ContentBlockingSettingsView(scheme: scheme)
+            }
+
             SettingsSection(title: "settings.connection", scheme: scheme) {
                 SettingsToggleRow(
                     title: "settings.https_only",
@@ -1433,10 +1437,6 @@ private struct PrivacySettingsPage: View {
                     isOn: $model.httpsOnly
                 )
                 .groupedCard(scheme)
-            }
-
-            SettingsSection(title: "settings.blocking", scheme: scheme) {
-                ContentBlockingSettingsView(scheme: scheme)
             }
         }
     }

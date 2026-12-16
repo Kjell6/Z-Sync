@@ -342,7 +342,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Already in Bookmarks"
+            "value": "Already bookmarked"
           }
         }
       }
@@ -3522,6 +3522,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Top"
+          }
+        }
+      }
+    },
+    "share.already_essential": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already in Essentials"
+          }
+        }
+      }
+    },
+    "share.already_pinned": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already pinned"
           }
         }
       }

@@ -9,6 +9,7 @@ struct ShareSheetView: View {
     let cancel: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var model: ShareModel
     /// The page is being sent to another device: the list takes the picker's
     /// place, and a successful send finishes the whole share.
@@ -31,6 +32,10 @@ struct ShareSheetView: View {
     }
 
     private var selectedSpace: ZenSpace? { model.selectedSpace }
+
+    /// An iPhone on its side: the page's icon sits right at the top there, so
+    /// the Pin screen's pill goes to the corner opposite the menu.
+    private var isShort: Bool { verticalSizeClass == .compact }
 
     /// The space whose colours fill the sheet: only while a tab is being
     /// pinned to a space that has a theme of its own. Everything else
@@ -183,6 +188,11 @@ struct ShareSheetView: View {
             pickerContent
             ScrollView { pickerContent }
         }
+        .overlay(alignment: isShort ? .topLeading : .top) {
+            savedPill
+                .padding(.top, 20)
+                .padding(.leading, isShort ? 24 : 0)
+        }
         // The actions menu has its own corner, out of Pin's way.
         .overlay(alignment: .topTrailing) {
             if model.url != nil {
@@ -195,7 +205,9 @@ struct ShareSheetView: View {
 
     private var pickerContent: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 20)
+            // With large text there may be no room to spare: the pill then
+            // keeps a line of its own.
+            Spacer(minLength: model.alreadySaved == nil || isShort ? 20 : 20 + Self.cornerButtonSide + 12)
 
             pageHeader
 
@@ -251,6 +263,22 @@ struct ShareSheetView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, Self.bottomInset)
         }
+    }
+
+    /// Says that the chosen space or bookmark source has this link already.
+    /// On the corner menu's line, where nothing else is, so it moves nothing
+    /// when it comes or goes.
+    private var savedPill: some View {
+        ZStack {
+            if let saved = model.alreadySaved {
+                SavedPill(saved: saved, scheme: effectiveScheme)
+                    // Clear of the menu on the one side, and even on the other.
+                    .padding(.horizontal, isShort ? 0 : 24 + Self.cornerButtonSide + 8)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+        }
+        .frame(height: Self.cornerButtonSide)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.alreadySaved)
     }
 
     /// Room under Cancel. The sheet already ends above the home indicator,
@@ -313,6 +341,7 @@ struct ShareSheetView: View {
                 Spacer()
                 moreActions
             }
+            .overlay { savedPill }
             .padding(.top, 20)
             .padding(.horizontal, 24)
             .padding(.bottom, 8)
@@ -612,6 +641,67 @@ private struct ProminentGlassButton: View {
         } else {
             title
                 .zenFont(17, weight: .semibold, design: .rounded)
+        }
+    }
+}
+
+/// "Already pinned" and its kin: a note in a glass capsule, not a button.
+private struct SavedPill: View {
+    let saved: SavedPage
+    let scheme: ColorScheme
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .accessibilityHidden(true)
+            Text(title)
+                .zenFont(15, weight: .semibold, design: .rounded)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .foregroundStyle(Palette.ink(scheme))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .modifier(GlassPill(scheme: scheme))
+        .accessibilityElement(children: .combine)
+        .onAppear { announce() }
+        .onChange(of: saved) { announce() }
+    }
+
+    private var symbol: String {
+        switch saved {
+        case .pinned: return "pin.fill"
+        case .essential: return "star.fill"
+        case .bookmarked: return "bookmark.fill"
+        }
+    }
+
+    private var title: String {
+        switch saved {
+        case .pinned: return String(localized: "share.already_pinned")
+        case .essential: return String(localized: "share.already_essential")
+        case .bookmarked: return String(localized: "bookmark.already")
+        }
+    }
+
+    /// It can come in after the sheet opened, or with another space.
+    private func announce() {
+        AccessibilityNotification.Announcement(title).post()
+    }
+}
+
+/// `GlassCircle` for the pill, which is not there to be pressed.
+private struct GlassPill: ViewModifier {
+    let scheme: ColorScheme
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: .capsule)
+        } else {
+            content
+                .modifier(DomedFill(shape: Capsule(), scheme: scheme))
+                .glassRimCapsule()
         }
     }
 }

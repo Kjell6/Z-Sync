@@ -3,6 +3,7 @@ package de.kjell.zencompanion
 import de.kjell.zencompanion.data.BookmarkDestination
 import de.kjell.zencompanion.data.BookmarksSource
 import de.kjell.zencompanion.data.SaveKind
+import de.kjell.zencompanion.data.SavedPage
 import de.kjell.zencompanion.share.SharePhase
 import de.kjell.zencompanion.share.ShareRepository
 import de.kjell.zencompanion.share.ShareViewModel
@@ -1081,6 +1082,132 @@ class ShareViewModelTests {
         assertFalse(third.state.value.bookmarkMode)
         advanceUntilIdle()
     }
+
+    // MARK: - Already saved
+
+    private val link = "https://example.com/a"
+
+    private fun pinnedSpace(id: String, url: String? = null) = ZenSpaces.ZenSpace(
+        id = id,
+        name = id,
+        icon = null,
+        containerGuid = null,
+        theme = null,
+        pinned = listOfNotNull(url?.let { ZenSpaces.ZenItem.Tab(ZenSpaces.ZenTab("t-$id", it, "T")) }),
+    )
+
+    private fun bookmark(url: String) =
+        BookmarkNode(id = "b", kind = BookmarkNodeKind.BOOKMARK, title = "B", url = url)
+
+    @Test
+    fun onlyTheChosenSpacesPinIsMentioned() = runTest(mainDispatcherRule.testDispatcher) {
+        val snapshot = ZenSpaces.ZenSnapshot(listOf(pinnedSpace("s1"), pinnedSpace("s2", "$link/?utm_source=x")))
+        val vm = ShareViewModel(FakeShareRepository(true, snapshot, snapshot), link, "A")
+        runCurrent()
+
+        assertNull(vm.state.value.alreadySaved)
+        vm.selectDestination(PinDestination(spaceId = "s2"))
+        assertEquals(SavedPage.PINNED, vm.state.value.alreadySaved)
+        vm.selectDestination(PinDestination(spaceId = "s1"))
+        assertNull(vm.state.value.alreadySaved)
+    }
+
+    @Test
+    fun theFreshSpacesCorrectTheCachedHint() = runTest(mainDispatcherRule.testDispatcher) {
+        val with = ZenSpaces.ZenSnapshot(listOf(pinnedSpace("s1", link)))
+        val without = ZenSpaces.ZenSnapshot(listOf(pinnedSpace("s1")))
+        val repository = FakeShareRepository(true, without, with)
+        val vm = ShareViewModel(repository, link, "A")
+        runCurrent()
+        assertEquals(SavedPage.PINNED, vm.state.value.alreadySaved)
+
+        repository.fresh = without
+        vm.refreshSpaces()
+        assertNull(vm.state.value.alreadySaved)
+    }
+
+    /** The refreshed spaces may hold the very tab being saved. */
+    @Test
+    fun aRefreshMidSaveDoesNotCallTheNewTabADuplicate() = runTest(mainDispatcherRule.testDispatcher) {
+        val before = ZenSpaces.ZenSnapshot(listOf(pinnedSpace("s1")))
+        val repository = FakeShareRepository(true, before, before)
+        val vm = ShareViewModel(repository, link, "A")
+        runCurrent()
+        repository.duringAddTab = {
+            repository.fresh = ZenSpaces.ZenSnapshot(listOf(pinnedSpace("s1", link)))
+            vm.refreshSpaces()
+            assertNull(vm.state.value.alreadySaved)
+        }
+        vm.save()
+        advanceUntilIdle()
+        assertEquals(1, repository.added.size)
+        assertNull(vm.state.value.alreadySaved)
+    }
+
+    @Test
+    fun theChosenSourcesBookmarkIsMentioned() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(false, null, ZenSpaces.ZenSnapshot(emptyList()))
+        repository.sources = listOf(BookmarksSource.LOCAL, BookmarksSource.ZEN)
+        val folder = BookmarkNode(
+            id = "f", kind = BookmarkNodeKind.FOLDER, title = "F", children = listOf(bookmark(link)),
+        )
+        repository.trees = mapOf(BookmarksSource.LOCAL to emptyList(), BookmarksSource.ZEN to listOf(folder))
+        val vm = ShareViewModel(repository, link, "A")
+        vm.enterBookmarkMode()
+        runCurrent()
+
+        assertNull(vm.state.value.alreadySaved)
+        vm.selectBookmarkDestination(BookmarkDestination(BookmarksSource.ZEN))
+        assertEquals(SavedPage.BOOKMARKED, vm.state.value.alreadySaved)
+        assertEquals("a tree fetched just now is not read again", 0, repository.zenRefreshes)
+    }
+
+    @Test
+    fun aSlowerOlderOpeningDoesNotReplaceTheNewerTree() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(false, null, ZenSpaces.ZenSnapshot(emptyList()))
+        repository.sources = listOf(BookmarksSource.ZEN)
+        val slow = CompletableDeferred<Unit>()
+        repository.treesGate = slow
+        val vm = ShareViewModel(repository, link, "A")
+        vm.enterBookmarkMode()
+        runCurrent()
+        vm.exitBookmarkMode()
+
+        repository.treesGate = null
+        repository.trees = mapOf(BookmarksSource.ZEN to listOf(bookmark(link)))
+        vm.enterBookmarkMode()
+        runCurrent()
+        assertEquals(SavedPage.BOOKMARKED, vm.state.value.alreadySaved)
+
+        repository.trees = mapOf(BookmarksSource.ZEN to emptyList())
+        slow.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(bookmark(link)), vm.state.value.bookmarkTrees[BookmarksSource.ZEN])
+        assertEquals(SavedPage.BOOKMARKED, vm.state.value.alreadySaved)
+    }
+
+    @Test
+    fun aCachedZenTreeIsReadAgain() = runTest(mainDispatcherRule.testDispatcher) {
+        val repository = FakeShareRepository(false, null, ZenSpaces.ZenSnapshot(emptyList()))
+        repository.sources = listOf(BookmarksSource.ZEN)
+        val gone = BookmarkNode(id = "gone", kind = BookmarkNodeKind.FOLDER, title = "Gone")
+        repository.cachedTrees = mapOf(BookmarksSource.ZEN to listOf(gone))
+        repository.trees = repository.cachedTrees
+        repository.refreshedZenTree = listOf(bookmark(link))
+        repository.zenRefreshGate = CompletableDeferred()
+        val vm = ShareViewModel(repository, link, "A")
+        vm.enterBookmarkMode()
+        runCurrent()
+        vm.selectBookmarkDestination(BookmarkDestination(BookmarksSource.ZEN, "gone"))
+        assertNull(vm.state.value.alreadySaved)
+
+        repository.zenRefreshGate?.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(bookmark(link)), vm.state.value.bookmarkTrees[BookmarksSource.ZEN])
+        assertNull("the folder is gone: a new choice is needed", vm.state.value.bookmarkDestination)
+        vm.selectBookmarkDestination(BookmarkDestination(BookmarksSource.ZEN))
+        assertEquals(SavedPage.BOOKMARKED, vm.state.value.alreadySaved)
+    }
 }
 
 private fun testSpace(id: String, folderId: String? = null): ZenSpaces.ZenSpace = ZenSpaces.ZenSpace(
@@ -1215,6 +1342,19 @@ private class FakeShareRepository(
     override suspend fun cachedBookmarkTrees(
         sources: List<BookmarksSource>,
     ): Map<BookmarksSource, List<BookmarkNode>> = cachedTrees.filterKeys { it in sources }
+
+    /** What the server answers once a cached Zen tree is read again; null fails. */
+    var refreshedZenTree: List<BookmarkNode>? = null
+
+    /** Holds [refreshZenBookmarks] until a test releases it. */
+    var zenRefreshGate: CompletableDeferred<Unit>? = null
+    var zenRefreshes = 0
+
+    override suspend fun refreshZenBookmarks(): List<BookmarkNode>? {
+        zenRefreshes += 1
+        zenRefreshGate?.await()
+        return refreshedZenTree
+    }
 
     override suspend fun saveBookmark(
         url: String,

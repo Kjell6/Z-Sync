@@ -100,6 +100,8 @@
     <string name="error_generic">Something went wrong. Please try again.</string>
     <string name="session_expired">Your Mozilla account sign-in ended, so Tara Browser signed out. Sign in again to keep syncing.</string>
 
+    <string name="share_already_pinned">Already pinned</string>
+    <string name="share_already_essential">Already in Essentials</string>
     <string name="share_save">Pin Tab</string>
     <string name="share_save_normal">Save Tab</string>
     <string name="share_save_as">Save as</string>
@@ -361,7 +363,7 @@
     <string name="bookmark_sheet_title">Bookmark</string>
     <string name="bookmark_save_button">Save</string>
     <string name="bookmark_saved_title">Saved to Bookmarks</string>
-    <string name="bookmark_already_title">Already in Bookmarks</string>
+    <string name="bookmark_already_title">Already bookmarked</string>
     <string name="bookmark_zen_read_only">Zen bookmarks are read-only for this account.</string>
 
     <!-- Bookmarks page: the list before the first space. -->

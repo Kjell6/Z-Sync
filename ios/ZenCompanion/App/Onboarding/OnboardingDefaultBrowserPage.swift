@@ -1,18 +1,17 @@
 import SwiftUI
 
 /// What being the default browser means, in one picture: a link in Messages,
-/// in Mail and in Notes. Each is a screen of its own: a tap on the link
-/// switches over to Tara inside it, the way iOS switches between apps, then
-/// the whole screen is swiped away for the next one.
+/// in Mail and in Notes. Each is a screen of its own: a tap on the link, and
+/// Tara comes up over the app until it fills the screen. Then the whole
+/// screen is swiped away for the next one.
 struct DefaultBrowserDemo: View {
     private static let samples = LinkSample.allCases
+    private static let shape = RoundedRectangle(cornerRadius: 54, style: .continuous)
 
     /// The screen in front, and how far the next one has pushed it away.
     @State private var current = 0
     @State private var swipe: CGFloat = 0
-    /// Both apps are drawn back a little while they change places.
-    @State private var drawnBack = false
-    /// Tara is in front of the app the link was in.
+    /// Tara has come up over the app the link was in.
     @State private var opened = false
     @State private var pressed = false
     @State private var fingerShown = false
@@ -39,30 +38,31 @@ struct DefaultBrowserDemo: View {
     /// One phone screen with the app and, beside it, Tara.
     private func screen(_ sample: LinkSample, inFront: Bool) -> some View {
         let opened = inFront && opened
-        let drawnBack = inFront && drawnBack
         return ZStack {
-            // Behind the apps while they are drawn back.
-            LinearGradient(
-                colors: [Color(red: 0.36, green: 0.49, blue: 0.42), Color(red: 0.16, green: 0.25, blue: 0.20)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            // Behind the app while it steps back.
+            Color(red: 0.16, green: 0.25, blue: 0.20)
             LinkAppScreen(sample: sample, pressed: inFront && pressed)
-                .modifier(AppCard(side: opened ? -1 : 0, drawnBack: drawnBack))
+                .overlay(Color.black.opacity(opened ? 0.3 : 0))
+                .clipShape(Self.shape)
+                .scaleEffect(opened ? 0.92 : 1)
             sample.page
                 .overlay(alignment: .bottom) {
                     BrowserChromeMock(domains: [sample.domain], pageCount: 1)
                         // The pages are light; dark glass turns gray on them.
                         .environment(\.colorScheme, .light)
                 }
-                .modifier(AppCard(side: opened ? 0 : 1, drawnBack: drawnBack))
+                .clipShape(Self.shape)
+                .shadow(color: .black.opacity(0.3), radius: 20)
+                .offset(y: opened ? 0 : MockScreenSize.height + 40)
             MockFingertip(color: scheme == .dark ? .white : .black)
-                .scaleEffect(pressed ? 1 : 1.4)
+                .scaleEffect(pressed ? 0.8 : 1.15)
                 .opacity(inFront && fingerShown ? 1 : 0)
                 .position(sample.fingertip)
+                // Comes in from below, so it reads as a finger before it taps.
+                .offset(x: fingerShown ? 0 : 36, y: fingerShown ? 0 : 90)
         }
         .frame(width: MockScreenSize.width, height: MockScreenSize.height)
-        .clipShape(RoundedRectangle(cornerRadius: AppCard.corner, style: .continuous))
+        .clipShape(Self.shape)
         .shadow(color: .black.opacity(0.18), radius: 30, y: 14)
     }
 
@@ -73,18 +73,17 @@ struct DefaultBrowserDemo: View {
         if reduceMotion { return }
         do {
             while true {
-                try await Task.sleep(for: .seconds(1.3))
-                withAnimation(.easeOut(duration: 0.2)) { fingerShown = true }
-                withAnimation(.easeOut(duration: 0.28)) { pressed = true }
-                try await Task.sleep(for: .seconds(0.36))
-                withAnimation(.easeIn(duration: 0.14)) { fingerShown = false }
-                // Back a little, over to Tara, and up to full size again.
-                withAnimation(.spring(response: 0.32, dampingFraction: 1)) { drawnBack = true }
-                try await Task.sleep(for: .seconds(0.2))
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.95)) { opened = true }
+                try await Task.sleep(for: .seconds(1.2))
+                withAnimation(.easeOut(duration: 0.5)) { fingerShown = true }
+                // Rests on the link for a moment, then taps.
+                try await Task.sleep(for: .seconds(0.85))
+                withAnimation(.easeOut(duration: 0.18)) { pressed = true }
                 try await Task.sleep(for: .seconds(0.32))
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { drawnBack = false }
-                try await Task.sleep(for: .seconds(2.2))
+                withAnimation(.easeOut(duration: 0.2)) { pressed = false }
+                try await Task.sleep(for: .seconds(0.15))
+                withAnimation(.spring(response: 0.75, dampingFraction: 0.92)) { opened = true }
+                withAnimation(.easeIn(duration: 0.2)) { fingerShown = false }
+                try await Task.sleep(for: .seconds(3))
                 withAnimation(.spring(response: 0.6, dampingFraction: 0.95)) { swipe = 1 }
                 try await Task.sleep(for: .seconds(0.9))
                 show(next, opened: false)
@@ -99,31 +98,10 @@ struct DefaultBrowserDemo: View {
         withTransaction(still) {
             current = index
             swipe = 0
-            drawnBack = false
             self.opened = opened
             pressed = false
             fingerShown = false
         }
-    }
-}
-
-/// An app in the app switch: in front at 0, beside it at -1 or 1, and
-/// smaller while it is drawn back.
-private struct AppCard: ViewModifier {
-    let side: CGFloat
-    let drawnBack: Bool
-
-    static let corner: CGFloat = 54
-    /// Two apps keep a little room between them.
-    private static let span = MockScreenSize.width + 24
-    private static let smaller: CGFloat = 0.84
-
-    func body(content: Content) -> some View {
-        content
-            .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
-            .shadow(color: .black.opacity(drawnBack ? 0.3 : 0), radius: 18, y: 8)
-            .offset(x: side * Self.span)
-            .scaleEffect(drawnBack ? Self.smaller : 1)
     }
 }
 

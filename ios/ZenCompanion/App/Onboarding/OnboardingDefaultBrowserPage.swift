@@ -13,6 +13,8 @@ struct DefaultBrowserDemo: View {
     @State private var swipe: CGFloat = 0
     /// Tara has come up over the app the link was in.
     @State private var opened = false
+    /// The browser's bars follow the page a moment later.
+    @State private var barsShown = false
     @State private var pressed = false
     @State private var fingerShown = false
     @Environment(\.colorScheme) private var scheme
@@ -42,24 +44,23 @@ struct DefaultBrowserDemo: View {
             // Behind the app while it steps back.
             Color(red: 0.16, green: 0.25, blue: 0.20)
             LinkAppScreen(sample: sample, pressed: inFront && pressed)
-                .overlay(Color.black.opacity(opened ? 0.3 : 0))
+                .overlay(Color.black.opacity(opened ? 0.28 : 0))
                 .clipShape(Self.shape)
-                .scaleEffect(opened ? 0.92 : 1)
+                .scaleEffect(opened ? 0.95 : 1)
             sample.page
                 .overlay(alignment: .bottom) {
                     BrowserChromeMock(domains: [sample.domain], pageCount: 1)
                         // The pages are light; dark glass turns gray on them.
                         .environment(\.colorScheme, .light)
+                        .offset(y: inFront && barsShown ? 0 : 150)
                 }
                 .clipShape(Self.shape)
                 .shadow(color: .black.opacity(0.3), radius: 20)
                 .offset(y: opened ? 0 : MockScreenSize.height + 40)
             MockFingertip(color: scheme == .dark ? .white : .black)
-                .scaleEffect(pressed ? 0.8 : 1.15)
+                .scaleEffect(!fingerShown ? 1.25 : pressed ? 0.8 : 1)
                 .opacity(inFront && fingerShown ? 1 : 0)
                 .position(sample.fingertip)
-                // Comes in from below, so it reads as a finger before it taps.
-                .offset(x: fingerShown ? 0 : 36, y: fingerShown ? 0 : 90)
         }
         .frame(width: MockScreenSize.width, height: MockScreenSize.height)
         .clipShape(Self.shape)
@@ -73,22 +74,36 @@ struct DefaultBrowserDemo: View {
         if reduceMotion { return }
         do {
             while true {
-                try await Task.sleep(for: .seconds(1.2))
-                withAnimation(.easeOut(duration: 0.5)) { fingerShown = true }
-                // Rests on the link for a moment, then taps.
-                try await Task.sleep(for: .seconds(0.85))
-                withAnimation(.easeOut(duration: 0.18)) { pressed = true }
-                try await Task.sleep(for: .seconds(0.32))
-                withAnimation(.easeOut(duration: 0.2)) { pressed = false }
-                try await Task.sleep(for: .seconds(0.15))
-                withAnimation(.spring(response: 0.75, dampingFraction: 0.92)) { opened = true }
-                withAnimation(.easeIn(duration: 0.2)) { fingerShown = false }
-                try await Task.sleep(for: .seconds(3))
-                withAnimation(.spring(response: 0.6, dampingFraction: 0.95)) { swipe = 1 }
-                try await Task.sleep(for: .seconds(0.9))
+                try await Task.sleep(for: .seconds(0.53))
+                withAnimation(Self.inOut(0.3)) { fingerShown = true }
+                try await Task.sleep(for: .seconds(0.31))
+                withAnimation(.linear(duration: 0.14)) { pressed = true }
+                try await Task.sleep(for: .seconds(0.14))
+                withAnimation(.linear(duration: 0.14)) { pressed = false }
+                try await Task.sleep(for: .seconds(0.07))
+                withAnimation(Self.out(0.65)) { opened = true }
+                try await Task.sleep(for: .seconds(0.11))
+                withAnimation(Self.inOut(0.22)) { fingerShown = false }
+                try await Task.sleep(for: .seconds(0.19))
+                withAnimation(Self.out(0.55)) { barsShown = true }
+                try await Task.sleep(for: .seconds(1.4))
+                // Tara goes down again while the screen starts to leave.
+                withAnimation(Self.inOut(0.4)) { opened = false }
+                try await Task.sleep(for: .seconds(0.2))
+                withAnimation(Self.inOut(0.6)) { swipe = 1 }
+                try await Task.sleep(for: .seconds(0.65))
                 show(next, opened: false)
             }
         } catch {}
+    }
+
+    /// Fast off the mark, then a long, soft landing.
+    private static func out(_ duration: Double) -> Animation {
+        .timingCurve(0.25, 1, 0.5, 1, duration: duration)
+    }
+
+    private static func inOut(_ duration: Double) -> Animation {
+        .timingCurve(0.65, 0, 0.35, 1, duration: duration)
     }
 
     /// Puts a screen in front, at rest, without any movement.
@@ -99,6 +114,7 @@ struct DefaultBrowserDemo: View {
             current = index
             swipe = 0
             self.opened = opened
+            barsShown = opened
             pressed = false
             fingerShown = false
         }

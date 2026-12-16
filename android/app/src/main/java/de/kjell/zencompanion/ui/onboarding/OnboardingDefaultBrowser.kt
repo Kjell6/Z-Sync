@@ -1,7 +1,8 @@
 package de.kjell.zencompanion.ui.onboarding
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,9 @@ import kotlin.math.abs
 
 /** How far apart two whole screens stand while one is swiped away. */
 private const val ScreenSpan = 520f
+/** Fast off the mark, then a long, soft landing. */
+private val Out = CubicBezierEasing(0.25f, 1f, 0.5f, 1f)
+private val InOut = CubicBezierEasing(0.65f, 0f, 0.35f, 1f)
 private val AppShape = RoundedCornerShape(ScreenCorner.dp)
 /** Behind the app while it steps back. */
 private val Behind = Color(0xFF294033)
@@ -48,6 +52,8 @@ internal fun DefaultBrowserDemo() {
     val swipe = remember { Animatable(0f) }
     // Tara has come up over the app the link was in.
     val open = remember { Animatable(0f) }
+    // The browser's bars follow the page a moment later.
+    val bars = remember { Animatable(0f) }
     val press = remember { Animatable(0f) }
     val finger = remember { Animatable(0f) }
     LaunchedEffect(reduceMotion) {
@@ -56,6 +62,7 @@ internal fun DefaultBrowserDemo() {
             current = index
             swipe.snapTo(0f)
             open.snapTo(if (opened) 1f else 0f)
+            bars.snapTo(if (opened) 1f else 0f)
             press.snapTo(0f)
             finger.snapTo(0f)
         }
@@ -63,19 +70,24 @@ internal fun DefaultBrowserDemo() {
         // Standing still, the page in Tara says the most.
         if (reduceMotion) return@LaunchedEffect
         while (true) {
-            delay(1200)
-            launch { finger.animateTo(1f, tween(500, easing = LinearOutSlowInEasing)) }
-            // Rests on the link for a moment, then taps.
-            delay(850)
-            launch { press.animateTo(1f, tween(180, easing = LinearOutSlowInEasing)) }
-            delay(320)
-            launch { press.animateTo(0f, tween(200)) }
-            delay(150)
-            launch { open.animateTo(1f, sp(0.75f, 0.92f)) }
-            launch { finger.animateTo(0f, tween(200)) }
-            delay(3000)
-            launch { swipe.animateTo(1f, sp(0.6f, 0.95f)) }
-            delay(900)
+            delay(530)
+            launch { finger.animateTo(1f, tween(300, easing = InOut)) }
+            delay(310)
+            launch { press.animateTo(1f, tween(140, easing = LinearEasing)) }
+            delay(140)
+            launch { press.animateTo(0f, tween(140, easing = LinearEasing)) }
+            delay(70)
+            launch { open.animateTo(1f, tween(650, easing = Out)) }
+            delay(110)
+            launch { finger.animateTo(0f, tween(220, easing = InOut)) }
+            delay(190)
+            launch { bars.animateTo(1f, tween(550, easing = Out)) }
+            delay(1400)
+            // Tara goes down again while the screen starts to leave.
+            launch { open.animateTo(0f, tween(400, easing = InOut)) }
+            delay(200)
+            launch { swipe.animateTo(1f, tween(600, easing = InOut)) }
+            delay(650)
             show((current + 1) % samples.size, opened = false)
         }
     }
@@ -107,7 +119,7 @@ internal fun DefaultBrowserDemo() {
                             Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    val scale = 1f - 0.08f * opened()
+                                    val scale = 1f - 0.05f * opened()
                                     scaleX = scale
                                     scaleY = scale
                                     shape = AppShape
@@ -115,7 +127,7 @@ internal fun DefaultBrowserDemo() {
                                 }
                                 .drawWithContent {
                                     drawContent()
-                                    drawRect(Color.Black, alpha = (0.3f * opened()).coerceIn(0f, 1f))
+                                    drawRect(Color.Black, alpha = (0.28f * opened()).coerceIn(0f, 1f))
                                 },
                         ) {
                             LinkAppScreen(sample, isDark) { if (inFront) press.value else 0f }
@@ -129,22 +141,27 @@ internal fun DefaultBrowserDemo() {
                             },
                         ) {
                             LinkPage(sample)
-                            ChromeMock(domains = listOf(sample.domain), swipe = 0f, overview = 0f, modifier = Modifier, pageCount = 1)
+                            ChromeMock(
+                                domains = listOf(sample.domain),
+                                swipe = 0f,
+                                overview = 0f,
+                                modifier = Modifier.graphicsLayer {
+                                    translationY = (150f * (1f - if (inFront) bars.value else 0f)).dp.toPx()
+                                },
+                                pageCount = 1,
+                            )
                         }
                         if (inFront) {
                             Box(
                                 Modifier.graphicsLayer {
                                     alpha = finger.value
-                                    // Comes in from below, so it reads as a finger before it taps.
-                                    translationX = (36f * (1f - finger.value)).dp.toPx()
-                                    translationY = (90f * (1f - finger.value)).dp.toPx()
                                 },
                             ) {
                                 Fingertip(
                                     sample.fingertip.x,
                                     sample.fingertip.y,
                                     1f,
-                                    scale = 1.15f - 0.35f * press.value,
+                                    scale = 1.25f - 0.25f * finger.value - 0.2f * press.value,
                                     color = if (isDark) Color.White else Color.Black,
                                 )
                             }

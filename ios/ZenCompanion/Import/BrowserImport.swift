@@ -79,7 +79,7 @@ enum BrowserImport {
         var bookmarks = Count()
         var readingList = Count()
         var history = Count()
-        /// More pages than the history holds: the oldest stay out.
+        /// More pages than the history has room for: the oldest stay out.
         var historyWasCut = false
 
         var hasNews: Bool { bookmarks.new + readingList.new + history.new > 0 }

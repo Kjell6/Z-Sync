@@ -57,6 +57,12 @@ struct BrowserImportSheet: View {
                 }
                 .buttonStyle(LiquidPressButtonStyle())
             }
+        case .review(let summary) where summary.historyWasCut:
+            message(
+                "clock",
+                title: "import.nothing_new",
+                detail: "import.history_limit \(BrowserHistoryStore.maxEntries)"
+            )
         case .review:
             message("checkmark.circle", title: "import.nothing_new", detail: "import.nothing_new.detail")
         case .finished(let summary):

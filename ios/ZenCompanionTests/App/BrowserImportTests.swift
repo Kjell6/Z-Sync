@@ -178,6 +178,21 @@ final class BrowserImportTests: XCTestCase {
         XCTAssertEqual(merged.last?.url, "https://a.example/10")
     }
 
+    func testAnImportNeverPushesOutThePhonesOwnPages() {
+        let limit = BrowserHistoryStore.maxEntries
+        let own = (1..<limit).reversed().map {
+            BrowserVisit(url: "https://own.example/\($0)", title: "", lastVisited: date(Double($0)), visits: 1)
+        }
+        let imported = Dictionary(uniqueKeysWithValues: [1, 2].map { index in
+            let url = "https://new.example/\(index)"
+            return (url, BrowserVisit(url: url, title: "", lastVisited: date(Double(limit + index)), visits: 1))
+        })
+        let merged = BrowserHistoryStore.merged(own, with: imported)
+        XCTAssertEqual(merged.first?.url, "https://new.example/2")
+        XCTAssertEqual(Array(merged.dropFirst()), own)
+        XCTAssertEqual(BrowserHistoryStore.merged(merged, with: imported), merged)
+    }
+
     // MARK: - The import as a whole
 
     private struct Stores {

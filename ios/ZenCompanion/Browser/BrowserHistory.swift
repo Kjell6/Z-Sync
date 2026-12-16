@@ -141,14 +141,15 @@ final class BrowserHistoryStore {
     }
 
     /// `visits` with the pages it does not know yet sorted in by date, newest
-    /// first, cut to what the history holds.
+    /// first. An import only fills the room that is left, with its newest
+    /// pages: it never pushes out what the reader visited here.
     nonisolated static func merged(_ visits: [BrowserVisit], with imported: [String: BrowserVisit]) -> [BrowserVisit] {
-        var pages = imported
-        for visit in visits { pages[visit.url] = visit }
-        let sorted = pages.values.sorted {
-            $0.lastVisited != $1.lastVisited ? $0.lastVisited > $1.lastVisited : $0.url < $1.url
+        func newestFirst(_ a: BrowserVisit, _ b: BrowserVisit) -> Bool {
+            a.lastVisited != b.lastVisited ? a.lastVisited > b.lastVisited : a.url < b.url
         }
-        return Array(sorted.prefix(maxEntries))
+        let known = Set(visits.map(\.url))
+        let new = imported.values.filter { !known.contains($0.url) }.sorted(by: newestFirst)
+        return (visits + new.prefix(max(0, maxEntries - visits.count))).sorted(by: newestFirst)
     }
 
     /// Two records of one page. Each already counts all its visits, so the

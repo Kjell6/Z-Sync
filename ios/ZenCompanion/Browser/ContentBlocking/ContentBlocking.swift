@@ -129,6 +129,9 @@ struct FilterList: Hashable, Sendable {
     let category: BlockCategory
     /// Non-nil for optional regional lists shown in Settings; nil for core lists.
     let title: String?
+    /// The language a regional list is for (`de`, `fr`, …). The list is on by
+    /// default when the phone has this language among its preferred ones.
+    let language: String?
     /// Minimum parsed network rules required to accept a downloaded copy.
     let minRules: Int
 
@@ -138,6 +141,7 @@ struct FilterList: Hashable, Sendable {
         assetName: String?,
         category: BlockCategory,
         title: String? = nil,
+        language: String? = nil,
         minRules: Int = FilterListUpdates.minRules
     ) {
         self.id = id
@@ -145,6 +149,7 @@ struct FilterList: Hashable, Sendable {
         self.assetName = assetName
         self.category = category
         self.title = title
+        self.language = language
         self.minRules = minRules
     }
 
@@ -208,7 +213,8 @@ struct FilterList: Hashable, Sendable {
         url: URL(string: "https://raw.githubusercontent.com/dimisa-RUAdList/RUAdListCDN/main/lists/ruadlist.ubo.min.txt")!,
         assetName: nil,
         category: .ads,
-        title: "Russian (RU AdList)",
+        title: "Russian",
+        language: "ru",
         minRules: 100
     )
 
@@ -217,7 +223,8 @@ struct FilterList: Hashable, Sendable {
         url: URL(string: "https://easylist.to/easylistgermany/easylistgermany.txt")!,
         assetName: nil,
         category: .ads,
-        title: "German (EasyList Germany)",
+        title: "German",
+        language: "de",
         minRules: 100
     )
 
@@ -226,7 +233,8 @@ struct FilterList: Hashable, Sendable {
         url: URL(string: "https://easylist-downloads.adblockplus.org/liste_fr.txt")!,
         assetName: nil,
         category: .ads,
-        title: "French (Liste FR)",
+        title: "French",
+        language: "fr",
         minRules: 100
     )
 
@@ -235,7 +243,8 @@ struct FilterList: Hashable, Sendable {
         url: URL(string: "https://easylist-downloads.adblockplus.org/easylistspanish.txt")!,
         assetName: nil,
         category: .ads,
-        title: "Spanish (EasyList Spanish)",
+        title: "Spanish",
+        language: "es",
         minRules: 100
     )
 
@@ -244,13 +253,23 @@ struct FilterList: Hashable, Sendable {
         url: URL(string: "https://easylist-downloads.adblockplus.org/easylistchina.txt")!,
         assetName: nil,
         category: .ads,
-        title: "Chinese (EasyList China)",
+        title: "Chinese",
+        language: "zh",
         minRules: 100
     )
 
     static let regional: [FilterList] = [
-        .ruAdList, .easyListGermany, .listeFR, .easyListSpanish, .easyListChina,
+        .easyListGermany, .listeFR, .easyListSpanish, .easyListChina, .ruAdList,
     ]
+
+    /// The regional lists that are on before the reader chose any: those for
+    /// the languages the phone prefers, as uBlock Origin, Brave and AdGuard do.
+    static func defaultRegionalLists(preferredLanguages: [String]) -> Set<String> {
+        let codes = Set(preferredLanguages.compactMap {
+            $0.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map { $0.lowercased() }
+        })
+        return Set(regional.filter { $0.language.map(codes.contains) ?? false }.map(\.id))
+    }
 
     static let all: [FilterList] = [
         .easylist, .easyprivacy, .peterLowe, .hageziLight, .adguardMobile, .ublockFilters,
@@ -421,6 +440,9 @@ final class ContentBlocker {
     /// The element-hiding rules compiled from the ad list, separate from the
     /// request rules so a failure in it never costs network blocking.
     @ObservationIgnored private var cosmeticRuleList: WKContentRuleList?
+    /// The ad lists the element rules in `cosmeticRuleList` came from; nil
+    /// for rules saved before this was recorded (no regional lists then).
+    @ObservationIgnored private var cosmeticSources: Set<String>?
     @ObservationIgnored private var cosmeticRuntimeScript: WKUserScript?
     @ObservationIgnored private var cosmeticRuntimeVersion: String?
     @ObservationIgnored private var consentBundle: String?
@@ -516,10 +538,16 @@ final class ContentBlocker {
         // `loadLists` may have finished first; its lists are newer.
         if ruleLists.isEmpty { ruleLists = restored }
         // Checked after the look-up: a load may publish while it runs.
+        // Rules from a list that is no longer selected stay unused.
+        let sources = preferences.string(Keys.compiledCosmeticSources, scope: .standard)
+            .map { Set($0.split(separator: "\n").map(String.init)) }
+        let selected = Set(FilterList.all.filter { $0.category == .ads && settings.isListActive($0) }.map(\.id))
         if let identifier = preferences.string(Keys.compiledCosmetic, scope: .standard),
+           sources.map({ $0.isSubset(of: selected) }) ?? true,
            let ruleList = await store.lookUp(identifier),
            cosmeticRuleList == nil {
             cosmeticRuleList = ruleList
+            cosmeticSources = sources
         }
     }
 
@@ -622,6 +650,7 @@ final class ContentBlocker {
         var loaded: [String: BlockList] = [:]
         var compiled: [String: [WKContentRuleList]] = [:]
         var adTexts: [String] = []
+        var adSources = Set<String>()
         var cosmeticFilters: CosmeticFilters?
         var compiledCosmetic: WKContentRuleList?
         var compileFailed = false
@@ -632,6 +661,7 @@ final class ContentBlocker {
             guard let parsed = read.list else { continue }
             if list.category == .ads, let text = read.text {
                 adTexts.append(text)
+                adSources.insert(list.id)
             }
             // A list whose compile failed keeps the rules it had; the next
             // daily check compiles it again. Its parsed copy goes only with
@@ -660,6 +690,9 @@ final class ContentBlocker {
             } else if !cosmeticFilters.generic.isEmpty || !cosmeticFilters.byDomain.isEmpty || !cosmeticFilters.genericExcluded.isEmpty {
                 // There was something to compile, so the next check retries.
                 compileFailed = true
+                // The old rules may only stay if every list they came from is
+                // still in use: a regional list turned off takes its rules along.
+                if let old = cosmeticSources, !old.isSubset(of: adSources) { clearsCosmetic = true }
             } else {
                 // A list with no element rules hides nothing: the old ones go.
                 clearsCosmetic = true
@@ -692,10 +725,14 @@ final class ContentBlocker {
         }
         if let compiledCosmetic {
             cosmeticRuleList = compiledCosmetic
+            cosmeticSources = adSources
             preferences.setString(compiledCosmetic.identifier, Keys.compiledCosmetic, scope: .standard)
+            preferences.setString(adSources.sorted().joined(separator: "\n"), Keys.compiledCosmeticSources, scope: .standard)
         } else if clearsCosmetic {
             cosmeticRuleList = nil
+            cosmeticSources = nil
             preferences.remove(Keys.compiledCosmetic, scope: .standard)
+            preferences.remove(Keys.compiledCosmeticSources, scope: .standard)
         }
         needsCompile = compileFailed
         // Old versions go only once the new ones are in use, so a failed
@@ -740,7 +777,9 @@ final class ContentBlocker {
     /// not run out of memory during compilation on iOS 17/18.
     private static func ruleLists(for list: FilterList, _ parsed: BlockList) async -> [WKContentRuleList]? {
         guard let store = WKContentRuleListStore.default() else { return nil }
-        let shards = await Task.detached(priority: .utility) { parsed.contentRuleListJSONs() }.value
+        guard let shards = await Task.detached(priority: .utility, operation: { parsed.contentRuleListJSONs() }).value else {
+            return nil
+        }
         var compiled: [WKContentRuleList] = []
         compiled.reserveCapacity(shards.count)
         for (index, json) in shards.enumerated() {
@@ -955,6 +994,7 @@ final class ContentBlocker {
         static let cookieBannerMode = "content_blocking_cookie_banners_mode"
         static let cosmetic = "content_blocking_cosmetic"
         static let compiledCosmetic = "content_blocking_compiled_cosmetic"
+        static let compiledCosmeticSources = "content_blocking_compiled_cosmetic_sources"
         static let regionalLists = "content_blocking_regional_lists"
     }
 
@@ -981,9 +1021,13 @@ final class ContentBlocker {
                 .split(separator: "\n").map(String.init) ?? []
             loaded.offForSites[category] = Set(sites)
         }
-        let regional = preferences.string(Keys.regionalLists, scope: .standard)?
-            .split(separator: "\n").map(String.init) ?? []
-        loaded.enabledRegionalLists = Set(regional)
+        // Nothing saved yet: the lists for the phone's languages. Once any
+        // blocking setting is saved, the selection is the reader's own.
+        if let regional = preferences.string(Keys.regionalLists, scope: .standard) {
+            loaded.enabledRegionalLists = Set(regional.split(separator: "\n").map(String.init))
+        } else {
+            loaded.enabledRegionalLists = FilterList.defaultRegionalLists(preferredLanguages: Locale.preferredLanguages)
+        }
         return loaded
     }
 

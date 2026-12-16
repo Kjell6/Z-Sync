@@ -310,7 +310,18 @@ fun SettingsSheet(
                     onBack = { page = page.parent },
                     onDone = onDone,
                 ) {
-                    SettingsPrivacyBody()
+                    SettingsPrivacyBody(onOpenRegionalFilters = { page = SettingsPage.REGIONAL_FILTERS })
+                }
+                return@ZenSheet
+            }
+            SettingsPage.REGIONAL_FILTERS -> {
+                SettingsSubpage(
+                    scrollState = scrollStates.getValue(page),
+                    title = stringResource(R.string.blocking_regional),
+                    onBack = { page = page.parent },
+                    onDone = onDone,
+                ) {
+                    SettingsRegionalFiltersBody()
                 }
                 return@ZenSheet
             }
@@ -865,7 +876,7 @@ private fun SettingsLaunchDestinationRow(
 
 /** Which screen the sheet shows; [parent] is where Back leads. */
 private enum class SettingsPage {
-    MAIN, SEARCH, ESSENTIALS, BOOKMARKS, TABS, GLOBAL, PRIVACY, ADD_ENGINE, ZEN_SYNC, LICENSES,
+    MAIN, SEARCH, ESSENTIALS, BOOKMARKS, TABS, GLOBAL, PRIVACY, REGIONAL_FILTERS, ADD_ENGINE, ZEN_SYNC, LICENSES,
 
     /** The Essentials page opened from Zen Sync. */
     ZEN_ESSENTIALS;
@@ -873,6 +884,7 @@ private enum class SettingsPage {
     val parent: SettingsPage
         get() = when (this) {
             ADD_ENGINE -> SEARCH
+            REGIONAL_FILTERS -> PRIVACY
             ZEN_ESSENTIALS -> ZEN_SYNC
             else -> MAIN
         }

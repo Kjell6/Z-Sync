@@ -127,7 +127,17 @@ struct CosmeticFilters: Sendable {
         let payload: [String: Any] = ["p": procMap, "pe": procExcMap, "s": scrMap, "se": scrExcMap]
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        return "(function(cfg){" + Self.runtimeEngineJS + "})(\(json));"
+        return Self.wrap(engine: Self.runtimeEngineJS, json: json)
+    }
+
+    /// `engine` run with `cfg` set to the object `json` describes. The payload
+    /// goes in as a string for `JSON.parse`, not as an object literal: a JS
+    /// engine reads JSON about twice as fast as the same data as code, and
+    /// this script runs in every frame of every page.
+    static func wrap(engine: String, json: String) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: json, options: [.fragmentsAllowed]),
+              let literal = String(data: data, encoding: .utf8) else { return nil }
+        return "(function(cfg){" + engine + "})(JSON.parse(" + literal + "));"
     }
 
     /// The selectors that apply to `host`: the domain-scoped ones for the host
@@ -476,7 +486,7 @@ struct CosmeticFilters: Sendable {
         let payload: [String: Any] = ["p": procArray, "s": scrArray]
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return "" }
-        return "(function(cfg){" + runtimeEngineJS + "})(\(json));"
+        return wrap(engine: runtimeEngineJS, json: json) ?? ""
     }
 
     /// Minimal JS runtime for top uBO scriptlets and `:has-text` / `:upward` / `:style`.

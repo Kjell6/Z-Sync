@@ -520,6 +520,10 @@ struct BlockList: Sendable {
             return matchAt(pBytes, 1, pEnd, uBytes, 0, anchorEnd: anchorEnd)
         }
 
+        // A leading `*` already tries every start position itself.
+        if pEnd > pStart && pBytes[pStart] == UInt8(ascii: "*") {
+            return matchAt(pBytes, pStart, pEnd, uBytes, 0, anchorEnd: anchorEnd)
+        }
         for pos in 0...uBytes.count {
             if matchAt(pBytes, pStart, pEnd, uBytes, pos, anchorEnd: anchorEnd) { return true }
         }
@@ -705,6 +709,19 @@ struct BlockList: Sendable {
     /// "popup") are never blocked, so a tapped link always opens.
     private static let resourceTypes = ["image", "style-sheet", "script", "font", "raw", "svg-document", "media", "ping"]
 
+    /// The WebKit `url-filter`s for an ABP URL pattern. A trailing `^` means
+    /// "a separator or the end of the URL"; WebKit's regex has no `|`, so that
+    /// takes two filters: one ending in a separator, one at the end.
+    static func webKitURLFilters(for pattern: String) -> [String] {
+        let anchorEnd = pattern.hasSuffix("|")
+        let body = anchorEnd ? pattern.dropLast() : Substring(pattern)
+        guard !anchorEnd, body.hasSuffix("^"), body.count > 1 else {
+            return [webKitURLFilter(for: pattern)]
+        }
+        let stem = String(body.dropLast())
+        return [webKitURLFilter(for: pattern), webKitURLFilter(for: stem + "|")]
+    }
+
     /// Converts an ABP URL pattern (`||`, `|`, `*`, `^`) into a WebKit
     /// `url-filter` regex string (already JSON-escaped for embedding in quotes).
     static func webKitURLFilter(for pattern: String) -> String {
@@ -733,8 +750,7 @@ struct BlockList: Sendable {
             }
             lastWasWildcard = false
             if ch == "^" {
-                let isLast = i == chars.count - 1 && !anchorEnd
-                out += isLast ? "[^a-zA-Z0-9_.%-]?" : "[^a-zA-Z0-9_.%-]"
+                out += "[^a-zA-Z0-9_.%-]"
             } else if ch == "\\" {
                 // JSON string encoding of regex `\\` requires four backslashes.
                 out += "\\\\\\\\"
@@ -758,14 +774,16 @@ struct BlockList: Sendable {
     /// The list split into WebKit content rule list shards, each staying within
     /// `maxRulesPerList` (40k by default to avoid iOS 17/18 compilation OOM).
     /// Exceptions are appended to every shard so `ignore-previous-rules` works
-    /// across shards.
-    func contentRuleListJSONs(maxRulesPerList: Int = 40_000) -> [String] {
+    /// across shards. Nil when the exceptions alone leave no room for a block:
+    /// a shard over the limit, or one without its exceptions, would be wrong.
+    func contentRuleListJSONs(maxRulesPerList: Int = 40_000) -> [String]? {
         let (blocks, exceptions) = buildWebKitRules()
         guard !blocks.isEmpty else { return ["[]"] }
         if blocks.count + exceptions.count <= maxRulesPerList {
             return ["[" + (blocks + exceptions).joined(separator: ",") + "]"]
         }
-        let blockBudget = max(1_000, maxRulesPerList - exceptions.count)
+        let blockBudget = maxRulesPerList - exceptions.count
+        guard blockBudget > 0 else { return nil }
         var shards: [String] = []
         var start = 0
         while start < blocks.count {
@@ -817,18 +835,26 @@ struct BlockList: Sendable {
             return #"{"trigger":\#(trigger),"action":{"type":"\#(action)"}}"#
         }
 
-        func appendBlock(urlFilter: String, scope: ScopedRule) {
+        /// The triggers of one rule: its resource types, split like WebKit
+        /// needs them (frames are documents in a child frame). A block without
+        /// types covers the usual types; an exception without types covers all.
+        func rules(urlFilter: String, scope: ScopedRule, action: String) -> [String] {
             guard let resourceTypes = scope.resourceTypes else {
-                blocks.append(makeRule(urlFilter: urlFilter, scope: scope, resourceTypesJSON: types, childFrame: false, action: "block"))
-                return
+                let all = action == "block" ? types : nil
+                return [makeRule(urlFilter: urlFilter, scope: scope, resourceTypesJSON: all, childFrame: false, action: action)]
             }
+            var out: [String] = []
             let nonDoc = resourceTypes.webKitNonDocumentTypes
             if !nonDoc.isEmpty {
-                blocks.append(makeRule(urlFilter: urlFilter, scope: scope, resourceTypesJSON: quotedStrings(nonDoc), childFrame: false, action: "block"))
+                out.append(makeRule(urlFilter: urlFilter, scope: scope, resourceTypesJSON: quotedStrings(nonDoc), childFrame: false, action: action))
             }
             if resourceTypes.contains(.subdocument) {
-                blocks.append(makeRule(urlFilter: urlFilter, scope: scope, resourceTypesJSON: #"["document"]"#, childFrame: true, action: "block"))
+                out.append(makeRule(urlFilter: urlFilter, scope: scope, resourceTypesJSON: #"["document"]"#, childFrame: true, action: action))
             }
+            return out
+        }
+        func appendBlock(urlFilter: String, scope: ScopedRule) {
+            blocks += rules(urlFilter: urlFilter, scope: scope, action: "block")
         }
 
         for domain in anywhere.sorted() {
@@ -842,7 +868,9 @@ struct BlockList: Sendable {
             for rule in scopedRules { appendBlock(urlFilter: urlFilter, scope: rule) }
         }
         for rule in urlRules {
-            appendBlock(urlFilter: Self.webKitURLFilter(for: rule.pattern), scope: rule.scope)
+            for urlFilter in Self.webKitURLFilters(for: rule.pattern) {
+                appendBlock(urlFilter: urlFilter, scope: rule.scope)
+            }
         }
 
         for domain in allowedEverywhere.sorted() {
@@ -855,13 +883,9 @@ struct BlockList: Sendable {
             exceptions.append(#"{"trigger":{"url-filter":"\#(filter(domain))","if-domain":\#(quoted(sites.sorted()))},"action":{"type":"ignore-previous-rules"}}"#)
         }
         for rule in urlExceptions {
-            exceptions.append(makeRule(
-                urlFilter: Self.webKitURLFilter(for: rule.pattern),
-                scope: rule.scope,
-                resourceTypesJSON: nil,
-                childFrame: false,
-                action: "ignore-previous-rules"
-            ))
+            for urlFilter in Self.webKitURLFilters(for: rule.pattern) {
+                exceptions += rules(urlFilter: urlFilter, scope: rule.scope, action: "ignore-previous-rules")
+            }
         }
         if !allowedPages.isEmpty {
             exceptions.append(#"{"trigger":{"url-filter":".*","if-domain":\#(quoted(allowedPages.sorted()))},"action":{"type":"ignore-previous-rules"}}"#)

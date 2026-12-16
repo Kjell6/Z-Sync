@@ -2,6 +2,7 @@ package de.kjell.zencompanion
 
 import de.kjell.zencompanion.data.BlockList
 import de.kjell.zencompanion.data.BlockResourceType
+import de.kjell.zencompanion.data.FilterList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -258,5 +259,25 @@ class BlockListTests {
             val file = File("src/main/assets/content-blocking/$name.txt")
             assertEquals(name, BlockList.parse(file.readText()).version, file.bufferedReader().use { BlockList.headerVersion(it) })
         }
+    }
+
+    /** A leading `*` matches at any position, like trying each start. */
+    @Test
+    fun leadingWildcardMatchesAnywhere() {
+        assertTrue(BlockList.matchesPattern("*banner*finish", "https://a.example/x/banner/y/finish"))
+        assertFalse(BlockList.matchesPattern("*banner*finish", "https://a.example/x/banner/y"))
+        assertTrue(BlockList.matchesPattern("*/ads^", "https://a.example/ads?x=1"))
+        assertFalse(BlockList.matchesPattern("*/ads^", "https://a.example/adsense"))
+        assertTrue(BlockList.matchesPattern("*.js|", "https://a.example/a.js"))
+        assertFalse(BlockList.matchesPattern("*.js|", "https://a.example/a.json"))
+    }
+
+    /** The regional lists for the phone's languages are on by default. */
+    @Test
+    fun defaultRegionalListsFollowPreferredLanguages() {
+        assertEquals(setOf("easylist-de"), FilterList.defaultRegionalLists(listOf("de-DE", "en-US")))
+        assertEquals(setOf("easylist-cn", "easylist-fr"), FilterList.defaultRegionalLists(listOf("zh-Hans-CN", "fr_CA")))
+        assertEquals(emptySet<String>(), FilterList.defaultRegionalLists(listOf("en-GB")))
+        assertEquals(listOf("German", "French", "Spanish", "Chinese", "Russian"), FilterList.regional.map { it.title })
     }
 }

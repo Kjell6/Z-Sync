@@ -287,6 +287,26 @@
         }
       }
     },
+    "blocking.regional": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regional filters"
+          }
+        }
+      }
+    },
+    "blocking.regional.footer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Block ads on sites in these languages. Turn on the languages you read."
+          }
+        }
+      }
+    },
     "blocking.site.ads_and_trackers": {
       "localizations": {
         "en": {

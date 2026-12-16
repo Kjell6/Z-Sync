@@ -78,7 +78,7 @@ class FilterListUpdatesTests {
         assertEquals(
             listOf(
                 "easylist", "easyprivacy", "peterlowe", "hagezi-light", "adguard-mobile", "ublock-filters",
-                "ruadlist", "easylist-de", "easylist-fr", "easylist-es", "easylist-cn",
+                "easylist-de", "easylist-fr", "easylist-es", "easylist-cn", "ruadlist",
             ),
             FilterList.all.map { it.id },
         )
@@ -88,7 +88,7 @@ class FilterListUpdatesTests {
             assertEquals("${list.id}.txt", list.fileName)
         }
         assertEquals(listOf("easylist", "easyprivacy"), FilterList.all.filterNot { it.isRuntimeOnly }.map { it.id })
-        assertEquals(listOf("ruadlist", "easylist-de", "easylist-fr", "easylist-es", "easylist-cn"), FilterList.regional.map { it.id })
+        assertEquals(listOf("easylist-de", "easylist-fr", "easylist-es", "easylist-cn", "ruadlist"), FilterList.regional.map { it.id })
         assertTrue(FilterList.regional.all { it.isOptional && it.isRuntimeOnly })
         assertEquals("easylist.txt", FilterList.byId.getValue("easylist").assetName)
         assertNull(FilterList.byId.getValue("peterlowe").assetName)

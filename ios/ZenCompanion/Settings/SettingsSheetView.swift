@@ -1425,7 +1425,11 @@ private struct PrivacySettingsPage: View {
     var body: some View {
         SettingsSubpage(title: "settings.privacy_blocking", scheme: scheme) {
             SettingsSection(title: "settings.blocking", scheme: scheme) {
-                ContentBlockingSettingsView(scheme: scheme)
+                ContentBlockingSettingsView(scheme: scheme) {
+                    SettingsSubpage(title: "blocking.regional", scheme: scheme) {
+                        RegionalFiltersList(scheme: scheme)
+                    }
+                }
             }
 
             SettingsSection(title: "settings.connection", scheme: scheme) {

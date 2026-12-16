@@ -532,6 +532,10 @@ class BlockList(
                 return matchAt(pattern, 1, pEnd, url, 0, anchorEnd)
             }
 
+            // A leading `*` already tries every start position itself.
+            if (pEnd > pStart && pattern[pStart] == '*') {
+                return matchAt(pattern, pStart, pEnd, url, 0, anchorEnd)
+            }
             for (pos in 0..url.length) {
                 if (matchAt(pattern, pStart, pEnd, url, pos, anchorEnd)) return true
             }

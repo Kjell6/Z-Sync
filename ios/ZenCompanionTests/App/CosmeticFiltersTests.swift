@@ -1,3 +1,4 @@
+import JavaScriptCore
 import WebKit
 import XCTest
 
@@ -335,7 +336,7 @@ final class CosmeticFiltersTests: XCTestCase {
         // Frame-aware script keys rules by domain so each frame selects only its own hostname.
         let frameAware = filters.runtimeScript()
         XCTAssertNotNil(frameAware)
-        XCTAssertTrue(frameAware?.contains("\"news.example\"") == true)
+        XCTAssertTrue(frameAware?.contains(#"\"news.example\""#) == true)
         XCTAssertTrue(frameAware?.contains("location.hostname") == true)
         XCTAssertNil(CosmeticFilters.parse(["##.plain-only\n"]).runtimeScript())
 
@@ -354,7 +355,44 @@ final class CosmeticFiltersTests: XCTestCase {
         XCTAssertEqual(inherited.proceduralRules(forHost: "news.example").count, 1)
         XCTAssertTrue(inherited.proceduralRules(forHost: "shop.news.example").isEmpty)
         let inheritedJS = inherited.runtimeScript()
-        XCTAssertTrue(inheritedJS?.contains("\"login.news.example\"") == true)
-        XCTAssertTrue(inheritedJS?.contains("\"shop.news.example\"") == true)
+        XCTAssertTrue(inheritedJS?.contains(#"\"login.news.example\""#) == true)
+        XCTAssertTrue(inheritedJS?.contains(#"\"shop.news.example\""#) == true)
+    }
+
+    /// The payload reaches the engine through `JSON.parse` unchanged, also
+    /// for text a list can carry: quotes, backslashes, line separators,
+    /// non-Latin script, a closing script tag.
+    func testRuntimePayloadSurvivesJSONParse() throws {
+        let payload: [String: Any] = [
+            "s": ["news.example": [["n": "set-constant", "a": [#"a"b\c"#, "x\u{2028}y\u{2029}z", "</script>", "广告", "${x}`"]]]],
+            "p": [:],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        let json = try XCTUnwrap(String(data: data, encoding: .utf8))
+        let script = try XCTUnwrap(CosmeticFilters.wrap(engine: "globalThis.seen = JSON.stringify(cfg);", json: json))
+        let context = try XCTUnwrap(JSContext())
+        context.evaluateScript(script)
+        XCTAssertNil(context.exception)
+        let seen = try XCTUnwrap(context.objectForKeyedSubscript("seen")?.toString())
+        let roundTrip = try JSONSerialization.jsonObject(with: Data(seen.utf8)) as? NSDictionary
+        XCTAssertEqual(roundTrip, payload as NSDictionary)
+    }
+
+    /// The real engine still runs from the wrapped payload: a scriptlet for
+    /// the frame's host takes effect.
+    func testRuntimeScriptRunsSetConstantForItsHost() throws {
+        let filters = CosmeticFilters.parse(["news.example##+js(set-constant, adBlockDetected, false)\n"])
+        let script = try XCTUnwrap(filters.runtimeScript())
+        let context = try XCTUnwrap(JSContext())
+        context.evaluateScript("""
+            var window = globalThis; var self = globalThis;
+            var location = { hostname: "www.news.example" };
+            var document = { readyState: "loading", documentElement: {}, addEventListener: function(){},
+              querySelectorAll: function(){ return []; }, head: null };
+            function MutationObserver(){ this.observe = function(){}; }
+            """)
+        context.evaluateScript(script)
+        XCTAssertNil(context.exception)
+        XCTAssertEqual(context.evaluateScript("String(globalThis.adBlockDetected)")?.toString(), "false")
     }
 }

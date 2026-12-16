@@ -704,12 +704,12 @@ internal fun SettingsKeptLifetimeRow(
  * Website data lives on Global site settings.
  */
 @Composable
-internal fun SettingsPrivacyBody() {
+internal fun SettingsPrivacyBody(onOpenRegionalFilters: () -> Unit) {
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsSectionLabel(stringResource(R.string.settings_blocking_section))
-            SettingsContentBlockingBody()
+            SettingsContentBlockingBody(onOpenRegionalFilters)
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

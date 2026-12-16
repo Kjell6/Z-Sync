@@ -131,8 +131,16 @@ internal class ContentBlockingStore(context: Context) {
         offForSites = BlockCategory.entries.associateWith { category ->
             prefs.getStringSet(siteKey(category), emptySet()).orEmpty().toSet()
         },
-        enabledRegionalLists = prefs.getStringSet(KEY_REGIONAL, emptySet()).orEmpty().toSet(),
+        // Nothing saved yet: the lists for the phone's languages. Once any
+        // blocking setting is saved, the selection is the reader's own.
+        enabledRegionalLists = prefs.getStringSet(KEY_REGIONAL, null)?.toSet()
+            ?: FilterList.defaultRegionalLists(deviceLanguages()),
     )
+
+    private fun deviceLanguages(): List<String> {
+        val locales = android.content.res.Resources.getSystem().configuration.locales
+        return (0 until locales.size()).map { locales[it].toLanguageTag() }
+    }
 
     fun save(settings: ContentBlockingSettings) {
         prefs.edit().apply {
@@ -189,6 +197,9 @@ internal class FilterList(
     val category: BlockCategory,
     /** Non-null for optional regional lists shown in Settings; null for core lists. */
     val title: String? = null,
+    /** The language a regional list is for (`de`, `fr`, …). The list is on by
+     * default when the phone has this language among its preferred ones. */
+    val language: String? = null,
     /** Minimum parsed network rules required to accept a downloaded copy. */
     val minRules: Int = FilterListUpdates.MIN_RULES,
 ) {
@@ -247,7 +258,8 @@ internal class FilterList(
             url = "https://raw.githubusercontent.com/dimisa-RUAdList/RUAdListCDN/main/lists/ruadlist.ubo.min.txt",
             assetName = null,
             category = BlockCategory.ADS,
-            title = "Russian (RU AdList)",
+            title = "Russian",
+            language = "ru",
             minRules = 100,
         )
         val EASYLIST_DE = FilterList(
@@ -255,7 +267,8 @@ internal class FilterList(
             url = "https://easylist.to/easylistgermany/easylistgermany.txt",
             assetName = null,
             category = BlockCategory.ADS,
-            title = "German (EasyList Germany)",
+            title = "German",
+            language = "de",
             minRules = 100,
         )
         val LISTE_FR = FilterList(
@@ -263,7 +276,8 @@ internal class FilterList(
             url = "https://easylist-downloads.adblockplus.org/liste_fr.txt",
             assetName = null,
             category = BlockCategory.ADS,
-            title = "French (Liste FR)",
+            title = "French",
+            language = "fr",
             minRules = 100,
         )
         val EASYLIST_ES = FilterList(
@@ -271,7 +285,8 @@ internal class FilterList(
             url = "https://easylist-downloads.adblockplus.org/easylistspanish.txt",
             assetName = null,
             category = BlockCategory.ADS,
-            title = "Spanish (EasyList Spanish)",
+            title = "Spanish",
+            language = "es",
             minRules = 100,
         )
         val EASYLIST_CN = FilterList(
@@ -279,10 +294,19 @@ internal class FilterList(
             url = "https://easylist-downloads.adblockplus.org/easylistchina.txt",
             assetName = null,
             category = BlockCategory.ADS,
-            title = "Chinese (EasyList China)",
+            title = "Chinese",
+            language = "zh",
             minRules = 100,
         )
-        val regional = listOf(RU_ADLIST, EASYLIST_DE, LISTE_FR, EASYLIST_ES, EASYLIST_CN)
+        val regional = listOf(EASYLIST_DE, LISTE_FR, EASYLIST_ES, EASYLIST_CN, RU_ADLIST)
+
+        /** The regional lists that are on before the reader chose any: those
+         * for the languages the phone prefers, as uBlock Origin, Brave and
+         * AdGuard do. */
+        fun defaultRegionalLists(preferredLanguages: List<String>): Set<String> {
+            val codes = preferredLanguages.map { it.split('-', '_').first().lowercase() }.toSet()
+            return regional.filter { it.language in codes }.map { it.id }.toSet()
+        }
         val all = listOf(EASYLIST, EASYPRIVACY, PETER_LOWE, HAGEZI_LIGHT, ADGUARD_MOBILE, UBLOCK_FILTERS) + regional
         val byId: Map<String, FilterList> = all.associateBy { it.id }
     }
@@ -498,7 +522,9 @@ object ContentBlocking {
     /** JSON payload of procedural rules and scriptlets for [frameHost], or empty string. */
     fun cosmeticRuntime(frameHost: String?, pageHost: String?, settings: ContentBlockingSettings): String {
         if (!settings.cosmetic || !settings.isOn(BlockCategory.ADS, pageHost)) return ""
-        val payload = cosmeticRules ?: return ""
+        // Still reading the lists: say so, so the script asks again once the
+        // element rules arrive instead of taking "no rules" for an answer.
+        val payload = cosmeticRules ?: return COSMETIC_LOADING
         val host = frameHost?.takeIf { it.isNotEmpty() } ?: pageHost ?: return ""
         return payload.filters.runtimePayloadJSON(host)
     }

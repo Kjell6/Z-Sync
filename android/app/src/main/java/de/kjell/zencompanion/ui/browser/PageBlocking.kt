@@ -233,6 +233,10 @@ internal val COSMETIC_SCRIPT = """
             window.__zenCosmeticAsking = false;
             return;
           }
+          // The lists are read now: a document that opened before them gets
+          // its procedural rules and scriptlets late rather than never. Hooks
+          // still catch later calls; script that already ran stays as it was.
+          runRuntime();
           var chunks = null;
           try { chunks = JSON.parse(raw); } catch (e) { return; }
           if (!chunks || !chunks.length) {
@@ -248,7 +252,8 @@ internal val COSMETIC_SCRIPT = """
           if (window.__taraRuntimeApplied) return;
           var raw = '';
           try { raw = ZenCosmetic.runtime(location.hostname || ''); } catch (e) { return; }
-          if (!raw) return;
+          // Empty: no rules for this frame. "loading": ask() calls again.
+          if (!raw || raw === 'loading') return;
           var cfg = null;
           try { cfg = JSON.parse(raw); } catch (e) { return; }
           if (!cfg) return;

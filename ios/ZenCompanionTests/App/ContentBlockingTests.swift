@@ -109,14 +109,92 @@ final class BlockListTests: XCTestCase {
         let slashRule = BlockList.parse(#"||ads.example/a\b/c"#)
         XCTAssertNoThrow(try JSONSerialization.jsonObject(with: Data(slashRule.contentRuleListJSON().utf8)))
 
-        // Sharding splits large lists and repeats exceptions on every shard.
-        let shards = rules.contentRuleListJSONs(maxRulesPerList: 2)
-        XCTAssertGreaterThanOrEqual(shards.count, 1)
+    }
+
+    /// Large lists split into shards within the limit, each with at least
+    /// one block and every exception.
+    func testShardsStayWithinTheLimitAndKeepExceptions() throws {
+        let list = BlockList.parse("""
+            ||a.example^
+            ||b.example^
+            ||c.example^
+            ||d.example^
+            @@||ok.example^
+            """)
+        let shards = try XCTUnwrap(list.contentRuleListJSONs(maxRulesPerList: 2))
+        XCTAssertEqual(shards.count, 4)
         for shard in shards {
             let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(shard.utf8)) as? [[String: Any]])
             let types = parsed.compactMap { ($0["action"] as? [String: Any])?["type"] as? String }
-            XCTAssertTrue(types.contains("ignore-previous-rules"))
+            XCTAssertLessThanOrEqual(parsed.count, 2)
+            XCTAssertEqual(types.filter { $0 == "block" }.count, 1)
+            XCTAssertEqual(types.filter { $0 == "ignore-previous-rules" }.count, 1)
         }
+        // Exceptions that fill a shard by themselves leave no valid split.
+        XCTAssertNil(list.contentRuleListJSONs(maxRulesPerList: 1))
+    }
+
+    /// The WebKit rules for one pattern, as (url-filter regex, trigger).
+    private func webKitTriggers(_ text: String) throws -> [(NSRegularExpression, [String: Any], String)] {
+        let json = BlockList.parse(text).contentRuleListJSON()
+        let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
+        return try rules.map { rule in
+            let trigger = try XCTUnwrap(rule["trigger"] as? [String: Any])
+            let action = try XCTUnwrap((rule["action"] as? [String: Any])?["type"] as? String)
+            let regex = try NSRegularExpression(pattern: try XCTUnwrap(trigger["url-filter"] as? String))
+            return (regex, trigger, action)
+        }
+    }
+
+    private func matches(_ regex: NSRegularExpression, _ url: String) -> Bool {
+        regex.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil
+    }
+
+    /// A trailing `^` needs a separator or the end of the URL in WebKit too.
+    func testWebKitTrailingSeparatorNeedsSeparatorOrEnd() throws {
+        let filters = try webKitTriggers("||video.example/api/stats/ads^\n").filter { $0.2 == "block" }.map(\.0)
+        XCTAssertEqual(filters.count, 2)
+        func blocked(_ url: String) -> Bool { filters.contains { matches($0, url) } }
+        XCTAssertTrue(blocked("https://video.example/api/stats/ads"))
+        XCTAssertTrue(blocked("https://video.example/api/stats/ads?id=1"))
+        XCTAssertTrue(blocked("https://video.example/api/stats/ads/"))
+        XCTAssertFalse(blocked("https://video.example/api/stats/adsense"))
+    }
+
+    /// An exception limited to a type only lifts the block for that type.
+    func testWebKitTypedURLExceptionKeepsItsType() throws {
+        let rules = try webKitTriggers("""
+            ||site.example/ads/*
+            @@||site.example/ads/banner$image
+            """)
+        let exceptions = rules.filter { $0.2 == "ignore-previous-rules" }
+        XCTAssertEqual(exceptions.count, 1)
+        XCTAssertEqual(exceptions.first?.1["resource-type"] as? [String], ["image"])
+        // Without a type, an exception covers every type.
+        let untyped = try webKitTriggers("""
+            ||site.example/ads/*
+            @@||site.example/ads/banner
+            """).filter { $0.2 == "ignore-previous-rules" }
+        XCTAssertEqual(untyped.count, 1)
+        XCTAssertNil(untyped.first?.1["resource-type"])
+    }
+
+    /// A leading `*` matches at any position, like trying each start.
+    func testLeadingWildcardMatchesAnywhere() {
+        XCTAssertTrue(BlockList.matchesPattern("*banner*finish", url: "https://a.example/x/banner/y/finish"))
+        XCTAssertFalse(BlockList.matchesPattern("*banner*finish", url: "https://a.example/x/banner/y"))
+        XCTAssertTrue(BlockList.matchesPattern("*/ads^", url: "https://a.example/ads?x=1"))
+        XCTAssertFalse(BlockList.matchesPattern("*/ads^", url: "https://a.example/adsense"))
+        XCTAssertTrue(BlockList.matchesPattern("*.js|", url: "https://a.example/a.js"))
+        XCTAssertFalse(BlockList.matchesPattern("*.js|", url: "https://a.example/a.json"))
+    }
+
+    /// The regional lists for the phone's languages are on by default.
+    func testDefaultRegionalListsFollowPreferredLanguages() {
+        XCTAssertEqual(FilterList.defaultRegionalLists(preferredLanguages: ["de-DE", "en-US"]), ["easylist-de"])
+        XCTAssertEqual(FilterList.defaultRegionalLists(preferredLanguages: ["zh-Hans-CN", "fr_CA"]), ["easylist-cn", "easylist-fr"])
+        XCTAssertEqual(FilterList.defaultRegionalLists(preferredLanguages: ["en-GB"]), [])
+        XCTAssertEqual(FilterList.regional.map(\.title), ["German", "French", "Spanish", "Chinese", "Russian"])
     }
 
     func testScopedDomainAndResourceTypeRules() {
@@ -266,7 +344,7 @@ final class BlockListTests: XCTestCase {
         let store = try XCTUnwrap(WKContentRuleListStore.default())
         for name in ["easylist", "easyprivacy"] {
             let url = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "txt"), name)
-            let shards = BlockList.parse(try String(contentsOf: url, encoding: .utf8)).contentRuleListJSONs()
+            let shards = try XCTUnwrap(BlockList.parse(try String(contentsOf: url, encoding: .utf8)).contentRuleListJSONs(), name)
             let started = Date()
             for (index, json) in shards.enumerated() {
                 let identifier = "zsync-test-\(name)-\(index)"
@@ -592,7 +670,7 @@ final class FilterListUpdatesTests: XCTestCase {
             FilterList.all.map(\.id),
             [
                 "easylist", "easyprivacy", "peterlowe", "hagezi-light", "adguard-mobile", "ublock-filters",
-                "ruadlist", "easylist-de", "easylist-fr", "easylist-es", "easylist-cn",
+                "easylist-de", "easylist-fr", "easylist-es", "easylist-cn", "ruadlist",
             ]
         )
         XCTAssertEqual(Set(FilterList.all.map(\.id)).count, FilterList.all.count)
@@ -601,7 +679,7 @@ final class FilterListUpdatesTests: XCTestCase {
             XCTAssertEqual(list.fileName, "\(list.id).txt")
         }
         XCTAssertEqual(FilterList.all.filter { !$0.isRuntimeOnly }.map(\.id), ["easylist", "easyprivacy"])
-        XCTAssertEqual(FilterList.regional.map(\.id), ["ruadlist", "easylist-de", "easylist-fr", "easylist-es", "easylist-cn"])
+        XCTAssertEqual(FilterList.regional.map(\.id), ["easylist-de", "easylist-fr", "easylist-es", "easylist-cn", "ruadlist"])
         XCTAssertTrue(FilterList.regional.allSatisfy(\.isOptional))
         XCTAssertTrue(FilterList.regional.allSatisfy(\.isRuntimeOnly))
         XCTAssertEqual(FilterList.easylist.assetName, "easylist")

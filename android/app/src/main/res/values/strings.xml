@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Tara Browser</string>
-    <!-- Home screen and system label (launcher, app settings, permission dialogs). Short on purpose; the UI says app_name. -->
+    <!-- The app's short name: launcher, system and the app's own short labels
+         ("Tara Bookmarks"). Full sentences spell out "Tara Browser". -->
     <string name="launcher_label">Tara</string>
 
     <string name="home_sign_in">Sign in with Mozilla account</string>
@@ -186,7 +186,7 @@
     <string name="settings_ask_before_apps">Ask before opening apps</string>
     <string name="settings_ask_before_apps_subtitle">When off, a tapped link to an app like YouTube opens that app right away.</string>
     <string name="settings_set_default_browser">Set as default browser</string>
-    <string name="settings_default_browser_subtitle">Open links from other apps in Tara Browser</string>
+    <string name="settings_default_browser_subtitle">Open links from other apps in Tara</string>
     <string name="settings_tab_layout">Tab layout</string>
     <string name="settings_tab_layout_subtitle">How open tabs are arranged</string>
     <string name="settings_tab_layout_app_switcher">App Switcher</string>
@@ -397,7 +397,7 @@
     <string name="settings_bookmarks_toolbar_only_detail">Hide the Bookmarks Menu and other folders</string>
 
     <!-- Bookmark sources and destinations. The local source is named after the
-         app itself (R.string.app_name), never spelled out here. -->
+         app itself (R.string.launcher_label), never spelled out here. -->
     <string name="bookmarks_app_title">%1$s Bookmarks</string>
     <string name="bookmarks_zen_title">Zen Bookmarks</string>
     <string name="bookmarks_zen_short">Zen</string>
@@ -441,9 +441,9 @@
     <string name="browser_permission_message">Tara Browser only asks Android for access if you allow this. You can change it in the site\'s settings.</string>
     <string name="browser_permission_allow">Allow</string>
     <string name="browser_permission_deny">Don\'t Allow</string>
-    <string name="browser_permission_camera_off">Camera access is off for Tara Browser</string>
-    <string name="browser_permission_microphone_off">Microphone access is off for Tara Browser</string>
-    <string name="browser_permission_location_off">Location access is off for Tara Browser</string>
+    <string name="browser_permission_camera_off">Camera access is off for Tara</string>
+    <string name="browser_permission_microphone_off">Microphone access is off for Tara</string>
+    <string name="browser_permission_location_off">Location access is off for Tara</string>
     <string name="browser_permission_off_message">Turn it on in Settings to use it on this site.</string>
     <string name="browser_permission_open_settings">Open Settings</string>
     <string name="browser_download_started">Downloading %1$s</string>
@@ -577,7 +577,7 @@
     <string name="onboarding_zen_sign_in_help">Need help signing in?</string>
     <string name="onboarding_sync_title">Everything in sync with Zen</string>
     <string name="onboarding_sync_subtitle">Your spaces, pinned tabs, essentials and bookmarks. Tabs you pin here show up in Zen too.</string>
-    <string name="onboarding_start_title">Where should Tara Browser start?</string>
+    <string name="onboarding_start_title">Where should Tara start?</string>
     <string name="onboarding_start_subtitle">Choose what you see first when the app starts up.</string>
     <string name="onboarding_start_zen_spaces">Zen Spaces</string>
     <string name="onboarding_more_title">More to discover</string>

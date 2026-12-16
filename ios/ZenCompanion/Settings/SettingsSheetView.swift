@@ -244,7 +244,7 @@ struct SettingsSheet: View {
 
             // One line on purpose: a touch smaller and heavier than body text,
             // and it shrinks a little rather than wrap.
-            Text("affiliation.disclaimer \(AppBrand.shortName)")
+            Text("affiliation.disclaimer \(AppBrand.name)")
                 .zenFont(14, weight: .medium, design: .rounded)
                 .foregroundStyle(Palette.ink(scheme).opacity(0.75))
                 .lineLimit(1)
@@ -825,7 +825,7 @@ private struct EssentialsSettingsPage: View {
                         sourceCard
                         // Only while the essentials come from Zen.
                         if isSignedIn && source == .zen {
-                            footnote("affiliation.disclaimer \(AppBrand.shortName)")
+                            footnote("affiliation.disclaimer \(AppBrand.name)")
                         }
                     }
                 }
@@ -1576,7 +1576,7 @@ private struct BookmarksSettingsPage: View {
 
                 // Only while Zen's bookmarks are actually in use.
                 if isSignedIn && model.bookmarksZenEnabled {
-                    note("affiliation.disclaimer \(AppBrand.shortName)")
+                    note("affiliation.disclaimer \(AppBrand.name)")
                 }
             }
         }

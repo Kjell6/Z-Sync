@@ -57,6 +57,6 @@ struct SearchControl: ControlWidget {
             }
         }
         .displayName("Tara Search")
-        .description("Open Tara Browser's search.")
+        .description("Open Tara's search.")
     }
 }

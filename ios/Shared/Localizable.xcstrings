@@ -5385,7 +5385,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "History holds up to %lld pages, so only the newest that fit were added"
+            "value" : "History holds up to %lld pages, so only the newest that fit are added"
           }
         }
       }

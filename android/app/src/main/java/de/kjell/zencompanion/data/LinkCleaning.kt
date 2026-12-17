@@ -42,6 +42,8 @@ internal object LinkCleaning {
 
     private val ampCachePath = Regex("^/[cvi]/s/")
 
+    private val plainHost = Regex("[a-z0-9._-]+|\\[[0-9a-f:.]+]")
+
     fun clean(url: String): String? {
         var current = url
         // An unwrapped address can itself be a wrapper (a redirect to an AMP viewer).
@@ -99,7 +101,9 @@ internal object LinkCleaning {
         val host = (
             if (hostAndPort.startsWith('[')) hostAndPort.substringBefore(']', "") + "]" else hostAndPort.substringBefore(':')
             ).lowercase().takeUnless { it == "]" }.orEmpty()
-        if (host.isEmpty() || host.any { it.isWhitespace() }) return null
+        // Only a host written as browsers send it (ASCII, IPv6 in brackets):
+        // anything else is left alone, and the address loads as it is.
+        if (!plainHost.matches(host)) return null
         return Parts(host, path, query, fragment, url.substring(0, schemeEnd + 3) + authority)
     }
 
@@ -241,6 +245,13 @@ internal class LinkCleaner(private val clock: () -> Long) {
          * and the fragment never leaves the browser.
          */
         fun sameAddress(a: String, b: String): Boolean = key(a) == key(b)
+
+        /** [page] is [shown], or the https:// address HTTPS-only loaded for an http:// one. */
+        fun sameOrUpgraded(shown: String, page: String): Boolean {
+            val a = shown.substringBefore('#')
+            val b = page.substringBefore('#')
+            return a == b || (a.startsWith("http://", ignoreCase = true) && b.equals("https://" + a.substring(7), ignoreCase = false))
+        }
 
         private fun key(url: String): String = url.substringBefore('#').replaceFirst(scheme, "")
     }

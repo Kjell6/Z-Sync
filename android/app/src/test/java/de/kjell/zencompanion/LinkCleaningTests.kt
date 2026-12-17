@@ -4,6 +4,7 @@ import de.kjell.zencompanion.data.LinkCleaner
 import de.kjell.zencompanion.data.LinkCleaning
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -116,5 +117,12 @@ class LinkCleaningTests {
     fun anIPv6HostKeepsItsBrackets() {
         assertEquals("[2001:db8::1]", LinkCleaning.host("https://[2001:db8::1]:8443/a?fbclid=1"))
         assertEquals("example.com", LinkCleaning.host("https://user@example.com:443/a"))
+    }
+
+    @Test
+    fun theBypassFollowsOnlyTheUpgradeToHttps() {
+        assertTrue(LinkCleaner.sameOrUpgraded("https://example.com/a", "https://example.com/a#x"))
+        assertTrue(LinkCleaner.sameOrUpgraded("http://example.com/a", "https://example.com/a"))
+        assertFalse(LinkCleaner.sameOrUpgraded("https://example.com/a", "http://example.com/a"))
     }
 }

@@ -36,6 +36,7 @@
     { "name": "a redirect to an amp viewer is unwrapped twice", "url": "https://www.google.com/url?q=https%3A%2F%2Fwww.google.com%2Famp%2Fs%2Fexample.com%2Fa", "expect": "https://example.com/a" },
     { "name": "other schemes are never touched", "url": "mailto:me@example.com?utm_source=a", "expect": null },
     { "name": "an address without a host stays", "url": "https:///a?fbclid=1", "expect": null },
+    { "name": "a redirect to a host not written as browsers send it stays", "url": "https://l.facebook.com/l.php?u=https%3A%2F%2Fb%C3%BCcher.example%2F", "expect": null },
     { "name": "an IPv6 host is cleaned", "url": "https://[2001:db8::1]:8443/a?fbclid=1", "expect": "https://[2001:db8::1]:8443/a" },
     { "name": "port and userinfo do not fool the host", "url": "https://l.facebook.com:443/l.php?u=https%3A%2F%2Fexample.com%2F", "expect": "https://example.com/" }
   ]

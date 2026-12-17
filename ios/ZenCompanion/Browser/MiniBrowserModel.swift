@@ -2390,7 +2390,7 @@ final class MiniBrowserModel {
     func prepareBlocking(for url: URL) {
         let page = Self.withoutFragment(url)
         // HTTPS-only may load the page shown as the original over https://.
-        if let shown = originalPage, !LinkCleaner.sameAddress(shown.absoluteString, page.absoluteString) {
+        if let shown = originalPage, !LinkCleaner.sameOrUpgraded(shown.absoluteString, page.absoluteString) {
             originalPage = nil
             showingOriginal = false
         }

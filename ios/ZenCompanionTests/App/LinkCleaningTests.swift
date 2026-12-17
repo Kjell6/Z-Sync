@@ -101,4 +101,10 @@ final class LinkCleaningTests: XCTestCase {
         XCTAssertEqual(LinkCleaning.host(address), URL(string: address)?.host)
         XCTAssertEqual(LinkCleaning.host("https://user@example.com:443/a"), "example.com")
     }
+
+    func testTheBypassFollowsOnlyTheUpgradeToHTTPS() {
+        XCTAssertTrue(LinkCleaner.sameOrUpgraded("https://example.com/a", "https://example.com/a#x"))
+        XCTAssertTrue(LinkCleaner.sameOrUpgraded("http://example.com/a", "https://example.com/a"))
+        XCTAssertFalse(LinkCleaner.sameOrUpgraded("https://example.com/a", "http://example.com/a"))
+    }
 }

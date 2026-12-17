@@ -68,7 +68,7 @@ class PageBlocker(
         val withoutFragment = url.substringBefore('#')
         if (!isReload && withoutFragment == pageUrl) return
         // HTTPS-only may load the page shown as the original over https://.
-        if (originalPage?.let { LinkCleaner.sameAddress(it, withoutFragment) } == false) originalPage = null
+        if (originalPage?.let { LinkCleaner.sameOrUpgraded(it, withoutFragment) } == false) originalPage = null
         pageUrl = withoutFragment
         pageHost = runCatching { Uri.parse(url).host }.getOrNull()
         val current = documents.incrementAndGet()

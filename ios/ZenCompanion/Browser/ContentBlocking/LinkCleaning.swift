@@ -101,7 +101,9 @@ enum LinkCleaning {
         } else {
             host = (afterUser.components(separatedBy: ":").first ?? "").lowercased()
         }
-        guard !host.isEmpty, !host.contains(where: \.isWhitespace) else { return nil }
+        // Only a host written as browsers send it (ASCII, or an IPv6 address):
+        // anything else is left alone, and the address loads as it is.
+        guard host.range(of: #"^(?:[a-z0-9._-]+|[0-9a-f:.]+)$"#, options: .regularExpression) != nil else { return nil }
         return Parts(
             host: host,
             path: path,
@@ -261,6 +263,18 @@ struct LinkCleaner {
     /// The same page: HTTPS-only may load an http:// address over https://,
     /// and the fragment never leaves the browser.
     static func sameAddress(_ a: String, _ b: String) -> Bool { key(a) == key(b) }
+
+    /// `page` is `shown`, or the https:// address HTTPS-only loaded for an http:// one.
+    static func sameOrUpgraded(_ shown: String, _ page: String) -> Bool {
+        let a = withoutFragment(shown), b = withoutFragment(page)
+        if a == b { return true }
+        guard a.lowercased().hasPrefix("http://") else { return false }
+        return b == "https://" + a.dropFirst(7)
+    }
+
+    private static func withoutFragment(_ url: String) -> String {
+        url.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? url
+    }
 
     private static func key(_ url: String) -> String {
         let page = url.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? url

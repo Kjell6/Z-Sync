@@ -792,7 +792,11 @@ struct MiniBrowserView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        // No NavigationStack: the browser pushes nothing, and a stack is a
+        // UIKit container that sizes itself against the window's safe area
+        // wherever it stands. On the spaces drawer's card that cost the
+        // strip beside the sensor housing the moment the card moved.
+        Group {
             ZStack {
                 // Type-erased: the full view type grew deep enough to
                 // overflow the main thread's stack at launch.
@@ -1007,8 +1011,6 @@ struct MiniBrowserView: View {
             .animation(.spring(response: 0.38, dampingFraction: 0.86), value: inbox.hint)
             .animation(.spring(response: 0.38, dampingFraction: 0.86), value: downloads.tasks.isEmpty)
             .animation(.easeInOut(duration: 0.25), value: model.themeColor)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .navigationBar)
             .tint(Palette.ink(scheme))
             .onAppear(perform: browserAppeared)
             .onChange(of: model.currentURL) { _, newURL in

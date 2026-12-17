@@ -60,6 +60,17 @@ final class DrawerMotionTests: XCTestCase {
         )
     }
 
+    /// The card is the whole window in landscape, so past the safe area's
+    /// trailing edge it travels the inset further and leaves the same strip.
+    func testTrailingInsetLengthensTheShare() {
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 750, sideInsets: 124, trailingInset: 62), 622)
+        XCTAssertEqual(DrawerMotion.travel(forWidth: 402, trailingInset: 0), DrawerMotion.travel(forWidth: 402))
+        // Full screen already clears both insets: nothing on top of that.
+        XCTAssertEqual(
+            DrawerMotion.travel(forWidth: 750, fullScreen: true, sideInsets: 124, trailingInset: 62), 874
+        )
+    }
+
     // MARK: - Progress
 
     func testProgressFromClosedFollowsTheFinger() {

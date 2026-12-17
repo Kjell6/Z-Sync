@@ -186,7 +186,11 @@ internal class LinkCleaner(private val clock: () -> Long) {
             return null
         }
         val now = clock()
-        last?.let { if (sameAddress(it.original, url) && now - it.at in 0..RETURN_WINDOW_MS) return null }
+        last?.let {
+            if (sameAddress(it.original, url) && now - it.at in 0..RETURN_WINDOW_MS) return null
+            // Cleaned already: this is the cleaned load itself, as it was decided.
+            if (sameAddress(it.cleaned, url)) return null
+        }
         val cleaned = LinkCleaning.clean(url) ?: return null
         if (!allowed(host(url)) || !allowed(host(cleaned))) return null
         last = Cleaned(url, cleaned, now)
@@ -203,7 +207,7 @@ internal class LinkCleaner(private val clock: () -> Long) {
     fun original(current: String?, samePageOnly: Boolean = false, allowed: (host: String?) -> Boolean): String? {
         val last = last ?: return null
         if (current == null || !sameAddress(current, last.cleaned)) return null
-        if (samePageOnly && host(last.original) != host(last.cleaned)) return null
+        if (samePageOnly && page(last.original) != page(last.cleaned)) return null
         if (allowed(host(last.original)) && allowed(host(last.cleaned))) return null
         passThrough = last.original
         this.last = null
@@ -211,6 +215,14 @@ internal class LinkCleaner(private val clock: () -> Long) {
     }
 
     private fun host(url: String): String? = LinkCleaning.host(url)
+
+    /** The address up to its query: the same for a link that only lost parameters. */
+    private fun page(url: String): String = key(url).substringBefore('?')
+
+    /** The cleaning just decided was not loaded: forget it, so a repeat is judged anew. */
+    fun forget() {
+        last = null
+    }
 
 
     companion object {
@@ -225,6 +237,6 @@ internal class LinkCleaner(private val clock: () -> Long) {
          */
         fun sameAddress(a: String, b: String): Boolean = key(a) == key(b)
 
-        private fun key(url: String): String = url.substringBefore('#').replaceFirst(scheme, "")
+        internal fun key(url: String): String = url.substringBefore('#').replaceFirst(scheme, "")
     }
 }

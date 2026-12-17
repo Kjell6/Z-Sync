@@ -92,4 +92,19 @@ class LinkCleaningTests {
         assertEquals(clean, cleaner.cleaned(tracked, everywhere))
         assertEquals(tracked, cleaner.original(clean, samePageOnly = true) { false })
     }
+
+    @Test
+    fun aRedirectLinkOnItsOwnSiteIsNotTheSamePage() {
+        val wrapper = "https://www.google.com/url?q=https%3A%2F%2Fwww.google.com%2Fsearch%3Fq%3Dcats"
+        assertEquals("https://www.google.com/search?q=cats", cleaner.cleaned(wrapper, everywhere))
+        assertNull(cleaner.original("https://www.google.com/search?q=cats", samePageOnly = true) { false })
+    }
+
+    @Test
+    fun aBlockedCleaningIsJudgedAnewAndTheCleanedLoadIsNotCleanedAgain() {
+        assertEquals(clean, cleaner.cleaned(tracked, everywhere))
+        assertNull(cleaner.cleaned(clean, everywhere))
+        cleaner.forget()
+        assertEquals(clean, cleaner.cleaned(tracked, everywhere))
+    }
 }

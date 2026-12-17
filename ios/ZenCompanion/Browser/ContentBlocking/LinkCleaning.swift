@@ -219,6 +219,8 @@ struct LinkCleaner {
             let elapsed = now.timeIntervalSince(last.at)
             if elapsed >= 0, elapsed <= Self.returnWindow { return nil }
         }
+        // Cleaned already: this is the cleaned load itself, as it was decided.
+        if let last, Self.sameAddress(last.cleaned, url) { return nil }
         guard let cleaned = LinkCleaning.clean(url),
               allowed(LinkCleaning.host(url)), allowed(LinkCleaning.host(cleaned)) else { return nil }
         last = Cleaned(original: url, cleaned: cleaned, at: now)
@@ -232,11 +234,19 @@ struct LinkCleaner {
     /// AMP viewer, whose own load would leave the page.
     mutating func original(of current: String?, samePageOnly: Bool = false, allowed: (String?) -> Bool) -> String? {
         guard let last, let current, Self.sameAddress(current, last.cleaned) else { return nil }
-        if samePageOnly, LinkCleaning.host(last.original) != LinkCleaning.host(last.cleaned) { return nil }
+        if samePageOnly, Self.page(last.original) != Self.page(last.cleaned) { return nil }
         guard !(allowed(LinkCleaning.host(last.original)) && allowed(LinkCleaning.host(last.cleaned))) else { return nil }
         passThrough = last.original
         self.last = nil
         return last.original
+    }
+
+    /// The cleaning just decided was not loaded: forget it, so a repeat is judged anew.
+    mutating func forget() { last = nil }
+
+    /// The address up to its query: the same for a link that only lost parameters.
+    private static func page(_ url: String) -> Substring {
+        key(url).split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
     }
 
     /// The same page: HTTPS-only may load an http:// address over https://,

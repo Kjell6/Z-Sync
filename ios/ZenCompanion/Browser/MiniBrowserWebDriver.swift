@@ -666,7 +666,10 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
             // A redirect link the page followed on its own is judged by where
             // it leads, as if the page went there itself.
             if navigationAction.navigationType == .other, blocksRedirect(cleaned) {
-                MainActor.assumeIsolated { model?.showBlockedNavigation(to: cleaned, popup: false) }
+                MainActor.assumeIsolated {
+                    model?.cleanedLinkBlocked()
+                    model?.showBlockedNavigation(to: cleaned, popup: false)
+                }
                 return
             }
             cleanedLoad = cleaned

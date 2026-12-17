@@ -1240,6 +1240,9 @@ final class MiniBrowserModel {
         return linkCleaner.cleaned(url.absoluteString, allowed: allowed).flatMap { URL(string: $0) }
     }
 
+    /// The cleaned link was blocked as a redirect, not loaded.
+    func cleanedLinkBlocked() { linkCleaner.forget() }
+
     /// Link cleaning follows tracker blocking: off in Settings, for the page
     /// the reader is on, for a host the link leads to, or while the page shows
     /// without blocking, the link loads as it is.

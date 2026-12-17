@@ -77,4 +77,18 @@ final class LinkCleaningTests: XCTestCase {
         XCTAssertEqual(cleaner.cleaned(tracked, now: start) { _ in true }, clean)
         XCTAssertEqual(cleaner.original(of: clean, samePageOnly: true) { _ in false }, tracked)
     }
+
+    func testARedirectLinkOnItsOwnSiteIsNotTheSamePage() {
+        var cleaner = LinkCleaner()
+        let wrapper = "https://www.google.com/url?q=https%3A%2F%2Fwww.google.com%2Fsearch%3Fq%3Dcats"
+        XCTAssertEqual(cleaner.cleaned(wrapper, now: start) { _ in true }, "https://www.google.com/search?q=cats")
+        XCTAssertNil(cleaner.original(of: "https://www.google.com/search?q=cats", samePageOnly: true) { _ in false })
+    }
+
+    func testABlockedCleaningIsJudgedAnew() {
+        var cleaner = LinkCleaner()
+        XCTAssertEqual(cleaner.cleaned(tracked, now: start) { _ in true }, clean)
+        cleaner.forget()
+        XCTAssertEqual(cleaner.cleaned(tracked, now: start) { _ in true }, clean)
+    }
 }

@@ -884,6 +884,7 @@ internal fun MiniBrowserWebView(
                                             now = SystemClock.uptimeMillis(),
                                         )
                                     if (cleaned != null && cleanedRedirect) {
+                                        linkCleaner.forget()
                                         blockedRedirect(cleaned)
                                         true
                                     } else if (cleaned != null) {

@@ -41,6 +41,9 @@ enum StoreScreenshots {
     private static let paint = URL(string: "https://okerlo.com/")!
     private static let openFolderID = "screenshot-lighting"
 
+    /// False once the sample data or a page did not get in place.
+    private static var seeded = true
+
     /// The bookmark folders that start open.
     static var openFolders: Set<String> { scene == nil ? [] : [openFolderID] }
 
@@ -48,7 +51,11 @@ enum StoreScreenshots {
 
     /// Call before any store is read: the screens then start on this state.
     static func prepare() {
-        guard scene != nil else { return }
+        // A normal start ends what a screenshot run left for the share sheet.
+        guard scene != nil else {
+            AppGroup.defaults.removeObject(forKey: FaviconLoader.demoIconsKey)
+            return
+        }
         try? FileManager.default.removeItem(at: readyFile)
 
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -56,7 +63,8 @@ enum StoreScreenshots {
 
         SpacesSyncService.deleteCachedSnapshot()
         SpacesSyncService.cache(DemoCatalog.snapshot)
-        try? AccountStore.save(DemoCatalog.account)
+        // Sample data that could not be written means no picture: the script then stops.
+        do { try AccountStore.save(DemoCatalog.account) } catch { seeded = false }
         setPreferences()
         setBookmarks()
 
@@ -119,7 +127,7 @@ enum StoreScreenshots {
             page("Houzz", "https://www.houzz.com"),
             page("Architectural Digest", "https://www.architecturaldigest.com")
         ]
-        try? LocalBookmarksStore.shared.rewrite { $0 = items }
+        do { try LocalBookmarksStore.shared.rewrite { $0 = items } } catch { seeded = false }
     }
 
     // MARK: - Once the home screen is up
@@ -148,17 +156,17 @@ enum StoreScreenshots {
             LinkArrival.arrived.send(.widget(.search))
         case .peek:
             await open(house)
-            guard let page = OpenPagesStore.shared.active?.model else { break }
+            guard let page = OpenPagesStore.shared.active?.model else { seeded = false; break }
             let size = UIScreen.main.bounds.size
             OpenPagesStore.shared.peekLink(table, from: page, at: CGPoint(x: size.width * 0.5, y: size.height * 0.7))
-            await loaded(OpenPagesStore.shared.peek)
+            if !(await loaded(OpenPagesStore.shared.peek)) { seeded = false }
         case .share:
             break
         case .bookmarks:
             LinkArrival.arrived.send(.widget(.bookmarks))
         }
         await pause(2.5)
-        markReady(scene)
+        if seeded { markReady(scene) }
     }
 
     /// Every icon a picture can show, so none is taken with gaps.
@@ -184,17 +192,18 @@ enum StoreScreenshots {
     private static func open(_ url: URL) async {
         LinkArrival.arrived.send(.page(url))
         await pause(0.3)
-        await loaded(OpenPagesStore.shared.active?.model)
+        if !(await loaded(OpenPagesStore.shared.active?.model)) { seeded = false }
         // The page's photos are drawn by now: take its picture for the tab switcher.
         await pause(3)
         if let page = OpenPagesStore.shared.active { await OpenPagesStore.shared.capture(page) }
     }
 
-    private static func loaded(_ model: MiniBrowserModel?) async {
+    private static func loaded(_ model: MiniBrowserModel?) async -> Bool {
         for _ in 0..<150 {
-            if let view = model?.webView, !view.isLoading, view.url != nil { return }
+            if let view = model?.webView, !view.isLoading, view.url != nil { return true }
             await pause(0.1)
         }
+        return false
     }
 
     private static var readyFile: URL {

@@ -87,20 +87,22 @@ def build_and_install(udid: str) -> None:
 
 def show(udid: str, scene: str) -> None:
     """Starts the app on a scene and waits until it says the scene is up."""
-    simctl("launch", "--terminate-running-process", udid, BUNDLE, "-storeScreenshot", scene)
     data = pathlib.Path(simctl("get_app_container", udid, BUNDLE, "data"))
     ready = data / "Library/Caches/store-screenshot-ready"
+    # One left from the last run would end the wait before the scene is up.
+    ready.unlink(missing_ok=True)
+    simctl("launch", "--terminate-running-process", udid, BUNDLE, "-storeScreenshot", scene)
     for _ in range(3000):
         time.sleep(0.1)
         if ready.exists() and ready.read_text() == scene:
             return
-    raise SystemExit(f"The app did not get '{scene}' on screen in time.")
+    raise SystemExit(f"The app did not get '{scene}' on screen in time, or its sample data or a page failed.")
 
 
 def take(out: pathlib.Path, authority: pathlib.Path, only: set[str], keep: bool) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    udid = boot(authority)
     try:
+        udid = boot(authority)
         build_and_install(udid)
         for name, scene in SCENES:
             if only and name.split("-")[0] not in only:

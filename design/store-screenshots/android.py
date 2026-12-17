@@ -45,6 +45,9 @@ def adb(serial: str, *args: str, check: bool = True) -> str:
 
 def boot() -> None:
     if adb(SERIAL, "get-state", check=False) == "device":
+        # Only the copy this script made, never someone else's on the same port.
+        if str(AVDS) not in adb(SERIAL, "emu", "avd", "path", check=False):
+            raise SystemExit(f"Another emulator runs as {SERIAL}. Stop it, or change PORT in android.py.")
         return
     print("Starting an Android emulator …", flush=True)
     delete_emulator()
@@ -72,7 +75,8 @@ def boot() -> None:
 
 
 def delete_emulator() -> None:
-    adb(SERIAL, "emu", "kill", check=False)
+    if str(AVDS) in adb(SERIAL, "emu", "avd", "path", check=False):
+        adb(SERIAL, "emu", "kill", check=False)
     for _ in range(30):
         if adb(SERIAL, "get-state", check=False) != "device":
             break
@@ -114,7 +118,7 @@ def show(serial: str, scene: str) -> None:
         time.sleep(0.5)
         if adb(serial, "shell", "run-as", PACKAGE, "cat", "cache/store-screenshot-ready", check=False) == scene:
             return
-    raise SystemExit(f"The app did not get '{scene}' on screen in time.")
+    raise SystemExit(f"The app did not get '{scene}' on screen in time, or its sample data or a page failed.")
 
 
 def take(out: pathlib.Path, only: set[str], keep: bool) -> None:
@@ -135,8 +139,10 @@ def take(out: pathlib.Path, only: set[str], keep: bool) -> None:
             show(SERIAL, scene)
             status_bar(SERIAL)
             time.sleep(1)
-            picture = subprocess.run([ADB, "-s", SERIAL, "exec-out", "screencap", "-p"], capture_output=True).stdout
-            (out / f"{name}.png").write_bytes(picture)
+            done = subprocess.run([ADB, "-s", SERIAL, "exec-out", "screencap", "-p"], capture_output=True)
+            if done.returncode or not done.stdout.startswith(b"\x89PNG"):
+                raise SystemExit(f"No picture of {name}: {done.stderr.decode(errors='replace')[-500:]}")
+            (out / f"{name}.png").write_bytes(done.stdout)
             print(f"  Android {name}", flush=True)
     finally:
         if not keep:

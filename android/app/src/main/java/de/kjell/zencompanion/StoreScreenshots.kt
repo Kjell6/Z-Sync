@@ -31,6 +31,7 @@ import de.kjell.zencompanion.ui.bookmarks.BookmarksExpansion
 import de.kjell.zencompanion.ui.browser.BrowserPages
 import de.kjell.zencompanion.ui.browser.PageSession
 import de.kjell.zencompanion.widget.WidgetLink
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -86,9 +87,17 @@ internal object StoreScreenshots {
     @Volatile var scene: Scene? = null
         private set
 
+    /** False once the sample data could not be written: the script then stops. */
+    @Volatile private var seeded = true
+
+    /** False once a page did not load in time: the script then stops. */
+    private var allLoaded = true
+
     /** Call before any screen reads a store: the app then starts on this state. */
     fun prepare(context: Context, intent: Intent?) {
-        if (!BuildConfig.DEBUG) return
+        // Only the app the script builds for itself: a start of the normal
+        // debug app by any other app must never wipe its data.
+        if (!BuildConfig.DEBUG || !BuildConfig.APPLICATION_ID.endsWith(".screenshots")) return
         val name = intent?.getStringExtra(EXTRA) ?: return
         scene = Scene.entries.firstOrNull { it.value == name } ?: return
         File(context.cacheDir, READY_FILE).delete()
@@ -96,7 +105,8 @@ internal object StoreScreenshots {
         SnapshotCache.deleteCachedSnapshot(context)
         SnapshotCache.cache(DemoCatalog.snapshot)
         SnapshotCache.setLastSpaceId(context, SPACE_ID)
-        runCatching { AccountStore.save(context, DemoCatalog.account) }
+        // Without the demo account the app would start signed out: no picture then.
+        seeded = runCatching { AccountStore.save(context, DemoCatalog.account) }.isSuccess
         OnboardingStore(context).markCompleted()
         BrowserSettings.setBookmarkSourceEnabled(context, BookmarksSource.LOCAL, true)
         BrowserSettings.setBookmarkSourceEnabled(context, BookmarksSource.ZEN, true)
@@ -136,7 +146,7 @@ internal object StoreScreenshots {
         suspend fun open(url: String) {
             viewModel.openLinkFromAnotherApp(url)
             delay(500)
-            loaded { pages.active }
+            allLoaded = loaded { pages.active } && allLoaded
             // The page's photos are drawn by now: take its picture for the tab switcher.
             delay(3_000)
             pages.active?.let(pages::capture)
@@ -167,13 +177,13 @@ internal object StoreScreenshots {
                 pages.active?.let {
                     pages.peekLink(TABLE, it, Offset(screen.widthPixels * 0.5f, screen.heightPixels * 0.7f))
                 }
-                loaded { pages.peek }
+                allLoaded = loaded { pages.peek } && allLoaded
             }
             Scene.BOOKMARKS -> viewModel.openWidgetLink(WidgetLink.Bookmarks)
             Scene.SHARE -> Unit
         }
         delay(3_000)
-        markReady(context)
+        if (seeded && allLoaded) markReady(context)
     }
 
     /** Every icon a picture can show, so none is taken with gaps. */
@@ -191,12 +201,13 @@ internal object StoreScreenshots {
         }
     }
 
-    private suspend fun loaded(session: () -> PageSession?) {
+    private suspend fun loaded(session: () -> PageSession?): Boolean {
         for (attempt in 0 until 150) {
             val view = session()?.webView
-            if (view != null && view.progress == 100 && view.url?.startsWith("https") == true) return
+            if (view != null && view.progress == 100 && view.url?.startsWith("https") == true) return true
             delay(100)
         }
+        return false
     }
 
     private fun markReady(context: Context) {
@@ -205,7 +216,10 @@ internal object StoreScreenshots {
 
     // The demo pages, which live only on the Mac that takes the pictures
 
-    /** The file behind a demo page's address; null for every other request. */
+    /**
+     * The file behind a demo page's address; null for every other request.
+     * A demo file the Mac cannot serve is an error, never the real site.
+     */
     fun response(url: Uri): WebResourceResponse? {
         if (scene == null) return null
         val host = url.host?.takeIf { it in demoHosts } ?: return null
@@ -214,7 +228,9 @@ internal object StoreScreenshots {
             val connection = URL("$SERVER/$host/$path").openConnection() as HttpURLConnection
             val type = connection.contentType.orEmpty().substringBefore(';')
             WebResourceResponse(type, "utf-8", connection.inputStream)
-        }.getOrNull()
+        }.getOrElse {
+            WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        }
     }
 
     /** Off the main thread. The icon of a demo page; null for every other address. */

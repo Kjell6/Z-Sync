@@ -242,9 +242,14 @@ final class FaviconLoader: @unchecked Sendable {
     /// sheet names it as the pages do: https://okerlo.com/.
     static func demoPage(_ url: URL) -> URL? {
         guard let base = AppGroup.defaults.string(forKey: demoIconsKey),
-              url.absoluteString.hasPrefix(base + "/") else { return nil }
-        return URL(string: "https://" + url.absoluteString.dropFirst(base.count + 1))
+              url.absoluteString.hasPrefix(base + "/"),
+              let page = URL(string: "https://" + url.absoluteString.dropFirst(base.count + 1)),
+              let host = page.host(), demoHosts.contains(host) else { return nil }
+        return page
     }
+
+    /// The four made-up sites of design/store-screenshots/pages.
+    static let demoHosts: Set<String> = ["rumlune.com", "avenhus.com", "bordlune.com", "okerlo.com"]
 
     private static func demoIcon(_ pageURL: String) async -> UIImage? {
         guard let base = AppGroup.defaults.string(forKey: demoIconsKey),

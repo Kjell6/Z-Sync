@@ -1229,6 +1229,26 @@ final class MiniBrowserModel {
         return secure
     }
 
+    /// Tracking parameters, redirect links and AMP viewers taken off the
+    /// main-frame loads of this page.
+    @ObservationIgnored private var linkCleaner = LinkCleaner()
+
+    /// The address to load in place of `url`: tracking parameters, redirect
+    /// links and AMP viewers off. Nil to load it as it is.
+    func cleanedLink(for url: URL) -> URL? {
+        let allowed = linkCleaningAllowed(page: webView?.url)
+        return linkCleaner.cleaned(url.absoluteString, allowed: allowed).flatMap { URL(string: $0) }
+    }
+
+    /// Link cleaning follows tracker blocking: off in Settings, for the page
+    /// the reader is on, for a host the link leads to, or while the page shows
+    /// without blocking, the link loads as it is.
+    private func linkCleaningAllowed(page: URL?) -> (String?) -> Bool {
+        let settings = blocker.settings
+        let on = originalPage == nil && settings.isOn(.trackers, host: page?.host)
+        return { host in on && settings.isOn(.trackers, host: host) }
+    }
+
     /// The reader chose to open a site that has no HTTPS as it was typed: its
     /// host loads over HTTP from now on in this page.
     func continueOverHTTP() {
@@ -2413,6 +2433,17 @@ final class MiniBrowserModel {
     }
 
     private func reloadForBlocking() {
+        // A page that came from a cleaned link, now without tracker blocking:
+        // the link loads as it was instead.
+        if let current = webView?.url,
+           let original = linkCleaner.original(of: current.absoluteString, allowed: linkCleaningAllowed(page: current))
+               .flatMap({ URL(string: $0) }) {
+            if originalPage != nil { originalPage = Self.withoutFragment(original) }
+            applyBlocking(host: original.host)
+            appLoadAt = CACurrentMediaTime()
+            webView?.load(URLRequest(url: original))
+            return
+        }
         applyBlocking(host: currentURL?.host)
         webView?.reload()
     }

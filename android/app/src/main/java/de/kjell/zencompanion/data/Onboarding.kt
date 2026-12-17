@@ -35,8 +35,10 @@ class OnboardingStore(context: Context) {
     fun pending(): OnboardingOpening? = pendingOnboarding(
         firstLaunchVersion = preferences.getString(FirstLaunch.KEY_VERSION, null),
         finishedOldOnboarding = preferences.getBoolean(KEY_COMPLETED_OLD, false),
-        completed = preferences.getBoolean(KEY_COMPLETED, false),
+        completed = isCompleted,
     )
+
+    val isCompleted: Boolean get() = preferences.getBoolean(KEY_COMPLETED, false)
 
     /** Call when the reader finishes it. An app killed halfway shows it again. */
     fun markCompleted() {

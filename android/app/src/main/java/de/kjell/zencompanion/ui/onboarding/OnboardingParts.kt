@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -219,6 +220,46 @@ internal fun FitScaled(width: Dp, height: Dp, maxScale: Float = 1f, content: @Co
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val scale = minOf(maxScale, maxWidth / width, maxHeight / height)
         Box(Modifier.requiredSize(width, height).graphicsLayer { scaleX = scale; scaleY = scale }) { content() }
+    }
+}
+
+/** The main button at the bottom of a page. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun OnboardingPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    container: Color = LocalZenColors.current.accent,
+    content: Color = LocalZenColors.current.paper,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shapes = ButtonDefaults.shapes(),
+        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+    ) {
+        Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+    }
+}
+
+/** The second choice under the main button: its name alone. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun OnboardingSecondaryButton(text: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        shapes = ButtonDefaults.shapes(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(top = 4.dp),
+    ) {
+        Text(
+            text,
+            color = LocalZenColors.current.ink.copy(alpha = 0.7f),
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

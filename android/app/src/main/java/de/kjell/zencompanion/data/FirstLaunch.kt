@@ -45,8 +45,7 @@ class FirstLaunch(private val context: Context) {
 
         /** What an earlier version left in "onboarding" once it had been used. */
         private val EARLIER_ONBOARDING_KEYS = listOf(
-            // Written by the What's New sheet of the versions up to 1.7.
-            "whatsNewShownVersion",
+            WhatsNewStore.KEY_SHOWN_VERSION,
             "didDismissSyncSetupHint",
             "didShowShareExtensionTip",
             "didRequestReview",

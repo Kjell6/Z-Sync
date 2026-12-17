@@ -101,14 +101,14 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** The previews' screen: wider and less tall than a phone, so the scenes read at a small size. */
-private const val W = 400f
-private const val H = 620f
-private const val ScreenCorner = 44f
+internal const val W = 400f
+internal const val H = 620f
+internal const val ScreenCorner = 44f
 /** The spaces and bookmarks drawers move the browser this far aside (`SpacesDrawer.WidthShare`). */
 private const val Travel = W * 0.88f
 
 /** An iOS-style spring by response and damping, so the timings match the iPhone's scenes. */
-private fun sp(response: Float, damping: Float): AnimationSpec<Float> =
+internal fun sp(response: Float, damping: Float): AnimationSpec<Float> =
     spring(dampingRatio = damping, stiffness = (2 * PI / response).pow(2).toFloat())
 
 private val Quick = sp(0.42f, 0.9f)
@@ -122,7 +122,7 @@ private fun CoroutineScope.go(a: Anim, to: Float, spec: AnimationSpec<Float>) = 
 
 /** A phone screen without the phone: the scene at its design size, rounded like the display, scaled into its space. */
 @Composable
-private fun MockScreen(content: @Composable () -> Unit) {
+internal fun MockScreen(content: @Composable () -> Unit) {
     FitScaled(W.dp, H.dp) {
         val shape = RoundedCornerShape(ScreenCorner.dp)
         Box(
@@ -165,12 +165,15 @@ private fun AuroraPicture(modifier: Modifier) {
     }
 }
 
+/** How tall the picture on top of [AuroraArticle] is. */
+private const val ArticlePictureHeight = 180f
+
 /** The travel article the previews browse. */
 @Composable
 internal fun AuroraArticle(linkHighlighted: Boolean = false) {
     val highlight by animateFloatAsState(if (linkHighlighted) 1f else 0f, tween(250), label = "link")
     Column(Modifier.fillMaxSize().background(Color.White)) {
-        AuroraPicture(Modifier.fillMaxWidth().height(180.dp))
+        AuroraPicture(Modifier.fillMaxWidth().height(ArticlePictureHeight.dp))
         Column(Modifier.padding(horizontal = 24.dp).padding(top = 22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("ICELAND GUIDE", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp, color = Color(0xFF737373))
             Text("Chasing the northern lights", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 31.sp, lineHeight = 36.sp, color = Color(0xFF1A1A1A))
@@ -335,7 +338,7 @@ private fun BrowserScene(
  * fog (archive, plus, Zen), with the gear on top.
  */
 @Composable
-private fun ChromeMock(domains: List<String>, swipe: Float, overview: Float, modifier: Modifier) {
+internal fun ChromeMock(domains: List<String>, swipe: Float, overview: Float, modifier: Modifier, pageCount: Int = 3) {
     val zen = LocalZenColors.current
     val chrome = if (zen.isDark) ChromeDark else ChromeLight
     val lift = zen.lift.compositeOver(chrome)
@@ -377,7 +380,7 @@ private fun ChromeMock(domains: List<String>, swipe: Float, overview: Float, mod
             Spacer(Modifier.height(10.dp))
             Row(Modifier.requiredWidth(W.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 DockCircle(button, overview) {
-                    Box(Modifier.graphicsLayer { alpha = 1f - overview }) { TabCountGlyph(zen.ink) }
+                    Box(Modifier.graphicsLayer { alpha = 1f - overview }) { TabCountGlyph(zen.ink, pageCount) }
                     Icon(Icons.Outlined.Archive, contentDescription = null, tint = zen.ink, modifier = Modifier.graphicsLayer { alpha = overview })
                 }
                 Spacer(Modifier.weight(1f))
@@ -417,9 +420,9 @@ private fun DockCircle(fill: Color, overview: Float, content: @Composable () -> 
 }
 
 @Composable
-private fun TabCountGlyph(ink: Color) {
+private fun TabCountGlyph(ink: Color, count: Int) {
     Box(Modifier.size(22.dp).border(2.dp, ink, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-        Text("3", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ink)
+        Text("$count", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ink)
     }
 }
 
@@ -684,17 +687,17 @@ private fun PeekOverlay(step: Int) {
     }
 }
 
-/** A finger on the screen. */
+/** A finger on the screen, white where what it touches is dark. */
 @Composable
-private fun Fingertip(x: Float, y: Float, alpha: Float, scale: Float = 1f) {
+internal fun Fingertip(x: Float, y: Float, alpha: Float, scale: Float = 1f, color: Color = Color.Black) {
     Box(
         Modifier
             .offset(x = (x - 39f).dp, y = (y - 39f).dp)
             .size(78.dp)
             .graphicsLayer { this.alpha = alpha; scaleX = scale; scaleY = scale }
-            .background(Color.Black.copy(alpha = 0.08f), CircleShape)
+            .background(color.copy(alpha = 0.08f), CircleShape)
             .padding(12.dp)
-            .background(Color.Black.copy(alpha = 0.22f), CircleShape),
+            .background(color.copy(alpha = 0.22f), CircleShape),
     )
 }
 

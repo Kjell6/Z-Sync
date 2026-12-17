@@ -2661,9 +2661,11 @@ struct MiniBrowserTopBar: View {
                 ink: UIColor(ink),
                 // The system tint, so caret and selection use the usual iOS accent.
                 caret: UIColor.tintColor,
-                isFocused: isAddressFocused,
+                isFocused: isAddressFocused && !pages.holdsAddressKeyboard,
                 onSubmit: onSubmit,
-                onFocusChange: { focused in isAddressFocused = focused }
+                onFocusChange: { focused in
+                    if !pages.holdsAddressKeyboard { isAddressFocused = focused }
+                }
             )
             if !model.addressText.isEmpty {
                 clearButton

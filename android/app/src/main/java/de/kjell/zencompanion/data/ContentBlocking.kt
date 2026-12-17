@@ -484,8 +484,10 @@ object ContentBlocking {
             // A list turned off takes its element rules and scriptlets along
             // at once: until the lists are read again, pages hear "loading".
             if (!settings.enabledRegionalLists.containsAll(previousRegional)) cosmeticRules = null
+            // Under the same lock as a load's start, so no load can pair the
+            // new generation with the old selection.
+            _settings.value = settings
         }
-        _settings.value = settings
         store?.save(settings)
         if (regionalChanged) {
             val app = appContext
@@ -630,10 +632,12 @@ object ContentBlocking {
 
     /** False when a newer load started meanwhile and this one published nothing. */
     private fun loadLists(context: Context): Boolean {
-        val generation = loadGeneration.incrementAndGet()
+        // The generation and the selection it loads are taken together.
+        val (generation, enabledRegional) = synchronized(publishLock) {
+            loadGeneration.incrementAndGet() to _settings.value.enabledRegionalLists
+        }
         val loaded = HashMap<String, BlockList>()
         val adTexts = ArrayList<String>()
-        val enabledRegional = _settings.value.enabledRegionalLists
         for (list in FilterList.all) {
             if (list.isOptional && list.id !in enabledRegional) continue
             val downloadedText = downloadedFile(context, list).takeIf { it.exists() }

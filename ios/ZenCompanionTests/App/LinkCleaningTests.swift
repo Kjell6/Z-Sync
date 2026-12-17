@@ -57,4 +57,24 @@ final class LinkCleaningTests: XCTestCase {
         var fresh = LinkCleaner()
         XCTAssertNil(fresh.original(of: clean) { _ in false })
     }
+
+    func testHTTPSOnlyKeepsTheWayBackAndTheLoopGuard() {
+        var cleaner = LinkCleaner()
+        let plain = "http://example.com/a?fbclid=1"
+        XCTAssertEqual(cleaner.cleaned(plain, now: start) { _ in true }, "http://example.com/a")
+        // HTTPS-only sends it back over https://: still the same address.
+        XCTAssertNil(cleaner.cleaned("https://example.com/a?fbclid=1", now: start) { _ in true })
+        XCTAssertEqual(cleaner.original(of: "https://example.com/a") { _ in false }, plain)
+    }
+
+    func testWithoutBlockingOnlyTheSamePageComesBack() {
+        var cleaner = LinkCleaner()
+        let wrapper = "https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com%2F"
+        XCTAssertEqual(cleaner.cleaned(wrapper, now: start) { _ in true }, "https://example.com/")
+        // Reload without blocking: the redirect link would leave the page.
+        XCTAssertNil(cleaner.original(of: "https://example.com/", samePageOnly: true) { _ in false })
+        XCTAssertEqual(cleaner.original(of: "https://example.com/") { _ in false }, wrapper)
+        XCTAssertEqual(cleaner.cleaned(tracked, now: start) { _ in true }, clean)
+        XCTAssertEqual(cleaner.original(of: clean, samePageOnly: true) { _ in false }, tracked)
+    }
 }

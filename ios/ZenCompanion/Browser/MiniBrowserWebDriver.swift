@@ -627,22 +627,27 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
                 MainActor.assumeIsolated { model?.peekingLink = nil }
             }
         }
-        let ownCleanedLoad = cleanedLoad != nil && navigationAction.request.url == cleanedLoad
+        let ownCleanedLoad = cleanedLoad.map { own in
+            navigationAction.request.url.map { LinkCleaner.sameAddress(own.absoluteString, $0.absoluteString) } ?? false
+        } ?? false
         if ownCleanedLoad { cleanedLoad = nil }
+        let blocksRedirect = { (target: URL) in
+            PopupBlocking.blocksRedirect(
+                from: webView.url,
+                to: target,
+                navigationInFlight: self.navigationInFlight,
+                pageFinishedAt: self.pageFinishedAt,
+                lastTouchAt: MainActor.assumeIsolated { (webView as? MiniBrowserWebView)?.lastTouchAt ?? 0 },
+                appLoadAt: MainActor.assumeIsolated { self.model?.appLoadAt ?? 0 },
+                now: CACurrentMediaTime()
+            )
+        }
         if !ownCleanedLoad,
            navigationAction.targetFrame?.isMainFrame == true,
            navigationAction.navigationType == .other,
            let url = navigationAction.request.url,
            BrowserNavigationPolicy.loadsInWebView(url),
-           PopupBlocking.blocksRedirect(
-               from: webView.url,
-               to: url,
-               navigationInFlight: navigationInFlight,
-               pageFinishedAt: pageFinishedAt,
-               lastTouchAt: MainActor.assumeIsolated { (webView as? MiniBrowserWebView)?.lastTouchAt ?? 0 },
-               appLoadAt: MainActor.assumeIsolated { model?.appLoadAt ?? 0 },
-               now: CACurrentMediaTime()
-           ) {
+           blocksRedirect(url) {
             MainActor.assumeIsolated { model?.showBlockedNavigation(to: url, popup: false) }
             decisionHandler(.cancel, preferences)
             return
@@ -658,6 +663,12 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
            BrowserNavigationPolicy.loadsInWebView(url),
            let cleaned = MainActor.assumeIsolated({ model?.cleanedLink(for: url) }) {
             decisionHandler(.cancel, preferences)
+            // A redirect link the page followed on its own is judged by where
+            // it leads, as if the page went there itself.
+            if navigationAction.navigationType == .other, blocksRedirect(cleaned) {
+                MainActor.assumeIsolated { model?.showBlockedNavigation(to: cleaned, popup: false) }
+                return
+            }
             cleanedLoad = cleaned
             webView.load(URLRequest(url: cleaned))
             return
@@ -670,6 +681,8 @@ final class MiniBrowserWebDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
            let url = navigationAction.request.url,
            let secure = MainActor.assumeIsolated({ model?.httpsUpgrade(for: url) }) {
             decisionHandler(.cancel, preferences)
+            // The cleaned link's own load keeps its standing over HTTPS.
+            if ownCleanedLoad { cleanedLoad = secure }
             webView.load(URLRequest(url: secure))
             return
         }

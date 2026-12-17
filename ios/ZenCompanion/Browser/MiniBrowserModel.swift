@@ -2386,7 +2386,8 @@ final class MiniBrowserModel {
     /// blocking back on.
     func prepareBlocking(for url: URL) {
         let page = Self.withoutFragment(url)
-        if originalPage != nil, originalPage != page {
+        // HTTPS-only may load the page shown as the original over https://.
+        if let shown = originalPage, !LinkCleaner.sameAddress(shown.absoluteString, page.absoluteString) {
             originalPage = nil
             showingOriginal = false
         }
@@ -2436,7 +2437,11 @@ final class MiniBrowserModel {
         // A page that came from a cleaned link, now without tracker blocking:
         // the link loads as it was instead.
         if let current = webView?.url,
-           let original = linkCleaner.original(of: current.absoluteString, allowed: linkCleaningAllowed(page: current))
+           let original = linkCleaner.original(
+               of: current.absoluteString,
+               samePageOnly: originalPage != nil,
+               allowed: linkCleaningAllowed(page: current)
+           )
                .flatMap({ URL(string: $0) }) {
             if originalPage != nil { originalPage = Self.withoutFragment(original) }
             applyBlocking(host: original.host)

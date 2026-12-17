@@ -211,11 +211,11 @@ struct LinkCleaner {
     /// `allowed` says whether a host has tracker blocking on; the page the
     /// reader is on and both ends of the link must.
     mutating func cleaned(_ url: String, now: Date = Date(), allowed: (String?) -> Bool) -> String? {
-        if url == passThrough {
+        if let pass = passThrough, Self.sameAddress(pass, url) {
             passThrough = nil
             return nil
         }
-        if let last, last.original == url {
+        if let last, Self.sameAddress(last.original, url) {
             let elapsed = now.timeIntervalSince(last.at)
             if elapsed >= 0, elapsed <= Self.returnWindow { return nil }
         }
@@ -227,16 +227,25 @@ struct LinkCleaner {
 
     /// The link as it was, when `current` is the page it was cleaned into and
     /// cleaning no longer applies to it (`allowed` as above). Loading it then
-    /// lets it through once.
-    mutating func original(of current: String?, allowed: (String?) -> Bool) -> String? {
-        guard let last, let current, Self.withoutFragment(current) == Self.withoutFragment(last.cleaned) else { return nil }
+    /// lets it through once. `samePageOnly`: only a link that named this
+    /// same page (its tracking parameters taken off), not a redirect link or
+    /// AMP viewer, whose own load would leave the page.
+    mutating func original(of current: String?, samePageOnly: Bool = false, allowed: (String?) -> Bool) -> String? {
+        guard let last, let current, Self.sameAddress(current, last.cleaned) else { return nil }
+        if samePageOnly, LinkCleaning.host(last.original) != LinkCleaning.host(last.cleaned) { return nil }
         guard !(allowed(LinkCleaning.host(last.original)) && allowed(LinkCleaning.host(last.cleaned))) else { return nil }
         passThrough = last.original
         self.last = nil
         return last.original
     }
 
-    private static func withoutFragment(_ url: String) -> Substring {
-        url.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? Substring(url)
+    /// The same page: HTTPS-only may load an http:// address over https://,
+    /// and the fragment never leaves the browser.
+    static func sameAddress(_ a: String, _ b: String) -> Bool { key(a) == key(b) }
+
+    private static func key(_ url: String) -> String {
+        let page = url.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? url
+        guard let range = page.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) else { return page }
+        return String(page[range.upperBound...])
     }
 }

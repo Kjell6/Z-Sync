@@ -869,7 +869,24 @@ internal fun MiniBrowserWebView(
                                     } else {
                                         null
                                     }
-                                    if (cleaned != null) {
+                                    // A redirect link the page followed on its own is
+                                    // judged by where it leads, as if the page went there.
+                                    val cleanedRedirect = cleaned != null &&
+                                        !request.isRedirect &&
+                                        !request.hasGesture() &&
+                                        PopupBlocking.blocksRedirect(
+                                            fromUrl = view.url,
+                                            toUrl = cleaned,
+                                            navigationInFlight = navigationInFlight,
+                                            pageFinishedAt = pageFinishedAt,
+                                            lastTouchAt = lastTouchAt,
+                                            appLoadAt = AppLoadClock.at(view),
+                                            now = SystemClock.uptimeMillis(),
+                                        )
+                                    if (cleaned != null && cleanedRedirect) {
+                                        blockedRedirect(cleaned)
+                                        true
+                                    } else if (cleaned != null) {
                                         view.loadUrl(cleaned)
                                         true
                                     } else if (secure != null) {
@@ -1221,7 +1238,7 @@ internal fun MiniBrowserWebView(
                 consent.handledReload = blockingReload
                 // A page that came from a cleaned link, now without tracker
                 // blocking: the link loads as it was instead.
-                val original = linkCleaner.original(view.url, cleaningAllowed(view.url))
+                val original = linkCleaner.original(view.url, blocker.showingOriginal, cleaningAllowed(view.url))
                 if (original != null) {
                     if (blocker.showingOriginal) blocker.restoreOriginal(original)
                     view.loadUrl(original)

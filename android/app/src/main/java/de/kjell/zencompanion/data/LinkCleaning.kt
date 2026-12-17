@@ -181,12 +181,12 @@ internal class LinkCleaner(private val clock: () -> Long) {
      * reader is on and both ends of the link must.
      */
     fun cleaned(url: String, allowed: (host: String?) -> Boolean): String? {
-        if (url == passThrough) {
+        if (passThrough?.let { sameAddress(it, url) } == true) {
             passThrough = null
             return null
         }
         val now = clock()
-        last?.let { if (it.original == url && now - it.at in 0..RETURN_WINDOW_MS) return null }
+        last?.let { if (sameAddress(it.original, url) && now - it.at in 0..RETURN_WINDOW_MS) return null }
         val cleaned = LinkCleaning.clean(url) ?: return null
         if (!allowed(host(url)) || !allowed(host(cleaned))) return null
         last = Cleaned(url, cleaned, now)
@@ -196,11 +196,14 @@ internal class LinkCleaner(private val clock: () -> Long) {
     /**
      * The link as it was, when [current] is the page it was cleaned into and
      * cleaning no longer applies to it ([allowed] as above). Loading it then
-     * lets it through once.
+     * lets it through once. [samePageOnly]: only a link that named this
+     * same page (its tracking parameters taken off), not a redirect link or
+     * AMP viewer, whose own load would leave the page.
      */
-    fun original(current: String?, allowed: (host: String?) -> Boolean): String? {
+    fun original(current: String?, samePageOnly: Boolean = false, allowed: (host: String?) -> Boolean): String? {
         val last = last ?: return null
-        if (current == null || current.substringBefore('#') != last.cleaned.substringBefore('#')) return null
+        if (current == null || !sameAddress(current, last.cleaned)) return null
+        if (samePageOnly && host(last.original) != host(last.cleaned)) return null
         if (allowed(host(last.original)) && allowed(host(last.cleaned))) return null
         passThrough = last.original
         this.last = null
@@ -209,8 +212,19 @@ internal class LinkCleaner(private val clock: () -> Long) {
 
     private fun host(url: String): String? = LinkCleaning.host(url)
 
-    private companion object {
+
+    companion object {
         /** How soon a site's way back to the tracked address counts as one. */
-        const val RETURN_WINDOW_MS = 10_000L
+        private const val RETURN_WINDOW_MS = 10_000L
+
+        private val scheme = Regex("^https?://", RegexOption.IGNORE_CASE)
+
+        /**
+         * The same page: HTTPS-only may load an http:// address over https://,
+         * and the fragment never leaves the browser.
+         */
+        fun sameAddress(a: String, b: String): Boolean = key(a) == key(b)
+
+        private fun key(url: String): String = url.substringBefore('#').replaceFirst(scheme, "")
     }
 }

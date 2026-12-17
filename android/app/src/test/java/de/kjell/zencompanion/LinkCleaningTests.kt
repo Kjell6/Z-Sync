@@ -58,7 +58,7 @@ class LinkCleaningTests {
     fun turningBlockingOffBringsBackTheLinkAsItWas() {
         assertEquals(clean, cleaner.cleaned(tracked, everywhere))
         // Still on: the page stays.
-        assertNull(cleaner.original("$clean#top", everywhere))
+        assertNull(cleaner.original("$clean#top", allowed = everywhere))
         // Off for the site: the original loads, and is let through once.
         assertEquals(tracked, cleaner.original("$clean#top") { false })
         now += 60_000
@@ -69,7 +69,27 @@ class LinkCleaningTests {
     @Test
     fun anotherPageHasNoOriginalToGoBackTo() {
         assertEquals(clean, cleaner.cleaned(tracked, everywhere))
-        assertNull(cleaner.original("https://other.example/", { false }))
+        assertNull(cleaner.original("https://other.example/") { false })
         assertNull(LinkCleaner { now }.original(clean) { false })
+    }
+
+    @Test
+    fun httpsOnlyKeepsTheWayBackAndTheLoopGuard() {
+        val plain = "http://example.com/a?fbclid=1"
+        assertEquals("http://example.com/a", cleaner.cleaned(plain, everywhere))
+        // HTTPS-only sends it back over https://: still the same address.
+        assertNull(cleaner.cleaned("https://example.com/a?fbclid=1", everywhere))
+        assertEquals(plain, cleaner.original("https://example.com/a") { false })
+    }
+
+    @Test
+    fun withoutBlockingOnlyTheSamePageComesBack() {
+        val wrapper = "https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com%2F"
+        assertEquals("https://example.com/", cleaner.cleaned(wrapper, everywhere))
+        // Reload without blocking: the redirect link would leave the page.
+        assertNull(cleaner.original("https://example.com/", samePageOnly = true) { false })
+        assertEquals(wrapper, cleaner.original("https://example.com/") { false })
+        assertEquals(clean, cleaner.cleaned(tracked, everywhere))
+        assertEquals(tracked, cleaner.original(clean, samePageOnly = true) { false })
     }
 }

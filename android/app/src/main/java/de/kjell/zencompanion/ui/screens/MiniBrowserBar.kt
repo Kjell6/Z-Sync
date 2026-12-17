@@ -853,13 +853,15 @@ internal fun MiniBrowserBar(
                         // Minimal controls: the dock is the only chrome, so the page
                         // switch and the pull up to the pages are dragged on it.
                         // It stays still — only the page moves — and its touch
-                        // area starts a little above it, where the bar would be.
+                        // area starts a little above it, where the bar would be;
+                        // not while the menu's row is back right above it.
+                        val reach = if (state.menuExpanded) 0.dp else DockSwipeReach
                         SwipeTouchArea(
                             swipe = swipe,
                             allowsUp = true,
-                            modifier = Modifier.reachingUp(DockSwipeReach),
+                            modifier = Modifier.reachingUp(reach),
                         ) {
-                            Box(Modifier.padding(top = DockSwipeReach)) { dock() }
+                            Box(Modifier.padding(top = reach)) { dock() }
                         }
                     } else {
                         dock()

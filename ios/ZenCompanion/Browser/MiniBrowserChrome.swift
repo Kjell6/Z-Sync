@@ -572,7 +572,9 @@ struct MiniBrowserChrome<NavBar: View>: View {
                     // that starts there never reaches the row's gesture; and
                     // so must a strip above the glass, where the bar would be.
                     .contentShape(TopReachingRectangle(
-                        reach: overviewShown ? 0 : MiniBrowserChromeMetrics.dockSwipeReach
+                        // Not over the overview's cards, nor over the menu's
+                        // last row right above the dock.
+                        reach: overviewShown || menuOpen ? 0 : MiniBrowserChromeMetrics.dockSwipeReach
                     ))
                     .simultaneousGesture(dockSwipeGesture)
             } else {
@@ -598,6 +600,12 @@ struct MiniBrowserChrome<NavBar: View>: View {
     /// Past the last page there is a new one, as in Safari. Not from a page
     /// that is itself still empty.
     private var offersNewPage: Bool { pages.neighbours.next == nil && model.pageURL != nil }
+
+    /// A dock button's action, unless the finger was swiping or pulling on
+    /// the dock: a button the drag started on still sees its lift as a tap.
+    private func dockTap(_ action: @escaping () -> Void) -> () -> Void {
+        { guard !dockSwiping, !dockPulling else { return }; action() }
+    }
 
     /// The top bar's gestures, on the dock that stays still: sideways only
     /// the page follows the finger; upwards the page is pulled to the pages.
@@ -754,7 +762,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
     private var leadingControl: some View {
         let count = pages.pages.count
         return pageOrOverview {
-            Button(action: onOpenPages) {
+            Button(action: dockTap(onOpenPages)) {
                 PageCountBadge(count: count)
                     .foregroundStyle(ink)
                     .frame(width: controlSide, height: controlSide)
@@ -763,7 +771,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
             .buttonStyle(GlassPressStyle())
             .accessibilityLabel(Text("browser.page_count \(count)"))
         } overview: {
-            Button(action: onOpenHistory) {
+            Button(action: dockTap(onOpenHistory)) {
                 Image(systemName: "archivebox")
                     .font(.system(size: glyphSize, weight: .semibold))
                     .foregroundStyle(ink)
@@ -795,7 +803,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
                 .frame(width: overviewShown ? 100 : 92, height: overviewShown ? 46 : 42)
                 .contentShape(Capsule())
         } primaryAction: {
-            onNewPage()
+            dockTap(onNewPage)()
         }
         .accessibilityLabel(Text("kept.new_page"))
     }
@@ -851,9 +859,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
 
     /// The way to the spaces from the overview.
     private var spacesButton: some View {
-        Button {
-            spacesDrawer?.open()
-        } label: {
+        Button(action: dockTap { spacesDrawer?.open() }) {
             Image(systemName: "laptopcomputer")
                 .font(.system(size: glyphSize, weight: .semibold))
                 .foregroundStyle(ink)
@@ -867,9 +873,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
 
     /// The page's own menu, the ellipsis.
     private var pageMenuButton: some View {
-        Button {
-            withAnimation(motion) { onToggleMenu() }
-        } label: {
+        Button(action: dockTap { withAnimation(motion) { onToggleMenu() } }) {
             Image(systemName: "ellipsis")
                 .font(.system(size: glyphSize, weight: .semibold))
                 .foregroundStyle(ink)
@@ -883,7 +887,7 @@ struct MiniBrowserChrome<NavBar: View>: View {
 
     /// Closes the mini-browser. As big as the other side button.
     private var closeButton: some View {
-        Button(action: onClose) {
+        Button(action: dockTap(onClose)) {
             Image(systemName: "xmark")
                 .font(.system(size: glyphSize - 1, weight: .semibold))
                 .foregroundStyle(ink)

@@ -151,6 +151,14 @@ struct SupporterPage: View {
                 #endif
             }
 
+            if store.isAwaitingApproval && !store.isSupporter {
+                Text("Your tip is waiting for approval. The icons unlock once it's approved.")
+                    .zenFont(13, design: .rounded)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if let notice = store.notice {
                 Text(noticeText(notice))
                     .zenFont(13, design: .rounded)
@@ -222,7 +230,6 @@ struct SupporterPage: View {
 
     private func noticeText(_ notice: SupporterStore.Notice) -> String {
         switch notice {
-        case .awaitingApproval: return "Your tip is waiting for approval. The icons unlock once it's approved."
         case .nothingToRestore: return "No earlier tip was found on this Apple Account."
         case .failed(let message): return message
         }

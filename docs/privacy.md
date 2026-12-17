@@ -208,7 +208,7 @@ On iOS 18 and later you can leave an optional one-time tip, as often as you like
 
 - **Transmitted:** Apple handles the payment and your purchase record, under the [Apple Privacy Policy](https://www.apple.com/legal/privacy/).
 - **Not transmitted:** nothing about a tip goes to a server of the developer. The developer sees only Apple's sales reports and cannot link a tip to your Mozilla account.
-- That you have tipped is stored on your device, so the icons stay unlocked; the app can also find earlier tips in your Apple purchase history, for example on a new iPhone. Your chosen icon is kept by iOS. A refunded tip does not lock the icons again.
+- That you have tipped is stored on your device, so the icons stay unlocked; the app can also find earlier tips in your Apple purchase history, for example on a new iPhone. Your chosen icon is kept by iOS. A refunded tip does not lock the icons again on that device, but it is not restored on a new iPhone or after reinstalling.
 
 **Legal basis:** performance of a contract — Art. 6(1)(b) GDPR.
 

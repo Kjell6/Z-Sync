@@ -27,7 +27,6 @@ final class SupporterStore {
 
     enum Notice: Equatable {
         /// Ask to Buy: waiting for a family organizer to approve.
-        case awaitingApproval
         case nothingToRestore
         case failed(String)
     }
@@ -47,6 +46,10 @@ final class SupporterStore {
     private(set) var isRestoring = false
     private(set) var currentIconName: String?
     var notice: Notice?
+    /// An Ask to Buy tip waits for a parent's approval. Kept apart from
+    /// `notice`, so a Restore or another tip does not hide it; it ends once a
+    /// tip is recognized.
+    private(set) var isAwaitingApproval = false
 
     #if DEBUG
     /// Lets a build run outside Xcode try the icons before the products exist
@@ -132,7 +135,7 @@ final class SupporterStore {
                 }
                 AppServices.haptics.pinSucceeded()
             case .pending:
-                notice = .awaitingApproval
+                isAwaitingApproval = true
             case .userCancelled:
                 break
             @unknown default:
@@ -196,6 +199,7 @@ final class SupporterStore {
     func debugResetTip() {
         isDebugUnlocked = false
         hasTipped = false
+        isAwaitingApproval = false
         notice = nil
     }
     #endif
@@ -212,9 +216,8 @@ final class SupporterStore {
         case .verified(let verified):
             transaction = verified
             if Self.tipProductIDs.contains(transaction.productID), transaction.revocationDate == nil {
-                hasTipped = true
-                // An Ask to Buy tip that was approved later lands here.
-                if notice == .awaitingApproval { notice = nil }
+                // Also an Ask to Buy tip that was approved later.
+                recognizeTip()
             }
         case .unverified(let unverified, _):
             transaction = unverified
@@ -223,13 +226,21 @@ final class SupporterStore {
         await transaction.finish()
     }
 
+    /// A tip is in: the icons unlock, and what the page said about waiting
+    /// for approval or finding no earlier tip no longer holds.
+    private func recognizeTip() {
+        hasTipped = true
+        isAwaitingApproval = false
+        if notice == .nothingToRestore { notice = nil }
+    }
+
     private func findEarlierTip() async {
         guard !hasTipped else { return }
         for await result in Transaction.all {
             if case .verified(let transaction) = result,
                transaction.revocationDate == nil,
                Self.tipProductIDs.contains(transaction.productID) {
-                hasTipped = true
+                recognizeTip()
                 return
             }
         }

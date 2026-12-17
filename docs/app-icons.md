@@ -61,7 +61,9 @@ To remove one, undo those steps and run the preview script again.
   on a new phone or after a reinstall. That needs iOS 18, so the Support row
   is hidden on iOS 17 (`SupporterStore.isAvailable`); the rest of the app
   still runs there.
-- A refunded tip does not lock the icons again.
+- A refunded tip does not lock the icons again on a device that already
+  unlocked them. Restore on a new phone or after a reinstall skips refunded
+  tips, so a refunded tip alone does not unlock them there.
 
 ## Before release
 

@@ -54,6 +54,9 @@ internal object LinkCleaning {
     /** The host the rules read from [url], or null for an address they leave alone. */
     fun host(url: String): String? = split(url)?.host
 
+    /** True when [url] is a redirect link or AMP viewer, not just a page with parameters. */
+    fun unwraps(url: String): Boolean = split(url)?.let { ampTarget(it) != null || redirectTarget(it) != null } == true
+
     private fun step(url: String): String? {
         val parts = split(url) ?: return null
         ampTarget(parts)?.let { return strippedUrl(it, ampParameters) ?: it }
@@ -173,7 +176,7 @@ internal object LinkCleaning {
  * iOS port: `LinkCleaner` in `Browser/ContentBlocking/LinkCleaning.swift`.
  */
 internal class LinkCleaner(private val clock: () -> Long) {
-    private class Cleaned(val original: String, val cleaned: String, val at: Long)
+    private class Cleaned(val original: String, val cleaned: String, val at: Long, val unwrapped: Boolean)
 
     private var last: Cleaned? = null
 
@@ -198,7 +201,7 @@ internal class LinkCleaner(private val clock: () -> Long) {
         }
         val cleaned = LinkCleaning.clean(url) ?: return null
         if (!allowed(host(url)) || !allowed(host(cleaned))) return null
-        last = Cleaned(url, cleaned, now)
+        last = Cleaned(url, cleaned, now, LinkCleaning.unwraps(url))
         return cleaned
     }
 
@@ -212,7 +215,7 @@ internal class LinkCleaner(private val clock: () -> Long) {
     fun original(current: String?, samePageOnly: Boolean = false, allowed: (host: String?) -> Boolean): String? {
         val last = last ?: return null
         if (current == null || !sameAddress(current, last.cleaned)) return null
-        if (samePageOnly && page(last.original) != page(last.cleaned)) return null
+        if (samePageOnly && last.unwrapped) return null
         if (allowed(host(last.original)) && allowed(host(last.cleaned))) return null
         passThrough = last.original
         this.last = null
@@ -220,9 +223,6 @@ internal class LinkCleaner(private val clock: () -> Long) {
     }
 
     private fun host(url: String): String? = LinkCleaning.host(url)
-
-    /** The address up to its query: the same for a link that only lost parameters. */
-    private fun page(url: String): String = key(url).substringBefore('?')
 
     /** The cleaning just decided was not loaded: forget it, so a repeat is judged anew. */
     fun forget() {
@@ -242,6 +242,6 @@ internal class LinkCleaner(private val clock: () -> Long) {
          */
         fun sameAddress(a: String, b: String): Boolean = key(a) == key(b)
 
-        internal fun key(url: String): String = url.substringBefore('#').replaceFirst(scheme, "")
+        private fun key(url: String): String = url.substringBefore('#').replaceFirst(scheme, "")
     }
 }

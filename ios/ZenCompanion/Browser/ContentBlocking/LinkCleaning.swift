@@ -44,6 +44,12 @@ enum LinkCleaning {
     /// The host the rules read from `url`, or nil for an address they leave alone.
     static func host(_ url: String) -> String? { split(url)?.host }
 
+    /// True when `url` is a redirect link or AMP viewer, not just a page with parameters.
+    static func unwraps(_ url: String) -> Bool {
+        guard let parts = split(url) else { return false }
+        return ampTarget(parts) != nil || redirectTarget(parts) != nil
+    }
+
     private static func step(_ url: String) -> String? {
         guard let parts = split(url) else { return nil }
         if let target = ampTarget(parts) {
@@ -208,6 +214,7 @@ struct LinkCleaner {
         let original: String
         let cleaned: String
         let at: Date
+        let unwrapped: Bool
     }
 
     private var last: Cleaned?
@@ -230,7 +237,7 @@ struct LinkCleaner {
         if let last, Self.sameAddress(last.cleaned, url) { return nil }
         guard let cleaned = LinkCleaning.clean(url),
               allowed(LinkCleaning.host(url)), allowed(LinkCleaning.host(cleaned)) else { return nil }
-        last = Cleaned(original: url, cleaned: cleaned, at: now)
+        last = Cleaned(original: url, cleaned: cleaned, at: now, unwrapped: LinkCleaning.unwraps(url))
         return cleaned
     }
 
@@ -241,7 +248,7 @@ struct LinkCleaner {
     /// AMP viewer, whose own load would leave the page.
     mutating func original(of current: String?, samePageOnly: Bool = false, allowed: (String?) -> Bool) -> String? {
         guard let last, let current, Self.sameAddress(current, last.cleaned) else { return nil }
-        if samePageOnly, Self.page(last.original) != Self.page(last.cleaned) { return nil }
+        if samePageOnly, last.unwrapped { return nil }
         guard !(allowed(LinkCleaning.host(last.original)) && allowed(LinkCleaning.host(last.cleaned))) else { return nil }
         passThrough = last.original
         self.last = nil
@@ -250,11 +257,6 @@ struct LinkCleaner {
 
     /// The cleaning just decided was not loaded: forget it, so a repeat is judged anew.
     mutating func forget() { last = nil }
-
-    /// The address up to its query: the same for a link that only lost parameters.
-    private static func page(_ url: String) -> Substring {
-        key(url).split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
-    }
 
     /// The same page: HTTPS-only may load an http:// address over https://,
     /// and the fragment never leaves the browser.

@@ -83,6 +83,10 @@ final class LinkCleaningTests: XCTestCase {
         let wrapper = "https://www.google.com/url?q=https%3A%2F%2Fwww.google.com%2Fsearch%3Fq%3Dcats"
         XCTAssertEqual(cleaner.cleaned(wrapper, now: start) { _ in true }, "https://www.google.com/search?q=cats")
         XCTAssertNil(cleaner.original(of: "https://www.google.com/search?q=cats", samePageOnly: true) { _ in false })
+        // A wrapper that leads to its own path is still a wrapper.
+        let samePath = "https://www.google.com/url?q=https%3A%2F%2Fwww.google.com%2Furl%3Ffoo%3Dbar"
+        XCTAssertEqual(cleaner.cleaned(samePath, now: start) { _ in true }, "https://www.google.com/url?foo=bar")
+        XCTAssertNil(cleaner.original(of: "https://www.google.com/url?foo=bar", samePageOnly: true) { _ in false })
     }
 
     func testABlockedCleaningIsJudgedAnew() {

@@ -98,6 +98,10 @@ class LinkCleaningTests {
         val wrapper = "https://www.google.com/url?q=https%3A%2F%2Fwww.google.com%2Fsearch%3Fq%3Dcats"
         assertEquals("https://www.google.com/search?q=cats", cleaner.cleaned(wrapper, everywhere))
         assertNull(cleaner.original("https://www.google.com/search?q=cats", samePageOnly = true) { false })
+        // A wrapper that leads to its own path is still a wrapper.
+        val samePath = "https://www.google.com/url?q=https%3A%2F%2Fwww.google.com%2Furl%3Ffoo%3Dbar"
+        assertEquals("https://www.google.com/url?foo=bar", cleaner.cleaned(samePath, everywhere))
+        assertNull(cleaner.original("https://www.google.com/url?foo=bar", samePageOnly = true) { false })
     }
 
     @Test

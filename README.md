@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.png" alt="" width="112">
+  <img src=".github/assets/icon.png" alt="" width="128">
 </p>
 
 <h1 align="center">Tara Browser</h1>

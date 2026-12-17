@@ -1,0 +1,52 @@
+{
+  "fill": {
+    "solid": "srgb:0.88922,0.88431,0.87941,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": false,
+          "name": "Art",
+          "image-name-specializations": [
+            {
+              "value": "Art.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "Art-dark.png"
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.11
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  },
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.88922,0.88431,0.87941,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.18039,0.16471,0.15294,1.00000"
+      }
+    }
+  ]
+}

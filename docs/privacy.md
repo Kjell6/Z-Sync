@@ -32,7 +32,7 @@ The app contains:
 - **No social plug-ins**
 - **No developer-operated endpoints** of any kind
 
-Nothing about you is transmitted to, stored by, or visible to the developer. Data that leaves the device goes only to the recipients named in sections 5 and 6: Mozilla; the websites whose tabs you sync, the websites you open in the mini-browser and the other hosts their pages load from; Google (its public favicon service, and on Android the translation models and the language-identification model); Apple (the translation language packs on iPhone); the EasyList project, Peter Lowe, AdGuard, GitHub (for HaGeZi's, uBlock Origin's and, when it is on, RU AdList's list) and, for regional lists that are on, eyeo (Adblock Plus) for the daily list downloads; and, while you type a search, the suggestion endpoint of the search engine you selected.
+Nothing about you is transmitted to, stored by, or visible to the developer. Data that leaves the device goes only to the recipients named in sections 5 and 6: Mozilla; the websites whose tabs you sync, the websites you open in the mini-browser and the other hosts their pages load from; Google (its public favicon service, and on Android the translation models and the language-identification model); Apple (the translation language packs on iPhone, and the payment when you leave a tip on iPhone); the EasyList project, Peter Lowe, AdGuard, GitHub (for HaGeZi's, uBlock Origin's and, when it is on, RU AdList's list) and, for regional lists that are on, eyeo (Adblock Plus) for the daily list downloads; and, while you type a search, the suggestion endpoint of the search engine you selected.
 
 The app also shows the store's own review prompt: StoreKit on iPhone and Google Play In-App Review on Android. The store shows it and decides when; nothing about it reaches the developer.
 
@@ -50,7 +50,7 @@ While you use the app, the following information is kept **only on your device**
 - **Cached website icons** (the image and the address it was loaded from) — the app's local cache — showing a synced tab again without downloading its page. An icon is kept for 30 days and fetched again after that
 - **Your own bookmarks** (folders and the title, address and date of each bookmark) — one file in local app storage, which the share extension also writes — saving a page to this app's bookmarks instead of to your Mozilla account
 - **The Zen bookmark tree** (the folders, titles and addresses of the bookmarks in your Mozilla account) — local app storage (`bookmarks-sync-cache.json`) — showing and editing those bookmarks without waiting for the server. The file is cleared when you sign out
-- **Preferences** — local preferences, the app group on iOS — remembering your choices: the search engine and the engines you added, the last selected space and the cache timestamp, the start page, tab layout and browser controls, page zoom, desktop site, link previews, dark mode and its schedule, the essentials row (its columns, source and the tiles you picked), spaces full screen, the peek preview, ask before opening apps, HTTPS-only mode, save kind, the two bookmark switches, kept-page lifetime, translation target and automatic translation, and the onboarding, sync-setup hint and review-prompt flags
+- **Preferences** — local preferences, the app group on iOS — remembering your choices: the search engine and the engines you added, the last selected space and the cache timestamp, the start page, tab layout and browser controls, page zoom, desktop site, link previews, dark mode and its schedule, the essentials row (its columns, source and the tiles you picked), spaces full screen, the peek preview, ask before opening apps, HTTPS-only mode, save kind, the two bookmark switches, kept-page lifetime, translation target and automatic translation, whether you have left a tip (iOS), and the onboarding, sync-setup hint and review-prompt flags
 - **Pages open in the mini-browser** (each page's address, title, a small picture of it and its back and forward history) — the app's local storage, excluded from device backups — reopening them like tabs in a browser. They never enter your Mozilla Sync data. Pages stay until you close them or until they have gone unused for the period chosen in Settings › "Archive inactive tabs" (also shown at the top of the Archive) (30 days unless you change it); signing out of your Mozilla account leaves them where they are. A non-private web page you close is listed in the Archive until you remove it there; entries older than 30 days drop off, and the list holds at most 100 closed pages. A private page you keep is written down the same way — address, title and picture — while its website data stays in the store of its own
 - **Content blocking settings and lists** (the blocking switches for ads, trackers and cookie banners, how cookie banners are answered, whether the leftover ad boxes are hidden, the sites where you turned one off, and the downloaded ad and tracker lists) — local preferences and app storage — blocking in the mini-browser
 - **Browsing history of the mini-browser** (the address and title of each page you open, how often you opened it and when you last did) — local app storage, excluded from device backups — finding a page again and suggesting it while you type. It never enters your Mozilla Sync data and never leaves your device. You can delete entries from the history one by one, and signing out of your Mozilla account does not touch it
@@ -201,6 +201,16 @@ Pages are translated on your device. The text of a page is never sent to Apple, 
 - **Not transmitted:** the page's text, its address, or your Mozilla account.
 
 **Legal basis:** performance of the feature you are using — Art. 6(1)(b) GDPR. You asked for the translation, and the language pack is what makes it work. If you never translate a page, no translation model is downloaded; the app still requests the language-identification model at installation, as described above.
+
+### 5.8 Tips (iOS)
+
+On iOS 18 and later you can leave an optional one-time tip, as often as you like. A tip unlocks no feature; as a thank-you, supporters can pick extra app icons. The payment runs entirely through Apple's In-App Purchase system, under your Apple Account.
+
+- **Transmitted:** Apple handles the payment and your purchase record, under the [Apple Privacy Policy](https://www.apple.com/legal/privacy/).
+- **Not transmitted:** nothing about a tip goes to a server of the developer. The developer sees only Apple's sales reports and cannot link a tip to your Mozilla account.
+- That you have tipped is stored on your device, so the icons stay unlocked; the app can also find earlier tips in your Apple purchase history, for example on a new iPhone. Your chosen icon is kept by iOS. A refunded tip does not lock the icons again on that device, but it is not restored on a new iPhone or after reinstalling.
+
+**Legal basis:** performance of a contract — Art. 6(1)(b) GDPR.
 
 ---
 

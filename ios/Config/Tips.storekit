@@ -1,0 +1,107 @@
+{
+  "identifier": "A7E4B2C1",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "6800000001",
+      "localizations": [
+        {
+          "description": "A one-time tip. Unlocks the supporter app icons.",
+          "displayName": "Small Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "de.kjell.zencompanion.tip.1",
+      "referenceName": "Small Tip",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "3.99",
+      "familyShareable": false,
+      "internalID": "6800000002",
+      "localizations": [
+        {
+          "description": "A one-time tip. Unlocks the supporter app icons.",
+          "displayName": "Nice Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "de.kjell.zencompanion.tip.2",
+      "referenceName": "Nice Tip",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "6.99",
+      "familyShareable": false,
+      "internalID": "6800000003",
+      "localizations": [
+        {
+          "description": "A one-time tip. Unlocks the supporter app icons.",
+          "displayName": "Kind Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "de.kjell.zencompanion.tip.3",
+      "referenceName": "Kind Tip",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "14.99",
+      "familyShareable": false,
+      "internalID": "6800000004",
+      "localizations": [
+        {
+          "description": "A one-time tip. Unlocks the supporter app icons.",
+          "displayName": "Big Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "de.kjell.zencompanion.tip.4",
+      "referenceName": "Big Tip",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "29.99",
+      "familyShareable": false,
+      "internalID": "6800000005",
+      "localizations": [
+        {
+          "description": "A one-time tip. Unlocks the supporter app icons.",
+          "displayName": "Generous Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "de.kjell.zencompanion.tip.5",
+      "referenceName": "Generous Tip",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "49.99",
+      "familyShareable": false,
+      "internalID": "6800000006",
+      "localizations": [
+        {
+          "description": "A one-time tip. Unlocks the supporter app icons.",
+          "displayName": "Huge Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "de.kjell.zencompanion.tip.6",
+      "referenceName": "Huge Tip",
+      "type": "Consumable"
+    }
+  ],
+  "settings": {
+    "_failTransactionsEnabled": false,
+    "_locale": "de_DE",
+    "_storeKitErrors": [],
+    "_storefront": "DEU"
+  },
+  "subscriptionGroups": [],
+  "version": {
+    "major": 4,
+    "minor": 0
+  }
+}

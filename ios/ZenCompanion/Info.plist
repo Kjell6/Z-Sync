@@ -68,6 +68,8 @@
 	<string>Websites you allow in the browser can use your microphone.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Images you save from a website go to your photo library.</string>
+	<key>SKIncludeConsumableInAppPurchaseHistory</key>
+	<true/>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>BEBrowserDataExchangeImportActivity</string>

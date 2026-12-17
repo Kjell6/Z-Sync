@@ -30,6 +30,8 @@ targets:
         buildPhase: resources
       - path: AppIcon.icon
         buildPhase: resources
+      - path: AppIcons
+        buildPhase: resources
     info:
       path: ZenCompanion/Info.plist
       properties:
@@ -56,6 +58,9 @@ targets:
         UILaunchScreen: {}
         CFBundleDevelopmentRegion: en
         ITSAppUsesNonExemptEncryption: false
+        # Tips are consumables; this keeps them in the purchase history (iOS 18+),
+        # so the supporter icons can be found again on a new phone.
+        SKIncludeConsumableInAppPurchaseHistory: true
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           # Google result clicks 302 from https://www.google.com/goto to cleartext
@@ -110,6 +115,8 @@ targets:
         MARKETING_VERSION: "2.1"
         CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The supporter app icons, in the order of AppIconChoice.extras.
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconHalftone AppIconPlain AppIconASCII AppIconEmbossed AppIconSpray AppIconFluted AppIconGlow AppIconPixel
         # On-device page translation is iOS 18; the app still runs on 17, so
         # both the framework and its SwiftUI overlay are linked weakly. The
         # same goes for BrowserKit, whose browser data transfer is iOS 26.4.
@@ -232,6 +239,8 @@ targets:
       - path: ../shared/contract/http
         name: ContractHTTP
         buildPhase: resources
+      - path: Config/Tips.storekit
+        buildPhase: resources
     dependencies:
       - target: ZenCompanion
         embed: false
@@ -257,6 +266,7 @@ schemes:
         ZenCompanionTests: [test]
     run:
       config: Debug
+      storeKitConfiguration: Config/Tips.storekit
     test:
       config: Debug
       targets:

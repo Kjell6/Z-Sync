@@ -38,6 +38,8 @@ enum PreferenceKeys {
     static let forceDark = "force_dark"
     static let forceDarkSchedule = "force_dark_schedule"
     static let essentialsColumns = "essentials_columns"
+    /// Set once the reader has left a tip; unlocks the supporter app icons.
+    static let supporterUnlocked = "supporter_unlocked"
     /// The essentials row in the search layer is shown.
     static let searchEssentialsEnabled = "search_essentials_enabled"
     /// Where that row's tiles come from: `custom` or `zen`.

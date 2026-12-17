@@ -851,9 +851,18 @@ internal fun MiniBrowserBar(
                     }
                     if (hidesTopBar) {
                         // Minimal controls: the dock is the only chrome, so the page
-                        // switch is dragged on it. It stays still — only the page
-                        // moves — and an upward drag does nothing here.
-                        SwipeTouchArea(swipe = swipe, allowsUp = false) { dock() }
+                        // switch and the pull up to the pages are dragged on it.
+                        // It stays still — only the page moves — and its touch
+                        // area starts a little above it, where the bar would be;
+                        // not while the menu's row is back right above it.
+                        val reach = if (state.menuExpanded) 0.dp else DockSwipeReach
+                        SwipeTouchArea(
+                            swipe = swipe,
+                            allowsUp = true,
+                            modifier = Modifier.reachingUp(reach),
+                        ) {
+                            Box(Modifier.padding(top = reach)) { dock() }
+                        }
                     } else {
                         dock()
                     }
@@ -1218,12 +1227,25 @@ private fun SwipeableNavBar(
     }
 }
 
+/** How far above the dock its swipes start in minimal mode. */
+private val DockSwipeReach = 24.dp
+
 /**
- * The touch target the page switch is dragged on: the upper row normally, the
- * dock in minimal mode. A pull upwards is only read where the page may leave
- * into the overview ([allowsUp]); the dock passes `false`, so an upward drag
- * there does nothing and only sideways moves the page. The chrome under the
- * finger never moves itself.
+ * Lays the content out [reach] taller than it takes room for, the extra above:
+ * a touch area that starts above the chrome it belongs to. The content must
+ * pad its own top by [reach].
+ */
+private fun Modifier.reachingUp(reach: Dp): Modifier = layout { measurable, constraints ->
+    val extra = reach.roundToPx()
+    val maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight + extra else Constraints.Infinity
+    val placeable = measurable.measure(constraints.copy(maxHeight = maxHeight))
+    layout(placeable.width, (placeable.height - extra).coerceAtLeast(0)) { placeable.place(0, -extra) }
+}
+
+/**
+ * The touch target the page switch and the pull up to the pages are dragged
+ * on: the upper row normally, the dock in minimal mode. A pull upwards is only
+ * read where [allowsUp]. The chrome under the finger never moves itself.
  */
 @Composable
 private fun SwipeTouchArea(

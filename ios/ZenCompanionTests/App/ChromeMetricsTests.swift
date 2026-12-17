@@ -146,8 +146,8 @@ final class BrowserChromeGestureTests: XCTestCase {
         )
     }
 
-    /// Only the top bar pulls the pages up; on the dock an upwards drag means
-    /// nothing, so it never lifts the live page.
+    /// Upwards pulls the pages up only where that is allowed: not on the dock
+    /// over the overview, where the page is already on its card.
     func testUpwardsOnlyPullsWhereItIsAllowed() {
         let up = CGSize(width: 4, height: -60)
         XCTAssertEqual(BrowserChromeGestures.classify(up, allowsUp: true), .up)

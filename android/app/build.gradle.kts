@@ -24,8 +24,8 @@ android {
         applicationId = "de.kjell.zencompanion"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "2.1"
+        versionCode = 18
+        versionName = "2.1.1"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -151,6 +151,10 @@ dependencies {
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     // The home-screen widgets.
     implementation("androidx.glance:glance-appwidget:1.2.0")
+    // Glance brings WorkManager 2.7.1, whose Room 2.2.5 keep rules do not keep
+    // WorkDatabase_Impl's constructor under R8 full mode: the release build
+    // crashed at launch (2.1). A current WorkManager brings a current Room.
+    implementation("androidx.work:work-runtime-ktx:2.11.2")
     // On-device page translation: page text never leaves the phone, no key.
     implementation("com.google.mlkit:translate:17.0.3")
     // The page's language id; unbundled, so the model is not in the APK.

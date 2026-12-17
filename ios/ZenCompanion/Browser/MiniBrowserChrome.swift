@@ -516,6 +516,10 @@ struct MiniBrowserChrome<NavBar: View>: View {
         )
     }
 
+    /// The loading pill over the dock in minimal mode, and its gap to it.
+    private static var loadingPillHeight: CGFloat { 6 }
+    private static var loadingPillGap: CGFloat { 8 }
+
     /// The dock: the open pages, a new page and the page menu. In minimal mode
     /// it is the whole chrome, so it carries the loading line and the sideways
     /// swipe that the top bar has otherwise.
@@ -531,24 +535,28 @@ struct MiniBrowserChrome<NavBar: View>: View {
             // the spaces behind the browser.
             trailingControl
         }
-        // Pulls the outer buttons inwards. The navigation bar above keeps its
-        // full width.
-        .padding(.horizontal, 7)
         .overlay(alignment: .top) {
             if hidesTopBar {
                 // The bar's whole fill has no bar to sit in: the same progress
-                // as a thin line on the dock's top edge. A 2pt line needs a
-                // stronger tint than the bar's wide fill to be seen at all.
+                // as a pill of glass that floats a little above the dock and
+                // grows from the left as the page loads.
                 LoadingFill(
                     isLoading: model.isLoading,
                     progress: model.estimatedProgress,
-                    tint: ink.opacity(0.4)
+                    // Darker on a light page, lighter on a dark one: plain
+                    // glass alone is hard to see that thin.
+                    tint: ink.opacity(0.12),
+                    glassPill: true
                 )
-                .frame(height: 2)
+                .frame(height: Self.loadingPillHeight)
+                .offset(y: -(Self.loadingPillHeight + Self.loadingPillGap))
                 .id(pages.active?.id)
                 .allowsHitTesting(false)
             }
         }
+        // Pulls the outer buttons inwards. The navigation bar above keeps its
+        // full width. The loading pill sits on the buttons' own width.
+        .padding(.horizontal, 7)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dockWidth = $0 }
     }
 
@@ -1864,6 +1872,10 @@ private struct LoadingFill: View {
     let isLoading: Bool
     let progress: Double
     let tint: Color
+    /// The progress is itself a pill of glass that grows from the left, for
+    /// progress that floats on its own instead of filling a bar, lightly
+    /// tinted with `tint`.
+    var glassPill = false
 
     @State private var shown: Double = 0
     @State private var opacity: Double = 0
@@ -1872,12 +1884,21 @@ private struct LoadingFill: View {
 
     var body: some View {
         GeometryReader { proxy in
-            Rectangle()
-                .fill(tint)
-                .frame(width: proxy.size.width * shown)
+            if glassPill {
+                // Never narrower than it is tall, so it starts as a round dot.
+                Color.clear
+                    .frame(width: max(proxy.size.height, proxy.size.width * shown))
+                    .tintedGlassCapsule(tint)
+            } else {
+                Rectangle()
+                    .fill(tint)
+                    .frame(width: proxy.size.width * shown)
+            }
         }
+        // The glass pill is its own capsule: clipping it again would cut off
+        // the soft edge of the glass and darken its ends.
+        .clipShape(Capsule().inset(by: glassPill ? -4 : 0))
         .opacity(opacity)
-        .clipShape(Capsule())
         .allowsHitTesting(false)
         .onChange(of: isLoading, initial: true) { _, loading in
             if loading {
@@ -2942,6 +2963,19 @@ private struct SheetContainerFader: UIViewRepresentable {
         return view.subviews.flatMap { sub -> [UIView] in
             let dims = String(describing: type(of: sub)).hasSuffix("DimmingView")
             return (dims ? [sub] : []) + dimmingViews(in: sub, depth: depth - 1)
+        }
+    }
+}
+
+private extension View {
+    /// A capsule of glass with a light tint, so a thin one still shows.
+    @ViewBuilder
+    func tintedGlassCapsule(_ tint: Color) -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(.regular.tint(tint), in: Capsule())
+        } else {
+            background(.ultraThinMaterial, in: Capsule())
+                .background(tint, in: Capsule())
         }
     }
 }

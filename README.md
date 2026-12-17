@@ -2,12 +2,15 @@
   <img src=".github/assets/icon.png" alt="" width="128">
 </p>
 
-<h1 align="center">Tara Browser</h1>
-<p align="center"><sub>(formerly Z-Sync)</sub></p>
+<h1 align="center">Tara Browser<br><sub>(formerly Z-Sync)</sub></h1>
 
 <p align="center">
   <b>Your calm way across the web.</b><br>
   A calm, private browser for iPhone and Android, with your Zen Browser spaces, tabs and bookmarks built in.
+</p>
+
+<p align="center">
+  <sub>Tara Browser is not affiliated with, endorsed by, or an official product of Zen Browser.</sub>
 </p>
 
 <p align="center">
@@ -76,4 +79,4 @@ Copyright (c) 2026 Kjell Behrends. [GNU GPL v3](LICENSE). The Tara Browser name,
 
 Icons from Zen Browser are [MPL 2.0](https://www.mozilla.org/MPL/2.0/). The bundled ad and tracker lists are [EasyList](https://easylist.to) and EasyPrivacy, dual-licensed under [GPLv3](https://www.gnu.org/licenses/gpl-3.0.html) and [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/); they are filtered by `scripts/content-blocking/update-blocklists.sh`, which keeps the lists' own headers and their domain rules. Cookie banner handling uses DuckDuckGo's [autoconsent](https://github.com/duckduckgo/autoconsent), [MPL 2.0](https://www.mozilla.org/MPL/2.0/), built by `scripts/content-blocking/build-autoconsent.sh`.
 
-Tara Browser (formerly Z-Sync) is not affiliated with, endorsed by, or an official product of Zen Browser. [Privacy](docs/privacy.md)
+[Privacy](docs/privacy.md)
